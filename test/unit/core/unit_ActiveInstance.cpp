@@ -98,3 +98,26 @@ TEST_CASE("ActiveInstance: the seat is per type") {
     CHECK(ActiveInstance<Other>::active()  == &o);   // independent
     o.seat.vacate();
 }
+
+// Multi-slot ActiveInstance lets independent channels hold seats side by side without displacing each other.
+TEST_CASE("ActiveInstance: multi-slot seats operate independently and move cleanly") {
+    struct Channel { ActiveInstance<Channel, 4> seat{*this}; };
+    Channel a, b, c;
+    a.seat.claim(0);
+    b.seat.claim(2);
+    CHECK(ActiveInstance<Channel, 4>::active(0) == &a);
+    CHECK(ActiveInstance<Channel, 4>::active(1) == nullptr);
+    CHECK(ActiveInstance<Channel, 4>::active(2) == &b);
+    CHECK(a.seat.slot() == 0);
+    CHECK(b.seat.slot() == 2);
+
+    // Moving a to slot 1 vacates slot 0 automatically.
+    a.seat.claim(1);
+    CHECK(ActiveInstance<Channel, 4>::active(0) == nullptr);
+    CHECK(ActiveInstance<Channel, 4>::active(1) == &a);
+
+    // Claiming an occupied slot leaves the current holder in place.
+    c.seat.claim(1);
+    CHECK(ActiveInstance<Channel, 4>::active(1) == &a);
+    CHECK_FALSE(c.seat.seated());
+}

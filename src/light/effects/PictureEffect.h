@@ -18,6 +18,8 @@ public:
     /// A picture is a plane, and a cube takes it extruded.
     Dim dimensions() const override { return Dim::D2; }
 
+    /// Which Picture service channel (1..8) this effect samples; lets multiple layers play independent GIFs or streams.
+    uint8_t channel = 1;
     /// The ways `fit` places the picture, in option order.
     enum Fit : uint8_t { kFit, kFill, kStretch, kFitCount };
     /// Keep the aspect with bands or cropped, or stretch it to the grid.
@@ -37,10 +39,11 @@ public:
     /// A channel moving further than this jumps instead of easing.
     uint8_t snapAbove = 80;
 
-    /// Publish the placement and the sampling.
+    /// Publish the channel, placement and sampling.
     void defineControls() override {
         static constexpr const char* kFits[] = {"fit", "fill", "stretch"};
         static constexpr const char* kSamplings[] = {"point", "area"};
+        controls_.addControl("channel", channel, 1, PictureService::kMaxChannels);
         controls_.addSelect("fit", fit, kFits, kFitCount);
         controls_.addSelect("sampling", sampling, kSamplings, kSamplingCount);
         controls_.addControl("edgeDepth", edgeDepth, 0, 50);
@@ -48,15 +51,17 @@ public:
         controls_.addControl("snapAbove", snapAbove, 0, 255);
         controls_.setHidden(controls_.count() - 1, smoothing == 0);
     }
-    /// The placement changes the ranges and the sampling the picture drawn, so both redraw.
+    /// The channel, placement and sampling redraw or move demands, so all re-prepare.
     bool affectsPrepare(const char* name) const override {
-        // edgeDepth moves the ranges, and smoothing allocates or frees the accumulators.
-        return std::strcmp(name, "fit") == 0 || std::strcmp(name, "sampling") == 0
+        // edgeDepth moves the ranges, channel switches demand, and smoothing allocates or frees the accumulators.
+        return std::strcmp(name, "channel") == 0
+            || std::strcmp(name, "fit") == 0 || std::strcmp(name, "sampling") == 0
             || std::strcmp(name, "edgeDepth") == 0 || std::strcmp(name, "smoothing") == 0;
     }
 
     /// Size the range tables to the grid; the first picture fills them.
     void prepare() override {
+        picture_.setChannel(channel);
         picture_.set(true);   // the picture, decoded or drawn while this effect shows it
         cols_.resize(width());
         rows_.resize(height());
@@ -65,6 +70,8 @@ public:
         state_.resize(smoothing != 0 ? cells * 3u : 0);
         primed_ = false;
         picW_ = picH_ = 0;   // stale, so the next tick refills and draws
+        lastGen_ = 0;
+        lastLayerGen_ = UINT32_MAX;
     }
 
     /// Sample a picture that is new, or redraw one the layer overwrote; with nothing to sample the layer is cleared once.
@@ -74,7 +81,7 @@ public:
         dtMs_ = ticked_ ? now - lastMs_ : 0;
         lastMs_ = now;
         ticked_ = true;
-        const PictureService::Reader reader;
+        const PictureService::Reader reader(channel);
         if (!reader) return;   // the source is swapping or filling its only picture: sample on the next tick
         const PictureFrame* f = &reader.frame();
         const Layer* l = layer();

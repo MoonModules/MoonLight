@@ -14,6 +14,14 @@ void Demand::set(bool on) {
     if (Scheduler* tree = Scheduler::instance()) tree->demandChanged(provider_);
 }
 
+void Demand::setFeature(uint8_t feature) {
+    if (feature == bit_) return;
+    bit_ = feature;
+    if (on_) {
+        if (Scheduler* tree = Scheduler::instance()) tree->demandChanged(provider_);
+    }
+}
+
 uint8_t Demand::demandsOf(const char* provider) const {
     return on_ && std::strcmp(provider_, provider) == 0 ? bit_ : 0;
 }
