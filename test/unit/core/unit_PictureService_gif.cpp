@@ -211,11 +211,12 @@ TEST_CASE("PictureService static GIF frees decoder workspace after frame 0 and l
     CHECK(readChannel(1).rgb != nullptr);
     CHECK(readChannel(1).rgb[2] == 240);
 
-    // Uploading a second GIF notifies onFileChanged and immediately adds it to the picker.
+    // Uploading a GIF that sorts alphabetically earlier adds it to the picker without hijacking the active selection.
     const uint8_t yellow[3] = {240, 230, 0};
-    fs.writeGif("/gifs/second.gif", makeSolidGif(4, 3, yellow, nullptr, 5));
-    svc.onFileChanged("/gifs/second.gif");
+    fs.writeGif("/gifs/aaa_first.gif", makeSolidGif(4, 3, yellow, nullptr, 5));
+    svc.onFileChanged("/gifs/aaa_first.gif");
     CHECK(gif->scannedFileCount() == 2);
+    CHECK(std::strcmp(gif->scannedFile(gif->fileIndex()), "/gifs/still.gif") == 0);
 
     svc.release();
 }

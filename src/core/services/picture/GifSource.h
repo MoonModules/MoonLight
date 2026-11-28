@@ -60,6 +60,7 @@ private:
     static const char* baseName(const char* path);
 
     const char* fileName(uint8_t i) const;
+    void restoreSelection(const char* previous);
     void rescanFiles();
     void scanDir(const char* dir, uint8_t depth);
     void closeStreamAndDecoder();

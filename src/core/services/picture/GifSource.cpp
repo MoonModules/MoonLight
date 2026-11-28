@@ -110,7 +110,20 @@ void GifSource::scanDir(const char* dir, uint8_t depth) {
     }
 }
 
+void GifSource::restoreSelection(const char* previous) {
+    if (previous[0]) {
+        for (uint8_t i = 0; i < fileCount_; i++) {
+            if (std::strcmp(fileName(i), previous) == 0) { fileIndex_ = i; return; }
+        }
+    }
+    if (fileCount_ > 0 && fileIndex_ >= fileCount_) fileIndex_ = 0;
+}
+
 void GifSource::rescanFiles() {
+    char previous[kPathCap] = {};
+    if (fileNames_ && fileCount_ > 0 && fileIndex_ < fileCount_) {
+        copyBounded(previous, sizeof(previous), fileName(fileIndex_));
+    }
     fileCount_ = 0;
     scanSkipped_ = false;
     scanned_ = true;
@@ -127,7 +140,7 @@ void GifSource::rescanFiles() {
                    });
     }
     for (uint8_t i = 0; i < fileCount_; i++) fileOpts_[i] = fileName(i);
-    if (fileCount_ > 0 && fileIndex_ >= fileCount_) fileIndex_ = 0;
+    restoreSelection(previous);
 }
 
 void GifSource::defineControls(ControlList& controls, PictureSourceHost& host) {
