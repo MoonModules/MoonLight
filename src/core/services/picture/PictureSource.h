@@ -74,6 +74,8 @@ public:
     virtual bool isLive() const = 0;
     /// True when the source sets the picture dimensions from its media (GIF, local video) rather than the service's width/height controls.
     virtual bool ownsCanvasSize() const { return false; }
+    /// Stack size in bytes for PictureService's pinned worker task when `runsInTask()` is true.
+    virtual uint32_t workerStackBytes() const { return 4096; }
 
     /// Append source-specific controls to `controls`.
     virtual void defineControls(ControlList& /*controls*/, PictureSourceHost& /*host*/) {}

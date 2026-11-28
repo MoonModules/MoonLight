@@ -279,4 +279,48 @@ void setTestVideoCaptureColor(uint8_t r, uint8_t g, uint8_t b);
 /// Make the stand-in refuse to decode, as a bad bitstream does; false lets it decode again.
 void setTestVideoCaptureDecodeFails(bool fail);
 
+// --- Local video file decoder: host spawns ffmpeg for MP4/WebM/MKV/MOV/AVI/MJPEG --------------
+
+/// Opaque handle to a streaming RGB24 video file decoder owned by the platform.
+struct VideoFileHandle { void* impl = nullptr; };
+
+/// Status returned by videoFileReadFrame: a decoded frame, clean EOF, or decode/process error.
+enum class VideoFrameStatus : uint8_t { Ok, EndOfFile, Error };
+
+/// True when the platform can decode arbitrary video containers (e.g. host with ffmpeg on PATH).
+bool videoFileDecoderAvailable();
+
+/// Open `apiPath` (MoonLight path like "/videos/clip.mp4" or "/sd/clip.mp4") scaled to `width` x `height`
+/// RGB888; writes the probed or fallback frame rate into `outFps` (1..60).
+bool videoFileOpen(VideoFileHandle& h, const char* apiPath, uint16_t width, uint16_t height, uint8_t& outFps);
+
+/// Read the next `dstBytes` (`width * height * 3`) RGB888 frame into `dst`.
+VideoFrameStatus videoFileReadFrame(VideoFileHandle& h, uint8_t* dst, size_t dstBytes);
+
+/// Close the decoder and reap any child process; safe on an unopened handle.
+void videoFileClose(VideoFileHandle& h);
+
+/// Diagnostic string describing why the last videoFileOpen failed, or null.
+const char* videoFileLastError();
+
+// --- Single-frame JPEG decode: ROM TJpgDec on ESP32-S3/ESP32, HW JPEG on P4, ffmpeg on host ---
+
+/// True when `jpegDecodeRgb` can decode baseline JPEG frames on this target.
+bool jpegDecoderAvailable();
+
+/// Decode a baseline JPEG frame (`jpeg[0..jpegLen)`) into `dst` (at most `maxW` x `maxH` x 3 bytes),
+/// downscaling to fit within `maxW` x `maxH` and reporting the written dimensions in `outW`/`outH`.
+bool jpegDecodeRgb(const uint8_t* jpeg, size_t jpegLen,
+                   uint8_t* dst, uint16_t maxW, uint16_t maxH,
+                   uint16_t& outW, uint16_t& outH);
+
+#ifndef ESP_PLATFORM   // host-test seams, which no ESP32 code calls
+/// Force the host ffmpeg video decoder missing so tests can exercise the embedded fallback path.
+enum class VideoFileTestMode : uint8_t { Off, ForceMissing };
+/// Apply a host video decoder test mode.
+void setTestVideoFileMode(VideoFileTestMode mode);
+/// Make host jpegDecodeRgb fill every pixel with (r, g, b) so embedded MJPEG/AVI/MP4 tests run without ffmpeg.
+void setTestJpegDecodeFill(bool enable, uint8_t r, uint8_t g, uint8_t b);
+#endif
+
 }  // namespace mm::platform

@@ -231,7 +231,8 @@ void PictureService::requestServicePrepare() {
 
 void PictureService::startWorker() {
     stop_.store(false, std::memory_order_release);
-    if (!platform::spawnPinnedTask(task_, "mmPicCap", &workerTrampoline, this, 4096, 6, 1)) {
+    const uint32_t stackBytes = activeSource_ ? activeSource_->workerStackBytes() : 4096u;
+    if (!platform::spawnPinnedTask(task_, "mmPicCap", &workerTrampoline, this, stackBytes, 6, 1)) {
         if (activeSource_) activeSource_->close(*this);
         setStatus("no task for the capture", Severity::Error);
     }

@@ -1,8 +1,8 @@
 #pragma once
 
+#include "core/services/picture/MediaFileList.h"
 #include "core/services/picture/PictureSource.h"
 #include "core/util/GifDecoder.h"
-#include "core/util/ScratchBuffer.h"
 #include "platform/platform_fs.h"
 
 #include <cstdint>
@@ -38,8 +38,8 @@ public:
     bool loop() const { return loop_; }
     bool paused() const { return paused_; }
     bool isStatic() const { return isStatic_; }
-    uint8_t scannedFileCount() const { return fileCount_; }
-    const char* scannedFile(uint8_t idx) const { return idx < fileCount_ ? fileName(idx) : nullptr; }
+    uint8_t scannedFileCount() const { return files_.count(); }
+    const char* scannedFile(uint8_t idx) const { return files_.path(idx); }
     size_t decoderWorkspaceBytes() const { return decoder_.workspaceBytes(); }
 
     void setFileIndexForTest(uint8_t idx) { fileIndex_ = idx; }
@@ -48,21 +48,13 @@ public:
     void setPausedForTest(bool on) { paused_ = on; }
 
 private:
-    static constexpr uint8_t kMaxFiles = 64;
-    static constexpr size_t kPathCap = 128;
-    static constexpr uint8_t kMaxScanDepth = 6;
     static constexpr uint16_t kMaxSide = 512;
     static constexpr uint32_t kDefaultDelayMs = 100;
     static constexpr uint32_t kMinDelayMs = 20;
 
     static int streamReadCb(void* ctx, uint8_t* dst, size_t maxLen);
     static bool hasGifExtension(const char* path);
-    static const char* baseName(const char* path);
 
-    const char* fileName(uint8_t i) const;
-    void restoreSelection(const char* previous);
-    void rescanFiles();
-    void scanDir(const char* dir, uint8_t depth);
     void closeStreamAndDecoder();
     bool openStreamAtStart(const char* path, PictureSourceHost& host);
     void handleEndOfFile(PictureSourceHost& host, uint8_t* canvas, uint32_t now);
@@ -72,8 +64,7 @@ private:
 
     GifDecoder decoder_;
     platform::FsReadStream stream_{};
-    ScratchBuffer<char> fileNames_;
-    ScratchBuffer<const char*> fileOpts_;
+    MediaFileList files_;
 
     uint8_t fileIndex_ = 0;
     uint16_t speed_ = 100;
@@ -84,12 +75,9 @@ private:
     uint16_t loopsDone_ = 0;
     uint16_t gifW_ = 0;
     uint16_t gifH_ = 0;
-    uint8_t fileCount_ = 0;
     bool streamOpen_ = false;
     bool active_ = false;
     bool isStatic_ = false;
-    bool scanned_ = false;
-    bool scanSkipped_ = false;
     char status_[96] = {};
 };
 

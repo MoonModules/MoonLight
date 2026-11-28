@@ -34,8 +34,10 @@ add_executable(mm_tests
     unit/core/unit_AudioDynamics.cpp
     unit/core/unit_AudioHarmony.cpp
     unit/core/unit_GifDecoder.cpp
+    unit/core/unit_VideoDemux.cpp
     unit/core/unit_PictureService.cpp
     unit/core/unit_PictureService_gif.cpp
+    unit/core/unit_PictureService_video.cpp
     unit/core/unit_I2cBusModule.cpp
     unit/core/unit_SdCardService.cpp
     unit/core/unit_AudioService_sync.cpp

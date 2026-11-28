@@ -56,6 +56,7 @@ public:
         kTestPattern = kPictureSourceTestPattern,
         kGif = kPictureSourceGif,
         kUsbCapture = kPictureSourceUsbCapture,
+        kVideo = kPictureSourceVideo,
         kSourceCount = kPictureSourceCount,
     };
 
