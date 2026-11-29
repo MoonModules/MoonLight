@@ -126,6 +126,8 @@ int txPowerDbm_ = 0;
 
 // The app's build variant ("esp32s3-qspi-lite"), or empty before the app has run, when the page offers every firmware for the chip.
 char g_appVariant[24] = {};
+// The board's facts the app saved, "<revision> <flashMB> <psramMB> <psramMode>", empty until the app has run here.
+char g_appHardware[40] = {};
 // The name the app gives the board, or its anonymous `MM-XXXX` before the app has saved one: what the map shows on its node.
 char g_deviceName[33] = {};
 // The address this image answers at once a network gave it one, which the presence packet carries.
@@ -149,6 +151,7 @@ void loadIdentity() {
     char* buf = readConfig(kSystemConfig);
     if (!buf) return;
     mm::configscrape::findString(buf, "firmware", g_appVariant, sizeof(g_appVariant));
+    mm::configscrape::findString(buf, "hardware", g_appHardware, sizeof(g_appHardware));
     mm::configscrape::findString(buf, "deviceName", g_deviceName, sizeof(g_deviceName));
     std::free(buf);
 }
@@ -1005,9 +1008,16 @@ void serveOne(int sock) {
     } else if (std::strncmp(head, "GET /api/system", 15) == 0) {
         // The app's health endpoint by the same name and fields, so a peer's map reads which image answers, its chip and the variant the app ran: the firmware Install MoonLight offers.
         const esp_app_desc_t* d = esp_app_get_description();
-        char body[160];
-        std::snprintf(body, sizeof(body), "{\"moonbase\":true,\"version\":\"%s\",\"chip\":\"%s\",\"firmware\":\"%s\"}",
-                      d ? d->version : "unknown", MOONBASE_CHIP, g_appVariant);
+        // The board facts the app measured and saved, which a device card picks the fitting firmware by; absent until the app has run here.
+        char rev[16] = {}, mode[8] = {};
+        unsigned flashMB = 0, psramMB = 0;
+        char hw[112] = {};
+        if (std::sscanf(g_appHardware, "%15s %u %u %7s", rev, &flashMB, &psramMB, mode) >= 3)
+            std::snprintf(hw, sizeof(hw), ",\"hardware\":{\"revision\":\"%s\",\"flashMB\":%u,\"psramMB\":%u,\"psramMode\":\"%s\"}",
+                          rev, flashMB, psramMB, mode);
+        char body[288];
+        std::snprintf(body, sizeof(body), "{\"moonbase\":true,\"version\":\"%s\",\"chip\":\"%s\",\"firmware\":\"%s\"%s}",
+                      d ? d->version : "unknown", MOONBASE_CHIP, g_appVariant, hw);
         sendResponse(sock, "200 OK", "application/json", body);
     } else if (std::strncmp(head, "GET /api/version", 16) == 0) {
         // This image's version from its descriptor, on its own route, since the app parses the status route's body.

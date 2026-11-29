@@ -99,8 +99,8 @@ public:
 
     /// What a queued live document's apply reports, with the tag its caller gave.
     using LiveDone = void (*)(uintptr_t tag, const StateDocumentResult& result);
-    /// Apply a state document as a live source at the next frame boundary, where no module is mid-tick, so a module may ask from its own tick. The queue frees `text`, from platform::alloc; false when full, the text then still the caller's.
-    bool applyLive(char* text, LiveDone done = nullptr, uintptr_t tag = 0);
+    /// Apply a state document at the next frame boundary, where no module is mid-tick, as a live source unless `source` says otherwise. The queue frees `text`, from platform::alloc; false when full, the text then still the caller's.
+    bool applyAtFrameBoundary(char* text, LiveDone done = nullptr, uintptr_t tag = 0, StateSource source = StateSource::Live);
     /// Apply the queued live documents, in the order they came.
     void applyPendingLive();
 
@@ -191,8 +191,8 @@ private:
     std::atomic<bool> demandOverflow_{false};
     /// A live write is under way, so a write it makes in turn, a slot driving its target, is live too and saves nothing.
     bool liveWrite_ = false;
-    /// Live documents waiting for the frame boundary, from the loop's own task only: a show builds a look in one or two.
-    struct PendingLive { char* text = nullptr; LiveDone done = nullptr; uintptr_t tag = 0; };
+    /// Documents waiting for the frame boundary, from the loop's own task only: a show builds a look in one or two, a group member takes one.
+    struct PendingLive { char* text = nullptr; LiveDone done = nullptr; uintptr_t tag = 0; StateSource source = StateSource::Live; };
     std::array<PendingLive, 4> pendingLive_{};
     LoadAllFn loadAllHook_ = nullptr;
     NoteDirtyFn noteDirtyHook_ = nullptr;

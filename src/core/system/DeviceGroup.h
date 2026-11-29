@@ -33,7 +33,7 @@ namespace json { struct JsonDoc; struct JsonNode; }
 ///
 /// ## Shared controls
 ///
-/// Membership alone makes a device follow the group's controls. A switch, encoder or fader changed on one member sets what it drives on every member; an effects preset applied on one is applied on the others. Members restarting take the group's values. A slot holds a byte, so a wider control is shared as its slot sees it.
+/// Membership makes a device follow the group's controls. A switch, encoder or fader changed on one member sets what it drives on every member; an effects preset applied on one is applied, and saved, on all. A restarted member takes the group's values. A slot holds a byte, so a wider control is shared at that width.
 ///
 /// ## Updating the members
 ///

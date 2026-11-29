@@ -52,6 +52,9 @@ mm::platform::Hub75PioOptions benchWall() {
     return o;
 }
 
+// The bound on a stop or open that meets a hung submit: the hang has no end of its own, so returning within this, far above the 150 ms deadline, shows the deadline ended the wait, however late a loaded machine wakes the thread.
+constexpr std::chrono::milliseconds kHangIsEndless(10000);
+
 std::vector<uint8_t> uniform(size_t bytes, uint8_t value) { return std::vector<uint8_t>(bytes, value); }
 
 constexpr size_t kSmallRgb = 64 * 32 * 3;
@@ -157,27 +160,16 @@ TEST_CASE("Hub75PioBuffer: the submits keep their cadence while an encode runs")
     mm::test::forBothQueueModels([](StubQueueModel model) {
         mm::test::PioRun run(slowSmall(), model);
         REQUIRE(mm::test::waitFirstSubmit(run.engine));
-        // Submits over a window and the window's own length, since a sleep under load can wake late.
-        const auto count = [&](int ms, uint64_t& us) {
-            const uint64_t from = run.engine.framesSubmitted();
-            const auto start = Clock::now();
-            std::this_thread::sleep_for(std::chrono::milliseconds(ms));
-            us = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - start).count());
-            return run.engine.framesSubmitted() - from;
-        };
-        uint64_t idleUs = 0, duringUs = 0;
-        const uint64_t idle = count(80, idleUs);   // the pace with no encode running, on this machine as loaded now
-        run.engine.delayEncodes(150000);   // each encode takes 150 ms longer
+        run.engine.delayEncodes(800000);   // each encode takes 800 ms longer, far past the submits below
+        const uint64_t encoded = run.engine.framesEncoded();   // before the publish, so a late wake-up cannot move it
+        const uint64_t from = run.engine.framesSubmitted();
         run.engine.publishRgb(uniform(kSmallRgb, 50).data());
-        std::this_thread::sleep_for(std::chrono::milliseconds(20));   // the encode thread is inside the encode
-        const uint64_t encoded = run.engine.framesEncoded();
-        const uint64_t during = count(80, duringUs);
+        // Progress, not a rate: an engine that keeps its cadence submits frames while the encode runs, one that encoded in the submit loop submits none once it took the frame.
+        constexpr uint64_t kSubmitsDuringEncode = 25;
+        CHECK(mm::test::waitUntil([&] { return run.engine.framesSubmitted() >= from + kSubmitsDuringEncode || run.engine.framesEncoded() > encoded; }));
+        CHECK(run.engine.framesSubmitted() >= from + kSubmitsDuringEncode);
         CHECK(run.engine.framesEncoded() == encoded);   // still encoding
-        // The bar is half the idle rate over the encode window's own length, as load slows and stretches both windows: an engine that keeps its cadence gives about the idle rate, one that encoded in the submit loop gives none.
-        const uint64_t bar = idleUs > 0 ? idle * duringUs / (2 * idleUs) : 0;
-        INFO("idle " << idle << " in " << idleUs << " us, during " << during << " in " << duringUs << " us, bar " << bar);
-        CHECK(during >= (bar > 4 ? bar : 4));
-        CHECK(mm::test::waitUntil([&] { return run.engine.framesEncoded() > encoded; }, 3000));
+        CHECK(mm::test::waitUntil([&] { return run.engine.framesEncoded() > encoded; }));
     });
 }
 
@@ -341,19 +333,19 @@ TEST_CASE("Hub75PioBuffer: the blank is skipped after a failed last submit, and 
 
 TEST_CASE("Hub75PioBuffer: the rate shown falls to 0 while every submit fails, and rises again when they stop") {
     mm::test::PioRun run(mm::test::pioSmall());
-    REQUIRE(mm::test::waitUntil([&] { return run.engine.fps() > 0; }, 3000));   // the first one-second window closes
+    REQUIRE(mm::test::waitUntil([&] { return run.engine.fps() > 0; }));   // the first one-second window closes
     mm::platform::StubFaults faults;
     faults.failSubmits = -1;
     mm::platform::stubBackendSetFaults(faults);
-    CHECK(mm::test::waitUntil([&] { return run.engine.fps() == 0; }, 4000));    // the next window counts no frame
+    CHECK(mm::test::waitUntil([&] { return run.engine.fps() == 0; }));    // the next window counts no frame
     CHECK(run.engine.submitErrors() > 0);
     mm::platform::stubBackendSetFaults({});
-    CHECK(mm::test::waitUntil([&] { return run.engine.fps() > 0; }, 3000));
+    CHECK(mm::test::waitUntil([&] { return run.engine.fps() > 0; }));
 }
 
 TEST_CASE("Hub75PioBuffer: after the shutdown the rates read 0 and nothing is held") {
     mm::test::PioRun run(mm::test::pioSmall());
-    REQUIRE(mm::test::waitUntil([&] { return run.engine.fps() > 0; }, 3000));
+    REQUIRE(mm::test::waitUntil([&] { return run.engine.fps() > 0; }));
     CHECK(run.engine.refreshHz() > 0.0f);
     run.engine.shutdown();
     CHECK(run.engine.fps() == 0);
@@ -451,7 +443,7 @@ TEST_CASE("Hub75PioBuffer: a refresh thread stuck in a submit is reported at the
 
         const auto t0 = Clock::now();
         CHECK_FALSE(run.engine.shutdown());
-        CHECK(Clock::now() - t0 < std::chrono::milliseconds(1500));   // bounded, not forever
+        CHECK(Clock::now() - t0 < kHangIsEndless);   // bounded, not forever
         CHECK(run.engine.wedged());
         CHECK(run.engine.shutdownError().find("did not return") != std::string::npos);
         CHECK(run.engine.shutdownError().find("the panel is dark") != std::string::npos);   // the stop succeeded, so the report says so
@@ -473,10 +465,11 @@ TEST_CASE("Hub75PioBuffer: a refresh thread stuck in a submit is reported at the
         CHECK(error.find("did not return") != std::string::npos);   // the wedge is refused before the options are read
 
         // Only the first stop pays the deadline: a stop that finds the thread still stuck answers at once.
+        run.engine.setJoinDeadlineMs(60000);   // a stop that paid the deadline again would take a minute, so the bound below holds on a loaded machine
         const auto again = Clock::now();
         CHECK_FALSE(run.engine.shutdown());
         CHECK_FALSE(run.engine.shutdown());
-        CHECK(Clock::now() - again < std::chrono::milliseconds(100));
+        CHECK(Clock::now() - again < kHangIsEndless);
 
         mm::platform::stubBackendSetFaults({});   // the kernel lets the submit go
         CHECK(mm::test::waitUntil([&] { return run.engine.shutdown(); }));   // once the thread has returned, the stop finishes
@@ -603,7 +596,7 @@ TEST_CASE("Hub75PioBuffer: an encode thread that fails to start does not hang th
     std::string error;
     const auto t0 = Clock::now();
     CHECK_FALSE(engine.open(slowSmall(), error, true));
-    CHECK(Clock::now() - t0 < std::chrono::milliseconds(1500));   // bounded by the deadline, not by the stuck thread
+    CHECK(Clock::now() - t0 < kHangIsEndless);   // bounded by the deadline, not by the stuck thread
     CHECK(error.find("failed to start the encode thread") != std::string::npos);
     CHECK(engine.wedged());   // the shutdown found the thread stuck and kept what it reads
     CHECK(engine.shutdownError().find("did not return") != std::string::npos);
@@ -828,14 +821,14 @@ TEST_CASE("Hub75PioBuffer: a submit that never returns reads as a stall, the rat
     mm::test::PioRun run(mm::test::pioSmall());
     run.engine.setStallMs(200);
     CHECK_FALSE(run.engine.stalled());
-    REQUIRE(mm::test::waitUntil([&] { return run.engine.fps() > 0; }, 3000));   // the first window closes: a real rate
+    REQUIRE(mm::test::waitUntil([&] { return run.engine.fps() > 0; }));   // the first window closes: a real rate
     mm::platform::StubFaults faults;
     faults.hangSubmits = true;
     mm::platform::stubBackendSetFaults(faults);
-    CHECK(mm::test::waitUntil([&] { return run.engine.stalled(); }, 2000));
+    CHECK(mm::test::waitUntil([&] { return run.engine.stalled(); }));
     CHECK(run.engine.fps() == 0);   // not the last rate, held by a thread that counts no more frames
     mm::platform::stubBackendSetFaults({});
-    CHECK(mm::test::waitUntil([&] { return !run.engine.stalled(); }, 2000));
+    CHECK(mm::test::waitUntil([&] { return !run.engine.stalled(); }));
     CHECK(run.engine.fps() > 0);    // the window's own figure speaks again
 }
 

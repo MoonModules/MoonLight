@@ -298,6 +298,8 @@ struct SpiWs2812Handle { void* impl = nullptr; };
 
 /// The data lines a transfer drives for `lanes` strands: the SPI widths, 1, 2, 4 and 8.
 constexpr uint8_t spiLinesFor(uint8_t lanes) { return lanes <= 1 ? 1 : lanes <= 2 ? 2 : lanes <= 4 ? 4 : 8; }
+/// Whether `lanes` strands fit this chip's SPI hosts: 1 to 4, or all 8, since an octal bus needs every data pin.
+constexpr bool spiLanesFit(uint8_t lanes) { return lanes > 0 && lanes <= spiLanes && (lanes <= 4 || lanes == 8); }
 
 /// Pack the driver's byte slots, bit L for lane L, into what `lines` data lines shift out MSB first; answers the packed length. In place: each packed byte lands at or before the slots it reads.
 inline size_t spiPackSlots(uint8_t* buf, size_t slots, uint8_t lines) {

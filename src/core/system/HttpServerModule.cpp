@@ -2623,8 +2623,14 @@ void HttpServerModule::drainSend(Send& s, platform::TcpConnection& conn, const v
     if (!s.busy) return;
     if (!conn.valid()) { endSendSlot(s); return; }
     const uint32_t now = platform::millis();
-    // Short of internal RAM a send waits its turn, which is not a stall.
-    if (!maySend(who)) { s.lastActivityMs = now; return; }
+    // Short of RAM a send waits its turn, which is not a stall; a waiting answer whose peer left frees its slot at once.
+    if (!maySend(who)) {
+        uint8_t probe;
+        const bool left = &conn == &s.conn && conn.read(&probe, 1) == 0;   // an answer's request is read, so 0 is the peer closing
+        if (left) { endSendSlot(s); conn.close(); return; }
+        s.lastActivityMs = now;
+        return;
+    }
     // An answer's own connection closes once the answer is out; a WebSocket client's stays open for the next.
     const bool answer = &conn == &s.conn;
     while (budget > 0) {
@@ -2638,7 +2644,7 @@ void HttpServerModule::drainSend(Send& s, platform::TcpConnection& conn, const v
             if (close) conn.close();
             return;
         }
-        // A write queues its bytes in internal RAM until acknowledged, so it takes only what lies above the floor WiFi needs to receive; below it the send waits, within the stall window.
+        // A write queues its bytes in the send heap until acknowledged, so it takes only what lies above the floor WiFi needs to receive; below it the send waits, within the stall window.
         const size_t room = sendRoom();
         if (room == 0) break;
         const bool inHead = s.headLeft > 0;

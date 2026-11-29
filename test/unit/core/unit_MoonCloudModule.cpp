@@ -4,7 +4,7 @@
 
 #include "doctest.h"
 #include "core/system/MoonCloudModule.h"
-#include "platform/platform_heap.h"   // setTestFreeInternalHeap, kInternalFreeFloor
+#include "platform/platform_heap.h"   // setTestFreeInternalHeap, internalFreeFloor
 #include "platform/platform_net.h"   // httpsAvailable, setTestHttpFetch
 
 #include <cstring>
@@ -125,7 +125,7 @@ TEST_CASE("without PSRAM a post goes out of the board while TLS fits, and to the
     CHECK(g_direct == 1);
 
     // Internal RAM under the floor plus a session: to the page instead.
-    mm::platform::setTestFreeInternalHeap(mm::platform::kInternalFreeFloor);
+    mm::platform::setTestFreeInternalHeap(mm::platform::internalFreeFloor());
     REQUIRE(cloud.post("/api/report", "{}"));
     CHECK(cloud.lastViaPage());
     CHECK(cloud.waiting());

@@ -14,7 +14,7 @@ class SpiPeripheral : public LedPeripheral {
 public:
     /// SPI data lines this chip's hosts drive; 0 makes the orchestrator's guards hold the driver inert.
     uint8_t lanesAvailable() const MM_NONBLOCKING override { return platform::spiLanes; }
-    /// Whether the bus width must round to a power of two. Up to four strands any count rides the next SPI width, spare lines carrying zeros; past four it takes all eight.
+    /// Whether the bus width must round to a power of two. Up to four strands any count rides the next SPI width, spare lines carrying zeros; past four only eight fit, since an octal bus needs every data pin.
     bool powerOfTwoBus() const override { return false; }
     /// Whether the loopback needs the full operational bus width. It does not.
     bool loopbackFullWidth() const override { return false; }
@@ -51,7 +51,9 @@ public:
     /// Release the SPI host and its DMA buffers.
     void     busDeinit() override                 { platform::spiWs2812Deinit(spi_); }
 
-    /// No private-bus loopback: the driver's intrusive loopback verifies the live wire on any backend.
+    /// Whether this backend builds a private bus for the loopback. It rides the live wire instead, through the driver's intrusive loopback.
+    bool hasBusLoopback() const override { return false; }
+    /// Unreached: the driver takes the intrusive loopback where hasBusLoopback() is false.
     platform::RmtLoopbackResult busLoopback(const uint8_t*, size_t, size_t, uint8_t) override { return {}; }
 
 private:

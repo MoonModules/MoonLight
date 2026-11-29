@@ -551,7 +551,7 @@ TEST_CASE("a live document queued from a tick applies at the frame boundary and 
     const char* text = R"({"Effects": {"Knob": {"type": "SdKnob", "value": 9}}})";
     char* copy = static_cast<char*>(mm::platform::alloc(std::strlen(text) + 1));
     std::strcpy(copy, text);
-    REQUIRE(t.s.applyLive(copy, [](uintptr_t tag, const mm::StateDocumentResult& r) {
+    REQUIRE(t.s.applyAtFrameBoundary(copy, [](uintptr_t tag, const mm::StateDocumentResult& r) {
         reported = tag == 7 && r.ok;
         changes = r.changes;
     }, 7));
@@ -570,14 +570,14 @@ TEST_CASE("the live queue refuses a fifth document rather than growing") {
         p = static_cast<char*>(mm::platform::alloc(3));
         std::strcpy(p, "{}");
     }
-    for (int i = 0; i < 4; i++) CHECK(t.s.applyLive(texts[i]));
-    CHECK_FALSE(t.s.applyLive(texts[4]));
+    for (int i = 0; i < 4; i++) CHECK(t.s.applyAtFrameBoundary(texts[i]));
+    CHECK_FALSE(t.s.applyAtFrameBoundary(texts[4]));
     mm::platform::free(texts[4]);   // refused, so still the caller's
     t.s.preparePending();
     // Applied, so there is room again.
     char* again = static_cast<char*>(mm::platform::alloc(3));
     std::strcpy(again, "{}");
-    CHECK(t.s.applyLive(again));
+    CHECK(t.s.applyAtFrameBoundary(again));
 }
 
 // A state document's `"$name"` renames a module in place: the same module, its controls and its children stay, and only the key it is saved under changes.

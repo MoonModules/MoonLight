@@ -80,9 +80,9 @@ bool openHost(SpiBus* b, const spi_bus_config_t& bus) {
     return false;
 }
 
-// Pins named, a lane count the hosts' data lines carry, and a frame to send; an octal bus needs all eight data pins, so five to seven strands refuse.
+// Pins named, a lane count the hosts' data lines carry, and a frame to send.
 bool argsFit(const uint16_t* dataPins, uint8_t laneCount, size_t bufferBytes) {
-    return dataPins && laneCount > 0 && laneCount <= spiLanes && (laneCount <= 4 || laneCount == 8) && bufferBytes > 0;
+    return dataPins && spiLanesFit(laneCount) && bufferBytes > 0;
 }
 
 // The one or two DMA buffers, zeroed and word-aligned as the DMA reads them; a second that does not fit leaves the driver single-buffered.
@@ -99,9 +99,10 @@ void release(SpiBus* b) {
     if (b->dev) {
         for (uint8_t i = 0; i < 2; i++) {
             spi_transaction_t* done = nullptr;
-            if (b->queued[i]) spi_device_get_trans_result(b->dev, &done, pdMS_TO_TICKS(100));
+            if (b->queued[i]) spi_device_get_trans_result(b->dev, &done, pdMS_TO_TICKS(b->lastUs / 1000 + 100));   // a frame's wire time plus a margin
         }
-        spi_bus_remove_device(b->dev);
+        // A transfer still on the wire keeps the device, and its DMA reads the buffers: the bus is left allocated rather than freed under it.
+        if (spi_bus_remove_device(b->dev) != ESP_OK) return;
         spi_bus_free(b->host);
     }
     for (uint8_t* p : b->buf) if (p) freeCaps(p);
@@ -145,7 +146,9 @@ size_t spiMaxTransferBytes() { return (SPI_LL_DMA_MAX_BIT_LEN / 8) & ~static_cas
 
 bool spiWs2812Transmit(SpiWs2812Handle& h, uint8_t buffer, size_t bytes) {
     auto* b = static_cast<SpiBus*>(h.impl);
-    if (!b || buffer > 1 || !b->buf[buffer] || bytes == 0 || bytes > b->capacity || b->queued[buffer]) return false;
+    if (!b || buffer > 1 || !b->buf[buffer] || bytes == 0 || bytes > b->capacity) return false;
+    // A transfer the driver gave up waiting on is collected here once done, so its retry sends; one still running keeps its buffer.
+    if (b->queued[buffer] && !spiWs2812Wait(h, buffer, 0)) return false;
     uint8_t* p = b->buf[buffer];
     size_t packed = spiPackSlots(p, bytes, b->lines);
     // @xref{a-whole-frame-in-one-transfer|why the tail is zeroed}; the length rounds to whole words, as the DMA reads them.

@@ -360,7 +360,7 @@ static void checkFailingSubmitsRecover(int code) {
     CHECK(mm::test::waitUntil([&] { return run.engine.submitErrors() >= errors + 5; }));   // five more failures
     CHECK(run.engine.framesSubmitted() == shown);                     // none counted as shown
     CHECK(mm::platform::stubBackendSubmittedFrames() == taken);       // and the stub took none
-    CHECK(mm::test::waitUntil([&] { return run.engine.fps() == 0; }, 4000));   // the rate shown falls with the misses
+    CHECK(mm::test::waitUntil([&] { return run.engine.fps() == 0; }));   // the rate shown falls with the misses
     mm::platform::stubBackendSetFaults({});
     CHECK(mm::test::waitUntil([&] { return run.engine.framesSubmitted() > shown; }));
 }

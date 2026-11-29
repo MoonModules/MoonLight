@@ -30,7 +30,7 @@
 ///
 /// The channel's memory plays as two halves: while one goes out, the refill writes the other, so a refill arrives within one half's wire time of the last or the peripheral replays stale symbols, the strip lit partly and out of order.
 ///
-/// A strand holds the memory blocks its share of the channels gives it, all of them for a lone strand, since a half twice as long gives each refill twice the time.
+/// A strand holds its share of the transmit memory blocks, all of them for a lone strand, since a half twice as long gives each refill twice the time. On the classic chip, whose receive draws on the same channels, the share leaves one block for a receiver.
 ///
 /// Each refill's gap from the last is timed in CPU cycles, at the level-5 handler on the classic chip and the C3 and around the SDK's encoder, which its refill interrupt calls, on the rest. The driver reads the longest gap of each second against the half's wire time as its headroom.
 ///
@@ -385,7 +385,7 @@ bool rmtWs2812Transmit(RmtWs2812Handle& h, const uint8_t* wire, size_t byteCount
         rmtHiFill(ch);
         rmt_ll_enable_interrupt(&RMT, RMT_LL_EVENT_TX_THRES(ch) | RMT_LL_EVENT_TX_DONE(ch), true);
         rmt_ll_tx_start(&RMT, ch);
-        c.timing = false;   // the first refill sets the mark, so a preempted start times nothing
+        c.timing = false;   // the first refill sets the mark, so a preempted start stays out of the figure
         return true;
     }
 #endif
@@ -445,8 +445,8 @@ RmtRefillStats rmtWs2812RefillStats(RmtWs2812Handle& h) MM_NONBLOCKING {
     if (st->channelId != 0xFF) worst = &s_hi[st->channelId].worstGap;
 #endif
     RmtRefillStats r;
-    r.worstGap = *worst;
-    *worst = 0;   // a refill landing between the read and the clear goes uncounted, which a second's figure absorbs
+    // Read and clear as one compare-and-set, atomic against the refill interrupt on either core, so a gap lands in this window or the next.
+    do { r.worstGap = *worst; } while (!esp_cpu_compare_and_set(worst, r.worstGap, 0));
     // Every bit shape lasts one period, high and low together, and a refill writes half the channel's memory.
     const uint32_t symbolTicks = (st->sym0 & 0x7FFFu) + ((st->sym0 >> 16) & 0x7FFFu);
     const uint64_t halfTicks = static_cast<uint64_t>(st->halfSymbols) * symbolTicks;

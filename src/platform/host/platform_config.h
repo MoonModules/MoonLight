@@ -37,6 +37,8 @@ constexpr bool isTeensy41 = false;
 
 /// RMT channels the host reports, matching the S3 and P4 count rather than the classic chip's eight.
 constexpr uint8_t rmtTxChannels = 4;
+/// The memory blocks the transmit strands share, all four: receive has its own, as on the S3.
+constexpr uint8_t rmtTxBlocks = 4;
 
 /// One pad an EMAC's data interface owns, which a host has none of.
 struct EthFixedPad { const char* name; uint8_t gpio; };

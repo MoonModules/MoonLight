@@ -4,12 +4,14 @@
 // Run: `node --test "test/js/**/*.test.mjs"`.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { nextPullState, initialPullState } from "../../src/ui/preview-adapt.js";
+import { nextPullState, initialPullState, resumePullState } from "../../src/ui/preview-adapt.js";
 
+// A link already refined to full detail: the starting point of the congestion tests.
+const fine = () => ({ ...initialPullState(), stride: 1 });
 const step = (s, delivered, dropped) => nextPullState(s, delivered, dropped);
 
 test("a clean link never loses detail: any run of drop-free windows holds full resolution", () => {
-    let s = initialPullState();
+    let s = fine();
     for (let i = 0; i < 50; i++) {
         s = step(s, 24, 0);
         assert.equal(s.stride, 1);
@@ -18,7 +20,7 @@ test("a clean link never loses detail: any run of drop-free windows holds full r
 });
 
 test("one dirty window is a hiccup and changes nothing; a second in a row coarsens", () => {
-    let s = initialPullState();
+    let s = fine();
     s = step(s, 20, 8);                  // 40% dropped: dirty
     assert.equal(s.stride, 1);           // tolerated once
     s = step(s, 20, 8);
@@ -27,7 +29,7 @@ test("one dirty window is a hiccup and changes nothing; a second in a row coarse
 });
 
 test("trace drops are pacing jitter, not congestion: they hold refining but never coarsen", () => {
-    let s = initialPullState();
+    let s = fine();
     for (let i = 0; i < 20; i++) {
         s = step(s, 40, 2);              // 5% dropped, every window
         assert.equal(s.stride, 1);       // never coarsens on trace amounts
@@ -39,7 +41,7 @@ test("trace drops are pacing jitter, not congestion: they hold refining but neve
 });
 
 test("heavy starvation coarsens immediately: more frames dropped than delivered", () => {
-    let s = initialPullState();
+    let s = fine();
     s = step(s, 3, 20);
     assert.equal(s.stride, 2);
     assert.ok(s.request);
@@ -48,24 +50,63 @@ test("heavy starvation coarsens immediately: more frames dropped than delivered"
 test("a renderer-limited device keeps full detail: slow frames without drops are not congestion", () => {
     // A heavy effect renders 6 fps and every frame is delivered. Coarsening could not raise that
     // rate, and the controller never tries: no drops, no change.
-    let s = initialPullState();
+    let s = fine();
     for (let i = 0; i < 30; i++) {
         s = step(s, 12, 0);              // 6 fps = 12 frames per 2 s window
         assert.equal(s.stride, 1);
     }
 });
 
-test("a dead link holds its stride: nothing delivered and nothing dropped is not a verdict", () => {
+test("silence coarsens: a window with no frame at all is a link too slow to carry one", () => {
+    let s = fine();
+    s = step(s, 0, 0);
+    assert.equal(s.stride, 2);
+    assert.ok(s.request);
+    s = step(s, 0, 0);
+    assert.equal(s.stride, 4);
+    for (let i = 0; i < 20; i++) s = step(s, 0, 0);
+    assert.equal(s.stride, 64);                       // capped
+});
+
+test("frames returning after silence refine back up one rung at a time", () => {
+    let s = fine();
+    s = step(s, 0, 0); s = step(s, 0, 0);             // -> 4
+    s = step(s, 20, 0); s = step(s, 20, 0);
+    assert.equal(s.stride, 2);
+});
+
+test("a fresh page starts coarse: 1/8 detail, small enough for any link", () => {
+    const s = initialPullState();
+    assert.equal(s.stride, 8);
+});
+
+test("a healthy link refines from the coarse start to full detail and stays there", () => {
     let s = initialPullState();
-    s = step(s, 20, 8); s = step(s, 20, 8);          // congestion earned stride 2
-    for (let i = 0; i < 20; i++) {
-        s = step(s, 0, 0);                            // then total silence
-        assert.equal(s.stride, 2);                    // no flapping on no information
-    }
+    const seen = [s.stride];
+    for (let i = 0; i < 30; i++) { s = step(s, 24, 0); if (s.stride !== seen[seen.length - 1]) seen.push(s.stride); }
+    assert.deepEqual(seen, [8, 4, 2, 1]);
+});
+
+test("a rebuild or reconnect keeps the reached detail and restarts only the verdict counters", () => {
+    let s = fine();
+    s = step(s, 10, 5); s = step(s, 10, 5);           // congestion earned stride 2
+    s = step(s, 10, 5);                               // a dirty run in progress
+    const r = resumePullState(s);
+    assert.equal(r.stride, 2);
+    assert.equal(r.dropRun, 0);
+    assert.equal(r.cleanRun, 0);
+    assert.equal(r.sinceRefine, -1);
+});
+
+test("a rebuild after silence resumes at most at the starting detail, so a first layout previews without a slow climb", () => {
+    let s = initialPullState();
+    for (let i = 0; i < 10; i++) s = step(s, 0, 0);   // an empty layout sends nothing: silence coarsens to the cap
+    assert.equal(s.stride, 64);
+    assert.equal(resumePullState(s).stride, 8);
 });
 
 test("clean windows refine one rung at a time back to full detail", () => {
-    let s = initialPullState();
+    let s = fine();
     s = step(s, 10, 5); s = step(s, 10, 5);          // -> 2
     s = step(s, 10, 5); s = step(s, 10, 5);          // -> 4
     assert.equal(s.stride, 4);
@@ -79,7 +120,7 @@ test("clean windows refine one rung at a time back to full detail", () => {
 });
 
 test("a refine that brings the drops back is taken back, and the next try waits twice as long", () => {
-    let s = initialPullState();
+    let s = fine();
     s = step(s, 10, 5); s = step(s, 10, 5);          // -> 2 (congested at full detail)
     s = step(s, 20, 0); s = step(s, 20, 0);          // clean at 2 -> refine to 1
     assert.equal(s.stride, 1);
@@ -93,7 +134,7 @@ test("a refine that brings the drops back is taken back, and the next try waits 
 });
 
 test("repeatedly failing refines back off exponentially and cap, so a borderline link cannot oscillate", () => {
-    let s = initialPullState();
+    let s = fine();
     s = step(s, 10, 5); s = step(s, 10, 5);          // -> 2
     let waits = [];
     for (let round = 0; round < 6; round++) {
@@ -107,7 +148,7 @@ test("repeatedly failing refines back off exponentially and cap, so a borderline
 });
 
 test("the stride caps at 64 however bad it gets, and never goes below 1", () => {
-    let s = initialPullState();
+    let s = fine();
     for (let i = 0; i < 20; i++) s = step(s, 1, 50);
     assert.equal(s.stride, 64);
     for (let i = 0; i < 200; i++) s = step(s, 30, 0);
@@ -115,7 +156,7 @@ test("the stride caps at 64 however bad it gets, and never goes below 1", () => 
 });
 
 test("a held refine is forgiven: later congestion coarsens without extra backoff punishment", () => {
-    let s = initialPullState();
+    let s = fine();
     s = step(s, 10, 5); s = step(s, 10, 5);          // -> 2
     s = step(s, 20, 0); s = step(s, 20, 0);          // refine to 1
     for (let i = 0; i < 4; i++) s = step(s, 20, 0);  // the refine HOLDS for 4 clean windows

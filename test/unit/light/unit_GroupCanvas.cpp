@@ -253,3 +253,23 @@ TEST_CASE("PaintBrush's smoothed strokes and its jitter draw alike on each of ni
     FrozenMusic music;
     checkSplitEqualsWhole<PaintBrushEffect>([](PaintBrushEffect& e) { e.phase_chaos = true; }, 60);
 }
+
+TEST_CASE("PaintBrush's jitter depends on the time alone, so a board that rendered fewer frames lands its endpoints where the others do") {
+    FrozenMusic music;
+    ScopedTestClock clock(1000);
+    // The endpoints after ticking at `times`, one board's render history.
+    const auto endpoints = [](std::initializer_list<uint32_t> times) {
+        PaintBrushEffect e;
+        e.phase_chaos = true;
+        LayerFixture fx(kTile, kTile);
+        fx.add(e);
+        fx.layouts.prepare();
+        for (uint32_t t : times) fx.tickAt(t);
+        std::vector<int> at;
+        at.reserve(6);
+        for (uint8_t k = 0; k < 6; k++) at.push_back(e.endpointForTest(k, 100, kTile));
+        fx.layer.removeChild(&e);
+        return at;
+    };
+    CHECK(endpoints({1000, 1040, 1080}) == endpoints({1000, 1080}));
+}

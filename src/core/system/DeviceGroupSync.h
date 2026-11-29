@@ -29,7 +29,7 @@ namespace osc { class Reader; }
 ///
 /// **Applied by name** ([SharedControls.h](SharedControls.h)). A member applies the parameter whatever its own slots drive. A value a group set is not sent on, so no loop forms, and only a parameter a slot drives leaves the board.
 ///
-/// **A look travels whole.** An effects preset applied here goes out as its document, in chunks every member takes from the multicast and repairs on request ([SharedControls.h](SharedControls.h)), applying it at the change's time. A driver or layout preset carries the board's pins and stays.
+/// **A look travels whole.** An effects preset applied here goes out as its document, in chunks every member takes from the multicast and repairs on request ([SharedControls.h](SharedControls.h)), applying it at the change's time and saving it, as the maker does. A driver or layout preset carries the board's pins and stays.
 ///
 /// **Catch-up is anti-entropy.** The shared values and the look's advertisement ride the definition's Trickle repeats with their stamps, and a member whose values differ resets its interval (RFC 6206), so a member back from a restart takes the newer values within seconds and its older saved ones cannot win.
 ///

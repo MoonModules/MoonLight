@@ -4620,6 +4620,9 @@
     "firmware": {
      "line": "The build variant, kept for the MoonBase recovery image to read."
     },
+    "hardware": {
+     "line": "The board's revision, flash, PSRAM and its interface, which MoonBase answers."
+    },
     "uptime": {
      "line": "Time since boot."
     },
@@ -5733,7 +5736,7 @@
     },
     {
      "title": "Shared controls",
-     "text": "Membership alone makes a device follow the group's controls. A switch, encoder or fader changed on one member sets what it drives on every member; an effects preset applied on one is applied on the others. Members restarting take the group's values. A slot holds a byte, so a wider control is shared as its slot sees it."
+     "text": "Membership makes a device follow the group's controls. A switch, encoder or fader changed on one member sets what it drives on every member; an effects preset applied on one is applied, and saved, on all. A restarted member takes the group's values. A slot holds a byte, so a wider control is shared at that width."
     },
     {
      "title": "Updating the members",

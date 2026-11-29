@@ -174,11 +174,11 @@ void Scheduler::preparePending() {
     settleDemands();   // last, so the demands these prepares changed settle in this same frame
 }
 
-bool Scheduler::applyLive(char* text, LiveDone done, uintptr_t tag) {
+bool Scheduler::applyAtFrameBoundary(char* text, LiveDone done, uintptr_t tag, StateSource source) {
     if (!text) return false;
     for (auto& slot : pendingLive_) {
         if (slot.text) continue;
-        slot = {text, done, tag};
+        slot = {text, done, tag, source};
         return true;
     }
     return false;
@@ -189,7 +189,7 @@ void Scheduler::applyPendingLive() {
         if (!slot.text) continue;
         const PendingLive entry = slot;
         slot = {};   // free before the apply, so a done callback may queue the next one
-        const StateDocumentResult r = applyStateDocument(*this, entry.text, StateSource::Live);
+        const StateDocumentResult r = applyStateDocument(*this, entry.text, entry.source);
         platform::free(entry.text);
         if (entry.done) entry.done(entry.tag, r);
     }

@@ -19,6 +19,12 @@ import { dirname, join } from "node:path";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const src = readFileSync(join(ROOT, "src", "ui", "install-picker.js"), "utf8");
+const popup = readFileSync(join(ROOT, "src", "ui", "devicepopup.js"), "utf8");
+
+test("a device card hands the picker the board's facts and the fit rules, so a board that reports them is offered every firmware it fits", () => {
+    assert.match(popup, /^\s*ownHardware: hardware \?/m, "the facts, on a line of their own");
+    assert.match(popup, /^\s*loadDeviceSupport: loadMapDeviceSupport,/m, "the fit rules, as code rather than inside a comment");
+});
 
 test("the URL parameter has exactly one spelling", () => {
     assert.match(src, /urlParam\("device"\)/, "the link parameter is ?device=");
@@ -47,7 +53,7 @@ test("the resolution order prefers the explicit link over the saved habit", () =
     // support link that lands on the wrong device helps nobody. The whole order is one `||` chain
     // in the source, so it is asserted there rather than re-typed here, where a copy would pass
     // whatever install-picker.js went on to do.
-    assert.match(src, /const saved = safeLocalGet\(PREF_DEVICE_KEY\)\s*\?\?\s*safeLocalGet\(PREF_DEVICE_KEY_LEGACY\)/,
+    assert.match(src, /const saved = state\.targetChip \? null : safeLocalGet\(PREF_DEVICE_KEY\)\s*\?\?\s*safeLocalGet\(PREF_DEVICE_KEY_LEGACY\)/,
         "the new key is preferred over the pre-rename one");
     assert.match(src, /urlParam\("device"\)\s*\?\?\s*saved/,
         "?device= outranks both saved keys");
@@ -55,4 +61,12 @@ test("the resolution order prefers the explicit link over the saved habit", () =
     // re-resolving there re-applied the link over a device the visitor picked afterwards.
     assert.match(src, /if \(!state\.deviceResolved\)/,
         "the link is a default applied once, not a standing instruction on every render");
+});
+
+test("a picker opened for a device card neither reads nor writes the saved device key", () => {
+    // One browser-wide key would carry a pick made on one node's card onto another node's; only the standalone installer keeps it.
+    assert.match(src, /const saved = state\.targetChip \? null :/, "the card reads no saved device");
+    const writes = src.match(/.*safeLocalSet\(PREF_DEVICE_KEY,.*/g) || [];
+    assert.ok(writes.length > 0);
+    for (const w of writes) assert.match(w, /if \(!state\.targetChip\)/, `a card writes no saved device: ${w.trim()}`);
 });

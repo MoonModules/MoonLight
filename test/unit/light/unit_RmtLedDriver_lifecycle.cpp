@@ -27,6 +27,16 @@ void wire(mm::RmtLedDriver& d, mm::Buffer& src, mm::Correction& corr,
 
 } // namespace
 
+// The strands split the transmit memory evenly, the first taking the remainder: a lone strand gets every block, and four strands on the classic chip's seven keep two each but the last.
+TEST_CASE("RmtLedDriver splits the transmit memory blocks evenly over its strands, at least one each") {
+    CHECK(mm::RmtLedDriver::blocksFor(0, 1, 7) == 7);
+    const uint8_t four[] = {2, 2, 2, 1};
+    for (uint8_t i = 0; i < 4; i++) CHECK(mm::RmtLedDriver::blocksFor(i, 4, 7) == four[i]);
+    CHECK(mm::RmtLedDriver::blocksFor(0, 3, 7) == 3);
+    CHECK(mm::RmtLedDriver::blocksFor(2, 3, 7) == 2);
+    CHECK(mm::RmtLedDriver::blocksFor(5, 8, 7) == 1);   // more strands than blocks: one each, the SDK refusing the extra
+}
+
 TEST_CASE("RmtLedDriver sizes the symbol buffer in prepare") {
     mm::RmtLedDriver d;
     mm::Buffer src;

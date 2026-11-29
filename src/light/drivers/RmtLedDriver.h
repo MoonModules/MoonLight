@@ -73,6 +73,11 @@ public:
     /// The RMT tick clock this driver requests, 25 ns per tick: a clock, not a tick count, since the encoder converts via the granted resolution.
     static constexpr uint32_t kResolutionHz = 40'000'000;
 
+    /// The memory blocks strand `i` of `strands` takes from `blocks`: an even split, the first strands taking the remainder, at least one each, so a lone strand's refill gets the longest deadline.
+    static constexpr uint8_t blocksFor(uint8_t i, uint8_t strands, uint8_t blocks) {
+        if (strands == 0 || strands >= blocks) return 1;
+        return static_cast<uint8_t>(blocks / strands + (i < blocks % strands ? 1 : 0));
+    }
 
     /// Bind the two pin text lists and the loopback self-test controls.
     void defineDriverControls() override {
@@ -495,8 +500,7 @@ private:
         deinitAll();
         if (pinCount_ == 0) return;   // parse error: already in the status slot
         for (uint8_t i = 0; i < pinCount_; i++) {
-            // Each strand takes its share of the channels' memory, so a lone strand's refill gets the longest deadline.
-            const uint8_t share = static_cast<uint8_t>(platform::rmtTxChannels / pinCount_);
+            const uint8_t share = blocksFor(i, pinCount_, platform::rmtTxBlocks);
             const auto initWith = [&](uint8_t blocks) {
                 return platform::rmtWs2812Init(rmt_[i], static_cast<uint8_t>(pinList_[i]), kResolutionHz, cfg_.invert, blocks);
             };

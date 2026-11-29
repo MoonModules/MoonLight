@@ -496,6 +496,15 @@ size_t freeInternalHeap() {
     return testFreeInternal.load(std::memory_order_relaxed);   // 0 = not meaningful on host (unlimited), unless a test sets it
 }
 
+static std::atomic<size_t> testFreeSend{0};
+void setTestFreeSendHeap(size_t bytes) { testFreeSend.store(bytes, std::memory_order_relaxed); }
+
+size_t freeSendHeap() {
+    return testFreeSend.load(std::memory_order_relaxed);   // 0 = not meaningful on host (unlimited), unless a test sets it
+}
+
+size_t internalFreeFloor() { return kInternalFreeFloor; }   // the floor of a board whose network shares internal RAM, which the tests size against
+
 // Test-only cap on the reported largest free block, so a test can force the paged fallback without a fragmented heap.
 static std::atomic<size_t> testMaxBlock{0};
 void setTestMaxAllocBlock(size_t bytes) { testMaxBlock.store(bytes, std::memory_order_relaxed); }
@@ -768,7 +777,7 @@ bool tlsRoom(const char* url) {
     if (!url || std::strncmp(url, "https://", 8) != 0) return true;
     // Zero is the host's "not measured", which only a test replaces with a board's figure.
     const size_t internal = freeInternalHeap();
-    return internal == 0 || internal >= kInternalFreeFloor + kTlsSessionBytes;
+    return internal == 0 || internal >= internalFreeFloor() + kTlsSessionBytes;
 }
 
 namespace {
@@ -3084,7 +3093,7 @@ void parlioWs2812Deinit(ParlioWs2812Handle& h) { freeHostBus(h.impl); }
 // The SPI bus on the same memory-backed bus: no silicon, but the driver runs and its sizing is pinned by tests.
 bool spiWs2812Init(SpiWs2812Handle& h, const uint16_t* /*dataPins*/, uint8_t laneCount, uint32_t /*clockHz*/,
                    size_t bufferBytes, bool wantSecondBuffer) {
-    if (bufferBytes == 0 || laneCount == 0 || laneCount > spiLanes) return false;
+    if (bufferBytes == 0 || !spiLanesFit(laneCount)) return false;
     return hostBus(h.impl)->init(bufferBytes, wantSecondBuffer);
 }
 uint8_t* spiWs2812Buffer(const SpiWs2812Handle& h, uint8_t buffer) {

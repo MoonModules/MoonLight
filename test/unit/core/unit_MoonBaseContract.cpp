@@ -308,10 +308,10 @@ TEST_CASE("the handoff contract is pinned to its version" * doctest::skip(!mm::s
 
     const std::set<std::string> pinnedRoutes{"/api/firmware/cancel", "/api/firmware/upload", "/api/firmware/url", "/api/system", "/moonbase"};
     const std::set<std::string> pinnedKeys{"EthernetModule", "deviceName", "ethClockExtIn", "ethClockGpio", "ethMdcGpio", "ethMdioGpio",
-                                           "ethPhyAddr", "ethRstGpio", "ethType", "firmware", "txPowerSetting"};
+                                           "ethPhyAddr", "ethRstGpio", "ethType", "firmware", "hardware", "txPowerSetting"};
     const std::set<std::string> pinnedFiles{"NetworkModule.json", "SystemModule.json"};
     const char* bump = "the handoff contract changed: raise kHandoffVersion in FirmwareImage.h and update this pin with it";
-    CHECK_MESSAGE(mm::firmware::kHandoffVersion == 1, bump);
+    CHECK_MESSAGE(mm::firmware::kHandoffVersion == 2, bump);
     CHECK_MESSAGE(routes == pinnedRoutes, bump);
     CHECK_MESSAGE(keys == pinnedKeys, bump);
     CHECK_MESSAGE(files == pinnedFiles, bump);

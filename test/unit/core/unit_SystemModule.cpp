@@ -177,6 +177,22 @@ TEST_CASE("SystemModule: a persisted firmware name is overwritten by the compile
     CHECK(std::string(text) == mm::kFirmwareName);
 }
 
+// The saved board facts are this board's, so MoonBase answers the right ones: another board's, restored from a backup, are replaced at boot and saved.
+TEST_CASE("SystemModule: saved board facts that differ from this board's are rewritten at boot and saved, for MoonBase to answer") {
+    mm::SystemModule m;
+    m.defineControls();
+    char* text = nullptr;
+    for (uint8_t i = 0; i < m.controls().count(); i++)
+        if (std::strcmp(m.controls()[i].name, "hardware") == 0) text = static_cast<char*>(m.controls()[i].ptr);
+    REQUIRE(text != nullptr);
+    std::snprintf(text, 40, "%s", "v9.9 4 0 ");   // as a restored config of another board loads it
+    m.setup();
+    char now[40];
+    mm::formatHardware(now, sizeof(now));
+    CHECK(std::string(text) == now);
+    CHECK(m.dirty());   // the debounced save writes it
+}
+
 // A button that cannot be undone tells the UI to ask for a second press, and an ordinary one does not.
 TEST_CASE("the factory reset button asks for a second press, and safe mode says why it started") {
     struct Record { ~Record() { mm::platform::setTestBootRecord({}); } } guard;

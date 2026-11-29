@@ -9,7 +9,7 @@
   ],
   "mode": "mutate",
   "live_only": true,
-  "description": "Internal RAM, the largest free block and the tightest task stack, with the board's own layout and drivers and one fixed effect: idle, with the UI open in a real browser, after a refresh, and after it closes. A board with PSRAM keeps 100 KB of internal RAM free and a 50 KB block through all four, the floor WiFi, HTTP and the UI need; a board without PSRAM is recorded but holds no floor, since its network buffers share the same RAM. Only the effects are replaced, so a board's LED driver, the largest internal RAM user, stays as it runs.",
+  "description": "Internal RAM, the largest free block and the tightest task stack, with the board's own layout and drivers and one fixed effect: idle, with the UI open in a real browser, after a refresh, and after it closes. A board with PSRAM keeps 100 KB of internal RAM free and a 50 KB block through all four, well above the 40 KB floor its WiFi buffers need once the network stack queues into PSRAM; a board without PSRAM is recorded but holds no floor, since its network buffers share the same RAM. Only the effects are replaced, so a board's LED driver, the largest internal RAM user, stays as it runs.",
   "top": [
     "Effects"
   ],
@@ -49,7 +49,7 @@
           "min_stack_free": 256,
           "heap_tolerance_pct": 0,
           "set_by": "2026-10-22",
-          "reason": "the internal RAM plan's floor: 100 KB free and a 50 KB block, and no task within 256 bytes of its stack's end, ESP-IDF's own ipc tasks running at about 500"
+          "reason": "the measured headroom, well above the 40 KB floor: 100 KB free and a 50 KB block, and no task within 256 bytes of its stack's end, ESP-IDF's own ipc tasks running at about 500"
         },
         "esp32p4rev1": {
           "free_internal": 102400,
@@ -57,7 +57,7 @@
           "min_stack_free": 256,
           "heap_tolerance_pct": 0,
           "set_by": "2026-10-22",
-          "reason": "the internal RAM plan's floor: 100 KB free and a 50 KB block, and no task within 256 bytes of its stack's end, ESP-IDF's own ipc tasks running at about 500"
+          "reason": "the measured headroom, well above the 40 KB floor: 100 KB free and a 50 KB block, and no task within 256 bytes of its stack's end, ESP-IDF's own ipc tasks running at about 500"
         }
       },
       "observed": {

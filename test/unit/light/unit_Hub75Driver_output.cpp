@@ -153,6 +153,33 @@ TEST_CASE("Hub75Driver's status names the geometry, the scan, the depth and the 
     CHECK(std::string(w->driver.status()) == "16x32, 1/16 scan, 6-bit (LCD_CAM)");
 }
 
+TEST_CASE("A HUB75 frame takes the deepest bit depth whose planes fit the budget, none when even two planes exceed it") {
+    mm::Hub75Geometry g;
+    g.width = 16; g.height = 32; g.scanRate = 16; g.bitDepth = 6;   // 6336 bytes at 6-bit, 2560 at 5, 1024 at 2
+    CHECK(mm::hub75DepthFitting(g, SIZE_MAX) == 6);
+    CHECK(mm::hub75DepthFitting(g, 6336) == 6);
+    CHECK(mm::hub75DepthFitting(g, 6335) == 5);
+    CHECK(mm::hub75DepthFitting(g, 1024) == 2);
+    CHECK(mm::hub75DepthFitting(g, 1023) == 0);
+}
+
+TEST_CASE("Hub75Driver runs its panel shallower when the asked depth's frame leaves internal RAM below the floor, and says so") {
+    mm::PortGuard guard;
+    struct FreeInternal { explicit FreeInternal(size_t b) { mm::platform::setTestFreeInternalHeap(b); } ~FreeInternal() { mm::platform::setTestFreeInternalHeap(0); } };
+    {
+        FreeInternal free(mm::platform::internalFreeFloor() + 4000);   // room for 5-bit's 2560 bytes, short of 6-bit's 6336
+        auto w = std::make_unique<WiredDriver>();
+        CHECK(w->driver.severity() == mm::MoonModule::Severity::Warning);
+        CHECK(std::string(w->driver.status()) == "running 5-bit: 6-bit leaves too little internal RAM for WiFi and the web UI");
+    }
+    {
+        FreeInternal free(mm::platform::internalFreeFloor() + 500);    // short of even 2-bit's 1024
+        auto w = std::make_unique<WiredDriver>();
+        CHECK(w->driver.severity() == mm::MoonModule::Severity::Error);
+        CHECK(std::string(w->driver.status()) == "16x32: internal RAM too short even at 2-bit");
+    }
+}
+
 TEST_CASE("Hub75Driver holds the peripheral block only while its bus runs") {
     mm::PortGuard guard;
     auto w = std::make_unique<WiredDriver>();   // applying its state opens the bus

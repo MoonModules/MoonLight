@@ -128,7 +128,7 @@ inline constexpr const char* kMoonBaseImageNames[] = {"MoonLight-moonbase", "pro
 inline constexpr const char* kMigrateImageNames[]  = {"MoonLight-migrate"};
 
 /// The version of the contract between the app and MoonBase: @xref{the-handoff-version}.
-inline constexpr uint32_t kHandoffVersion = 1;
+inline constexpr uint32_t kHandoffVersion = 2;
 /// Where the app stages an install for MoonBase: the NVS namespace, the URL to install, and MoonBase's count of the installs that URL started, which a new URL resets.
 inline constexpr const char* kHandoffNvsNamespace = "moonbase";
 inline constexpr const char* kHandoffUrlKey       = "url";

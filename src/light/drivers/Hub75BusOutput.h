@@ -5,6 +5,7 @@
 #include "platform/Hub75Bus.h"      // Hub75Geometry, kHub75PortMaxBitDepth
 #include "platform/Hub75Encode.h"   // hub75Encode: the frame's wire format
 #include "platform/platform_leds.h"   // Hub75Pins, hub75Init, hub75LastError
+#include "platform/platform_heap.h"   // freeInternalHeap, maxInternalAllocBlock, internalFreeFloor: the frame's budget
 #include "platform/platform_io.h"   // gpioRefusal, gpioCapability
 
 #include <cstdio>
@@ -15,6 +16,12 @@ namespace mm {
 /// The HUB75 driver's output on the ESP32's parallel bus: it packs the corrected frame into the panel's bit planes in the platform's buffer, which LCD_CAM or Parlio clocks out.
 ///
 /// It owns the board table and the measured refresh text; the fourteen pins, the scan rate, the bit depth and the clock edge live on the driver, and the output binds them into the driver's card.
+///
+/// @technical
+///
+/// ## The frame steps its depth down to fit
+///
+/// The frame lives in internal RAM, the only memory the scan's DMA reads fast enough, so it takes what is left above the floor WiFi and the web UI need, the same floor the parallel driver's ring stops at. A depth whose frame leaves less runs one plane shallower at a time, and the card says so; a big panel stays lit and the board stays reachable.
 class Hub75BusOutput final : public Hub75Output {
 public:
     /// The board select and the fourteen pin controls, above the peripheral select.
@@ -99,6 +106,15 @@ public:
             }
         }
 
+        // The frame takes internal RAM down to the floor WiFi and the web UI need, at the deepest depth that fits: @xref{the-frame-steps-its-depth-down-to-fit}.
+        const uint8_t asked = geo_.bitDepth;
+        const uint8_t fits = hub75DepthFitting(geo_, frameBudget());
+        if (fits == 0) {
+            std::snprintf(status_, sizeof(status_), "%ux%u: internal RAM too short even at 2-bit", geo_.width, geo_.height);
+            return status_;
+        }
+        geo_.bitDepth = fits;
+
         const Hub75Settings& settings = *owner_;
         platform::Hub75Pins pins;
         pins.r1 = toPin(settings.r1); pins.g1 = toPin(settings.g1); pins.b1 = toPin(settings.b1);
@@ -121,6 +137,10 @@ public:
         std::snprintf(status_, sizeof(status_), "%ux%u, 1/%u scan, %u-bit (%s)",
                       geo_.width, geo_.height, geo_.scanRate, geo_.bitDepth,
                       platform::hub75Backend(hub_));
+        warning_[0] = '\0';
+        if (fits < asked)
+            std::snprintf(warning_, sizeof(warning_), "running %u-bit: %u-bit leaves too little internal RAM for WiFi and the web UI",
+                          fits, asked);
         dmaBytes_ = geo_.frameBytes();   // the encoded frame the scan's DMA reads
         return nullptr;
     }
@@ -135,8 +155,8 @@ public:
         return static_cast<uint8_t>(lastRefresh_ <= kFlickerHz ? 0 : (lastRefresh_ - kFlickerHz) * 100u / lastRefresh_);
     }
 
-    /// The bus raises each refusal as an error at open, so a running bus has no warning to give.
-    const char* warning() const MM_NONBLOCKING override { return nullptr; }
+    /// The depth the panel runs below the one asked for, when the frame stepped down to fit internal RAM; null at the asked depth.
+    const char* warning() const MM_NONBLOCKING override { return warning_[0] ? warning_ : nullptr; }
 
     /// The layout's box, one light per panel pixel.
     size_t lights() const MM_NONBLOCKING override {
@@ -159,7 +179,7 @@ public:
     }
 
     /// Stop the scan and release the panel's peripheral.
-    void close() override { platform::hub75Deinit(hub_); dmaBytes_ = 0; lastRefresh_ = 0xFFFF; }   // a stopped panel measures no refresh
+    void close() override { platform::hub75Deinit(hub_); dmaBytes_ = 0; lastRefresh_ = 0xFFFF; warning_[0] = '\0'; }   // a stopped panel measures no refresh
 
     /// The block the selected backend drives, as the select names it, since claiming the wrong one frees a live block and holds a free one.
     LedHwBlock hwBlock() const override {
@@ -180,6 +200,16 @@ public:
     }
 
 private:
+    /// The bytes a frame may take: free internal RAM above the floor, within the largest block; unbounded where the platform reports no free figure.
+    static size_t frameBudget() {
+        const size_t free = platform::freeInternalHeap();
+        if (free == 0) return SIZE_MAX;
+        const size_t floor = platform::internalFreeFloor();
+        const size_t aboveFloor = free > floor ? free - floor : 0;
+        const size_t block = platform::maxInternalAllocBlock();
+        return block != 0 && block < aboveFloor ? block : aboveFloor;
+    }
+
     /// The bit-plane geometry for a layout of `width` by `height` at the selected scan and depth.
     Hub75Geometry geometry(uint16_t width, uint16_t height) const {
         Hub75Geometry g;
@@ -324,6 +354,7 @@ private:
     static constexpr uint16_t kFlickerHz = 100;   ///< the refresh under which an LED's PWM reads as flicker to the eye
     uint16_t lastRefresh_ = 0xFFFF;      // 0xFFFF, so the first real 0 still publishes
     char status_[64] = {};
+    char warning_[96] = {};                        ///< the stepped-down depth, empty at the asked depth
     char refreshStr_[16] = {};
 };
 

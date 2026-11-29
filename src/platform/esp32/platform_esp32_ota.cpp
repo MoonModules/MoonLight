@@ -803,7 +803,7 @@ bool tlsRoom(const char* url) {
     return true;
 #else
     if (!url || std::strncmp(url, "https://", 8) != 0) return true;
-    return freeInternalHeap() >= kInternalFreeFloor + kTlsSessionBytes;
+    return freeInternalHeap() >= internalFreeFloor() + kTlsSessionBytes;
 #endif
 }
 

@@ -165,6 +165,8 @@ uint32_t allocatedCount() { return g_allocCount; }
 
 size_t freeHeap() { return heapTop() + mallinfo().fordblks + (g_dtcmEnd - g_dtcmStart - g_dtcmTaken); }
 size_t freeInternalHeap() { return freeHeap(); }
+size_t freeSendHeap() { return freeHeap(); }   // one pool: lwIP's segments and everything else
+size_t internalFreeFloor() { return kInternalFreeFloor; }   // the network shares the one pool
 // The largest block malloc gives: its top chunk with the space it borders, or a free chunk inside, walking newlib's dlmalloc arena, where a chunk is free when the next one's PREV_INUSE bit is clear.
 size_t ocramMaxBlock() {
     constexpr size_t kSizeWord = sizeof(size_t), kPrevInUse = 1, kSizeFlags = 3, kMinChunk = 16;

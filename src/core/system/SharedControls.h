@@ -21,7 +21,7 @@ namespace osc { class Reader; class Writer; }
 ///
 /// **A look is pushed whole** (Deluge, Hui and Culler 2004; NACK repair as NORM's, RFC 5740). The maker multicasts the preset's document in numbered chunks with its name, stamp, size, digest and the fleet time it applies at.
 ///
-/// The Trickle repeats advertise each member's stamp and the chunks it holds; a member short of chunks asks for them, and any member holding them answers at its own offset, quiet when it hears them sent first. Complete and its digest matching, the look applies live at its time.
+/// The Trickle repeats advertise each member's stamp and the chunks it holds; a member short of chunks asks for them, and any member holding them answers at its own offset, quiet when it hears them sent first. Complete and its digest matching, the look applies at its time and saves, as the maker's apply does, so the group comes back from a power cycle on it.
 ///
 /// One mechanism for any size up to kMaxChunks chunks, no request to the maker, and every member that is up ends with the whole look.
 ///

@@ -28,6 +28,8 @@ constexpr bool isTeensy41 = true;
 
 /// No RMT peripheral on the i.MX RT1062.
 constexpr uint8_t rmtTxChannels = 0;
+/// No RMT memory blocks to share.
+constexpr uint8_t rmtTxBlocks = 0;
 
 /// One pad an EMAC's data interface owns, which the W5500 path has none of.
 struct EthFixedPad { const char* name; uint8_t gpio; };

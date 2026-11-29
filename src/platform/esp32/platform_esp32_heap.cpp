@@ -3,6 +3,7 @@
 #include "platform/platform.h"
 #include "platform/esp32/platform_esp32_heap.h"
 
+#include "sdkconfig.h"          // CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP: freeSendHeap
 #include "esp_heap_caps.h"
 #include "esp_memory_utils.h"   // esp_ptr_external_ram: the ptrIsPsram residency probe
 #include "freertos/FreeRTOS.h"
@@ -111,6 +112,19 @@ size_t freeHeap() {
 size_t freeInternalHeap() {
     return heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
 }
+
+// Whether the network stack allocates in PSRAM: through heap_caps_malloc_prefer(SPIRAM, then internal) under CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP (lwipopts.h mem_clib_malloc, MEMP_MEM_MALLOC for its segments), on a board whose PSRAM came up.
+static bool networkInPsram() {
+#if CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP
+    return heap_caps_get_total_size(MALLOC_CAP_SPIRAM) > 0;
+#else
+    return false;
+#endif
+}
+
+size_t freeSendHeap() { return networkInPsram() ? heap_caps_get_free_size(MALLOC_CAP_SPIRAM) : freeInternalHeap(); }
+
+size_t internalFreeFloor() { return networkInPsram() ? kInternalFreeFloorPsramNet : kInternalFreeFloor; }
 
 // One memory type from one heap walk: free, the largest block and the block headers (used but allocated to no one) all come from the same info.
 static HeapType readType(uint32_t caps) {

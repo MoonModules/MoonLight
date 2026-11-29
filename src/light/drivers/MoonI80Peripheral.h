@@ -3,7 +3,7 @@
 #include <algorithm>   // std::min: the headroom capped at the whole
 
 #include "light/drivers/ParallelLedDriver.h"   // shared driver body + LedPeripheral
-#include "platform/platform_heap.h"   // InternalRamObject, kInternalFreeFloor, ptrIsPsram
+#include "platform/platform_heap.h"   // InternalRamObject, internalFreeFloor, ptrIsPsram
 #include "platform/platform_leds.h"   // kRingNodeMaxBytes, kRingAutoRows, kRingLeadRows
 
 
@@ -78,7 +78,7 @@ public:
         uint32_t bufs = (platform::kRingLeadRows + rows - 1u) / rows + platform::kRingRefillGap + 1u;
         if (bufs > slices + 1u) bufs = slices + 1u;   // a buffer per slice and one spare: nothing races the wire
         if (bufs > platform::kRingBufsMax) bufs = platform::kRingBufsMax;
-        const size_t budget = freeInternal > platform::kInternalFreeFloor ? freeInternal - platform::kInternalFreeFloor : 0;
+        const size_t budget = freeInternal > platform::internalFreeFloor() ? freeInternal - platform::internalFreeFloor() : 0;
         const uint32_t byRam = static_cast<uint32_t>(budget / bufBytes);
         const bool shortOfLead = bufs > byRam;
         if (shortOfLead) bufs = byRam;

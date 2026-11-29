@@ -64,6 +64,8 @@ public:
     virtual bool busWait(uint8_t i, uint32_t ms) = 0;
     /// The most recent DMA transfer's wire time (µs): the WS2812 output floor.
     virtual uint32_t busLastTransmitUs() const = 0;
+    /// Whether busLoopback builds a private bus; false sends the driver to the intrusive loopback on the live wire.
+    virtual bool hasBusLoopback() const { return true; }
     /// Run the loopback self-test on this peripheral (each builds its own bus, per loopbackFullWidth).
     virtual platform::RmtLoopbackResult busLoopback(const uint8_t* frame, size_t frameBytes,
                                                     size_t dataBytes, uint8_t rowBits) = 0;

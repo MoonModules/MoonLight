@@ -44,8 +44,21 @@ TEST_CASE("SPI drives the line width the strand count needs") {
     CHECK(mm::platform::spiLinesFor(5) == 8);
 }
 
+TEST_CASE("SPI takes 1 to 4 strands or all 8, since an octal bus needs every data pin") {
+    CHECK_FALSE(mm::platform::spiLanesFit(0));
+    for (uint8_t lanes = 1; lanes <= 4; lanes++) CHECK(mm::platform::spiLanesFit(lanes));
+    for (uint8_t lanes = 5; lanes <= 7; lanes++) CHECK_FALSE(mm::platform::spiLanesFit(lanes));
+    CHECK(mm::platform::spiLanesFit(8) == (mm::platform::spiLanes >= 8));
+}
+
 TEST_CASE("The parallel driver offers SPI beside its other peripherals") {
     mm::ParallelLedDriver d;
     d.defineControls();
     CHECK(mm::optionIndex(d, "peripheral", "SPI") >= 0);
+}
+
+// SPI builds no private bus for the loopback, so the parallel driver tests the live wire for it; the other backends keep their own bus test.
+TEST_CASE("the SPI backend sends the loopback to the live wire, where the backends with a private bus keep theirs") {
+    mm::SpiPeripheral spi;
+    CHECK_FALSE(spi.hasBusLoopback());
 }

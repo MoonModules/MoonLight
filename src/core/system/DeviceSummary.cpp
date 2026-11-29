@@ -7,25 +7,44 @@
 #include "core/util/JsonSink.h"
 #include "platform/platform_system.h"   // chipRevision, chipPackage, psramFoundBytes
 
+#include <cstdio>
 #include <cstring>
 
 namespace mm {
 
 // What the board tells about itself, from which a client names the firmware it takes (measuredFirmware in install-picker-devices.js); an ESP32 only.
+struct Hardware {
+    const char* revision;   ///< "v0.2", empty off an ESP32
+    unsigned flashMB;       ///< the flash chip's size
+    unsigned psramMB;       ///< the PSRAM found, 0 with none
+    char mode[8];           ///< the found PSRAM's interface, "octal" or "quad", empty with none
+};
+
+static Hardware readHardware() {
+    Hardware h{platform::chipRevision(), static_cast<unsigned>(platform::flashChipSize() >> 20), 0, {}};
+    const size_t psram = platform::psramFoundBytes();
+    h.psramMB = static_cast<unsigned>(psram >> 20);
+    // The interface the build drives, "hex, 200 MHz", "octal, 80 MHz" or "quad, 40 MHz", is the found PSRAM's: its first word.
+    const char* mode = psram ? platform::psramType() : "";
+    for (size_t i = 0; i + 1 < sizeof(h.mode) && mode[i] && mode[i] != ','; i++) h.mode[i] = mode[i];
+    return h;
+}
+
 static void writeHardware(JsonSink& sink) {
-    const char* rev = platform::chipRevision();
-    if (!rev[0]) return;
+    const Hardware h = readHardware();
+    if (!h.revision[0]) return;
     sink.append(",\"hardware\":{\"revision\":");
-    sink.writeJsonString(rev);
+    sink.writeJsonString(h.revision);
     sink.append(",\"package\":");
     sink.writeJsonString(platform::chipPackage());
-    // The interface the build drives, "hex, 200 MHz", "octal, 80 MHz" or "quad, 40 MHz", is the found PSRAM's: its first word, and empty with none found.
-    const size_t psram = platform::psramFoundBytes();
-    const char* mode = psram ? platform::psramType() : "";
-    char word[8] = {};
-    for (size_t i = 0; i + 1 < sizeof(word) && mode[i] && mode[i] != ','; i++) word[i] = mode[i];
-    sink.appendf(",\"flashMB\":%u,\"psramMB\":%u,\"psramMode\":\"%s\"}",
-                 static_cast<unsigned>(platform::flashChipSize() >> 20), static_cast<unsigned>(psram >> 20), word);
+    sink.appendf(",\"flashMB\":%u,\"psramMB\":%u,\"psramMode\":\"%s\"}", h.flashMB, h.psramMB, h.mode);
+}
+
+void formatHardware(char* out, size_t len) {
+    if (!out || len == 0) return;
+    const Hardware h = readHardware();
+    if (!h.revision[0]) { out[0] = '\0'; return; }
+    std::snprintf(out, len, "%s %u %u %s", h.revision, h.flashMB, h.psramMB, h.mode);
 }
 
 void writeDeviceFacts(JsonSink& sink) {

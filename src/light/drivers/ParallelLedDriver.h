@@ -1243,7 +1243,7 @@ protected:
             maxLaneLights_ < kLoopbackTestLights ? maxLaneLights_ : kLoopbackTestLights;
 
         // Reaches the ring at zero extra RAM, which a private-bus rebuild cannot on a fragmented heap.
-        if (loopbackIntrusive) { runIntrusiveLoopback(lights, outCh); return; }
+        if (loopbackIntrusive || !peripheral_->hasBusLoopback()) { runIntrusiveLoopback(lights, outCh); return; }
         // Per-driver: the i80 loopback needs the full width, Parlio's 1-lane unit stays 8-bit.
         const uint8_t sb = peripheral_->loopbackFullWidth() ? slotBytes() : 1;
         // The expander multiplies the SLOT COUNT: omitting it transmits a truncated waveform.
