@@ -3,11 +3,13 @@
 /// Pure-core streaming container demuxer tests: PPM P6, raw MJPEG, RIFF AVI (MJPEG), and faststart ISO-BMFF MP4.
 
 #include "doctest.h"
+#include "../source_tree.h"
 #include "core/module/MoonModule.h"
 #include "core/util/VideoDemux.h"
 
 #include <cstdint>
 #include <cstring>
+#include <fstream>
 #include <string>
 #include <vector>
 
@@ -393,4 +395,63 @@ TEST_CASE("VideoDemux plays faststart MJPEG MP4 and gives clear diagnostics for 
     CHECK_FALSE(demux.open(rNonFast.source(), mm::VideoDemux::Format::Mp4));
     REQUIRE(demux.error() != nullptr);
     CHECK(std::string(demux.error()).find("faststart") != std::string::npos);
+}
+
+TEST_CASE("VideoDemux verifies shipped ESP32-S3, MatrixPortal S3, and Waveshare sample videos") {
+    if (!mm::sourceTreePresent()) return;
+
+    const auto dir = mm::sourceRoot() / "test" / "fixtures" / "videos";
+    auto readFile = [&](const char* name) {
+        std::ifstream f(dir / name, std::ios::binary);
+        REQUIRE_MESSAGE(f.good(), name);
+        std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+        CHECK(bytes.size() < 256u * 1024u);  // fits LittleFS upload cap
+        return bytes;
+    };
+
+    DummyModule owner;
+    mm::VideoDemux demux(owner);
+
+    struct Expect {
+        const char* file;
+        mm::VideoDemux::Format fmt;
+        uint16_t width;
+        uint16_t height;
+        uint16_t fps;
+        uint32_t frames;
+    };
+    const Expect playable[] = {
+        {"esp32s3_plasma_64x64_mjpeg.mp4", mm::VideoDemux::Format::Mp4, 64, 64, 15, 36},
+        {"matrixportal_s3_128x128_mjpeg.mp4", mm::VideoDemux::Format::Mp4, 128, 128, 15, 36},
+        {"waveshare_hub_128x128_mjpeg.mp4", mm::VideoDemux::Format::Mp4, 128, 128, 20, 40},
+        {"waveshare_hub_128x128_mjpeg.avi", mm::VideoDemux::Format::Avi, 128, 128, 20, 40},
+    };
+    for (const auto& e : playable) {
+        const auto bytes = readFile(e.file);
+        MemReader reader{bytes.data(), bytes.size(), 0, 512};
+        REQUIRE_MESSAGE(demux.open(reader.source(), e.fmt), e.file);
+        CHECK(demux.width() == e.width);
+        CHECK(demux.height() == e.height);
+        CHECK(demux.nativeFps() == e.fps);
+
+        uint32_t count = 0;
+        mm::VideoDemux::Frame frame{};
+        while (demux.readNextFrame(nullptr, 0, 0, frame) == mm::VideoDemux::FrameStatus::Ok) {
+            REQUIRE(frame.payload == mm::VideoDemux::FramePayload::JpegBytes);
+            REQUIRE(frame.jpegLen >= 4);
+            CHECK(frame.jpeg[0] == 0xFF);
+            CHECK(frame.jpeg[1] == 0xD8);
+            count++;
+        }
+        CHECK(count == e.frames);
+        demux.close();
+        CHECK(demux.workspaceBytes() == 0);
+    }
+
+    // H.264 sample is rejected cleanly by the embedded demuxer with an actionable hint
+    const auto h264Bytes = readFile("host_h264_128x128.mp4");
+    MemReader h264Reader{h264Bytes.data(), h264Bytes.size(), 0, 512};
+    CHECK_FALSE(demux.open(h264Reader.source(), mm::VideoDemux::Format::Mp4));
+    REQUIRE(demux.error() != nullptr);
+    CHECK(std::string(demux.error()).find("H.264") != std::string::npos);
 }
