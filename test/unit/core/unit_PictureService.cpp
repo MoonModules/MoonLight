@@ -512,3 +512,20 @@ TEST_CASE("the picture is held only while a reader shows it") {
     CHECK(current().rgb == nullptr);   // freed again
     scheduler.release();
 }
+
+TEST_CASE("registered picture sources stay ordered with test pattern first") {
+    REQUIRE(mm::PictureService::registeredSourceCount() >= 4);
+    const auto* first = mm::PictureService::registeredSource(0);
+    REQUIRE(first != nullptr);
+    CHECK(std::strcmp(first->label, "test pattern") == 0);
+    for (uint8_t i = 1; i < mm::PictureService::registeredSourceCount(); i++) {
+        const auto* prev = mm::PictureService::registeredSource(i - 1);
+        const auto* cur = mm::PictureService::registeredSource(i);
+        REQUIRE(prev != nullptr);
+        REQUIRE(cur != nullptr);
+        const bool ordered = prev->order < cur->order ||
+                             (prev->order == cur->order && std::strcmp(prev->label, cur->label) < 0);
+        CHECK(ordered);
+    }
+}
+

@@ -31,6 +31,7 @@ static_assert(sizeof(TestPatternSource) <= PictureSource::kMaxInlineBytes,
 /// Self-registers the test pattern source on PictureService at static-init.
 inline const bool kTestPatternSourceRegistered = PictureService::registerSource(
     "test pattern",
-    [](void* storage, MoonModule&) -> PictureSource* { return new (storage) TestPatternSource(); });
+    [](void* storage, MoonModule&) -> PictureSource* { return new (storage) TestPatternSource(); },
+    nullptr, 0);
 
 }  // namespace mm

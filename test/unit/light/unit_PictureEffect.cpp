@@ -19,6 +19,7 @@ void writeBars(mm::PictureService& pic) {
                                              {255, 0, 255}, {255, 0, 0}, {0, 0, 255}, {0, 0, 0}};
     const uint32_t w = pic.width, h = pic.height, barsBottom = (h * 2 + 2) / 3;
     uint8_t* rgb = pic.beginWrite();
+    REQUIRE(rgb != nullptr);
     for (uint32_t y = 0; y < h; y++)
         for (uint32_t x = 0; x < w; x++) {
             uint8_t* p = rgb + (y * w + x) * 3;

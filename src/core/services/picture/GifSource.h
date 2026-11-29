@@ -88,6 +88,7 @@ static_assert(sizeof(GifSource) <= PictureSource::kMaxInlineBytes,
 /// Self-registers the animated GIF source on PictureService at static-init.
 inline const bool kGifSourceRegistered = PictureService::registerSource(
     "gif",
-    [](void* storage, MoonModule& owner) -> PictureSource* { return new (storage) GifSource(owner); });
+    [](void* storage, MoonModule& owner) -> PictureSource* { return new (storage) GifSource(owner); },
+    nullptr, 10);
 
 }  // namespace mm

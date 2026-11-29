@@ -56,6 +56,6 @@ static_assert(sizeof(UsbCaptureSource) <= PictureSource::kMaxInlineBytes,
 inline const bool kUsbCaptureSourceRegistered = PictureService::registerSource(
     "usb capture",
     [](void* storage, MoonModule&) -> PictureSource* { return new (storage) UsbCaptureSource(); },
-    []() -> bool { return platform::hasUsbVideo; });
+    []() -> bool { return platform::hasUsbVideo; }, 20);
 
 }  // namespace mm

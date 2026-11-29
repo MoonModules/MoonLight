@@ -15,14 +15,25 @@ PictureService::SourceEntry g_sourceRegistry[PictureService::kMaxSources] = {};
 uint8_t g_sourceRegistryCount = 0;
 PictureService* g_instancesHead = nullptr;
 
+bool entryComesAfter(const PictureService::SourceEntry& e, uint8_t order, const char* label) {
+    return e.order > order || (e.order == order && std::strcmp(e.label, label) > 0);
+}
+
 }  // namespace
 
-bool PictureService::registerSource(const char* label, SourceFactory make, SourceAvailable available) {
+bool PictureService::registerSource(const char* label, SourceFactory make,
+                                    SourceAvailable available, uint8_t order) {
     if (!label || !make || g_sourceRegistryCount >= kMaxSources) return false;
     for (uint8_t i = 0; i < g_sourceRegistryCount; i++) {
         if (std::strcmp(g_sourceRegistry[i].label, label) == 0) return false;
     }
-    g_sourceRegistry[g_sourceRegistryCount++] = {label, available, make};
+    uint8_t pos = g_sourceRegistryCount;
+    while (pos > 0 && entryComesAfter(g_sourceRegistry[pos - 1], order, label)) {
+        g_sourceRegistry[pos] = g_sourceRegistry[pos - 1];
+        pos--;
+    }
+    g_sourceRegistry[pos] = {label, available, make, order};
+    g_sourceRegistryCount++;
     return true;
 }
 

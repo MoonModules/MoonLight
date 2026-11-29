@@ -48,10 +48,12 @@ public:
         SourceAvailable available;
         /// Factory constructing the source in-place.
         SourceFactory make;
+        /// Deterministic sort key so cross-TU static-init order never shifts the default source.
+        uint8_t order;
     };
 
     /// Register a picture source under `label`, once per linked source at static-init.
-    static bool registerSource(const char* label, SourceFactory make, SourceAvailable available = nullptr);
+    static bool registerSource(const char* label, SourceFactory make, SourceAvailable available = nullptr, uint8_t order = 100);
     /// Return the total number of registered picture sources.
     static uint8_t registeredSourceCount();
     /// Return the registered source entry at `index`, or nullptr if out of range.

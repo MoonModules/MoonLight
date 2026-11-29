@@ -84,6 +84,7 @@ static_assert(sizeof(VideoSource) <= PictureSource::kMaxInlineBytes,
 /// Self-registers the local video source on PictureService at static-init.
 inline const bool kVideoSourceRegistered = PictureService::registerSource(
     "video",
-    [](void* storage, MoonModule& owner) -> PictureSource* { return new (storage) VideoSource(owner); });
+    [](void* storage, MoonModule& owner) -> PictureSource* { return new (storage) VideoSource(owner); },
+    nullptr, 30);
 
 }  // namespace mm
