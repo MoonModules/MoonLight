@@ -1,4 +1,4 @@
-/// Animated GIF picture source: decodes GIF87a/GIF89a files on PictureService's worker task paced by MediaClock.
+/// Animated GIF picture source: decodes GIF87a/GIF89a files on the worker task paced by MediaClock.
 #include "core/services/picture/GifSource.h"
 #include "core/util/format.h"
 #include "platform/platform_clock.h"

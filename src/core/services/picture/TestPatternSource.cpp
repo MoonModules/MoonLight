@@ -1,4 +1,4 @@
-/// Philips PM5544 test card picture source, extracted from PictureService into its own source file.
+/// Philips PM5544 test card picture source.
 #include "core/services/picture/TestPatternSource.h"
 #include "core/util/color.h"
 

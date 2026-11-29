@@ -256,11 +256,15 @@ private:
         return areaMean(f.rgb, static_cast<size_t>(f.width) * 3u, c, r);
     }
 
-    void copyPictureName(const char* src) {
-        if (!src) { pictureName_[0] = '\0'; return; }
-        std::strncpy(pictureName_, src, sizeof(pictureName_) - 1);
-        pictureName_[sizeof(pictureName_) - 1] = '\0';
+    static void copyLabel(char (&dst)[MoonModule::kNameLen], const char* src) {
+        if (!src) { dst[0] = '\0'; return; }
+        size_t len = std::strlen(src);
+        if (len >= MoonModule::kNameLen) len = MoonModule::kNameLen - 1;
+        std::memcpy(dst, src, len);
+        dst[len] = '\0';
     }
+
+    void copyPictureName(const char* src) { copyLabel(pictureName_, src); }
 
     void syncNameFromIndex() {
         if (pictureCount_ == 0) { picture = 0; pictureName_[0] = '\0'; return; }
@@ -287,8 +291,7 @@ private:
         const uint8_t liveCount = PictureService::instanceCount();
         pictureCount_ = liveCount < kMaxPictures ? liveCount : kMaxPictures;
         if (pictureCount_ == 0) {
-            std::strncpy(pictureLabelBuf_[0], "Picture", MoonModule::kNameLen - 1);
-            pictureLabelBuf_[0][MoonModule::kNameLen - 1] = '\0';
+            copyLabel(pictureLabelBuf_[0], "Picture");
             pictureNames_[0] = pictureLabelBuf_[0];
             picture = 0;
             return;
@@ -296,8 +299,7 @@ private:
         for (uint8_t i = 0; i < pictureCount_; i++) {
             const PictureService* s = PictureService::instanceAt(i);
             const char* n = s ? s->displayName() : "Picture";
-            std::strncpy(pictureLabelBuf_[i], n, MoonModule::kNameLen - 1);
-            pictureLabelBuf_[i][MoonModule::kNameLen - 1] = '\0';
+            copyLabel(pictureLabelBuf_[i], n);
             pictureNames_[i] = pictureLabelBuf_[i];
         }
         if (preserveName && pictureName_[0]) {

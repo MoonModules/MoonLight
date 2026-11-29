@@ -158,7 +158,7 @@ public:
     /// Construct recorded-source helpers bound to `owner` for ScratchBuffer accounting.
     explicit RecordedPictureSource(MoonModule& owner) : files_(owner) {}
 
-    /// Runs on PictureService's pinned worker task rather than the nonblocking render loop.
+    /// Runs on the pinned worker task rather than the nonblocking render loop.
     bool runsInTask() const override { return true; }
     /// Recorded file source rather than a live capture stream.
     bool isLive() const override { return false; }

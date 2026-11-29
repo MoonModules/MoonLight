@@ -8,13 +8,13 @@
 
 namespace mm {
 
-/// Narrow bridge a PictureSource uses to allocate buffers, publish frames, and report status on its owning PictureService.
+/// Narrow bridge a PictureSource uses to allocate buffers, publish frames, and report status on its owning service.
 class PictureSourceHost {
 public:
     /// Virtual destructor for host interface.
     virtual ~PictureSourceHost() = default;
 
-    /// Owning PictureService module, for ScratchBuffer registration.
+    /// Owning service module, for ScratchBuffer registration.
     virtual MoonModule& owner() = 0;
 
     /// Target picture width configured on the service.
@@ -48,19 +48,19 @@ public:
     /// True while the worker task is active.
     virtual bool workerRunning() const = 0;
 
-    /// Surface status text and severity on the owning PictureService card.
+    /// Surface status text and severity on the owning service card.
     virtual void setSourceStatus(const char* text, MoonModule::Severity sev) = 0;
-    /// Clear the status message on the owning PictureService card.
+    /// Clear the status message on the owning service card.
     virtual void clearSourceStatus() = 0;
-    /// Schedule a re-prepare of the owning PictureService on the next frame boundary.
+    /// Schedule a re-prepare of the owning service on the next frame boundary.
     virtual void requestServicePrepare() = 0;
-    /// Rebuild the owning PictureService's controls (e.g. after a file list rescan).
+    /// Rebuild the owning service's controls (e.g. after a file list rescan).
     virtual void rebuildServiceControls() = 0;
 };
 
 /// Interface implemented by every self-registered picture source.
 ///
-/// Each source is constructed in-place inside PictureService's inline storage (`kMaxInlineBytes`), so switching sources or disabling the service releases all transient buffers cleanly.
+/// Each source is constructed in-place inside the service's inline storage (`kMaxInlineBytes`), so switching sources or disabling the service releases all transient buffers cleanly.
 class PictureSource {
 public:
     /// Inline storage ceiling in bytes for any registered PictureSource subclass.
@@ -69,13 +69,13 @@ public:
     /// Virtual destructor for in-place source cleanup.
     virtual ~PictureSource() = default;
 
-    /// True when the source blocks on I/O or decode and runs on PictureService's pinned worker task.
+    /// True when the source blocks on I/O or decode and runs on the pinned worker task.
     virtual bool runsInTask() const = 0;
     /// True for live push sources (USB capture, network streams) whose picture drops after `staleMs` of silence.
     virtual bool isLive() const = 0;
     /// True when the source sets picture dimensions from its media rather than the service's width and height controls.
     virtual bool ownsCanvasSize() const { return false; }
-    /// Stack size in bytes for PictureService's pinned worker task when `runsInTask()` is true.
+    /// Stack size in bytes for the pinned worker task when `runsInTask()` is true.
     virtual uint32_t workerStackBytes() const { return 4096; }
 
     /// Append source-specific controls to `controls`.
