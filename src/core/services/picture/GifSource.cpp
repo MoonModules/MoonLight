@@ -14,39 +14,17 @@ GifSource::~GifSource() {
     closeStreamAndDecoder();
 }
 
-int GifSource::streamReadCb(void* ctx, uint8_t* dst, size_t maxLen) {
-    auto* s = static_cast<platform::FsReadStream*>(ctx);
-    return platform::fsReadStreamRead(*s, reinterpret_cast<char*>(dst), maxLen);
-}
-
 bool GifSource::hasGifExtension(const char* path) {
     return MediaFileList::hasExtension(path, ".gif");
 }
 
 void GifSource::defineControls(ControlList& controls, PictureSourceHost& host) {
     if (host.owner().enabled() && files_.needsScan()) files_.rescan(&hasGifExtension, fileIndex_);
-    if (files_.count() > 0 && files_.options()) {
-        controls.addSelect("file", fileIndex_, files_.options(), files_.count());
-        controls.setPersistLabel(static_cast<uint8_t>(controls.count() - 1));
-    } else {
-        static constexpr const char* kNoGifs[] = {"none"};
-        fileIndex_ = 0;
-        controls.addSelect("file", fileIndex_, kNoGifs, 1);
-        controls.setPersistLabel(static_cast<uint8_t>(controls.count() - 1));
-    }
-    controls.addControl("speed", speed_, 10, 400);
-    controls.addControl("loop", loop_);
-    controls.addControl("paused", paused_);
+    files_.addPlaybackControls(controls, fileIndex_, speed_, loop_, paused_);
 }
 
 bool GifSource::affectsPrepare(const char* controlName) const {
-    if (!controlName) return true;
-    if (std::strcmp(controlName, "speed") == 0
-        || std::strcmp(controlName, "loop") == 0
-        || std::strcmp(controlName, "paused") == 0) {
-        return false;
-    }
-    return true;
+    return !MediaFileList::isPlaybackControl(controlName);
 }
 
 void GifSource::onControlChanged(const char* controlName, PictureSourceHost& host) {
@@ -110,7 +88,7 @@ bool GifSource::openStreamAtStart(const char* path, PictureSourceHost& host) {
         return false;
     }
     streamOpen_ = true;
-    const GifDecoder::ByteSource src{&streamReadCb, &stream_};
+    const GifDecoder::ByteSource src{&MediaFileList::readFsStream, &stream_};
     if (!decoder_.open(src, kMaxSide, kMaxSide)) {
         const char* err = decoder_.error();
         mm::formatTo(status_, sizeof(status_), "GIF error: %s", err ? err : "invalid file");

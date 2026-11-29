@@ -7,6 +7,7 @@
 
 namespace mm {
 
+class ControlList;
 class MoonModule;
 
 /// Recursive sorted file list shared by local media PictureSources (GIF, Video).
@@ -51,6 +52,12 @@ public:
     static const char* baseName(const char* path);
     /// Case-insensitive extension check (e.g. `hasExtension(path, ".mp4")`).
     static bool hasExtension(const char* path, const char* ext);
+    /// Register file selector plus speed, loop, and paused controls for a local media source.
+    void addPlaybackControls(ControlList& controls, uint8_t& fileIndex, uint16_t& speed, bool& loop, bool& paused);
+    /// Return true when `controlName` is a live playback knob (speed, loop, or paused).
+    static bool isPlaybackControl(const char* controlName);
+    /// ByteSource read callback forwarding to `platform::fsReadStreamRead`.
+    static int readFsStream(void* ctx, uint8_t* dst, size_t maxLen);
 
 private:
     void visitEntry(const char* dir, const char* name, bool isDir, uint8_t depth, MatchFn match);

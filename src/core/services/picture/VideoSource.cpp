@@ -14,11 +14,6 @@ VideoSource::~VideoSource() {
     closeBackend();
 }
 
-int VideoSource::streamReadCb(void* ctx, uint8_t* dst, size_t maxLen) {
-    auto* s = static_cast<platform::FsReadStream*>(ctx);
-    return platform::fsReadStreamRead(*s, reinterpret_cast<char*>(dst), maxLen);
-}
-
 bool VideoSource::hasVideoExtension(const char* path) {
     return MediaFileList::hasExtension(path, ".mp4")
         || MediaFileList::hasExtension(path, ".m4v")
@@ -48,28 +43,11 @@ void VideoSource::setPausedForTest(bool on) {
 
 void VideoSource::defineControls(ControlList& controls, PictureSourceHost& host) {
     if (host.owner().enabled() && files_.needsScan()) files_.rescan(&hasVideoExtension, fileIndex_);
-    if (files_.count() > 0 && files_.options()) {
-        controls.addSelect("file", fileIndex_, files_.options(), files_.count());
-        controls.setPersistLabel(static_cast<uint8_t>(controls.count() - 1));
-    } else {
-        static constexpr const char* kNoVideos[] = {"none"};
-        fileIndex_ = 0;
-        controls.addSelect("file", fileIndex_, kNoVideos, 1);
-        controls.setPersistLabel(static_cast<uint8_t>(controls.count() - 1));
-    }
-    controls.addControl("speed", speed_, 10, 400);
-    controls.addControl("loop", loop_);
-    controls.addControl("paused", paused_);
+    files_.addPlaybackControls(controls, fileIndex_, speed_, loop_, paused_);
 }
 
 bool VideoSource::affectsPrepare(const char* controlName) const {
-    if (!controlName) return true;
-    if (std::strcmp(controlName, "speed") == 0
-        || std::strcmp(controlName, "loop") == 0
-        || std::strcmp(controlName, "paused") == 0) {
-        return false;
-    }
-    return true;
+    return !MediaFileList::isPlaybackControl(controlName);
 }
 
 void VideoSource::onControlChanged(const char* controlName, PictureSourceHost& host) {
@@ -159,7 +137,7 @@ bool VideoSource::openDemux(const char* path, VideoDemux::Format fmt, PictureSou
         return false;
     }
     streamOpen_ = true;
-    const VideoDemux::ByteSource src{&streamReadCb, &stream_};
+    const VideoDemux::ByteSource src{&MediaFileList::readFsStream, &stream_};
     if (!demux_.open(src, fmt)) {
         const char* err = demux_.error();
         host.setSourceStatus(err ? err : "invalid video file", MoonModule::Severity::Warning);

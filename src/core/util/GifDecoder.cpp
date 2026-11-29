@@ -53,40 +53,35 @@ int GifDecoder::readByte() {
     return readBuf()[readPos_++];
 }
 
+bool GifDecoder::refillReadBuf() {
+    if (!src_.read || !work_) return false;
+    const int got = src_.read(src_.ctx, readBuf(), kReadBufBytes);
+    if (got <= 0) return false;
+    readPos_ = 0;
+    readLen_ = static_cast<size_t>(got);
+    return true;
+}
+
 bool GifDecoder::readExact(uint8_t* dst, size_t n) {
     size_t filled = 0;
     while (filled < n) {
-        if (readPos_ < readLen_) {
-            const size_t avail = readLen_ - readPos_;
-            const size_t take = (n - filled) < avail ? (n - filled) : avail;
-            std::memcpy(dst + filled, readBuf() + readPos_, take);
-            readPos_ += take;
-            filled += take;
-        } else {
-            if (!src_.read || !work_) return false;
-            const int got = src_.read(src_.ctx, readBuf(), kReadBufBytes);
-            if (got <= 0) return false;
-            readPos_ = 0;
-            readLen_ = static_cast<size_t>(got);
-        }
+        if (readPos_ >= readLen_ && !refillReadBuf()) return false;
+        const size_t avail = readLen_ - readPos_;
+        const size_t take = (n - filled) < avail ? (n - filled) : avail;
+        std::memcpy(dst + filled, readBuf() + readPos_, take);
+        readPos_ += take;
+        filled += take;
     }
     return true;
 }
 
 bool GifDecoder::skipBytes(size_t n) {
     while (n > 0) {
-        if (readPos_ < readLen_) {
-            const size_t avail = readLen_ - readPos_;
-            const size_t drop = n < avail ? n : avail;
-            readPos_ += drop;
-            n -= drop;
-        } else {
-            if (!src_.read || !work_) return false;
-            const int got = src_.read(src_.ctx, readBuf(), kReadBufBytes);
-            if (got <= 0) return false;
-            readPos_ = 0;
-            readLen_ = static_cast<size_t>(got);
-        }
+        if (readPos_ >= readLen_ && !refillReadBuf()) return false;
+        const size_t avail = readLen_ - readPos_;
+        const size_t drop = n < avail ? n : avail;
+        readPos_ += drop;
+        n -= drop;
     }
     return true;
 }

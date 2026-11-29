@@ -123,6 +123,7 @@ private:
     }
 
     bool fail(const char* msg);
+    bool refillReadBuf();
     int readByte();
     bool readExact(uint8_t* dst, size_t n);
     bool skipBytes(uint64_t n);

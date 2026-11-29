@@ -3,6 +3,7 @@
 /// Pure-core streaming container demuxer tests: PPM P6, raw MJPEG, RIFF AVI (MJPEG), and faststart ISO-BMFF MP4.
 
 #include "doctest.h"
+#include "media_test_helpers.h"
 #include "../source_tree.h"
 #include "core/module/MoonModule.h"
 #include "core/util/VideoDemux.h"
@@ -65,16 +66,7 @@ std::vector<uint8_t> makeBox(const char type[4], const std::vector<uint8_t>& bod
 }
 
 std::vector<uint8_t> makePpmFrame(uint16_t w, uint16_t h, uint8_t r, uint8_t g, uint8_t b, bool withComment = false) {
-    std::string hdr = "P6\n";
-    if (withComment) hdr += "# test frame\n";
-    hdr += std::to_string(w) + " " + std::to_string(h) + "\n255\n";
-    std::vector<uint8_t> out(hdr.begin(), hdr.end());
-    for (size_t i = 0; i < static_cast<size_t>(w) * h; i++) {
-        out.push_back(r);
-        out.push_back(g);
-        out.push_back(b);
-    }
-    return out;
+    return mm::test::makeSolidPpmFrame(w, h, r, g, b, withComment);
 }
 
 // Synthetic JPEG byte sequence (SOI + APP0 containing an embedded FF D9 decoy + SOS + EOI).
@@ -288,17 +280,9 @@ TEST_CASE("VideoDemux decodes multi-frame binary P6 PPM with comments and downsc
     CHECK(demux.workspaceBytes() == 0);
 }
 
-TEST_CASE("VideoDemux scans concatenated MJPEG frames while skipping decoy EOI inside APP0") {
-    DummyModule owner;
-    auto j1 = makeFakeJpeg(0xAA, /*withDecoyEoi=*/true);
-    auto j2 = makeFakeJpeg(0xBB, /*withDecoyEoi=*/false);
-    std::vector<uint8_t> stream = j1;
-    stream.insert(stream.end(), j2.begin(), j2.end());
+namespace {
 
-    MemReader reader{stream.data(), stream.size(), 0, 7};
-    mm::VideoDemux demux(owner);
-    REQUIRE(demux.open(reader.source(), mm::VideoDemux::Format::Mjpeg));
-
+void expectJpegPair(mm::VideoDemux& demux, const std::vector<uint8_t>& j1, const std::vector<uint8_t>& j2) {
     mm::VideoDemux::Frame f{};
     REQUIRE(demux.readNextFrame(nullptr, 0, 0, f) == mm::VideoDemux::FrameStatus::Ok);
     REQUIRE(f.payload == mm::VideoDemux::FramePayload::JpegBytes);
@@ -310,6 +294,21 @@ TEST_CASE("VideoDemux scans concatenated MJPEG frames while skipping decoy EOI i
     CHECK(std::memcmp(f.jpeg, j2.data(), j2.size()) == 0);
 
     CHECK(demux.readNextFrame(nullptr, 0, 0, f) == mm::VideoDemux::FrameStatus::EndOfFile);
+}
+
+}  // namespace
+
+TEST_CASE("VideoDemux scans concatenated MJPEG frames while skipping decoy EOI inside APP0") {
+    DummyModule owner;
+    auto j1 = makeFakeJpeg(0xAA, /*withDecoyEoi=*/true);
+    auto j2 = makeFakeJpeg(0xBB, /*withDecoyEoi=*/false);
+    std::vector<uint8_t> stream = j1;
+    stream.insert(stream.end(), j2.begin(), j2.end());
+
+    MemReader reader{stream.data(), stream.size(), 0, 7};
+    mm::VideoDemux demux(owner);
+    REQUIRE(demux.open(reader.source(), mm::VideoDemux::Format::Mjpeg));
+    expectJpegPair(demux, j1, j2);
     demux.close();
     CHECK(demux.workspaceBytes() == 0);
 }
@@ -326,17 +325,7 @@ TEST_CASE("VideoDemux parses RIFF AVI MJPEG stream, reads FPS, skips audio, and 
     CHECK(demux.nativeFps() == 30);
     CHECK(demux.width() == 16);
     CHECK(demux.height() == 12);
-
-    mm::VideoDemux::Frame f{};
-    REQUIRE(demux.readNextFrame(nullptr, 0, 0, f) == mm::VideoDemux::FrameStatus::Ok);
-    REQUIRE(f.jpegLen == j1.size());
-    CHECK(std::memcmp(f.jpeg, j1.data(), j1.size()) == 0);
-
-    REQUIRE(demux.readNextFrame(nullptr, 0, 0, f) == mm::VideoDemux::FrameStatus::Ok);
-    REQUIRE(f.jpegLen == j2.size());
-    CHECK(std::memcmp(f.jpeg, j2.data(), j2.size()) == 0);
-
-    CHECK(demux.readNextFrame(nullptr, 0, 0, f) == mm::VideoDemux::FrameStatus::EndOfFile);
+    expectJpegPair(demux, j1, j2);
 
     auto badAvi = makeAvi("H264", 40000, {j1});
     MemReader badReader{badAvi.data(), badAvi.size(), 0, 64};
@@ -357,17 +346,7 @@ TEST_CASE("VideoDemux plays faststart MJPEG MP4 and gives clear diagnostics for 
     CHECK(demux.nativeFps() == 30);
     CHECK(demux.width() == 32);
     CHECK(demux.height() == 24);
-
-    mm::VideoDemux::Frame f{};
-    REQUIRE(demux.readNextFrame(nullptr, 0, 0, f) == mm::VideoDemux::FrameStatus::Ok);
-    REQUIRE(f.jpegLen == j1.size());
-    CHECK(std::memcmp(f.jpeg, j1.data(), j1.size()) == 0);
-
-    REQUIRE(demux.readNextFrame(nullptr, 0, 0, f) == mm::VideoDemux::FrameStatus::Ok);
-    REQUIRE(f.jpegLen == j2.size());
-    CHECK(std::memcmp(f.jpeg, j2.data(), j2.size()) == 0);
-
-    CHECK(demux.readNextFrame(nullptr, 0, 0, f) == mm::VideoDemux::FrameStatus::EndOfFile);
+    expectJpegPair(demux, j1, j2);
     demux.close();
     CHECK(demux.workspaceBytes() == 0);
 

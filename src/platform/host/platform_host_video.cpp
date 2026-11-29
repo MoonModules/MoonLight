@@ -120,17 +120,49 @@ size_t readExactFd(int fd, uint8_t* dst, size_t len, bool& ioError) {
     return got;
 }
 
-uint8_t probeFpsPosix(const std::string& osPath) {
-    int fds[2];
-    if (::pipe(fds) != 0) return 25;
+bool spawnPosixChild(const char* exe, const char* const* argv, int* stdinWriteFd, int& stdoutReadFd, pid_t& outPid) {
+    int outPipe[2] = {-1, -1};
+    int inPipe[2] = {-1, -1};
+    if (::pipe(outPipe) != 0) return false;
+    if (stdinWriteFd && ::pipe(inPipe) != 0) {
+        ::close(outPipe[0]);
+        ::close(outPipe[1]);
+        return false;
+    }
+
     posix_spawn_file_actions_t fa;
     posix_spawn_file_actions_init(&fa);
-    posix_spawn_file_actions_addopen(&fa, 0, "/dev/null", O_RDONLY, 0);
-    posix_spawn_file_actions_adddup2(&fa, fds[1], 1);
+    if (stdinWriteFd) {
+        posix_spawn_file_actions_adddup2(&fa, inPipe[0], 0);
+        posix_spawn_file_actions_addclose(&fa, inPipe[0]);
+        posix_spawn_file_actions_addclose(&fa, inPipe[1]);
+    } else {
+        posix_spawn_file_actions_addopen(&fa, 0, "/dev/null", O_RDONLY, 0);
+    }
+    posix_spawn_file_actions_adddup2(&fa, outPipe[1], 1);
     posix_spawn_file_actions_addopen(&fa, 2, "/dev/null", O_WRONLY, 0);
-    posix_spawn_file_actions_addclose(&fa, fds[0]);
-    posix_spawn_file_actions_addclose(&fa, fds[1]);
+    posix_spawn_file_actions_addclose(&fa, outPipe[0]);
+    posix_spawn_file_actions_addclose(&fa, outPipe[1]);
 
+    pid_t pid = -1;
+    const int rc = ::posix_spawnp(&pid, exe, &fa, nullptr, const_cast<char* const*>(argv), environ);
+    posix_spawn_file_actions_destroy(&fa);
+    ::close(outPipe[1]);
+    if (stdinWriteFd) ::close(inPipe[0]);
+    if (rc != 0) {
+        ::close(outPipe[0]);
+        if (stdinWriteFd) ::close(inPipe[1]);
+        return false;
+    }
+    ::signal(SIGPIPE, SIG_IGN);
+    setCloexec(outPipe[0]);
+    if (stdinWriteFd) *stdinWriteFd = inPipe[1];
+    stdoutReadFd = outPipe[0];
+    outPid = pid;
+    return true;
+}
+
+uint8_t probeFpsPosix(const std::string& osPath) {
     const char* argv[] = {
         "ffprobe", "-v", "error", "-select_streams", "v:0",
         "-show_entries", "stream=avg_frame_rate,r_frame_rate",
@@ -138,17 +170,12 @@ uint8_t probeFpsPosix(const std::string& osPath) {
         osPath.c_str(), nullptr
     };
     pid_t pid = -1;
-    const int rc = ::posix_spawnp(&pid, "ffprobe", &fa, nullptr, const_cast<char* const*>(argv), environ);
-    posix_spawn_file_actions_destroy(&fa);
-    ::close(fds[1]);
-    if (rc != 0) {
-        ::close(fds[0]);
-        return 25;
-    }
+    int outFd = -1;
+    if (!spawnPosixChild("ffprobe", argv, nullptr, outFd, pid)) return 25;
     char out[128] = {};
     bool ioErr = false;
-    readExactFd(fds[0], reinterpret_cast<uint8_t*>(out), sizeof(out) - 1, ioErr);
-    ::close(fds[0]);
+    readExactFd(outFd, reinterpret_cast<uint8_t*>(out), sizeof(out) - 1, ioErr);
+    ::close(outFd);
     int status = 0;
     while (::waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
     const uint8_t fps = parseRationalFps(out);
@@ -156,16 +183,6 @@ uint8_t probeFpsPosix(const std::string& osPath) {
 }
 
 bool spawnFfmpegPosix(HostVideoImpl& impl, const std::string& osPath, uint16_t w, uint16_t h, uint8_t fps) {
-    int fds[2];
-    if (::pipe(fds) != 0) return false;
-    posix_spawn_file_actions_t fa;
-    posix_spawn_file_actions_init(&fa);
-    posix_spawn_file_actions_addopen(&fa, 0, "/dev/null", O_RDONLY, 0);
-    posix_spawn_file_actions_adddup2(&fa, fds[1], 1);
-    posix_spawn_file_actions_addopen(&fa, 2, "/dev/null", O_WRONLY, 0);
-    posix_spawn_file_actions_addclose(&fa, fds[0]);
-    posix_spawn_file_actions_addclose(&fa, fds[1]);
-
     char scaleArg[64], fpsArg[16];
     std::snprintf(scaleArg, sizeof(scaleArg), "scale=%u:%u:flags=area",
                   static_cast<unsigned>(w), static_cast<unsigned>(h));
@@ -180,37 +197,11 @@ bool spawnFfmpegPosix(HostVideoImpl& impl, const std::string& osPath, uint16_t w
         "-pix_fmt", "rgb24",
         "-f", "rawvideo", "-", nullptr
     };
-    pid_t pid = -1;
-    const int rc = ::posix_spawnp(&pid, "ffmpeg", &fa, nullptr, const_cast<char* const*>(argv), environ);
-    posix_spawn_file_actions_destroy(&fa);
-    ::close(fds[1]);
-    if (rc != 0) {
-        ::close(fds[0]);
-        return false;
-    }
-    ::signal(SIGPIPE, SIG_IGN);
-    setCloexec(fds[0]);
-    impl.pid = pid;
-    impl.stdoutFd = fds[0];
-    return true;
+    return spawnPosixChild("ffmpeg", argv, nullptr, impl.stdoutFd, impl.pid);
 }
 
 bool decodeJpegWithFfmpegPosix(const uint8_t* jpeg, size_t jpegLen,
                                uint8_t* dst, uint16_t w, uint16_t h) {
-    int inPipe[2], outPipe[2];
-    if (::pipe(inPipe) != 0) return false;
-    if (::pipe(outPipe) != 0) { ::close(inPipe[0]); ::close(inPipe[1]); return false; }
-
-    posix_spawn_file_actions_t fa;
-    posix_spawn_file_actions_init(&fa);
-    posix_spawn_file_actions_adddup2(&fa, inPipe[0], 0);
-    posix_spawn_file_actions_adddup2(&fa, outPipe[1], 1);
-    posix_spawn_file_actions_addopen(&fa, 2, "/dev/null", O_WRONLY, 0);
-    posix_spawn_file_actions_addclose(&fa, inPipe[0]);
-    posix_spawn_file_actions_addclose(&fa, inPipe[1]);
-    posix_spawn_file_actions_addclose(&fa, outPipe[0]);
-    posix_spawn_file_actions_addclose(&fa, outPipe[1]);
-
     char scaleArg[64];
     std::snprintf(scaleArg, sizeof(scaleArg), "scale=%u:%u:flags=area",
                   static_cast<unsigned>(w), static_cast<unsigned>(h));
@@ -220,19 +211,12 @@ bool decodeJpegWithFfmpegPosix(const uint8_t* jpeg, size_t jpegLen,
         "-frames:v", "1", "-vf", scaleArg,
         "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1", nullptr
     };
+    int inFd = -1;
+    int outPipe[2] = {-1, -1};
     pid_t pid = -1;
-    const int rc = ::posix_spawnp(&pid, "ffmpeg", &fa, nullptr, const_cast<char* const*>(argv), environ);
-    posix_spawn_file_actions_destroy(&fa);
-    ::close(inPipe[0]);
-    ::close(outPipe[1]);
-    if (rc != 0) {
-        ::close(inPipe[1]);
-        ::close(outPipe[0]);
-        return false;
-    }
-    ::signal(SIGPIPE, SIG_IGN);
-    writeAllFd(inPipe[1], jpeg, jpegLen);
-    ::close(inPipe[1]);
+    if (!spawnPosixChild("ffmpeg", argv, &inFd, outPipe[0], pid)) return false;
+    writeAllFd(inFd, jpeg, jpegLen);
+    ::close(inFd);
 
     const size_t want = static_cast<size_t>(w) * h * 3u;
     bool ioErr = false;

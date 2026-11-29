@@ -1,5 +1,6 @@
 /// Recursive sorted file scanner shared by local media PictureSources (GIF, Video).
 #include "core/services/picture/MediaFileList.h"
+#include "core/module/Control.h"
 #include "platform/platform_fs.h"
 #include "platform/platform_heap.h"
 
@@ -148,6 +149,33 @@ void MediaFileList::release() {
     fileCount_ = 0;
     fileNames_.resize(0);
     fileOpts_.resize(0);
+}
+
+void MediaFileList::addPlaybackControls(ControlList& controls, uint8_t& fileIndex,
+                                        uint16_t& speed, bool& loop, bool& paused) {
+    if (fileCount_ > 0 && fileOpts_.data()) {
+        controls.addSelect("file", fileIndex, fileOpts_.data(), fileCount_);
+    } else {
+        static constexpr const char* kEmpty[] = {"none"};
+        fileIndex = 0;
+        controls.addSelect("file", fileIndex, kEmpty, 1);
+    }
+    controls.setPersistLabel(static_cast<uint8_t>(controls.count() - 1));
+    controls.addControl("speed", speed, 10, 400);
+    controls.addControl("loop", loop);
+    controls.addControl("paused", paused);
+}
+
+bool MediaFileList::isPlaybackControl(const char* controlName) {
+    if (!controlName) return false;
+    return std::strcmp(controlName, "speed") == 0
+        || std::strcmp(controlName, "loop") == 0
+        || std::strcmp(controlName, "paused") == 0;
+}
+
+int MediaFileList::readFsStream(void* ctx, uint8_t* dst, size_t maxLen) {
+    auto* s = static_cast<platform::FsReadStream*>(ctx);
+    return platform::fsReadStreamRead(*s, reinterpret_cast<char*>(dst), maxLen);
 }
 
 }  // namespace mm

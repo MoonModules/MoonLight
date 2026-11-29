@@ -4,6 +4,7 @@
 /// Animated GIF playback through PictureService's source registry and multi-channel demand gating.
 
 #include "doctest.h"
+#include "media_test_helpers.h"
 #include "core/module/Scheduler.h"
 #include "core/services/PictureService.h"
 #include "core/services/picture/GifSource.h"
@@ -79,13 +80,7 @@ std::vector<uint8_t> makeSolidGif(uint16_t w, uint16_t h,
         }
         emit3(5);              // eoi
         if (bitCount > 0) packed.push_back(static_cast<uint8_t>(bitBuf & 0xFFu));
-        for (size_t off = 0; off < packed.size(); off += 255) {
-            const size_t chunk = (packed.size() - off) < 255 ? (packed.size() - off) : 255;
-            out.push_back(static_cast<uint8_t>(chunk));
-            out.insert(out.end(), packed.begin() + static_cast<ptrdiff_t>(off),
-                       packed.begin() + static_cast<ptrdiff_t>(off + chunk));
-        }
-        out.push_back(0);
+        mm::test::appendGifSubBlocks(out, packed);
     };
 
     appendSolidFrame(0);
@@ -94,22 +89,9 @@ std::vector<uint8_t> makeSolidGif(uint16_t w, uint16_t h,
     return out;
 }
 
-struct TempFs {
-    std::string dir;
-    TempFs() : dir(mm::uniqueTempDir("mm_gif_test")) {
-        std::filesystem::create_directories(dir);
-        mm::platform::fsUnmount();
-        mm::platform::fsSetRoot(dir.c_str());
-        REQUIRE(mm::platform::fsMount());
-    }
-    ~TempFs() {
-        mm::platform::fsUnmount();
-        std::error_code ec;
-        std::filesystem::remove_all(dir, ec);
-    }
-    void writeGif(const char* path, const std::vector<uint8_t>& bytes) {
-        REQUIRE(mm::platform::fsWriteAtomic(path, reinterpret_cast<const char*>(bytes.data()), bytes.size()));
-    }
+struct TempFs : mm::test::TempMediaFs {
+    TempFs() : mm::test::TempMediaFs("mm_gif_test") {}
+    void writeGif(const char* path, const std::vector<uint8_t>& bytes) { writeBytes(path, bytes); }
 };
 
 struct TestClock {

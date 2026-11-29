@@ -36,12 +36,12 @@
 
 namespace mm::platform {
 
-// Embedded targets have no ffmpeg subprocess; VideoSource uses pure-core VideoDemux + jpegDecodeRgb.
+// ESP32 uses pure-core VideoDemux + jpegDecodeRgb rather than an external ffmpeg process.
+const char* videoFileLastError() { return nullptr; }
 bool videoFileDecoderAvailable() { return false; }
+void videoFileClose(VideoFileHandle&) {}
 bool videoFileOpen(VideoFileHandle&, const char*, uint16_t, uint16_t, uint8_t&) { return false; }
 VideoFrameStatus videoFileReadFrame(VideoFileHandle&, uint8_t*, size_t) { return VideoFrameStatus::Error; }
-void videoFileClose(VideoFileHandle&) {}
-const char* videoFileLastError() { return nullptr; }
 
 #if defined(MM_HAS_ROM_TJPGD)
 

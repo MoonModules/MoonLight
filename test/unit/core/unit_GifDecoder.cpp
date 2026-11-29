@@ -3,6 +3,7 @@
 /// The in-core streaming GIF87a/GIF89a decoder: headers, palettes, LZW, transparency, disposal methods, interlacing and error paths.
 
 #include "doctest.h"
+#include "media_test_helpers.h"
 #include "core/module/MoonModule.h"
 #include "core/util/GifDecoder.h"
 
@@ -67,14 +68,7 @@ void appendLzw(std::vector<uint8_t>& out, const std::vector<uint8_t>& pixels, ui
     }
     emit(eoiCode);
     if (bitCount > 0) packed.push_back(static_cast<uint8_t>(bitBuf & 0xFFu));
-
-    for (size_t off = 0; off < packed.size(); off += 255) {
-        const size_t chunk = (packed.size() - off) < 255 ? (packed.size() - off) : 255;
-        out.push_back(static_cast<uint8_t>(chunk));
-        out.insert(out.end(), packed.begin() + static_cast<ptrdiff_t>(off),
-                   packed.begin() + static_cast<ptrdiff_t>(off + chunk));
-    }
-    out.push_back(0x00);
+    mm::test::appendGifSubBlocks(out, packed);
 }
 
 void pushU16(std::vector<uint8_t>& out, uint16_t v) {
@@ -189,6 +183,22 @@ const uint8_t* pxAt(const std::vector<uint8_t>& rgb, uint16_t w, uint16_t x, uin
     return rgb.data() + (static_cast<size_t>(y) * w + x) * 3u;
 }
 
+struct GifHarness {
+    DummyOwner owner;
+    mm::GifDecoder dec{owner};
+    MemReader reader;
+    std::vector<uint8_t> canvas;
+    mm::GifDecoder::FrameInfo info{};
+
+    GifHarness(const GifBuilder& g, uint16_t w, uint16_t h)
+        : reader{g.bytes.data(), g.bytes.size()}, canvas(static_cast<size_t>(w) * h * 3u, 0) {
+        REQUIRE(dec.open(reader.source(), 64, 64));
+    }
+    mm::GifDecoder::FrameStatus next(uint16_t w, uint16_t h) {
+        return dec.decodeNextFrame(canvas.data(), w, h, info);
+    }
+};
+
 }  // namespace
 
 TEST_CASE("GifDecoder decodes a static GIF87a with global color table") {
@@ -197,27 +207,22 @@ TEST_CASE("GifDecoder decodes a static GIF87a with global color table") {
     g.frame(0, 0, 2, 2, {0, 1, 2, 3});
     g.trailer();
 
-    DummyOwner owner;
-    mm::GifDecoder dec(owner);
-    MemReader r{g.bytes.data(), g.bytes.size()};
-    REQUIRE(dec.open(r.source(), 64, 64));
-    CHECK(dec.width() == 2);
-    CHECK(dec.height() == 2);
-    CHECK(dec.workspaceBytes() > 0);
+    GifHarness h(g, 2, 2);
+    CHECK(h.dec.width() == 2);
+    CHECK(h.dec.height() == 2);
+    CHECK(h.dec.workspaceBytes() > 0);
 
-    std::vector<uint8_t> canvas(2u * 2u * 3u, 0);
-    mm::GifDecoder::FrameInfo info{};
-    REQUIRE(dec.decodeNextFrame(canvas.data(), 2, 2, info) == mm::GifDecoder::FrameStatus::Ok);
-    CHECK(dec.frameCount() == 1);
-    CHECK(pxAt(canvas, 2, 0, 0)[0] == 255);
-    CHECK(pxAt(canvas, 2, 1, 0)[1] == 255);
-    CHECK(pxAt(canvas, 2, 0, 1)[2] == 255);
-    CHECK(pxAt(canvas, 2, 1, 1)[0] == 255);
-    CHECK(pxAt(canvas, 2, 1, 1)[1] == 255);
+    REQUIRE(h.next(2, 2) == mm::GifDecoder::FrameStatus::Ok);
+    CHECK(h.dec.frameCount() == 1);
+    CHECK(pxAt(h.canvas, 2, 0, 0)[0] == 255);
+    CHECK(pxAt(h.canvas, 2, 1, 0)[1] == 255);
+    CHECK(pxAt(h.canvas, 2, 0, 1)[2] == 255);
+    CHECK(pxAt(h.canvas, 2, 1, 1)[0] == 255);
+    CHECK(pxAt(h.canvas, 2, 1, 1)[1] == 255);
 
-    CHECK(dec.decodeNextFrame(canvas.data(), 2, 2, info) == mm::GifDecoder::FrameStatus::EndOfFile);
-    dec.close();
-    CHECK(dec.workspaceBytes() == 0);
+    CHECK(h.next(2, 2) == mm::GifDecoder::FrameStatus::EndOfFile);
+    h.dec.close();
+    CHECK(h.dec.workspaceBytes() == 0);
 }
 
 TEST_CASE("GifDecoder parses NETSCAPE2.0 loop count, delays, transparency and sub-frames") {
@@ -230,25 +235,19 @@ TEST_CASE("GifDecoder parses NETSCAPE2.0 loop count, delays, transparency and su
     g.frame(1, 1, 2, 2, {0, 2, 2, 0});
     g.trailer();
 
-    DummyOwner owner;
-    mm::GifDecoder dec(owner);
-    MemReader r{g.bytes.data(), g.bytes.size()};
-    REQUIRE(dec.open(r.source(), 64, 64));
+    GifHarness h(g, 4, 4);
+    REQUIRE(h.next(4, 4) == mm::GifDecoder::FrameStatus::Ok);
+    CHECK(h.dec.hasLoopExtension());
+    CHECK(h.dec.loopCount() == 3);
+    CHECK(h.info.delayMs == 50);
+    CHECK(pxAt(h.canvas, 4, 2, 1)[0] == 200);
 
-    std::vector<uint8_t> canvas(4u * 4u * 3u, 0);
-    mm::GifDecoder::FrameInfo info{};
-    REQUIRE(dec.decodeNextFrame(canvas.data(), 4, 4, info) == mm::GifDecoder::FrameStatus::Ok);
-    CHECK(dec.hasLoopExtension());
-    CHECK(dec.loopCount() == 3);
-    CHECK(info.delayMs == 50);
-    CHECK(pxAt(canvas, 4, 2, 1)[0] == 200);
-
-    REQUIRE(dec.decodeNextFrame(canvas.data(), 4, 4, info) == mm::GifDecoder::FrameStatus::Ok);
-    CHECK(info.delayMs == 120);
-    CHECK(pxAt(canvas, 4, 1, 1)[0] == 200);   // transparent: kept frame 1's red
-    CHECK(pxAt(canvas, 4, 2, 1)[1] == 220);   // opaque: drew frame 2's green
-    CHECK(pxAt(canvas, 4, 1, 2)[1] == 220);
-    CHECK(pxAt(canvas, 4, 2, 2)[0] == 200);   // transparent: kept red
+    REQUIRE(h.next(4, 4) == mm::GifDecoder::FrameStatus::Ok);
+    CHECK(h.info.delayMs == 120);
+    CHECK(pxAt(h.canvas, 4, 1, 1)[0] == 200);   // transparent: kept frame 1's red
+    CHECK(pxAt(h.canvas, 4, 2, 1)[1] == 220);   // opaque: drew frame 2's green
+    CHECK(pxAt(h.canvas, 4, 1, 2)[1] == 220);
+    CHECK(pxAt(h.canvas, 4, 2, 2)[0] == 200);   // transparent: kept red
 }
 
 TEST_CASE("GifDecoder handles local color tables and disposal methods 2 and 3") {
@@ -269,13 +268,10 @@ TEST_CASE("GifDecoder handles local color tables and disposal methods 2 and 3") 
     g.frame(2, 2, 1, 1, {2});
     g.trailer();
 
-    DummyOwner owner;
-    mm::GifDecoder dec(owner);
-    MemReader r{g.bytes.data(), g.bytes.size()};
-    REQUIRE(dec.open(r.source(), 64, 64));
-
-    std::vector<uint8_t> canvas(3u * 3u * 3u, 0);
-    mm::GifDecoder::FrameInfo info{};
+    GifHarness h(g, 3, 3);
+    auto& dec = h.dec;
+    auto& canvas = h.canvas;
+    auto& info = h.info;
 
     const size_t baseMem = dec.workspaceBytes();
     REQUIRE(dec.decodeNextFrame(canvas.data(), 3, 3, info) == mm::GifDecoder::FrameStatus::Ok);

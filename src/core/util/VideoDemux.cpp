@@ -195,29 +195,28 @@ bool VideoDemux::readExact(uint8_t* dst, size_t n) {
             streamPos_ += static_cast<size_t>(r);
             continue;
         }
-        const int r = src_.read(src_.ctx, readBuf(), kReadBufBytes);
-        if (r <= 0) return false;
-        readPos_ = 0;
-        readLen_ = static_cast<size_t>(r);
+        if (!refillReadBuf()) return false;
     }
+    return true;
+}
+
+bool VideoDemux::refillReadBuf() {
+    if (!src_.read || work_.bytes() < kReadBufBytes) return false;
+    const int r = src_.read(src_.ctx, readBuf(), kReadBufBytes);
+    if (r <= 0) return false;
+    readPos_ = 0;
+    readLen_ = static_cast<size_t>(r);
     return true;
 }
 
 bool VideoDemux::skipBytes(uint64_t n) {
     while (n > 0) {
-        if (readPos_ < readLen_) {
-            const uint64_t avail = readLen_ - readPos_;
-            const uint64_t take = n < avail ? n : avail;
-            readPos_ += static_cast<size_t>(take);
-            streamPos_ += take;
-            n -= take;
-            continue;
-        }
-        if (!src_.read || work_.bytes() < kReadBufBytes) return false;
-        const int r = src_.read(src_.ctx, readBuf(), kReadBufBytes);
-        if (r <= 0) return false;
-        readPos_ = 0;
-        readLen_ = static_cast<size_t>(r);
+        if (readPos_ >= readLen_ && !refillReadBuf()) return false;
+        const uint64_t avail = readLen_ - readPos_;
+        const uint64_t take = n < avail ? n : avail;
+        readPos_ += static_cast<size_t>(take);
+        streamPos_ += take;
+        n -= take;
     }
     return true;
 }

@@ -79,7 +79,6 @@ private:
 
     static constexpr uint32_t kMinDelayMs = 10;
 
-    static int streamReadCb(void* ctx, uint8_t* dst, size_t maxLen);
     static bool hasVideoExtension(const char* path);
 
     void closeBackend();

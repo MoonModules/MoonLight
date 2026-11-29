@@ -75,7 +75,6 @@ private:
     static constexpr uint32_t kDefaultDelayMs = 100;
     static constexpr uint32_t kMinDelayMs = 20;
 
-    static int streamReadCb(void* ctx, uint8_t* dst, size_t maxLen);
     static bool hasGifExtension(const char* path);
 
     void closeStreamAndDecoder();

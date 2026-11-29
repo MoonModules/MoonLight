@@ -198,25 +198,9 @@ TEST_CASE("PictureEffect smoothing arrives exactly, and no time passed moves not
     CHECK(mm::PictureEffect::easeToward(100, 5000, mm::halfLifeKeep(0, 500)) == 100);
 }
 
-// A cut is a real jump, and easing through it reads as the lights lagging the picture.
-TEST_CASE("PictureEffect snapAbove lands a cut whole instead of easing into it") {
-    PictureRig rig(8, 8, 8, 8, 1, mm::PictureEffect::kStretch, mm::PictureEffect::kPoint);
-    rig.fx.smoothing = 200;
-    rig.fx.snapAbove = 40;    // 255 to 0 is far beyond this
-    rig.fx.prepare();
-    rig.layer.tick();
-    REQUIRE(rig.cell(0, 0)[0] == 255);
+namespace {
 
-    uint8_t* rgb = rig.pic.beginWrite();
-    std::memset(rgb, 0, static_cast<size_t>(rig.pic.width) * rig.pic.height * 3);
-    rig.pic.endWrite();
-    rig.layer.tick();
-    CHECK(rig.cell(0, 0)[0] == 0);   // one tick, not four hundred
-}
-
-// Smoothing off is the default, so it must cost nothing and follow the picture exactly.
-TEST_CASE("PictureEffect without smoothing follows the picture tick for tick") {
-    PictureRig rig(8, 8, 8, 8, 1, mm::PictureEffect::kStretch, mm::PictureEffect::kPoint);
+void checkTickToBlack(PictureRig& rig) {
     rig.layer.tick();
     REQUIRE(rig.cell(0, 0)[0] == 255);
     uint8_t* rgb = rig.pic.beginWrite();
@@ -224,6 +208,23 @@ TEST_CASE("PictureEffect without smoothing follows the picture tick for tick") {
     rig.pic.endWrite();
     rig.layer.tick();
     CHECK(rig.cell(0, 0)[0] == 0);
+}
+
+}  // namespace
+
+// A cut is a real jump, and easing through it reads as the lights lagging the picture.
+TEST_CASE("PictureEffect snapAbove lands a cut whole instead of easing into it") {
+    PictureRig rig(8, 8, 8, 8, 1, mm::PictureEffect::kStretch, mm::PictureEffect::kPoint);
+    rig.fx.smoothing = 200;
+    rig.fx.snapAbove = 40;    // 255 to 0 is far beyond this
+    rig.fx.prepare();
+    checkTickToBlack(rig);    // one tick, not four hundred
+}
+
+// Smoothing off is the default, so it must cost nothing and follow the picture exactly.
+TEST_CASE("PictureEffect without smoothing follows the picture tick for tick") {
+    PictureRig rig(8, 8, 8, 8, 1, mm::PictureEffect::kStretch, mm::PictureEffect::kPoint);
+    checkTickToBlack(rig);
 }
 
 // Two PictureService instances on channels 1 and 2 feed two independent PictureEffects side by side.
