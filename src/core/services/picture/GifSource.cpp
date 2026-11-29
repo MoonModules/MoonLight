@@ -1,14 +1,15 @@
-/// Animated GIF picture source: scans LittleFS and /sd for .gif files and decodes frames on tick20ms().
+/// Animated GIF picture source: decodes GIF87a/GIF89a files on PictureService's worker task paced by MediaClock.
 #include "core/services/picture/GifSource.h"
 #include "core/util/format.h"
 #include "platform/platform_clock.h"
+#include "platform/platform_tasks.h"
 
 #include <cstring>
 
 namespace mm {
 
 GifSource::GifSource(MoonModule& owner)
-    : decoder_(owner), files_(owner) {}
+    : RecordedPictureSource(owner), decoder_(owner), canvas_(owner) {}
 
 GifSource::~GifSource() {
     closeStreamAndDecoder();
@@ -18,9 +19,14 @@ bool GifSource::hasGifExtension(const char* path) {
     return MediaFileList::hasExtension(path, ".gif");
 }
 
+uint32_t GifSource::clampedDelayMs(uint32_t rawDelayMs) {
+    const uint32_t base = rawDelayMs > 0 ? rawDelayMs : kDefaultDelayMs;
+    return base < kMinDelayMs ? kMinDelayMs : base;
+}
+
 void GifSource::defineControls(ControlList& controls, PictureSourceHost& host) {
-    if (host.owner().enabled() && files_.needsScan()) files_.rescan(&hasGifExtension, fileIndex_);
-    files_.addPlaybackControls(controls, fileIndex_, speed_, loop_, paused_);
+    if (host.owner().enabled() && files_.needsScan()) files_.rescan(&hasGifExtension, knobs_.fileIndex);
+    files_.addPlaybackControls(controls, knobs_.fileIndex, knobs_.speed, knobs_.loop, knobs_.paused);
 }
 
 bool GifSource::affectsPrepare(const char* controlName) const {
@@ -28,23 +34,20 @@ bool GifSource::affectsPrepare(const char* controlName) const {
 }
 
 void GifSource::onControlChanged(const char* controlName, PictureSourceHost& host) {
-    if (!controlName) return;
-    if (std::strcmp(controlName, "paused") == 0 && active_) {
-        if (!paused_) nextFrameDueMs_ = platform::millis();
-        updateStatus(host, paused_ ? "paused" : "playing");
-    }
+    if (knobs_.applyControlChange(controlName) && active_) publishStatus(host);
 }
 
 void GifSource::onFileChanged(const char* path, PictureSourceHost& host) {
     if (path && !hasGifExtension(path)) return;
     if (!host.owner().enabled()) { files_.markStale(); return; }
-    files_.rescan(&hasGifExtension, fileIndex_);
+    files_.rescan(&hasGifExtension, knobs_.fileIndex);
     host.rebuildServiceControls();
     host.requestServicePrepare();
 }
 
 void GifSource::closeStreamAndDecoder() {
     decoder_.close();
+    workspaceBytes_.store(0, std::memory_order_release);
     if (streamOpen_) {
         platform::fsReadStreamClose(stream_);
         streamOpen_ = false;
@@ -53,154 +56,183 @@ void GifSource::closeStreamAndDecoder() {
 
 void GifSource::close(PictureSourceHost& /*host*/) {
     closeStreamAndDecoder();
+    canvas_.resize(0);
     active_ = false;
-    isStatic_ = false;
+    finished_ = false;
+    isStatic_.store(false, std::memory_order_release);
     loopsDone_ = 0;
     gifW_ = gifH_ = 0;
 }
 
 void GifSource::releaseResources() {
     closeStreamAndDecoder();
+    canvas_.resize(0);
     active_ = false;
-    isStatic_ = false;
+    finished_ = false;
+    isStatic_.store(false, std::memory_order_release);
     files_.release();
 }
 
-uint32_t GifSource::scaledDelayMs(uint32_t rawDelayMs) const {
-    const uint32_t base = rawDelayMs > 0 ? rawDelayMs : kDefaultDelayMs;
-    const uint32_t spd = speed_ >= 10 ? speed_ : 10;
-    const uint32_t scaled = (base * 100u + spd / 2u) / spd;
-    return scaled < kMinDelayMs ? kMinDelayMs : scaled;
+void GifSource::publishStatus(PictureSourceHost& host) {
+    const bool warn = knobs_.formatStateStatus(files_, gifW_, gifH_, "GIF error: ", status_, sizeof(status_));
+    host.setSourceStatus(status_, warn ? MoonModule::Severity::Warning : MoonModule::Severity::Status);
 }
 
-void GifSource::updateStatus(PictureSourceHost& host, const char* verb) {
-    const char* p = files_.path(fileIndex_);
-    const char* name = p ? MediaFileList::baseName(p) : "";
-    mm::formatTo(status_, sizeof(status_), "%s %s (%ux%u)",
-                 verb, name, static_cast<unsigned>(gifW_), static_cast<unsigned>(gifH_));
-    host.setSourceStatus(status_, MoonModule::Severity::Status);
-}
-
-bool GifSource::openStreamAtStart(const char* path, PictureSourceHost& host) {
+bool GifSource::openStreamAtStart(const char* path, const char*& outErr) {
     closeStreamAndDecoder();
     if (!platform::fsReadStreamOpen(stream_, path)) {
-        host.setSourceStatus("GIF file could not be opened", MoonModule::Severity::Warning);
+        outErr = "GIF file could not be opened";
         return false;
     }
     streamOpen_ = true;
     const GifDecoder::ByteSource src{&MediaFileList::readFsStream, &stream_};
     if (!decoder_.open(src, kMaxSide, kMaxSide)) {
-        const char* err = decoder_.error();
-        mm::formatTo(status_, sizeof(status_), "GIF error: %s", err ? err : "invalid file");
+        outErr = decoder_.error() ? decoder_.error() : "invalid file";
         closeStreamAndDecoder();
-        host.setSourceStatus(status_, MoonModule::Severity::Warning);
         return false;
     }
+    workspaceBytes_.store(decoder_.workspaceBytes(), std::memory_order_release);
     return true;
+}
+
+void GifSource::publishCanvas(PictureSourceHost& host, uint16_t w, uint16_t h) {
+    uint8_t* dst = host.beginWrite();
+    if (!dst) return;
+    const size_t bytes = static_cast<size_t>(gifW_) * gifH_ * 3u;
+    std::memcpy(dst, canvas_.data(), bytes);
+    host.endWrite(w, h);
 }
 
 bool GifSource::open(PictureSourceHost& host) {
     close(host);
-    if (files_.needsScan()) files_.rescan(&hasGifExtension, fileIndex_);
+    knobs_.syncToAtomics();
+    if (files_.needsScan()) files_.rescan(&hasGifExtension, knobs_.fileIndex);
     if (files_.count() == 0) {
         host.setSourceStatus("no .gif files found", MoonModule::Severity::Status);
         return false;
     }
-    if (fileIndex_ >= files_.count()) fileIndex_ = 0;
-    const char* path = files_.path(fileIndex_);
-    if (!openStreamAtStart(path, host)) return false;
-
-    gifW_ = decoder_.width();
-    gifH_ = decoder_.height();
-    if (!host.prepareBuffers(gifW_, gifH_, /*writerTask=*/false)) {
-        closeStreamAndDecoder();
-        return false;
-    }
-
-    uint8_t* canvas = host.beginWrite();
-    std::memset(canvas, 0, static_cast<size_t>(gifW_) * gifH_ * 3u);
-    GifDecoder::FrameInfo info{};
-    const GifDecoder::FrameStatus st = decoder_.decodeNextFrame(canvas, gifW_, gifH_, info);
-    if (st != GifDecoder::FrameStatus::Ok) {
-        host.abortWrite();
-        const char* err = decoder_.error();
-        mm::formatTo(status_, sizeof(status_), "GIF error: %s", err ? err : "empty GIF");
-        closeStreamAndDecoder();
+    if (knobs_.fileIndex >= files_.count()) knobs_.fileIndex = 0;
+    const char* err = nullptr;
+    if (!openStreamAtStart(files_.path(knobs_.fileIndex), err)) {
+        mm::formatTo(status_, sizeof(status_), "GIF error: %s", err ? err : "invalid file");
         host.setSourceStatus(status_, MoonModule::Severity::Warning);
         return false;
     }
-    host.endWrite(info.width, info.height);
+
+    gifW_ = decoder_.width();
+    gifH_ = decoder_.height();
+    const size_t canvasBytes = static_cast<size_t>(gifW_) * gifH_ * 3u;
+    if (!canvas_.resize(canvasBytes) || !host.prepareBuffers(gifW_, gifH_, /*writerTask=*/true)) {
+        close(host);
+        return false;
+    }
+
+    GifDecoder::FrameInfo info{};
+    const GifDecoder::FrameStatus st = decoder_.decodeNextFrame(canvas_.data(), gifW_, gifH_, info);
+    if (st != GifDecoder::FrameStatus::Ok) {
+        const char* decErr = decoder_.error();
+        mm::formatTo(status_, sizeof(status_), "GIF error: %s", decErr ? decErr : "empty GIF");
+        close(host);
+        host.setSourceStatus(status_, MoonModule::Severity::Warning);
+        return false;
+    }
+    publishCanvas(host, info.width, info.height);
+    workspaceBytes_.store(decoder_.workspaceBytes(), std::memory_order_release);
+    knobs_.framesDecoded.store(1, std::memory_order_relaxed);
     active_ = true;
-    isStatic_ = false;
+    finished_ = false;
+    isStatic_.store(false, std::memory_order_release);
     loopsDone_ = 0;
-    nextFrameDueMs_ = platform::millis() + scaledDelayMs(info.delayMs);
-    updateStatus(host, paused_ ? "paused" : "playing");
+    clock_.reset(platform::millis());
+    nextFrameMediaMs_ = clampedDelayMs(info.delayMs);
+    publishStatus(host);
     return true;
 }
 
-void GifSource::handleEndOfFile(PictureSourceHost& host, uint8_t* canvas, uint32_t now) {
+void GifSource::failWorker(const char* err) {
+    knobs_.errorAtom.store(err ? err : "decode failed", std::memory_order_release);
+    knobs_.stateAtom.store(PlaybackKnobs::kError, std::memory_order_relaxed);
+    closeStreamAndDecoder();
+    canvas_.resize(0);
+    finished_ = true;
+}
+
+void GifSource::handleEndOfFile(PictureSourceHost& host, uint64_t posMs, uint32_t now) {
     if (decoder_.frameCount() <= 1) {
-        // Single-frame static GIF: keep the rendered frame and free all decoder RAM.
-        host.abortWrite();
         closeStreamAndDecoder();
-        isStatic_ = true;
-        updateStatus(host, "still");
+        canvas_.resize(0);
+        isStatic_.store(true, std::memory_order_release);
+        finished_ = true;
+        knobs_.stateAtom.store(PlaybackKnobs::kStill, std::memory_order_relaxed);
         return;
     }
-    const bool keepLooping = loop_
+    const bool keepLooping = knobs_.loopAtom.load(std::memory_order_relaxed)
         || (decoder_.hasLoopExtension()
             && (decoder_.loopCount() == 0 || loopsDone_ < decoder_.loopCount()));
     if (!keepLooping) {
-        host.abortWrite();
         closeStreamAndDecoder();
-        isStatic_ = true;
-        updateStatus(host, "finished");
+        canvas_.resize(0);
+        isStatic_.store(true, std::memory_order_release);
+        finished_ = true;
+        knobs_.stateAtom.store(PlaybackKnobs::kFinished, std::memory_order_relaxed);
         return;
     }
+
     loopsDone_++;
-    if (!openStreamAtStart(files_.path(fileIndex_), host)) {
-        host.abortWrite();
-        active_ = false;
+    const uint64_t loopDur = nextFrameMediaMs_ > 0 ? nextFrameMediaMs_ : kDefaultDelayMs;
+    clock_.seek(posMs % loopDur, now);
+
+    const char* err = nullptr;
+    if (!openStreamAtStart(files_.path(knobs_.fileIndex), err)) {
+        failWorker(err);
         return;
     }
-    std::memset(canvas, 0, static_cast<size_t>(gifW_) * gifH_ * 3u);
+    std::memset(canvas_.data(), 0, canvas_.bytes());
     GifDecoder::FrameInfo info{};
-    if (decoder_.decodeNextFrame(canvas, gifW_, gifH_, info) == GifDecoder::FrameStatus::Ok) {
-        host.endWrite(info.width, info.height);
-        nextFrameDueMs_ = now + scaledDelayMs(info.delayMs);
+    if (decoder_.decodeNextFrame(canvas_.data(), gifW_, gifH_, info) == GifDecoder::FrameStatus::Ok) {
+        publishCanvas(host, info.width, info.height);
+        workspaceBytes_.store(decoder_.workspaceBytes(), std::memory_order_release);
+        knobs_.framesDecoded.fetch_add(1, std::memory_order_relaxed);
+        nextFrameMediaMs_ = clampedDelayMs(info.delayMs);
         return;
     }
-    host.abortWrite();
-    failDecode(host);
+    failWorker(decoder_.error());
 }
 
-void GifSource::failDecode(PictureSourceHost& host) {
-    const char* err = decoder_.error();
-    mm::formatTo(status_, sizeof(status_), "GIF error: %s", err ? err : "decode failed");
-    closeStreamAndDecoder();
-    active_ = false;
-    host.setSourceStatus(status_, MoonModule::Severity::Warning);
-}
-
-void GifSource::tick20ms(PictureSourceHost& host) {
-    if (!active_ || paused_ || isStatic_) return;
+void GifSource::stepTask(PictureSourceHost& host, uint32_t waitMs) {
     const uint32_t now = platform::millis();
-    if (static_cast<int32_t>(now - nextFrameDueMs_) < 0) return;
+    if (!active_ || finished_ || knobs_.pausedAtom.load(std::memory_order_relaxed)) {
+        clock_.hold(now);
+        platform::delayMs(waitMs);
+        return;
+    }
 
-    uint8_t* canvas = host.beginWrite();
+    const uint16_t spd = knobs_.speedAtom.load(std::memory_order_relaxed);
+    const uint64_t posMs = clock_.advance(now, spd);
+    if (posMs < nextFrameMediaMs_) {
+        const uint32_t nap = clock_.wallWaitMs(nextFrameMediaMs_, spd, waitMs);
+        if (nap > 0) platform::delayMs(nap);
+        return;
+    }
+
     GifDecoder::FrameInfo info{};
-    const GifDecoder::FrameStatus st = decoder_.decodeNextFrame(canvas, gifW_, gifH_, info);
+    const GifDecoder::FrameStatus st = decoder_.decodeNextFrame(canvas_.data(), gifW_, gifH_, info);
     if (st == GifDecoder::FrameStatus::Ok) {
-        host.endWrite(info.width, info.height);
-        nextFrameDueMs_ = now + scaledDelayMs(info.delayMs);
+        publishCanvas(host, info.width, info.height);
+        workspaceBytes_.store(decoder_.workspaceBytes(), std::memory_order_release);
+        knobs_.framesDecoded.fetch_add(1, std::memory_order_relaxed);
+        nextFrameMediaMs_ += clampedDelayMs(info.delayMs);
         return;
     }
     if (st == GifDecoder::FrameStatus::EndOfFile) {
-        handleEndOfFile(host, canvas, now);
+        handleEndOfFile(host, posMs, now);
         return;
     }
-    host.abortWrite();
-    failDecode(host);
+    failWorker(decoder_.error());
+}
+
+void GifSource::tick1s(PictureSourceHost& host) {
+    if (active_) publishStatus(host);
 }
 
 }  // namespace mm

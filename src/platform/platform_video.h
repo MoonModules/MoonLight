@@ -290,8 +290,8 @@ enum class VideoFrameStatus : uint8_t { Ok, EndOfFile, Error };
 /// True when the platform can decode arbitrary video containers (e.g. host with ffmpeg on PATH).
 bool videoFileDecoderAvailable();
 
-/// Open `apiPath` scaled to `width` x `height` RGB888, writing the probed or fallback frame rate into `outFps` (1..60).
-bool videoFileOpen(VideoFileHandle& h, const char* apiPath, uint16_t width, uint16_t height, uint8_t& outFps);
+/// Open `apiPath` scaled to `width` x `height` RGB888, writing the frame rate into `outFps` (1..60); when `loop` is true the decoder loops continuously in one process.
+bool videoFileOpen(VideoFileHandle& h, const char* apiPath, uint16_t width, uint16_t height, uint8_t& outFps, bool loop = false);
 
 /// Read the next `dstBytes` (`width * height * 3`) RGB888 frame into `dst`.
 VideoFrameStatus videoFileReadFrame(VideoFileHandle& h, uint8_t* dst, size_t dstBytes);

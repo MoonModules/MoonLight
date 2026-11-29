@@ -1,74 +1,55 @@
 #pragma once
 
+#include "core/services/PictureService.h"
 #include "core/services/picture/MediaFileList.h"
 #include "core/services/picture/PictureSource.h"
 #include "core/util/GifDecoder.h"
+#include "core/util/ScratchBuffer.h"
 #include "platform/platform_fs.h"
 
+#include <atomic>
 #include <cstdint>
+#include <new>
 
 namespace mm {
 
-/// Recorded picture source decoding animated GIF87a/GIF89a files from flash or /sd in tick20ms().
+/// Recorded picture source decoding animated GIF87a/GIF89a files on PictureService's worker task.
 ///
-/// Runs inline on the main loop (zero task stack, single canvas buffer) and frees decoder workspace immediately when idle or after showing a single-frame static GIF.
-class GifSource final : public PictureSource {
+/// Decodes off the render loop into a persistent compositing canvas paced by MediaClock, and releases decoder workspace when idle or after showing a single-frame static GIF.
+class GifSource final : public RecordedPictureSource {
 public:
     /// Construct a GifSource bound to `owner` for ScratchBuffer accounting.
     explicit GifSource(MoonModule& owner);
     /// Close any open GIF stream and release decoder workspace.
     ~GifSource() override;
 
-    /// Runs synchronously in tick20ms() rather than on a worker task.
-    bool runsInTask() const override { return false; }
-    /// Recorded file source rather than a live capture stream.
-    bool isLive() const override { return false; }
     /// Sizes the service canvas to the GIF's own logical screen dimensions.
     bool ownsCanvasSize() const override { return true; }
 
     /// Register file selector, speed, loop, and paused controls.
     void defineControls(ControlList& controls, PictureSourceHost& host) override;
-    /// Return whether changing `controlName` requires re-opening the GIF stream.
+    /// Return true when changing `controlName` requires re-opening the GIF stream.
     bool affectsPrepare(const char* controlName) const override;
-    /// Apply live speed, loop, or pause changes on the active stream.
+    /// Apply live speed, loop, or pause changes via atomics.
     void onControlChanged(const char* controlName, PictureSourceHost& host) override;
     /// Rescan available GIF files when a `.gif` file changes on disk.
     void onFileChanged(const char* path, PictureSourceHost& host) override;
 
-    /// Open the selected GIF, size the canvas, and decode the first frame.
+    /// Open the selected GIF, size buffers, and publish the first frame.
     bool open(PictureSourceHost& host) override;
     /// Close the active GIF stream and release decoder scratch memory.
     void close(PictureSourceHost& host) override;
     /// Release the active stream, decoder workspace, and scanned file list.
     void releaseResources() override;
-    /// Advance animated GIF playback when the next frame delay elapses.
-    void tick20ms(PictureSourceHost& host) override;
+    /// Advance animated GIF playback on the worker task using MediaClock arithmetic.
+    void stepTask(PictureSourceHost& host, uint32_t waitMs) override;
+    /// Refresh main-thread status text from worker state atomics.
+    void tick1s(PictureSourceHost& host) override;
 
-    /// Return the selected GIF index in the scanned file list.
-    uint8_t fileIndex() const { return fileIndex_; }
-    /// Return the playback speed percentage (10..400).
-    uint16_t speed() const { return speed_; }
-    /// Return whether looping is enabled.
-    bool loop() const { return loop_; }
-    /// Return whether playback is paused.
-    bool paused() const { return paused_; }
-    /// Return true when the opened GIF holds a single static frame.
-    bool isStatic() const { return isStatic_; }
-    /// Return the number of discovered `.gif` files.
-    uint8_t scannedFileCount() const { return files_.count(); }
-    /// Return the scanned file path at `idx`, or nullptr if out of range.
-    const char* scannedFile(uint8_t idx) const { return files_.path(idx); }
+    /// Return true when playback settled on a single static frame or finished non-looping.
+    bool isStatic() const { return isStatic_.load(std::memory_order_acquire); }
     /// Return the bytes held by the GIF decoder workspace.
-    size_t decoderWorkspaceBytes() const { return decoder_.workspaceBytes(); }
-
-    /// Set the selected file index directly in unit tests.
-    void setFileIndexForTest(uint8_t idx) { fileIndex_ = idx; }
-    /// Set playback speed percentage directly in unit tests.
-    void setSpeedForTest(uint16_t pct) { speed_ = pct; }
-    /// Set loop mode directly in unit tests.
-    void setLoopForTest(bool on) { loop_ = on; }
-    /// Set paused state directly in unit tests.
-    void setPausedForTest(bool on) { paused_ = on; }
+    size_t decoderWorkspaceBytes() const { return workspaceBytes_.load(std::memory_order_acquire); }
 
 private:
     static constexpr uint16_t kMaxSide = 512;
@@ -76,34 +57,37 @@ private:
     static constexpr uint32_t kMinDelayMs = 20;
 
     static bool hasGifExtension(const char* path);
+    static uint32_t clampedDelayMs(uint32_t rawDelayMs);
 
     void closeStreamAndDecoder();
-    bool openStreamAtStart(const char* path, PictureSourceHost& host);
-    void handleEndOfFile(PictureSourceHost& host, uint8_t* canvas, uint32_t now);
-    void failDecode(PictureSourceHost& host);
-    uint32_t scaledDelayMs(uint32_t rawDelayMs) const;
-    void updateStatus(PictureSourceHost& host, const char* verb);
+    bool openStreamAtStart(const char* path, const char*& outErr);
+    void publishCanvas(PictureSourceHost& host, uint16_t w, uint16_t h);
+    void handleEndOfFile(PictureSourceHost& host, uint64_t posMs, uint32_t now);
+    void failWorker(const char* err);
+    void publishStatus(PictureSourceHost& host);
 
     GifDecoder decoder_;
+    ScratchBuffer<uint8_t> canvas_;
     platform::FsReadStream stream_{};
-    MediaFileList files_;
 
-    uint8_t fileIndex_ = 0;
-    uint16_t speed_ = 100;
-    bool loop_ = true;
-    bool paused_ = false;
-
-    uint32_t nextFrameDueMs_ = 0;
+    std::atomic<bool> isStatic_{false};
+    std::atomic<size_t> workspaceBytes_{0};
+    uint64_t nextFrameMediaMs_ = 0;
     uint16_t loopsDone_ = 0;
     uint16_t gifW_ = 0;
     uint16_t gifH_ = 0;
     bool streamOpen_ = false;
     bool active_ = false;
-    bool isStatic_ = false;
-    char status_[96] = {};
+    bool finished_ = false;
+    char status_[80] = {};
 };
 
 static_assert(sizeof(GifSource) <= PictureSource::kMaxInlineBytes,
               "GifSource exceeds PictureSource::kMaxInlineBytes");
+
+/// Self-registers the animated GIF source on PictureService at static-init.
+inline const bool kGifSourceRegistered = PictureService::registerSource(
+    "gif",
+    [](void* storage, MoonModule& owner) -> PictureSource* { return new (storage) GifSource(owner); });
 
 }  // namespace mm

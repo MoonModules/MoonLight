@@ -294,6 +294,32 @@ TEST_CASE("GifDecoder handles local color tables and disposal methods 2 and 3") 
     CHECK(pxAt(canvas, 3, 2, 2)[1] == 255);   // green at (2,2)
 }
 
+TEST_CASE("GifDecoder keeps the last frame intact at EOF even when its disposal is 2") {
+    auto verifyRetainedAtEof = [](bool twoFrames) {
+        GifBuilder g;
+        g.header("GIF89a", 2, 2, {0, 0, 0,  255, 0, 0,  0, 255, 0,  0, 0, 255}, /*bgIdx=*/0);
+        g.gce(2, 5);
+        g.frame(0, 0, 2, 2, {1, 1, 1, 1});
+        if (twoFrames) {
+            g.gce(2, 5);
+            g.frame(0, 0, 2, 2, {2, 2, 2, 2});
+        }
+        g.trailer();
+
+        GifHarness h(g, 2, 2);
+        REQUIRE(h.next(2, 2) == mm::GifDecoder::FrameStatus::Ok);
+        CHECK(pxAt(h.canvas, 2, 0, 0)[0] == 255);
+        if (twoFrames) {
+            REQUIRE(h.next(2, 2) == mm::GifDecoder::FrameStatus::Ok);
+            CHECK(pxAt(h.canvas, 2, 0, 0)[1] == 255);
+        }
+        CHECK(h.next(2, 2) == mm::GifDecoder::FrameStatus::EndOfFile);
+        CHECK(pxAt(h.canvas, 2, 0, 0)[twoFrames ? 1 : 0] == 255);
+    };
+    verifyRetainedAtEof(/*twoFrames=*/false);
+    verifyRetainedAtEof(/*twoFrames=*/true);
+}
+
 TEST_CASE("GifDecoder decodes interlaced images and multi-bit LZW across 1-byte reads") {
     constexpr uint16_t kW = 16, kH = 10;
     std::vector<uint8_t> pal(256 * 3, 0);

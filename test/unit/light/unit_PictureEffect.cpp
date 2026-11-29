@@ -227,27 +227,14 @@ TEST_CASE("PictureEffect without smoothing follows the picture tick for tick") {
     checkTickToBlack(rig);
 }
 
-// Two PictureService instances on channels 1 and 2 feed two independent PictureEffects side by side.
-TEST_CASE("PictureEffect samples its configured channel independently across multiple layers") {
-    mm::PictureService pic1, pic2;
-    pic1.channel = 1;
-    pic2.channel = 2;
-    pic1.defineControls();
-    pic2.defineControls();
-    pic1.setShownForTest(true);
-    pic2.setShownForTest(true);
-    pic1.width = pic1.height = 4;
-    pic2.width = pic2.height = 4;
-    pic1.prepare();
-    pic2.prepare();
-
-    // Fill channel 1 solid red, channel 2 solid blue.
-    uint8_t* p1 = pic1.beginWrite();
-    for (size_t i = 0; i < 16; i++) { p1[i * 3] = 200; p1[i * 3 + 1] = 0; p1[i * 3 + 2] = 0; }
-    pic1.endWrite();
-    uint8_t* p2 = pic2.beginWrite();
-    for (size_t i = 0; i < 16; i++) { p2[i * 3] = 0; p2[i * 3 + 1] = 0; p2[i * 3 + 2] = 220; }
-    pic2.endWrite();
+// Multiple named PictureService instances feed independent PictureEffects via the `picture` select, hidden while only one exists.
+TEST_CASE("PictureEffect selects among named PictureService instances and hides the select when only one exists") {
+    auto isPictureHidden = [](const mm::PictureEffect& fx) {
+        for (uint8_t i = 0; i < fx.controls().count(); i++) {
+            if (std::strcmp(fx.controls()[i].name, "picture") == 0) return fx.controls()[i].hidden;
+        }
+        return false;
+    };
 
     mm::Layouts layouts;
     mm::GridLayout grid;
@@ -257,36 +244,83 @@ TEST_CASE("PictureEffect samples its configured channel independently across mul
     grid.serpentine = false;
     layouts.addChild(&grid);
 
-    mm::Layer layer1, layer2;
-    mm::PictureEffect fx1, fx2;
+    mm::PictureService pic1;
+    pic1.setName("Left");
+    pic1.defineControls();
+    pic1.setShownForTest(true);
+    pic1.width = pic1.height = 4;
+    pic1.prepare();
+
+    uint8_t* p1 = pic1.beginWrite();
+    for (size_t i = 0; i < 16; i++) { p1[i * 3] = 200; p1[i * 3 + 1] = 0; p1[i * 3 + 2] = 0; }
+    pic1.endWrite();
+
+    mm::Layer layer1;
+    mm::PictureEffect fx1;
     layer1.setLayouts(&layouts);
-    layer2.setLayouts(&layouts);
     layer1.setChannelsPerLight(3);
-    layer2.setChannelsPerLight(3);
-    fx1.channel = 1;
-    fx2.channel = 2;
-    fx1.fit = fx2.fit = mm::PictureEffect::kStretch;
+    fx1.fit = mm::PictureEffect::kStretch;
     layer1.addChild(&fx1);
-    layer2.addChild(&fx2);
     fx1.defineControls();
-    fx2.defineControls();
-    layer1.applyState();
-    layer2.applyState();
+    // Only one PictureService exists: the `picture` select is hidden.
+    CHECK(isPictureHidden(fx1));
 
-    layer1.tick();
-    layer2.tick();
-    CHECK(layer1.buffer().data()[0] == 200);
-    CHECK(layer1.buffer().data()[2] == 0);
-    CHECK(layer2.buffer().data()[0] == 0);
-    CHECK(layer2.buffer().data()[2] == 220);
+    // Adding a second PictureService unhides the `picture` select and lets two layers sample independently by name.
+    {
+        mm::PictureService pic2;
+        pic2.setName("Right");
+        pic2.defineControls();
+        pic2.setShownForTest(true);
+        pic2.width = pic2.height = 4;
+        pic2.prepare();
 
-    // Switching fx1 to channel 2 picks up channel 2's blue picture on the next tick.
-    fx1.channel = 2;
-    fx1.prepare();
-    layer1.tick();
-    CHECK(layer1.buffer().data()[0] == 0);
-    CHECK(layer1.buffer().data()[2] == 220);
+        uint8_t* p2 = pic2.beginWrite();
+        for (size_t i = 0; i < 16; i++) { p2[i * 3] = 0; p2[i * 3 + 1] = 0; p2[i * 3 + 2] = 220; }
+        pic2.endWrite();
 
+        fx1.onTreePrepared();
+        CHECK_FALSE(isPictureHidden(fx1));
+        CHECK(fx1.selectPicture("Left"));
+
+        mm::Layer layer2;
+        mm::PictureEffect fx2;
+        layer2.setLayouts(&layouts);
+        layer2.setChannelsPerLight(3);
+        fx2.fit = mm::PictureEffect::kStretch;
+        layer2.addChild(&fx2);
+        fx2.defineControls();
+        CHECK_FALSE(isPictureHidden(fx2));
+        CHECK(fx2.selectPicture("Right"));
+
+        layer1.applyState();
+        layer2.applyState();
+        layer1.tick();
+        layer2.tick();
+        CHECK(layer1.buffer().data()[0] == 200);
+        CHECK(layer1.buffer().data()[2] == 0);
+        CHECK(layer2.buffer().data()[0] == 0);
+        CHECK(layer2.buffer().data()[2] == 220);
+
+        // Switching fx1 to "Right" picks up pic2's blue frame.
+        fx1.picture = 1;
+        fx1.onControlChanged("picture");
+        fx1.prepare();
+        layer1.tick();
+        CHECK(layer1.buffer().data()[0] == 0);
+        CHECK(layer1.buffer().data()[2] == 220);
+
+        // Renaming "Right" -> "Stage" keeps fx2 tracking it.
+        pic2.setName("Stage");
+        fx2.onModuleRenamed("Right", "Stage");
+        CHECK(std::strcmp(fx2.selectedPictureName(), "Stage") == 0);
+        layer2.tick();
+        CHECK(layer2.buffer().data()[2] == 220);
+
+        pic2.release();
+    }
+
+    // Back to one PictureService: `picture` select hides again.
+    fx1.onTreePrepared();
+    CHECK(isPictureHidden(fx1));
     pic1.release();
-    pic2.release();
 }

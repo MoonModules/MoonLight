@@ -28,8 +28,6 @@ public:
 
     /// Need the feature, or not; a change marks the provider, which hears of it at the next frame boundary.
     void set(bool on);
-    /// Switch the demanded feature bit (for example, a multi-channel picture consumer moving channels); notifies the provider when already on.
-    void setFeature(uint8_t feature);
     /// Whether the need is on.
     bool on() const { return on_; }
     /// The feature's bit while the need is on and addressed to `provider`.

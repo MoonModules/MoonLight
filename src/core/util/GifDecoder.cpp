@@ -374,6 +374,7 @@ bool GifDecoder::decodeLzwStream(const GceState& gce, CanvasView cv, PixelCursor
 }
 
 bool GifDecoder::decodeImage(const GceState& gce, CanvasView cv) {
+    if (frameCount_ > 0) applyPreviousDisposal(cv);
     PixelCursor cur{};
     PaletteView pal{};
     if (!prepareImageHeader(gce, cv, cur, pal)) return false;
@@ -411,7 +412,6 @@ GifDecoder::FrameStatus GifDecoder::decodeNextFrame(uint8_t* canvasRgb, uint16_t
         return FrameStatus::Error;
     }
     const CanvasView cv{canvasRgb, canvasW, canvasH};
-    if (frameCount_ > 0) applyPreviousDisposal(cv);
 
     GceState gce{};
     for (;;) {

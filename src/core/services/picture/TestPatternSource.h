@@ -1,8 +1,10 @@
 #pragma once
 
+#include "core/services/PictureService.h"
 #include "core/services/picture/PictureSource.h"
 
 #include <cstdint>
+#include <new>
 
 namespace mm {
 
@@ -25,5 +27,10 @@ public:
 
 static_assert(sizeof(TestPatternSource) <= PictureSource::kMaxInlineBytes,
               "TestPatternSource exceeds PictureSource::kMaxInlineBytes");
+
+/// Self-registers the test pattern source on PictureService at static-init.
+inline const bool kTestPatternSourceRegistered = PictureService::registerSource(
+    "test pattern",
+    [](void* storage, MoonModule&) -> PictureSource* { return new (storage) TestPatternSource(); });
 
 }  // namespace mm

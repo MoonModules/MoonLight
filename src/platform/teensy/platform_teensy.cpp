@@ -935,7 +935,7 @@ void videoCaptureShutdown() {}
 VideoCaptureStats videoCaptureStats() MM_NONBLOCKING { return VideoCaptureStats{}; }
 
 bool videoFileDecoderAvailable() { return false; }
-bool videoFileOpen(VideoFileHandle&, const char*, uint16_t, uint16_t, uint8_t&) { return false; }
+bool videoFileOpen(VideoFileHandle&, const char*, uint16_t, uint16_t, uint8_t&, bool) { return false; }
 VideoFrameStatus videoFileReadFrame(VideoFileHandle&, uint8_t*, size_t) { return VideoFrameStatus::Error; }
 void videoFileClose(VideoFileHandle&) {}
 const char* videoFileLastError() { return nullptr; }

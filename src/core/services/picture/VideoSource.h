@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/services/PictureService.h"
 #include "core/services/picture/MediaFileList.h"
 #include "core/services/picture/PictureSource.h"
 #include "core/util/VideoDemux.h"
@@ -8,31 +9,26 @@
 
 #include <atomic>
 #include <cstdint>
+#include <new>
 
 namespace mm {
 
 /// Recorded local video file source decoding on PictureService's pinned worker task.
 ///
-/// Decodes .mp4/.m4v/.webm/.mkv/.mov/.avi/.mjpeg/.mjpg via the host platform decoder when available, and falls back to the in-core VideoDemux and platform JPEG decoder for .ppm, .mjpeg/.mjpg, .avi (MJPEG), and faststart MJPEG .mp4 on ESP32 targets.
-class VideoSource final : public PictureSource {
+/// Decodes MJPEG (.avi, .mjpeg, .mjpg) via core VideoDemux and the platform JPEG decoder on embedded boards, and uses a long-lived host ffmpeg decoder for arbitrary video containers on computers.
+class VideoSource final : public RecordedPictureSource {
 public:
     /// Construct a VideoSource bound to `owner` for ScratchBuffer accounting.
     explicit VideoSource(MoonModule& owner);
     /// Close any open video decoder and release scratch memory.
     ~VideoSource() override;
 
-    /// Decodes frames on PictureService's pinned worker task.
-    bool runsInTask() const override { return true; }
-    /// Recorded file source rather than a live capture stream.
-    bool isLive() const override { return false; }
     /// Scales decoded frames to the service's configured width and height controls.
     bool ownsCanvasSize() const override { return false; }
-    /// Worker stack size in bytes for container demux and JPEG frame decoding.
-    uint32_t workerStackBytes() const override { return 6144; }
 
     /// Register file selector, speed, loop, and paused controls.
     void defineControls(ControlList& controls, PictureSourceHost& host) override;
-    /// Return whether changing `controlName` requires re-opening the video file.
+    /// Return true when changing `controlName` requires re-opening the video file.
     bool affectsPrepare(const char* controlName) const override;
     /// Apply live speed, loop, or pause changes via atomics.
     void onControlChanged(const char* controlName, PictureSourceHost& host) override;
@@ -45,68 +41,33 @@ public:
     void close(PictureSourceHost& host) override;
     /// Close the active decoder backend and free the scanned file list.
     void releaseResources() override;
-    /// Decode and publish the next video frame on the worker task.
+    /// Decode and publish the next video frame on the worker task paced by MediaClock.
     void stepTask(PictureSourceHost& host, uint32_t waitMs) override;
+    /// Refresh main-thread status text from worker state atomics.
+    void tick1s(PictureSourceHost& host) override;
 
-    /// Return the selected video index in the scanned file list.
-    uint8_t fileIndex() const { return fileIndex_; }
-    /// Return the playback speed percentage (10..400).
-    uint16_t speed() const { return speed_; }
-    /// Return whether looping is enabled.
-    bool loop() const { return loop_; }
-    /// Return whether playback is paused.
-    bool paused() const { return paused_; }
-    /// Return the number of discovered video files.
-    uint8_t scannedFileCount() const { return files_.count(); }
-    /// Return the scanned file path at `idx`, or nullptr if out of range.
-    const char* scannedFile(uint8_t idx) const { return files_.path(idx); }
-    /// Return the total number of frames decoded since open().
-    uint32_t framesDecoded() const { return framesDecoded_.load(std::memory_order_relaxed); }
     /// Return true when decoding through the external host platform decoder.
     bool usingExternalDecoder() const { return backend_.load(std::memory_order_relaxed) == Backend::External; }
-
-    /// Set the selected file index directly in unit tests.
-    void setFileIndexForTest(uint8_t idx) { fileIndex_ = idx; }
-    /// Set playback speed percentage directly in unit tests.
-    void setSpeedForTest(uint16_t pct);
-    /// Set loop mode directly in unit tests.
-    void setLoopForTest(bool on);
-    /// Set paused state directly in unit tests.
-    void setPausedForTest(bool on);
 
 private:
     enum class Backend : uint8_t { None, External, Demux };
 
-    static constexpr uint32_t kMinDelayMs = 10;
-
     static bool hasVideoExtension(const char* path);
 
     void closeBackend();
-    bool openExternal(const char* path, PictureSourceHost& host);
-    bool openDemux(const char* path, VideoDemux::Format fmt, PictureSourceHost& host);
-    bool reopenCurrent(PictureSourceHost& host);
-    bool decodeOneFrame(PictureSourceHost& host, uint32_t& outDelayMs, bool& outEof);
-    bool decodeDemuxFrame(PictureSourceHost& host, uint8_t* buf, uint32_t& outDelayMs, bool& outEof);
-    void handleEndOfFile(PictureSourceHost& host);
-    uint32_t scaledDelayMs(uint32_t rawDelayMs) const;
-    void setStatusFormatted(PictureSourceHost& host, const char* verb, MoonModule::Severity sev);
+    bool openExternal(const char* path, const char*& outErr);
+    bool openDemux(const char* path, VideoDemux::Format fmt, const char*& outErr);
+    bool reopenCurrent(const char*& outErr);
+    bool decodeOneFrame(PictureSourceHost& host, bool& outEof, const char*& outErr);
+    bool decodeDemuxFrame(PictureSourceHost& host, uint8_t* buf, bool& outEof, const char*& outErr);
+    void handleEndOfFile(uint64_t posMs, uint32_t now);
+    void publishStatus(PictureSourceHost& host);
 
     VideoDemux demux_;
-    MediaFileList files_;
     platform::FsReadStream stream_{};
     platform::VideoFileHandle video_{};
 
-    uint8_t fileIndex_ = 0;
-    uint16_t speed_ = 100;
-    bool loop_ = true;
-    bool paused_ = false;
-
-    std::atomic<uint16_t> speedAtom_{100};
-    std::atomic<bool> loopAtom_{true};
-    std::atomic<bool> pausedAtom_{false};
-    std::atomic<uint32_t> framesDecoded_{0};
-
-    uint32_t nextFrameDueMs_ = 0;
+    uint64_t clipFrameIdx_ = 0;
     uint32_t frameDelayMs_ = 40;
     uint16_t dstW_ = 0;
     uint16_t dstH_ = 0;
@@ -119,5 +80,10 @@ private:
 
 static_assert(sizeof(VideoSource) <= PictureSource::kMaxInlineBytes,
               "VideoSource exceeds PictureSource::kMaxInlineBytes");
+
+/// Self-registers the local video source on PictureService at static-init.
+inline const bool kVideoSourceRegistered = PictureService::registerSource(
+    "video",
+    [](void* storage, MoonModule& owner) -> PictureSource* { return new (storage) VideoSource(owner); });
 
 }  // namespace mm

@@ -1,6 +1,7 @@
 /// Recursive sorted file scanner shared by local media PictureSources (GIF, Video).
 #include "core/services/picture/MediaFileList.h"
 #include "core/module/Control.h"
+#include "core/util/format.h"
 #include "platform/platform_fs.h"
 #include "platform/platform_heap.h"
 
@@ -176,6 +177,54 @@ bool MediaFileList::isPlaybackControl(const char* controlName) {
 int MediaFileList::readFsStream(void* ctx, uint8_t* dst, size_t maxLen) {
     auto* s = static_cast<platform::FsReadStream*>(ctx);
     return platform::fsReadStreamRead(*s, reinterpret_cast<char*>(dst), maxLen);
+}
+
+void PlaybackKnobs::syncToAtomics() {
+    speedAtom.store(speed, std::memory_order_relaxed);
+    loopAtom.store(loop, std::memory_order_relaxed);
+    pausedAtom.store(paused, std::memory_order_relaxed);
+    framesDecoded.store(0, std::memory_order_relaxed);
+    errorAtom.store(nullptr, std::memory_order_relaxed);
+    stateAtom.store(paused ? kPaused : kPlaying, std::memory_order_relaxed);
+}
+
+bool PlaybackKnobs::applyControlChange(const char* controlName) {
+    if (!controlName) return false;
+    if (std::strcmp(controlName, "speed") == 0) {
+        speedAtom.store(speed, std::memory_order_relaxed);
+        return false;
+    }
+    if (std::strcmp(controlName, "loop") == 0) {
+        loopAtom.store(loop, std::memory_order_relaxed);
+        return false;
+    }
+    if (std::strcmp(controlName, "paused") == 0) {
+        pausedAtom.store(paused, std::memory_order_relaxed);
+        const uint8_t cur = stateAtom.load(std::memory_order_relaxed);
+        if (cur == kPlaying || cur == kPaused) {
+            stateAtom.store(paused ? kPaused : kPlaying, std::memory_order_relaxed);
+        }
+        return true;
+    }
+    return false;
+}
+
+bool PlaybackKnobs::formatStateStatus(const MediaFileList& files, uint16_t w, uint16_t h,
+                                      const char* errPrefix, char* out, size_t outCap) const {
+    const uint8_t st = stateAtom.load(std::memory_order_relaxed);
+    if (st == kError) {
+        const char* err = errorAtom.load(std::memory_order_acquire);
+        mm::formatTo(out, outCap, "%s%s", errPrefix ? errPrefix : "", err ? err : "decode failed");
+        return true;
+    }
+    const char* verb = "playing";
+    if (st == kPaused) verb = "paused";
+    else if (st == kStill) verb = "still";
+    else if (st == kFinished) verb = "finished";
+    const char* p = files.path(fileIndex);
+    const char* name = p ? MediaFileList::baseName(p) : "";
+    mm::formatTo(out, outCap, "%s %s (%ux%u)", verb, name, static_cast<unsigned>(w), static_cast<unsigned>(h));
+    return false;
 }
 
 }  // namespace mm

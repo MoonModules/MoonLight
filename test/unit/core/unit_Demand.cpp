@@ -227,20 +227,3 @@ TEST_CASE("a disabled provider is not told of a demand change") {
     CHECK(provider->told == 1);   // enabled again, it hears the next change
     scheduler.release();
 }
-
-TEST_CASE("Demand::setFeature moves an active demand to another feature bit and notifies the provider") {
-    Scheduler scheduler;
-    auto* provider = new Provider();
-    auto* reader = new Reader("Reader", "TestProvider", 1);
-    scheduler.addModule(provider);
-    scheduler.addModule(reader);
-    scheduler.setup();
-    reader->applyState();
-    scheduler.preparePending();
-    CHECK(provider->heard == 1);
-
-    reader->need.setFeature(4);
-    scheduler.preparePending();
-    CHECK(provider->heard == 4);
-    scheduler.release();
-}

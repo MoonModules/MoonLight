@@ -31,7 +31,6 @@ set(MM_CORE_SOURCES
     services/PictureService.cpp
     services/picture/GifSource.cpp
     services/picture/MediaFileList.cpp
-    services/picture/PictureSourceRegistry.cpp
     services/picture/TestPatternSource.cpp
     services/picture/UsbCaptureSource.cpp
     services/picture/VideoSource.cpp

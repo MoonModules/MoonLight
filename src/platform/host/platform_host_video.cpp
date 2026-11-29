@@ -1,15 +1,15 @@
-/// Host video file decoder: spawns ffmpeg to decode MP4/WebM/MKV/MOV/AVI/MJPEG to raw RGB24 frames, matching MoonLight's no-SDK rule.
+/// Host video file and JPEG decoder backed by long-lived ffmpeg processes, matching MoonLight's no-SDK rule.
 #include "platform/platform_fs.h"
 #include "platform/platform_video.h"
 
 #include <algorithm>
 #include <atomic>
-#include <cctype>
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -27,6 +27,8 @@ extern char** environ;
 namespace mm::platform {
 
 namespace {
+
+constexpr uint8_t kHostVideoFps = 25;
 
 std::atomic<uint8_t> g_testMode{static_cast<uint8_t>(VideoFileTestMode::Off)};
 std::atomic<bool> g_testJpegFill{false};
@@ -83,18 +85,6 @@ bool binaryOnPath(const char* name) {
         cur = colon + 1;
     }
     return false;
-}
-
-uint8_t parseRationalFps(const char* text) {
-    if (!text) return 0;
-    while (*text && !std::isdigit(static_cast<unsigned char>(*text))) text++;
-    if (!*text) return 0;
-    char* end = nullptr;
-    const unsigned long num = std::strtoul(text, &end, 10);
-    const unsigned long den = (end && *end == '/') ? std::strtoul(end + 1, nullptr, 10) : 1u;
-    if (num == 0 || den == 0) return 0;
-    const unsigned long fps = (num + den / 2u) / den;
-    return static_cast<uint8_t>(std::clamp<unsigned long>(fps, 1u, 60u));
 }
 
 bool writeAllFd(int fd, const uint8_t* src, size_t len) {
@@ -156,75 +146,106 @@ bool spawnPosixChild(const char* exe, const char* const* argv, int* stdinWriteFd
     }
     ::signal(SIGPIPE, SIG_IGN);
     setCloexec(outPipe[0]);
-    if (stdinWriteFd) *stdinWriteFd = inPipe[1];
+    if (stdinWriteFd) {
+        setCloexec(inPipe[1]);
+        *stdinWriteFd = inPipe[1];
+    }
     stdoutReadFd = outPipe[0];
     outPid = pid;
     return true;
 }
 
-uint8_t probeFpsPosix(const std::string& osPath) {
-    const char* argv[] = {
-        "ffprobe", "-v", "error", "-select_streams", "v:0",
-        "-show_entries", "stream=avg_frame_rate,r_frame_rate",
-        "-of", "default=noprint_wrappers=1:nokey=1",
-        osPath.c_str(), nullptr
-    };
-    pid_t pid = -1;
-    int outFd = -1;
-    if (!spawnPosixChild("ffprobe", argv, nullptr, outFd, pid)) return 25;
-    char out[128] = {};
-    bool ioErr = false;
-    readExactFd(outFd, reinterpret_cast<uint8_t*>(out), sizeof(out) - 1, ioErr);
-    ::close(outFd);
-    int status = 0;
-    while (::waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
-    const uint8_t fps = parseRationalFps(out);
-    return fps > 0 ? fps : 25;
+void stopPosixChild(pid_t& pid, int& inFd, int& outFd) {
+    if (inFd >= 0) { ::close(inFd); inFd = -1; }
+    if (outFd >= 0) { ::close(outFd); outFd = -1; }
+    if (pid > 0) {
+        ::kill(pid, SIGTERM);
+        int status = 0;
+        while (::waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+        pid = -1;
+    }
 }
 
-bool spawnFfmpegPosix(HostVideoImpl& impl, const std::string& osPath, uint16_t w, uint16_t h, uint8_t fps) {
+bool spawnFfmpegPosix(HostVideoImpl& impl, const std::string& osPath,
+                      uint16_t w, uint16_t h, uint8_t fps, bool loop) {
     char scaleArg[64], fpsArg[16];
     std::snprintf(scaleArg, sizeof(scaleArg), "scale=%u:%u:flags=area",
                   static_cast<unsigned>(w), static_cast<unsigned>(h));
     std::snprintf(fpsArg, sizeof(fpsArg), "%u", static_cast<unsigned>(fps));
 
-    const char* argv[] = {
-        "ffmpeg", "-hide_banner", "-loglevel", "error",
+    std::vector<const char*> argv = {"ffmpeg", "-hide_banner", "-loglevel", "error"};
+    if (loop) { argv.push_back("-stream_loop"); argv.push_back("-1"); }
+    argv.insert(argv.end(), {
         "-i", osPath.c_str(),
         "-an", "-sn", "-dn",
         "-r", fpsArg,
         "-vf", scaleArg,
         "-pix_fmt", "rgb24",
         "-f", "rawvideo", "-", nullptr
-    };
-    return spawnPosixChild("ffmpeg", argv, nullptr, impl.stdoutFd, impl.pid);
+    });
+    return spawnPosixChild("ffmpeg", argv.data(), nullptr, impl.stdoutFd, impl.pid);
 }
 
-bool decodeJpegWithFfmpegPosix(const uint8_t* jpeg, size_t jpegLen,
-                               uint8_t* dst, uint16_t w, uint16_t h) {
-    char scaleArg[64];
-    std::snprintf(scaleArg, sizeof(scaleArg), "scale=%u:%u:flags=area",
-                  static_cast<unsigned>(w), static_cast<unsigned>(h));
-    const char* argv[] = {
-        "ffmpeg", "-hide_banner", "-loglevel", "error",
-        "-f", "mjpeg", "-i", "pipe:0",
-        "-frames:v", "1", "-vf", scaleArg,
-        "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1", nullptr
-    };
-    int inFd = -1;
-    int outPipe[2] = {-1, -1};
-    pid_t pid = -1;
-    if (!spawnPosixChild("ffmpeg", argv, &inFd, outPipe[0], pid)) return false;
-    writeAllFd(inFd, jpeg, jpegLen);
-    ::close(inFd);
+// Single long-lived ffmpeg MJPEG-pipe decoder shared across jpegDecodeRgb calls to avoid spawning per frame.
+class PersistentJpegDecoder {
+public:
+    ~PersistentJpegDecoder() { stop(); }
 
-    const size_t want = static_cast<size_t>(w) * h * 3u;
-    bool ioErr = false;
-    const size_t got = readExactFd(outPipe[0], dst, want, ioErr);
-    ::close(outPipe[0]);
-    int status = 0;
-    while (::waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
-    return !ioErr && got == want;
+    bool decode(const uint8_t* jpeg, size_t jpegLen, uint8_t* dst, uint16_t w, uint16_t h) {
+        std::lock_guard<std::mutex> lock(mu_);
+        if (!ensureRunning(w, h)) return false;
+        const size_t want = static_cast<size_t>(w) * h * 3u;
+        if (writeAllFd(inFd_, jpeg, jpegLen)) {
+            bool ioErr = false;
+            if (readExactFd(outFd_, dst, want, ioErr) == want && !ioErr) return true;
+        }
+        // Broken pipe or malformed frame: restart once and retry on a clean decoder.
+        stop();
+        if (!ensureRunning(w, h)) return false;
+        if (!writeAllFd(inFd_, jpeg, jpegLen)) { stop(); return false; }
+        bool ioErr = false;
+        if (readExactFd(outFd_, dst, want, ioErr) == want && !ioErr) return true;
+        stop();
+        return false;
+    }
+
+private:
+    bool ensureRunning(uint16_t w, uint16_t h) {
+        if (pid_ > 0 && w == w_ && h == h_) return true;
+        stop();
+        char scaleArg[64];
+        std::snprintf(scaleArg, sizeof(scaleArg), "scale=%u:%u:flags=area",
+                      static_cast<unsigned>(w), static_cast<unsigned>(h));
+        const char* argv[] = {
+            "ffmpeg", "-hide_banner", "-loglevel", "error",
+            "-fflags", "+nobuffer+flush_packets", "-flags", "low_delay",
+            "-probesize", "32", "-analyzeduration", "0",
+            "-f", "mjpeg", "-i", "pipe:0",
+            "-vf", scaleArg, "-pix_fmt", "rgb24",
+            "-f", "rawvideo", "-flush_packets", "1", "pipe:1", nullptr
+        };
+        if (!spawnPosixChild("ffmpeg", argv, &inFd_, outFd_, pid_)) return false;
+        w_ = w;
+        h_ = h;
+        return true;
+    }
+
+    void stop() {
+        stopPosixChild(pid_, inFd_, outFd_);
+        w_ = h_ = 0;
+    }
+
+    std::mutex mu_;
+    pid_t pid_ = -1;
+    int inFd_ = -1;
+    int outFd_ = -1;
+    uint16_t w_ = 0;
+    uint16_t h_ = 0;
+};
+
+PersistentJpegDecoder& jpegPipeDecoder() {
+    static PersistentJpegDecoder instance;
+    return instance;
 }
 #else
 bool binaryOnPath(const char* name) {
@@ -232,7 +253,8 @@ bool binaryOnPath(const char* name) {
     return SearchPathA(nullptr, name, ".exe", MAX_PATH, buf, nullptr) != 0;
 }
 
-bool spawnFfmpegWin(HostVideoImpl& impl, const std::string& osPath, uint16_t w, uint16_t h, uint8_t fps) {
+bool spawnFfmpegWin(HostVideoImpl& impl, const std::string& osPath,
+                    uint16_t w, uint16_t h, uint8_t fps, bool loop) {
     SECURITY_ATTRIBUTES sa{};
     sa.nLength = sizeof(sa);
     sa.bInheritHandle = TRUE;
@@ -240,7 +262,9 @@ bool spawnFfmpegWin(HostVideoImpl& impl, const std::string& osPath, uint16_t w, 
     if (!CreatePipe(&rd, &wr, &sa, 0)) return false;
     SetHandleInformation(rd, HANDLE_FLAG_INHERIT, 0);
 
-    std::string cmd = "ffmpeg -hide_banner -loglevel error -i \"" + osPath + "\" -an -sn -dn -r "
+    std::string cmd = "ffmpeg -hide_banner -loglevel error ";
+    if (loop) cmd += "-stream_loop -1 ";
+    cmd += "-i \"" + osPath + "\" -an -sn -dn -r "
         + std::to_string(fps) + " -vf scale=" + std::to_string(w) + ":" + std::to_string(h)
         + ":flags=area -pix_fmt rgb24 -f rawvideo -";
 
@@ -307,7 +331,8 @@ const char* videoFileLastError() {
     return g_lastError;
 }
 
-bool videoFileOpen(VideoFileHandle& h, const char* apiPath, uint16_t width, uint16_t height, uint8_t& outFps) {
+bool videoFileOpen(VideoFileHandle& h, const char* apiPath, uint16_t width, uint16_t height,
+                   uint8_t& outFps, bool loop) {
     videoFileClose(h);
     g_lastError = nullptr;
     if (!videoFileDecoderAvailable()) {
@@ -325,21 +350,17 @@ bool videoFileOpen(VideoFileHandle& h, const char* apiPath, uint16_t width, uint
     }
 
     auto* impl = new HostVideoImpl();
+    outFps = kHostVideoFps;
 #ifdef _WIN32
-    outFps = 25;
-    if (!spawnFfmpegWin(*impl, osPath, width, height, outFps)) {
-        delete impl;
-        g_lastError = "failed to launch ffmpeg";
-        return false;
-    }
+    const bool ok = spawnFfmpegWin(*impl, osPath, width, height, outFps, loop);
 #else
-    outFps = probeFpsPosix(osPath);
-    if (!spawnFfmpegPosix(*impl, osPath, width, height, outFps)) {
+    const bool ok = spawnFfmpegPosix(*impl, osPath, width, height, outFps, loop);
+#endif
+    if (!ok) {
         delete impl;
         g_lastError = "failed to launch ffmpeg";
         return false;
     }
-#endif
     h.impl = impl;
     return true;
 }
@@ -376,12 +397,8 @@ void videoFileClose(VideoFileHandle& h) {
         CloseHandle(impl->process);
     }
 #else
-    if (impl->stdoutFd >= 0) ::close(impl->stdoutFd);
-    if (impl->pid > 0) {
-        ::kill(impl->pid, SIGTERM);
-        int status = 0;
-        while (::waitpid(impl->pid, &status, 0) < 0 && errno == EINTR) {}
-    }
+    int noIn = -1;
+    stopPosixChild(impl->pid, noIn, impl->stdoutFd);
 #endif
     delete impl;
     h.impl = nullptr;
@@ -403,7 +420,7 @@ bool jpegDecodeRgb(const uint8_t* jpeg, size_t jpegLen,
         return true;
     }
 #ifndef _WIN32
-    if (videoFileDecoderAvailable() && decodeJpegWithFfmpegPosix(jpeg, jpegLen, dst, maxW, maxH)) {
+    if (videoFileDecoderAvailable() && jpegPipeDecoder().decode(jpeg, jpegLen, dst, maxW, maxH)) {
         outW = maxW;
         outH = maxH;
         return true;

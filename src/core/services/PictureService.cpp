@@ -1,31 +1,99 @@
-/// Multi-channel PictureService orchestrator delegating frame production to per-file registered PictureSources.
+/// PictureService orchestrator delegating frame production to self-registered PictureSources.
 #include "core/services/PictureService.h"
 
 #include "core/module/Scheduler.h"
 #include "platform/platform_clock.h"
 #include "platform/platform_heap.h"
-#include "platform/platform_video.h"
 
 #include <cstring>
 
 namespace mm {
 
+namespace {
+
+PictureService::SourceEntry g_sourceRegistry[PictureService::kMaxSources] = {};
+uint8_t g_sourceRegistryCount = 0;
+PictureService* g_instancesHead = nullptr;
+
+}  // namespace
+
+bool PictureService::registerSource(const char* label, SourceFactory make, SourceAvailable available) {
+    if (!label || !make || g_sourceRegistryCount >= kMaxSources) return false;
+    for (uint8_t i = 0; i < g_sourceRegistryCount; i++) {
+        if (std::strcmp(g_sourceRegistry[i].label, label) == 0) return false;
+    }
+    g_sourceRegistry[g_sourceRegistryCount++] = {label, available, make};
+    return true;
+}
+
+uint8_t PictureService::registeredSourceCount() {
+    return g_sourceRegistryCount;
+}
+
+const PictureService::SourceEntry* PictureService::registeredSource(uint8_t index) {
+    return index < g_sourceRegistryCount ? &g_sourceRegistry[index] : nullptr;
+}
+
+void PictureService::linkInstance() {
+    nextInstance_ = nullptr;
+    PictureService** cur = &g_instancesHead;
+    while (*cur) cur = &(*cur)->nextInstance_;
+    *cur = this;
+}
+
+void PictureService::unlinkInstance() {
+    PictureService** cur = &g_instancesHead;
+    while (*cur) {
+        if (*cur == this) {
+            *cur = nextInstance_;
+            nextInstance_ = nullptr;
+            return;
+        }
+        cur = &(*cur)->nextInstance_;
+    }
+}
+
+uint8_t PictureService::instanceCount() MM_NONBLOCKING {
+    uint8_t n = 0;
+    for (PictureService* p = g_instancesHead; p; p = p->nextInstance_) {
+        if (n < 255) n++;
+    }
+    return n;
+}
+
+PictureService* PictureService::instanceAt(uint8_t index) MM_NONBLOCKING {
+    uint8_t i = 0;
+    for (PictureService* p = g_instancesHead; p; p = p->nextInstance_, i++) {
+        if (i == index) return p;
+    }
+    return nullptr;
+}
+
+PictureService* PictureService::findByName(const char* target) MM_NONBLOCKING {
+    if (!target || !target[0]) return g_instancesHead;
+    for (PictureService* p = g_instancesHead; p; p = p->nextInstance_) {
+        if (std::strcmp(p->displayName(), target) == 0) return p;
+    }
+    return nullptr;
+}
+
 PictureService::PictureService() {
+    linkInstance();
     buildVisibleSources();
 }
 
 PictureService::~PictureService() {
     stopWorker();
     destroyActiveSource();
+    unlinkInstance();
 }
 
 void PictureService::buildVisibleSources() {
-    uint8_t regCount = 0;
-    const PictureSourceEntry* reg = pictureSourceRegistry(regCount);
     visibleCount_ = 0;
-    for (uint8_t i = 0; i < regCount && visibleCount_ < kMaxSources; i++) {
-        if (reg[i].available && reg[i].available()) {
-            visibleNames_[visibleCount_] = reg[i].name;
+    for (uint8_t i = 0; i < g_sourceRegistryCount && visibleCount_ < kMaxSources; i++) {
+        const SourceEntry& e = g_sourceRegistry[i];
+        if (!e.available || e.available()) {
+            visibleNames_[visibleCount_] = e.label;
             visibleIds_[visibleCount_] = i;
             visibleCount_++;
         }
@@ -33,18 +101,16 @@ void PictureService::buildVisibleSources() {
 }
 
 uint8_t PictureService::resolvedRegistryId() const {
-    uint8_t regCount = 0;
-    pictureSourceRegistry(regCount);
+    if (forcedSourceId_ < g_sourceRegistryCount) return forcedSourceId_;
     if (source < visibleCount_) return visibleIds_[source];
-    if (source < regCount) return source;
-    return kPictureSourceTestPattern;
+    if (visibleCount_ > 0) return visibleIds_[0];
+    return 0xFF;
 }
 
 void PictureService::destroyActiveSource() {
     if (!activeSource_) return;
     activeSource_->close(*this);
     activeSource_->releaseResources();
-    if (activeSourceId_ == kPictureSourceUsbCapture) platform::videoCaptureShutdown();
     activeSource_->~PictureSource();
     activeSource_ = nullptr;
     activeSourceId_ = 0xFF;
@@ -58,29 +124,26 @@ void PictureService::syncSourceSelection() {
     stopWorker();
     destroyActiveSource();
 
-    uint8_t regCount = 0;
-    const PictureSourceEntry* reg = pictureSourceRegistry(regCount);
-    if (wantedId < regCount && reg[wantedId].construct) {
-        activeSource_ = reg[wantedId].construct(sourceStorage_, *this);
+    if (wantedId < g_sourceRegistryCount && g_sourceRegistry[wantedId].make) {
+        activeSource_ = g_sourceRegistry[wantedId].make(sourceStorage_, *this);
         activeSourceId_ = wantedId;
     }
 }
 
 bool PictureService::selectSourceByName(const char* name) {
     if (!name) return false;
-    if (visibleCount_ == 0) buildVisibleSources();
+    buildVisibleSources();
     for (uint8_t i = 0; i < visibleCount_; i++) {
         if (std::strcmp(visibleNames_[i], name) == 0) {
             source = i;
+            forcedSourceId_ = 0xFF;
             syncSourceSelection();
             return true;
         }
     }
-    uint8_t regCount = 0;
-    const PictureSourceEntry* reg = pictureSourceRegistry(regCount);
-    for (uint8_t i = 0; i < regCount; i++) {
-        if (std::strcmp(reg[i].name, name) == 0) {
-            source = i;
+    for (uint8_t i = 0; i < g_sourceRegistryCount; i++) {
+        if (std::strcmp(g_sourceRegistry[i].label, name) == 0) {
+            forcedSourceId_ = i;
             syncSourceSelection();
             return true;
         }
@@ -92,7 +155,6 @@ void PictureService::defineControls() {
     buildVisibleSources();
     syncSourceSelection();
 
-    controls_.addControl("channel", channel, 1, kMaxChannels);
     controls_.addSelect("source", source, visibleNames_, visibleCount_);
     controls_.setPersistLabel(static_cast<uint8_t>(controls_.count() - 1));
 
@@ -107,8 +169,7 @@ void PictureService::defineControls() {
 
 bool PictureService::affectsPrepare(const char* controlName) const {
     if (!controlName) return true;
-    if (std::strcmp(controlName, "channel") == 0
-        || std::strcmp(controlName, "source") == 0
+    if (std::strcmp(controlName, "source") == 0
         || std::strcmp(controlName, "width") == 0
         || std::strcmp(controlName, "height") == 0) {
         return true;
@@ -119,6 +180,7 @@ bool PictureService::affectsPrepare(const char* controlName) const {
 void PictureService::onControlChanged(const char* controlName) {
     if (!controlName) return;
     if (std::strcmp(controlName, "source") == 0) {
+        forcedSourceId_ = 0xFF;
         syncSourceSelection();
         return;
     }
@@ -132,7 +194,7 @@ void PictureService::onFileChanged(const char* path) {
 bool PictureService::shown() const {
     if (shownForTest_) return true;
     const Scheduler* tree = Scheduler::instance();
-    return tree && (tree->demandsOf(PictureDemand::kProvider) & PictureDemand::channelBit(channel));
+    return tree && (tree->demandsOf(PictureDemand::kProvider) & PictureDemand::kPicture);
 }
 
 void PictureService::onDemandChanged() {
@@ -140,15 +202,12 @@ void PictureService::onDemandChanged() {
 }
 
 void PictureService::prepare() {
-    seat_.claim(channelIndex());
     syncSourceSelection();
     shownApplied_ = shown();
     stopWorker();
     if (activeSource_) activeSource_->close(*this);
-    if (activeSourceId_ != kPictureSourceUsbCapture || !shownApplied_) {
-        platform::videoCaptureShutdown();
-    }
     if (!shownApplied_) {
+        if (activeSource_) activeSource_->releaseResources();
         freePictures();
         return;
     }
@@ -193,7 +252,6 @@ bool PictureService::prepareBuffers(uint16_t w, uint16_t h, bool writerTask) {
     front_ = a_.data();
     bufW_ = w;
     bufH_ = h;
-    floor_ = noiseFloor;
     allocateBackBuffer(bytes, writerTask);
     frame_ = PictureFrame{writerTask ? nullptr : front_, w, h, frame_.generation + 1};
     return true;
@@ -257,11 +315,6 @@ void PictureService::runWorker() {
     }
 }
 
-void PictureService::tick20ms() MM_NONBLOCKING {
-    if (!shownApplied_ || !activeSource_ || activeSource_->runsInTask()) return;
-    activeSource_->tick20ms(*this);
-}
-
 void PictureService::tick1s() MM_NONBLOCKING {
     if (!shownApplied_ || !activeSource_) return;
     if (activeSource_->isLive()) dropStalePicture();
@@ -282,8 +335,7 @@ void PictureService::release() {
         activeSource_->releaseResources();
     }
     shownApplied_ = false;
-    platform::videoCaptureShutdown();
-    seat_.vacate();
+    freePictures();
     MoonModule::release();
 }
 

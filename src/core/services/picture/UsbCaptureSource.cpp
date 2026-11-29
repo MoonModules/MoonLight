@@ -1,23 +1,28 @@
-/// USB/HDMI MJPEG capture picture source, extracted from PictureService into its own source file.
+/// USB/HDMI MJPEG capture picture source with self-owned capture controls and teardown.
 #include "core/services/picture/UsbCaptureSource.h"
 #include "core/util/format.h"
 
 namespace mm {
 
+UsbCaptureSource::~UsbCaptureSource() {
+    releaseResources();
+}
+
 void UsbCaptureSource::defineControls(ControlList& controls, PictureSourceHost& host) {
-    controls.addControl("fps", host.fpsControl(), 1, 120);
-    controls.addControl("noiseFloor", host.noiseFloorControl(), 0, 64);
+    controls.addControl("fps", fps, 1, 120);
+    controls.addControl("noiseFloor", noiseFloor, 0, 64);
     controls.addControl("staleMs", host.staleMsControl(), 100, 10000);
 }
 
 bool UsbCaptureSource::open(PictureSourceHost& host) {
     if (!host.prepareBuffers(host.targetWidth(), host.targetHeight(), /*writerTask=*/true)) return false;
+    floor_.store(noiseFloor, std::memory_order_relaxed);
     openedGen_ = platform::videoCaptureFormatGeneration();
     if (platform::videoCaptureSettling()) {
         host.setSourceStatus("looking for a grabber", MoonModule::Severity::Status);
         return false;
     }
-    if (!platform::videoCaptureInit(capture_, host.targetWidth(), host.targetHeight(), host.fpsControl())) {
+    if (!platform::videoCaptureInit(capture_, host.targetWidth(), host.targetHeight(), fps)) {
         const char* why = platform::videoCaptureFault();
         host.setSourceStatus(why ? why : "no grabber attached", MoonModule::Severity::Warning);
         return false;
@@ -32,11 +37,17 @@ void UsbCaptureSource::close(PictureSourceHost& /*host*/) {
     if (capture_.impl) platform::videoCaptureDeinit(capture_);
 }
 
+void UsbCaptureSource::releaseResources() {
+    if (capture_.impl) platform::videoCaptureDeinit(capture_);
+    platform::videoCaptureShutdown();
+}
+
 void UsbCaptureSource::stepTask(PictureSourceHost& host, uint32_t waitMs) {
     if (!platform::videoCaptureAwaitFrame(capture_, waitMs)) return;
     uint16_t w = 0, h = 0;
     uint8_t* px = host.beginWrite();
-    if (platform::videoCaptureDecodeInto(capture_, px, host.bufWidth(), host.bufHeight(), w, h, host.captureFloor())) {
+    const uint8_t fl = floor_.load(std::memory_order_relaxed);
+    if (platform::videoCaptureDecodeInto(capture_, px, host.bufWidth(), host.bufHeight(), w, h, fl)) {
         host.markFrameArrived();
         host.endWrite(w, h);
     } else {

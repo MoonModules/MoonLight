@@ -40,7 +40,7 @@ namespace mm::platform {
 const char* videoFileLastError() { return nullptr; }
 bool videoFileDecoderAvailable() { return false; }
 void videoFileClose(VideoFileHandle&) {}
-bool videoFileOpen(VideoFileHandle&, const char*, uint16_t, uint16_t, uint8_t&) { return false; }
+bool videoFileOpen(VideoFileHandle&, const char*, uint16_t, uint16_t, uint8_t&, bool) { return false; }
 VideoFrameStatus videoFileReadFrame(VideoFileHandle&, uint8_t*, size_t) { return VideoFrameStatus::Error; }
 
 #if defined(MM_HAS_ROM_TJPGD)
