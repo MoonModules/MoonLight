@@ -18,7 +18,7 @@ public:
     /// A picture is a plane, and a cube takes it extruded.
     Dim dimensions() const override { return Dim::D2; }
 
-    /// Which Picture service channel (1..8) this effect samples; lets multiple layers play independent GIFs or streams.
+    /// Picture service channel (1..8) this effect samples.
     uint8_t channel = 1;
     /// The ways `fit` places the picture, in option order.
     enum Fit : uint8_t { kFit, kFill, kStretch, kFitCount };

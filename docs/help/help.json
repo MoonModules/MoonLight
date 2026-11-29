@@ -1973,7 +1973,7 @@
    "image": "https://moonmodules.org/MoonLight/assets/light/effects/PictureEffect.gif",
    "controls": {
     "channel": {
-     "line": "Which Picture service channel (1..8) this effect samples; lets multiple layers play independent GIFs or streams."
+     "line": "Picture service channel (1..8) this effect samples."
     },
     "fit": {
      "line": "Keep the aspect with bands or cropped, or stretch it to the grid.",
@@ -4913,7 +4913,7 @@
    "image": "https://moonmodules.org/MoonLight/assets/core/PictureService.png",
    "controls": {
     "channel": {
-     "line": "Which picture channel (1..8) this service publishes on; PictureEffect picks the matching channel."
+     "line": "Picture channel (1..8) this service publishes on."
     },
     "source": {
      "line": "Selected source index in the visible source list (persisted by label)."

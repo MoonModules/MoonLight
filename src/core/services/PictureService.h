@@ -66,7 +66,7 @@ public:
     /// Stop the worker, close the active source, and release picture buffers.
     ~PictureService() override;
 
-    /// Which picture channel (1..8) this service publishes on; PictureEffect picks the matching channel.
+    /// Picture channel (1..8) this service publishes on.
     uint8_t channel = 1;
     /// Selected source index in the visible source list (persisted by label).
     uint8_t source = kTestPattern;
