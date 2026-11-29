@@ -103,7 +103,7 @@ void VideoSource::closeBackend() {
         platform::fsReadStreamClose(stream_);
         streamOpen_ = false;
     }
-    backend_ = Backend::None;
+    backend_.store(Backend::None, std::memory_order_relaxed);
 }
 
 void VideoSource::close(PictureSourceHost& /*host*/) {
@@ -145,7 +145,7 @@ bool VideoSource::openExternal(const char* path, PictureSourceHost& host) {
         return false;
     }
     frameDelayMs_ = fps > 0 ? (1000u + fps / 2u) / fps : 40u;
-    backend_ = Backend::External;
+    backend_.store(Backend::External, std::memory_order_relaxed);
     return true;
 }
 
@@ -173,7 +173,7 @@ bool VideoSource::openDemux(const char* path, VideoDemux::Format fmt, PictureSou
     }
     const uint8_t fps = demux_.nativeFps();
     frameDelayMs_ = fps > 0 ? (1000u + fps / 2u) / fps : 40u;
-    backend_ = Backend::Demux;
+    backend_.store(Backend::Demux, std::memory_order_relaxed);
     return true;
 }
 
@@ -245,7 +245,8 @@ bool VideoSource::decodeOneFrame(PictureSourceHost& host, uint32_t& outDelayMs, 
     uint8_t* buf = host.beginWrite();
     if (!buf) return false;
 
-    if (backend_ == Backend::External) {
+    const Backend b = backend_.load(std::memory_order_relaxed);
+    if (b == Backend::External) {
         const size_t bytes = static_cast<size_t>(dstW_) * dstH_ * 3u;
         const platform::VideoFrameStatus st = platform::videoFileReadFrame(video_, buf, bytes);
         if (st == platform::VideoFrameStatus::Ok) {
@@ -257,7 +258,7 @@ bool VideoSource::decodeOneFrame(PictureSourceHost& host, uint32_t& outDelayMs, 
         return false;
     }
 
-    if (backend_ == Backend::Demux) {
+    if (b == Backend::Demux) {
         if (decodeDemuxFrame(host, buf, outDelayMs, outEof)) return true;
         host.abortWrite();
         return false;

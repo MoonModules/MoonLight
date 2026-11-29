@@ -184,6 +184,7 @@ bool PictureService::prepareBuffers(uint16_t w, uint16_t h, bool writerTask) {
     const bool badSize = (w == 0 || h == 0 || w > kMaxSide || h > kMaxSide);
     const size_t bytes = badSize ? 0 : static_cast<size_t>(w) * h * 3u;
     if (badSize || !a_.resize(bytes)) {
+        b_.resize(0);
         front_ = back_ = nullptr;
         frame_ = PictureFrame{nullptr, 0, 0, frame_.generation + 1};
         setStatus(badSize ? "invalid picture size" : "not enough memory for the picture", Severity::Error);

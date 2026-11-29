@@ -107,8 +107,8 @@ public:
     bool prepareBuffers(uint16_t w, uint16_t h, bool writerTask) override;
     /// Convenience overload using the service's `width` and `height`.
     bool prepareBuffers(bool writerTask) { return prepareBuffers(width, height, writerTask); }
-    /// Whether a second picture buffer is held.
-    bool twoBuffers() const override { return back_ != nullptr; }
+    /// Whether a second picture buffer is held (reads b_, which only changes while the worker is stopped).
+    bool twoBuffers() const override { return b_.data() != nullptr; }
 
     /// The picture a source fills: the back one, or the only one, locked until endWrite.
     uint8_t* beginWrite() override;

@@ -44,7 +44,7 @@ public:
     uint8_t scannedFileCount() const { return files_.count(); }
     const char* scannedFile(uint8_t idx) const { return files_.path(idx); }
     uint32_t framesDecoded() const { return framesDecoded_.load(std::memory_order_relaxed); }
-    bool usingExternalDecoder() const { return backend_ == Backend::External; }
+    bool usingExternalDecoder() const { return backend_.load(std::memory_order_relaxed) == Backend::External; }
 
     void setFileIndexForTest(uint8_t idx) { fileIndex_ = idx; }
     void setSpeedForTest(uint16_t pct);
@@ -88,7 +88,7 @@ private:
     uint32_t frameDelayMs_ = 40;
     uint16_t dstW_ = 0;
     uint16_t dstH_ = 0;
-    Backend backend_ = Backend::None;
+    std::atomic<Backend> backend_{Backend::None};
     bool streamOpen_ = false;
     bool active_ = false;
     bool finished_ = false;
