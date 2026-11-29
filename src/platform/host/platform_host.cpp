@@ -1170,7 +1170,7 @@ std::filesystem::path fsRoot_{defaultRoot()};
 // No real card on a host, so "/sd" is a subfolder of the same root, gated by this flag the way a missing card gates the real mount: @xref{why-sd-is-a-subfolder-not-a-second-root}.
 bool sdMounted_ = false;
 // Every open /sd stream, counted so sdUnmount and sdFormat can refuse under one; a flash stream does not count, since unmounting the card does not touch it.
-int sdStreamsOpen_ = 0;
+std::atomic<int> sdStreamsOpen_{0};
 // True by default: a host has no real slot to pull a card from, so a test flips this to model one going missing or coming back.
 bool sdCardPresentForTest_ = true;
 bool sdCardHasFilesystemForTest_ = true;
@@ -1267,8 +1267,12 @@ int fsRead(const char* path, char* buf, size_t maxLen) {
 
 namespace {
 // The files a read stream holds open. LittleFS, the device's filesystem, refuses to replace an open file, and a host that allowed it hid that.
+std::mutex openReadsMu_;
 std::vector<std::filesystem::path> openReads_;
-bool openForRead(const std::filesystem::path& p) { return std::find(openReads_.begin(), openReads_.end(), p) != openReads_.end(); }
+bool openForRead(const std::filesystem::path& p) {
+    std::lock_guard<std::mutex> lk(openReadsMu_);
+    return std::find(openReads_.begin(), openReads_.end(), p) != openReads_.end();
+}
 }
 
 // The folder a write lands in, made first, as the write's contract promises.
@@ -1332,7 +1336,10 @@ bool fsReadStreamOpen(FsReadStream& h, const char* path) {
     rh->f = f;
     rh->isSd = isSdPath(path);
     rh->path = toFsPath(path);
-    openReads_.push_back(rh->path);
+    {
+        std::lock_guard<std::mutex> lk(openReadsMu_);
+        openReads_.push_back(rh->path);
+    }
     if (rh->isSd) ++sdStreamsOpen_;
     h.impl = rh;
     return true;
@@ -1351,7 +1358,10 @@ void fsReadStreamClose(FsReadStream& h) {
     if (rh) {
         std::fclose(rh->f);
         if (rh->isSd) --sdStreamsOpen_;
-        if (auto it = std::find(openReads_.begin(), openReads_.end(), rh->path); it != openReads_.end()) openReads_.erase(it);
+        {
+            std::lock_guard<std::mutex> lk(openReadsMu_);
+            if (auto it = std::find(openReads_.begin(), openReads_.end(), rh->path); it != openReads_.end()) openReads_.erase(it);
+        }
         delete rh;
     }
     h.impl = nullptr;

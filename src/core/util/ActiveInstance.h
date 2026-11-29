@@ -28,6 +28,7 @@ namespace mm {
 template <class T, size_t Slots = 1>
 class ActiveInstance {
 public:
+    /// Sentinel slot index representing an unseated instance.
     static constexpr uint8_t kUnseated = 0xFF;
 
     /// Declared as a member of the instance it seats.
@@ -51,14 +52,14 @@ public:
             slot_ = slot;
         }
     }
-    /// Give up the seat, but only if this instance holds it (never yanks another's seat).
+    /// Give up the seat, but only if this instance holds it (leaves another instance's seat untouched).
     void vacate() MM_NONBLOCKING {
         if (slot_ < Slots && seats_[slot_] == &self_) seats_[slot_] = nullptr;
         slot_ = kUnseated;
     }
-    /// Does this instance currently hold a seat?
+    /// True when this instance holds a seat.
     bool seated() const MM_NONBLOCKING { return slot_ < Slots && seats_[slot_] == &self_; }
-    /// The slot currently held, or `kUnseated`.
+    /// The slot held by this instance, or `kUnseated`.
     uint8_t slot() const MM_NONBLOCKING { return seated() ? slot_ : kUnseated; }
 
     /// The live winner for `slot`, or nullptr when empty. Consumers null-check.

@@ -11,14 +11,14 @@ class MoonModule;
 
 /// Streaming GIF87a and GIF89a decoder writing RGB888 frames directly into a caller canvas.
 ///
-/// Working memory (LZW tables, palettes and stream read buffer, 18 KB total) lives in a single
-/// ScratchBuffer tied to the owning module, so an idle decoder holds zero bytes and
-/// allocations land in PSRAM first when available.
+/// Working memory (LZW tables, palettes and stream read buffer, 18 KB total) lives in a single ScratchBuffer tied to the owning module, so an idle decoder holds zero bytes and allocations land in PSRAM first when available.
 class GifDecoder {
 public:
     /// Pull-based byte source so the decoder reads from FsReadStream or an in-memory buffer alike.
     struct ByteSource {
+        /// Read callback filling up to `maxLen` bytes into `dst`; returns byte count or negative on error.
         int (*read)(void* ctx, uint8_t* dst, size_t maxLen) = nullptr;
+        /// Opaque caller context pointer passed to `read`.
         void* ctx = nullptr;
     };
 
@@ -45,15 +45,21 @@ public:
     /// Release all workspace buffers and reset stream state.
     void close();
 
+    /// Return true when a GIF stream is open.
     bool isOpen() const { return open_; }
+    /// Return the logical screen width in pixels.
     uint16_t width() const { return screenW_; }
+    /// Return the logical screen height in pixels.
     uint16_t height() const { return screenH_; }
     /// Loop count from NETSCAPE2.0 / ANIMEXTS1.0: 0 means infinite; valid when `hasLoopExtension()`.
     uint16_t loopCount() const { return loopCount_; }
+    /// Return true when a NETSCAPE2.0 or ANIMEXTS1.0 loop extension was parsed.
     bool hasLoopExtension() const { return hasLoopExt_; }
+    /// Return the number of frames decoded since open().
     uint32_t frameCount() const { return frameCount_; }
+    /// Return the last decode error message, or nullptr when healthy.
     const char* error() const { return error_; }
-    /// Total bytes currently held across the decoder's scratch buffers (zero when closed).
+    /// Total bytes held across the decoder's scratch buffers (zero when closed).
     size_t workspaceBytes() const { return work_.bytes() + prevCanvas_.bytes(); }
 
 private:
@@ -63,7 +69,6 @@ private:
     static constexpr size_t kPaletteBytes = kPaletteSlots * 3;
     static constexpr size_t kReadBufBytes = 512;
 
-    // Single contiguous workspace layout (18,432 bytes total, prefix table at offset 0 for alignment).
     static constexpr size_t kOffPrefix  = 0;
     static constexpr size_t kOffSuffix  = kOffPrefix + kMaxCodes * sizeof(uint16_t);
     static constexpr size_t kOffStack   = kOffSuffix + kMaxCodes;

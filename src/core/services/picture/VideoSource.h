@@ -13,42 +13,65 @@ namespace mm {
 
 /// Recorded local video file source decoding on PictureService's pinned worker task.
 ///
-/// Supports .mp4/.m4v/.webm/.mkv/.mov/.avi/.mjpeg/.mjpg via the host platform decoder when available,
-/// and falls back to the zero-dependency in-core VideoDemux + platform JPEG decoder for .ppm,
-/// .mjpeg/.mjpg, .avi (MJPEG), and faststart MJPEG .mp4 on ESP32-S3/ESP32-P4/ESP32.
+/// Decodes .mp4/.m4v/.webm/.mkv/.mov/.avi/.mjpeg/.mjpg via the host platform decoder when available, and falls back to the in-core VideoDemux and platform JPEG decoder for .ppm, .mjpeg/.mjpg, .avi (MJPEG), and faststart MJPEG .mp4 on ESP32 targets.
 class VideoSource final : public PictureSource {
 public:
+    /// Construct a VideoSource bound to `owner` for ScratchBuffer accounting.
     explicit VideoSource(MoonModule& owner);
+    /// Close any open video decoder and release scratch memory.
     ~VideoSource() override;
 
+    /// Decodes frames on PictureService's pinned worker task.
     bool runsInTask() const override { return true; }
+    /// Recorded file source rather than a live capture stream.
     bool isLive() const override { return false; }
+    /// Scales decoded frames to the service's configured width and height controls.
     bool ownsCanvasSize() const override { return false; }
+    /// Worker stack size in bytes for container demux and JPEG frame decoding.
     uint32_t workerStackBytes() const override { return 6144; }
 
+    /// Register file selector, speed, loop, and paused controls.
     void defineControls(ControlList& controls, PictureSourceHost& host) override;
+    /// Return whether changing `controlName` requires re-opening the video file.
     bool affectsPrepare(const char* controlName) const override;
+    /// Apply live speed, loop, or pause changes via atomics.
     void onControlChanged(const char* controlName, PictureSourceHost& host) override;
+    /// Rescan available video files when a supported media file changes on disk.
     void onFileChanged(const char* path, PictureSourceHost& host) override;
 
+    /// Open the selected video file, allocate double buffers, and prepare playback.
     bool open(PictureSourceHost& host) override;
+    /// Stop playback and close the active decoder backend.
     void close(PictureSourceHost& host) override;
+    /// Close the active decoder backend and free the scanned file list.
     void releaseResources() override;
+    /// Decode and publish the next video frame on the worker task.
     void stepTask(PictureSourceHost& host, uint32_t waitMs) override;
 
-    /// Direct playback inspection/knobs for unit tests alongside control descriptors.
+    /// Return the selected video index in the scanned file list.
     uint8_t fileIndex() const { return fileIndex_; }
+    /// Return the playback speed percentage (10..400).
     uint16_t speed() const { return speed_; }
+    /// Return whether looping is enabled.
     bool loop() const { return loop_; }
+    /// Return whether playback is paused.
     bool paused() const { return paused_; }
+    /// Return the number of discovered video files.
     uint8_t scannedFileCount() const { return files_.count(); }
+    /// Return the scanned file path at `idx`, or nullptr if out of range.
     const char* scannedFile(uint8_t idx) const { return files_.path(idx); }
+    /// Return the total number of frames decoded since open().
     uint32_t framesDecoded() const { return framesDecoded_.load(std::memory_order_relaxed); }
+    /// Return true when decoding through the external host platform decoder.
     bool usingExternalDecoder() const { return backend_.load(std::memory_order_relaxed) == Backend::External; }
 
+    /// Set the selected file index directly in unit tests.
     void setFileIndexForTest(uint8_t idx) { fileIndex_ = idx; }
+    /// Set playback speed percentage directly in unit tests.
     void setSpeedForTest(uint16_t pct);
+    /// Set loop mode directly in unit tests.
     void setLoopForTest(bool on);
+    /// Set paused state directly in unit tests.
     void setPausedForTest(bool on);
 
 private:

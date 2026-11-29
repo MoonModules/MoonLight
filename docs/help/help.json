@@ -1972,6 +1972,9 @@
    "summary": "A modifier rotates, mirrors or tiles it as it does any effect, and a cube shows it on every slice.",
    "image": "https://moonmodules.org/MoonLight/assets/light/effects/PictureEffect.gif",
    "controls": {
+    "channel": {
+     "line": "Which Picture service channel (1..8) this effect samples; lets multiple layers play independent GIFs or streams."
+    },
     "fit": {
      "line": "Keep the aspect with bands or cropped, or stretch it to the grid.",
      "more": "**fit** shows the whole picture, with bands where its aspect leaves the grid empty. With **fill** it covers the grid and crops what overflows, and **stretch** distorts it to the grid's aspect."
@@ -4905,30 +4908,21 @@
    "tests": "https://moonmodules.org/MoonLight/reference/tests.html#audioservice"
   },
   "PictureService": {
-   "line": "The picture the Picture effect samples onto the lights, from one source at a time.",
-   "summary": "One picture service is active at a time, as with Audio, and any number of effects read its picture.\n\nThe picture is drawn or decoded only while a Picture effect shows it, as Demand.h describes: with none the capture closes, the pictures are freed and the card says it is idle.",
+   "line": "The picture PictureEffect samples onto the lights, fed by a registered PictureSource on one of up to 8 independent channels.",
+   "summary": "Up to eight PictureService instances can run side by side on channels 1..8 so multiple layers play independent GIFs, captures, or local videos simultaneously. Each instance draws or decodes only while at least one PictureEffect demands its channel.",
    "image": "https://moonmodules.org/MoonLight/assets/core/PictureService.png",
    "controls": {
+    "channel": {
+     "line": "Which picture channel (1..8) this service publishes on; PictureEffect picks the matching channel."
+    },
     "source": {
-     "line": "Where the picture comes from.",
-     "more": "The test pattern is a test card in the layout of Philips' PM5544, drawn at any size. With **usb capture**, MJPEG from an HDMI grabber fills the picture; the status names the grabber's mode."
-    },
-    "fps": {
-     "line": "Frames a second asked of a capture device, which streams the nearest rate it offers."
-    },
-    "noiseFloor": {
-     "line": "Source bytes at or below this read as black.",
-     "more": "A grabber's black is rarely a 0: a dark frame decodes to a 1 or 2, which no screen shows and every LED does. Raise **noiseFloor** to the level its noise reaches."
-    },
-    "staleMs": {
-     "line": "Gap tolerated before the picture is dropped, in milliseconds.",
-     "more": "A source that stops leaves its last picture on the lights, which reads as the room lit from a frozen frame. Past **staleMs** the picture goes, and the lights with it."
+     "line": "Selected source index in the visible source list (persisted by label)."
     },
     "width": {
-     "line": "The picture's width in pixels, and the most a capture scales its frames to."
+     "line": "Picture width in pixels for sources that take an explicit size."
     },
     "height": {
-     "line": "The picture's height in pixels, under the same ceiling as the width."
+     "line": "Picture height in pixels for sources that take an explicit size."
     }
    },
    "role": "service",

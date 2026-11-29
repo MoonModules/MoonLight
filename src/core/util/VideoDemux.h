@@ -11,19 +11,16 @@ class MoonModule;
 
 /// Pure-core streaming container demuxer for embedded-friendly video files.
 ///
-/// Streams forward-only from a ByteSource (FsReadStream or memory buffer) without seeking
-/// and supports:
-/// - Binary P6 Netpbm (.ppm) single-frame or concatenated multi-frame animations (decoded directly to RGB888)
-/// - Raw Motion-JPEG (.mjpeg / .mjpg) frame streams
-/// - RIFF AVI (.avi) containers with MJPEG video tracks (reading native FPS from avih)
-/// - Faststart ISO-BMFF MP4 (.mp4 / .m4v) with MJPEG tracks (and clear codec diagnostics for H.264/HEVC/VP9/AV1)
+/// Streams forward-only from a ByteSource (FsReadStream or memory buffer) and supports binary P6 Netpbm (.ppm), raw Motion-JPEG (.mjpeg/.mjpg), RIFF AVI (.avi) with MJPEG tracks, and faststart ISO-BMFF MP4 (.mp4/.m4v) with MJPEG tracks.
 ///
 /// All dynamic storage lives in two ScratchBuffers bound to `owner` and is released on `close()`.
 class VideoDemux {
 public:
     /// Pull-based byte source matching GifDecoder::ByteSource.
     struct ByteSource {
+        /// Read callback filling up to `maxLen` bytes into `dst`; returns byte count or negative on error.
         int (*read)(void* ctx, uint8_t* dst, size_t maxLen) = nullptr;
+        /// Opaque caller context pointer passed to `read`.
         void* ctx = nullptr;
     };
 
@@ -38,36 +35,50 @@ public:
 
     /// One demuxed video frame.
     struct Frame {
+        /// Delivery mode indicating whether pixels are in `rgbDst` or `jpeg`.
         FramePayload payload = FramePayload::None;
+        /// Pointer to compressed JPEG bytes when `payload == FramePayload::JpegBytes`.
         const uint8_t* jpeg = nullptr;
+        /// Byte length of `jpeg`.
         size_t jpegLen = 0;
+        /// Frame width in pixels.
         uint16_t width = 0;
+        /// Frame height in pixels.
         uint16_t height = 0;
+        /// Frame display duration in milliseconds.
         uint32_t delayMs = 40;
     };
 
     /// Infer container format from a file path extension.
     static Format formatFromPath(const char* path);
 
+    /// Construct a VideoDemux bound to `owner` for ScratchBuffer accounting.
     explicit VideoDemux(MoonModule& owner);
 
     /// Open `src` as `format`, parsing any container header and allocating scratch buffers.
     bool open(ByteSource src, Format format);
 
-    /// Read the next frame. PPM frames write directly into `rgbDst` (`dstW` x `dstH` x 3);
-    /// MJPEG/AVI/MP4 frames return compressed JPEG bytes in `out.jpeg` for platform JPEG decode.
+    /// Read the next frame, writing PPM pixels directly into `rgbDst` or returning JPEG bytes in `out.jpeg`.
     FrameStatus readNextFrame(uint8_t* rgbDst, uint16_t dstW, uint16_t dstH, Frame& out);
 
     /// Release all buffers and reset parser state.
     void close();
 
+    /// Return true when a container stream is open.
     bool isOpen() const { return open_; }
+    /// Return the active container format.
     Format format() const { return format_; }
+    /// Return the container's coded frame width in pixels.
     uint16_t width() const { return width_; }
+    /// Return the container's coded frame height in pixels.
     uint16_t height() const { return height_; }
+    /// Return the container's native frame rate (frames per second).
     uint8_t nativeFps() const { return nativeFps_; }
+    /// Return the number of frames read since open().
     uint32_t frameCount() const { return frameCount_; }
+    /// Return the last demux error message, or nullptr when healthy.
     const char* error() const { return error_; }
+    /// Return total bytes held by the demuxer's scratch buffers.
     size_t workspaceBytes() const { return work_.bytes() + frame_.bytes(); }
 
 private:
@@ -122,14 +133,12 @@ private:
     bool ensureFrameCap(size_t needed);
     bool resizeWorkPreservingReadBuf(size_t totalBytes);
 
-    // PPM P6 reader
     bool readPpmToken(char* buf, size_t cap);
     bool readPpmU16(uint16_t& out);
     bool parsePpmDimensions(uint16_t& w, uint16_t& h);
     FrameStatus readPpmFrame(uint8_t* rgbDst, uint16_t dstW, uint16_t dstH, Frame& out);
     bool readPpmPixels(uint8_t* rgbDst, uint16_t dstW, uint16_t dstH, uint16_t srcW, uint16_t srcH);
 
-    // Raw MJPEG reader
     bool appendFrameByte(uint8_t b, size_t& len);
     bool appendFrameBytes(const uint8_t* src, size_t n, size_t& len);
     bool findJpegSoi();
@@ -138,7 +147,6 @@ private:
     int stepMjpegScan(size_t& len, bool& inScan);
     FrameStatus readMjpegFrame(Frame& out);
 
-    // RIFF AVI reader
     bool readAviChunkHead(uint32_t& id, uint32_t& sz, uint64_t& nextPos);
     bool readAviRiffEnd(uint64_t& riffEnd);
     bool handleAviTopList(uint32_t sz, bool& foundMovi);
@@ -153,7 +161,6 @@ private:
     FrameStatus readAviVideoPayload(uint32_t sz, Frame& out);
     FrameStatus readAviFrame(Frame& out);
 
-    // ISO-BMFF MP4 reader
     bool readMp4BoxHeader(uint64_t limitEnd, uint32_t& type, uint64_t& boxEnd);
     bool readMp4CappedCount(uint32_t& count);
     bool parseMp4Header();

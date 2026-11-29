@@ -39,9 +39,7 @@ public:
 /// The picture PictureEffect samples onto the lights, fed by a registered PictureSource on one of up to 8 independent channels.
 /// @card PictureService.png
 ///
-/// Up to eight PictureService instances can run side by side on channels 1..8 so multiple layers can play
-/// independent GIFs, captures, or future local video files simultaneously. Each instance draws or decodes
-/// only while at least one PictureEffect demands its channel.
+/// Up to eight PictureService instances can run side by side on channels 1..8 so multiple layers play independent GIFs, captures, or local videos simultaneously. Each instance draws or decodes only while at least one PictureEffect demands its channel.
 class PictureService : public MoonModule, private PictureSourceHost {
 public:
     /// Number of independent picture channels (matches Demand's 8-bit feature mask).
@@ -63,7 +61,9 @@ public:
     /// A service, the source half of the picture pipeline.
     ModuleRole role() const MM_NONBLOCKING override { return ModuleRole::Service; }
 
+    /// Construct a PictureService with default controls and no active source.
     PictureService();
+    /// Stop the worker, close the active source, and release picture buffers.
     ~PictureService() override;
 
     /// Which picture channel (1..8) this service publishes on; PictureEffect picks the matching channel.
@@ -81,22 +81,32 @@ public:
     /// Picture height in pixels for sources that take an explicit size.
     uint16_t height = 48;
 
+    /// Register channel, source, and active-source controls.
     void defineControls() override;
+    /// Return whether changing `controlName` requires re-opening the active source.
     bool affectsPrepare(const char* controlName) const override;
+    /// Forward live control changes that skip a full re-prepare to the active source.
     void onControlChanged(const char* controlName) override;
+    /// Notify the active source when a file is uploaded, edited, or deleted.
     void onFileChanged(const char* path) override;
+    /// Open or close the selected source based on enabled state and channel demand.
     void prepare() override;
+    /// Schedule a prepare pass when readers begin or stop demanding this channel.
     void onDemandChanged() override;
+    /// Claim this channel's active-instance seat on each frame tick.
     void tick() MM_NONBLOCKING override { seat_.claim(channelIndex()); }
+    /// Advance non-task recorded sources such as GIF at 50 Hz.
     void tick20ms() MM_NONBLOCKING override;
+    /// Drop stale live frames and run once-a-second source housekeeping.
     void tick1s() MM_NONBLOCKING override;
+    /// Stop the worker, close the active source, and free all dynamic resources.
     void release() override;
 
     /// Whether a reader demands this service's channel.
     bool shown() const;
-    /// Show the picture without a reader in the tree, the test seam for a service tested on its own.
+    /// Show the picture on its own in unit tests, bypassing Demand.
     void setShownForTest(bool on) { shownForTest_ = on; }
-    /// Direct access to the currently constructed PictureSource (for unit tests).
+    /// Return the active constructed PictureSource for unit tests.
     PictureSource* activeSourceForTest() { return activeSource_; }
     /// Select a source by its registry label (e.g. "gif", "test pattern", "usb capture"); returns true if found.
     bool selectSourceByName(const char* name);
@@ -116,7 +126,7 @@ public:
     void endWrite(uint16_t w, uint16_t h) override;
     /// Publish at the allocated buffer dimensions.
     void endWrite() { endWrite(bufW_, bufH_); }
-    /// Give back what beginWrite handed out without publishing.
+    /// Give back what beginWrite handed out while leaving the published frame unchanged.
     void abortWrite() override;
 
     /// Drop a live source's picture past `staleMs` of silence.
@@ -128,13 +138,18 @@ public:
     /// The active service's picture on 1-based `channel` (default 1) held still for one read.
     class Reader {
     public:
+        /// Acquire the read lock for 1-based `ch` if an active service is seated there.
         explicit Reader(uint8_t ch = 1)
             : svc_(ActiveInstance<PictureService, kMaxChannels>::active(slotOf(ch))),
               held_(!svc_ || svc_->lock_.tryAcquire()) {}
+        /// Release the read lock held by this Reader.
         ~Reader() { if (svc_ && held_) svc_->lock_.release(); }
+        /// Non-copyable: the lock handle is tied to one scope.
         Reader(const Reader&) = delete;
         Reader& operator=(const Reader&) = delete;
+        /// True when the read lock was acquired (or no service is active on the channel).
         explicit operator bool() const { return held_; }
+        /// Return the locked PictureFrame, or `kNone` when no service is active.
         const PictureFrame& frame() const { return svc_ ? svc_->frame_ : kNone; }
     private:
         PictureService* svc_;
@@ -152,7 +167,6 @@ private:
     }
     uint8_t channelIndex() const MM_NONBLOCKING { return slotOf(channel); }
 
-    // PictureSourceHost implementation
     MoonModule& owner() override { return *this; }
     uint16_t targetWidth() const override { return width; }
     uint16_t targetHeight() const override { return height; }

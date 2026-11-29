@@ -290,8 +290,7 @@ enum class VideoFrameStatus : uint8_t { Ok, EndOfFile, Error };
 /// True when the platform can decode arbitrary video containers (e.g. host with ffmpeg on PATH).
 bool videoFileDecoderAvailable();
 
-/// Open `apiPath` (MoonLight path like "/videos/clip.mp4" or "/sd/clip.mp4") scaled to `width` x `height`
-/// RGB888; writes the probed or fallback frame rate into `outFps` (1..60).
+/// Open `apiPath` scaled to `width` x `height` RGB888, writing the probed or fallback frame rate into `outFps` (1..60).
 bool videoFileOpen(VideoFileHandle& h, const char* apiPath, uint16_t width, uint16_t height, uint8_t& outFps);
 
 /// Read the next `dstBytes` (`width * height * 3`) RGB888 frame into `dst`.
@@ -308,8 +307,7 @@ const char* videoFileLastError();
 /// True when `jpegDecodeRgb` can decode baseline JPEG frames on this target.
 bool jpegDecoderAvailable();
 
-/// Decode a baseline JPEG frame (`jpeg[0..jpegLen)`) into `dst` (at most `maxW` x `maxH` x 3 bytes),
-/// downscaling to fit within `maxW` x `maxH` and reporting the written dimensions in `outW`/`outH`.
+/// Decode a baseline JPEG frame into `dst` (at most `maxW` x `maxH` x 3 bytes), downscaling to fit and reporting `outW`/`outH`.
 bool jpegDecodeRgb(const uint8_t* jpeg, size_t jpegLen,
                    uint8_t* dst, uint16_t maxW, uint16_t maxH,
                    uint16_t& outW, uint16_t& outH);
@@ -319,7 +317,7 @@ bool jpegDecodeRgb(const uint8_t* jpeg, size_t jpegLen,
 enum class VideoFileTestMode : uint8_t { Off, ForceMissing };
 /// Apply a host video decoder test mode.
 void setTestVideoFileMode(VideoFileTestMode mode);
-/// Make host jpegDecodeRgb fill every pixel with (r, g, b) so embedded MJPEG/AVI/MP4 tests run without ffmpeg.
+/// Make host jpegDecodeRgb fill every pixel with (r, g, b) so embedded MJPEG/AVI/MP4 tests run standalone.
 void setTestJpegDecodeFill(bool enable, uint8_t r, uint8_t g, uint8_t b);
 #endif
 

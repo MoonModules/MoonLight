@@ -264,7 +264,7 @@ TEST_CASE("GifDecoder handles local color tables and disposal methods 2 and 3") 
     // Frame 3: top-left pixel blue, disposal=2 (restore background)
     g.gce(2, 4);
     g.frame(0, 0, 1, 1, {3});
-    // Frame 4: bottom-right pixel green — after frame 3's disposal=2 clears (0,0) to bg(5,6,7)
+    // Frame 4: bottom-right pixel green, after frame 3's disposal=2 clears (0,0) to bg(5,6,7)
     g.gce(1, 4);
     g.frame(2, 2, 1, 1, {2});
     g.trailer();

@@ -99,7 +99,7 @@ TEST_CASE("ActiveInstance: the seat is per type") {
     o.seat.vacate();
 }
 
-// Multi-slot ActiveInstance lets independent channels hold seats side by side without displacing each other.
+// Multi-slot ActiveInstance lets independent channels hold seats side by side independently.
 TEST_CASE("ActiveInstance: multi-slot seats operate independently and move cleanly") {
     struct Channel { ActiveInstance<Channel, 4> seat{*this}; };
     Channel a, b, c;

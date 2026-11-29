@@ -1,5 +1,4 @@
-/// Host video file decoder: spawns ffmpeg to decode MP4/WebM/MKV/MOV/AVI/MJPEG to raw RGB24 frames,
-/// matching MoonLight's no-SDK rule (same subprocess pattern as encoderStart in platform_host.cpp).
+/// Host video file decoder: spawns ffmpeg to decode MP4/WebM/MKV/MOV/AVI/MJPEG to raw RGB24 frames, matching MoonLight's no-SDK rule.
 #include "platform/platform_fs.h"
 #include "platform/platform_video.h"
 
