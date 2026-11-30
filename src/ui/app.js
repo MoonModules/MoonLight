@@ -565,7 +565,7 @@ function disconnectPreview() {
 //             the control socket follows after a grace, so a quick alt-tab never pays the ~30 KB
 //             full-state resync. With both closed the device does nothing but render effects.
 //   visible → control reconnects first (the resync repaints the UI), then the preview via the
-//             normal wants-frames path, whose controller restarts fresh at full detail.
+//             normal wants-frames path, whose controller resumes at the detail it reached, at most the 1/8 starting detail, and refines from there.
 const WS_HIDE_GRACE_MS = 10000;
 let wsHideTimer = null;
 let hiddenByVisibility = false;

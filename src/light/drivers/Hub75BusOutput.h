@@ -108,7 +108,7 @@ public:
 
         // The frame takes internal RAM down to the floor WiFi and the web UI need, at the deepest depth that fits: @xref{the-frame-steps-its-depth-down-to-fit}.
         const uint8_t asked = geo_.bitDepth;
-        const uint8_t fits = hub75DepthFitting(geo_, frameBudget());
+        const uint8_t fits = hub75DepthFitting(geo_, frameBudget(static_cast<size_t>(width) * height * 3));
         if (fits == 0) {
             std::snprintf(status_, sizeof(status_), "%ux%u: internal RAM too short even at 2-bit", geo_.width, geo_.height);
             return status_;
@@ -200,14 +200,13 @@ public:
     }
 
 private:
-    /// The bytes a frame may take: free internal RAM above the floor, within the largest block; unbounded where the platform reports no free figure.
-    static size_t frameBudget() {
-        const size_t free = platform::freeInternalHeap();
-        if (free == 0) return SIZE_MAX;
-        const size_t floor = platform::internalFreeFloor();
-        const size_t aboveFloor = free > floor ? free - floor : 0;
+    /// The bytes a frame may take: internal RAM above the floor, less the driver's `correction` buffer on a board with no PSRAM to hold it, within the largest block; unbounded where the platform reports no free figure.
+    static size_t frameBudget(size_t correction) {
+        size_t room = platform::internalAboveFloor();
+        if (room == SIZE_MAX) return SIZE_MAX;
+        if (platform::totalHeap() <= platform::totalInternalHeap()) room = room > correction ? room - correction : 0;
         const size_t block = platform::maxInternalAllocBlock();
-        return block != 0 && block < aboveFloor ? block : aboveFloor;
+        return block != 0 && block < room ? block : room;
     }
 
     /// The bit-plane geometry for a layout of `width` by `height` at the selected scan and depth.

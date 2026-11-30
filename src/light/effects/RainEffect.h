@@ -16,7 +16,7 @@ namespace mm {
 ///
 /// Each column runs a cycle of a fall the height of the picture, then a splash. A hash of the column offsets its cycle, and a hash of the column and the cycle number decides whether this cycle carries a drop, so `density` is the share of columns raining.
 ///
-/// Nothing is remembered between frames, so every device of a wall computes the same drops from the shared clock, each drawing its part, and the rain crosses from one device to the next.
+/// Each frame computes its drops afresh from the shared clock, so every device of a wall computes the same drops, each drawing its part, and the rain crosses from one device to the next.
 ///
 /// ## The splash is a ring on the floor
 ///
@@ -59,7 +59,8 @@ public:
     /// The step every light reads this frame, from the shared clock: @xref{a-drop-is-a-function-of-its-column-and-the-time}.
     Frame frame() MM_NONBLOCKING {
         const uint32_t step = static_cast<uint32_t>(static_cast<uint64_t>(elapsed()) * speed / 1000u);
-        const uint32_t period = static_cast<uint32_t>(whole().y) + (splash ? kSplashSteps : 0u);
+        const uint32_t fall = whole().y ? static_cast<uint32_t>(whole().y) : 1u;   // at least one step, so the cycle divides on any picture
+        const uint32_t period = fall + (splash ? kSplashSteps : 0u);
         return Frame{whole(), step, period, density, tail, splash, Palettes::active()};
     }
 

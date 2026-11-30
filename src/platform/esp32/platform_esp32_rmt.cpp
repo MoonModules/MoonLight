@@ -142,7 +142,8 @@ static inline void IRAM_ATTR rmtHiTime(RmtHiChannel& c) {
 // The level-5 handler: called from rmt_hi_vector.S on the classic chip, from the generic vector on RISC-V; must return promptly and must clear what it handles, the interrupt is level-triggered.
 extern "C" void IRAM_ATTR rmtHiIsr(void*) {
     const uint32_t st = RMT.int_st.val;
-    for (uint8_t ch = 0; ch < RMT_LL_CHANS_PER_INST; ch++) {
+    // The transmit channels only: on the C3 the receive channels' bits sit where TX_DONE(2..3) and TX_THRES(2..3) would.
+    for (uint8_t ch = 0; ch < RMT_LL_TX_CANDIDATES_PER_INST; ch++) {
         const uint32_t thres = RMT_LL_EVENT_TX_THRES(ch), done = RMT_LL_EVENT_TX_DONE(ch);
         if (st & thres) {
             rmt_ll_clear_interrupt_status(&RMT, thres);
@@ -167,6 +168,9 @@ static uint8_t rmtHiChannelOf(uint8_t gpio) {
            ? static_cast<uint8_t>(sig - RMT_SIG_OUT0_IDX) : 0xFF;
 }
 
+// Whether the refill took the RMT interrupt, which every RMT channel shares, a receiver's included.
+static bool s_hiRouted = false;
+
 // Route the RMT source to the high-priority vector on this core, false leaving the SDK's refill; after EVERY channel creation: @xref{re-routing-after-every-channel-creation|why}.
 static bool rmtHiRouteOnThisCore() {
 #if !CONFIG_IDF_TARGET_ESP32
@@ -178,6 +182,7 @@ static bool rmtHiRouteOnThisCore() {
     esp_cpu_intr_set_priority(static_cast<int>(line), kHiLevel);
     esp_cpu_intr_enable(1u << line);
     ESP_LOGI("rmt", "level-%d refill: RMT source on line %lu", kHiLevel, static_cast<unsigned long>(line));
+    s_hiRouted = true;
 #else
 #if defined(CONFIG_ESP_SYSTEM_CHECK_INT_LEVEL_5) || defined(CONFIG_BTDM_CTRL_HLI)
 #error "level 5 is taken on this config (system check or Bluetooth HLI); the RMT refill needs it free"
@@ -193,6 +198,7 @@ static bool rmtHiRouteOnThisCore() {
              static_cast<unsigned long>(kVector), static_cast<int>(esp_cpu_get_core_id()),
              static_cast<unsigned long>(DPORT_REG_READ(mapReg)),
              static_cast<unsigned long>(esp_cpu_intr_get_enabled_mask()));
+    s_hiRouted = true;
 #endif
     return true;
 }
@@ -200,6 +206,15 @@ static bool rmtHiRouteOnThisCore() {
 #endif  // MM_RMT_HI
 
 namespace mm::platform {
+
+bool irBlockedByLedRefill() {
+#if MM_RMT_HI
+    return s_hiRouted;
+#else
+    return false;
+#endif
+}
+void setTestIrBlockedByLedRefill(bool) {}
 
 namespace {
 
@@ -383,7 +398,9 @@ bool rmtWs2812Transmit(RmtWs2812Handle& h, const uint8_t* wire, size_t byteCount
         rmt_ll_clear_interrupt_status(&RMT, RMT_LL_EVENT_TX_THRES(ch) | RMT_LL_EVENT_TX_DONE(ch));
         rmtHiFill(ch);                     // both halves primed before the start
         rmtHiFill(ch);
-        c.timing = false;   // before the start, so the first refill sets the mark however late this task runs again
+        // The mark at the start, set before the interrupt is on, so the first refill counts too: it lands one half-block after the start, the gap every later refill keeps.
+        c.lastCycles = esp_cpu_get_cycle_count();
+        c.timing = true;
         rmt_ll_enable_interrupt(&RMT, RMT_LL_EVENT_TX_THRES(ch) | RMT_LL_EVENT_TX_DONE(ch), true);
         rmt_ll_tx_start(&RMT, ch);
         return true;

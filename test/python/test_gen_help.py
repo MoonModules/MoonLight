@@ -364,6 +364,21 @@ def test_a_strategy_handed_the_control_list_publishes_its_controls_with_their_he
                                                   "dcPin": "The data/command select."}
 
 
+CRTP = """
+enum class ModuleRole { Generic, Effect };
+struct EffectBase { virtual ModuleRole role() const { return ModuleRole::Effect; } };
+template <class Derived> struct LightBase : EffectBase { void tick() {} };
+struct Plasma : LightBase<Plasma> {};
+"""
+
+
+def test_a_class_on_a_template_base_takes_its_role_through_the_template(tmp_path):
+    """An effect deriving from `LightEffectBase<Derived>` is an effect: the base's members come from its template, since clang hands over the implicit specialization empty, so the docs site's chip and filter match the app."""
+    ci, tu = parsed(tmp_path / "Crtp.h", CRTP)
+    plasma = next(c for c in tu.cursor.walk_preorder() if c.kind == ci.CursorKind.STRUCT_DECL and c.spelling == "Plasma" and c.is_definition())
+    assert gen_help.identity(plasma)["role"] == "effect"
+
+
 def test_controls_defined_in_the_cpp_beside_the_header_and_through_a_local_add_lambda_count(tmp_path):
     """A class that only declares `defineControls` is read from its `.cpp`, and a lambda named `add…` publishes as a method does."""
     header = tmp_path / "Slot.h"

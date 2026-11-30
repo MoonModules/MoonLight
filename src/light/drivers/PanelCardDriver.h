@@ -331,8 +331,10 @@ public:
             return;
         }
         const uint16_t mbps = platform::ethLinkSpeedMbps();
-        // A rising total says the sender is outrunning the wire, which explains a stuttering wall.
+        // A rising total says the sender is outrunning the wire, which explains a stuttering wall; the status names it while it rises.
         const uint32_t dropped = framesDroppedTotal_;
+        const bool losing = dropped != droppedReported_;
+        droppedReported_ = dropped;
         // The one number separating "not sending" from "sending and the card ignores it".
         const uint32_t sent = framesSent_ - framesReported_;
         framesReported_ = framesSent_;
@@ -346,7 +348,7 @@ public:
         // Re-armed only on evidence of FLOW, or a rebuilding wedge bounces the interface in a loop.
         if (sent > 0 && failStreak == 0) { restartTried_ = false; restartFailed_ = false; }
 
-        if (dropped) {
+        if (losing) {
             // Split by cause: a flapping link and a full TX ring need different fixes.
             uint32_t linkDown = 0, ringFull = 0;
             platform::ethSendFailCounts(linkDown, ringFull);
@@ -417,6 +419,7 @@ private:
     std::atomic<uint32_t> framesSent_{0};
     /// framesSent_ at the last status write: subtracting gives the rate without a timer.
     uint32_t framesReported_ = 0;
+    uint32_t droppedReported_ = 0;   ///< the lost total at the last status, so a loss that stopped gives way to the other verdicts
     /// Ethernet frames the MAC refused since boot, cumulative, since a rate hides a slow trickle.
     std::atomic<uint32_t> framesDroppedTotal_{0};
     /// Wall frames since boot, sent whole or with a packet refused, counted on the encode task: what framesPerSecond and framesDropped report.

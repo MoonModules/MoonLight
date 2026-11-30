@@ -332,8 +332,7 @@ def _is_base_or_self(cls, other) -> bool:
         if c.spelling == other.spelling:
             return True
         seen.add(c.hash)
-        queue += [(b.referenced.get_definition() or b.referenced) for b in c.get_children()
-                  if b.kind.name == "CXX_BASE_SPECIFIER" and b.referenced is not None]
+        queue += _bases(c)
     return False
 
 
@@ -348,9 +347,24 @@ def _runs(cls, name):
         for m in c.get_children():
             if m.kind.name == "CXX_METHOD" and m.spelling == name:
                 return m if m.is_definition() else (m.get_definition() or _out_of_line(m))
-        queue += [(b.referenced.get_definition() or b.referenced) for b in c.get_children()
-                  if b.kind.name == "CXX_BASE_SPECIFIER" and b.referenced is not None]
+        queue += _bases(c)
     return None
+
+
+def _bases(cls) -> list:
+    """The class's direct bases, a template base `LightEffectBase<Derived>` read from its template: clang hands over the implicit specialization empty."""
+    out = []
+    for b in cls.get_children():
+        if b.kind.name != "CXX_BASE_SPECIFIER" or b.referenced is None:
+            continue
+        base = b.referenced.get_definition() or b.referenced
+        if not any(True for _ in base.get_children()):
+            from clang import cindex   # loaded already: a cursor exists only once clang has parsed
+            template = cindex.conf.lib.clang_getSpecializedCursorTemplate(b.referenced)
+            if template is not None and not template.kind.is_invalid():
+                base = template
+        out.append(base)
+    return out
 
 
 # The clang bindings and flags `generate` loaded, and each `.cpp` read so far, since the registry's unit holds headers only.

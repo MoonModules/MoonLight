@@ -78,8 +78,8 @@ public:
         uint32_t bufs = (platform::kRingLeadRows + rows - 1u) / rows + platform::kRingRefillGap + 1u;
         if (bufs > slices + 1u) bufs = slices + 1u;   // a buffer per slice and one spare: nothing races the wire
         if (bufs > platform::kRingBufsMax) bufs = platform::kRingBufsMax;
-        const size_t budget = freeInternal > platform::internalFreeFloor() ? freeInternal - platform::internalFreeFloor() : 0;
-        const uint32_t byRam = static_cast<uint32_t>(budget / bufBytes);
+        const size_t budget = platform::internalAboveFloor(freeInternal);
+        const uint32_t byRam = budget == SIZE_MAX ? UINT32_MAX : static_cast<uint32_t>(budget / bufBytes);
         const bool shortOfLead = bufs > byRam;
         if (shortOfLead) bufs = byRam;
         return {rows, static_cast<uint8_t>(bufs >= platform::kRingBufsMin ? bufs : platform::kRingBufsMin), shortOfLead};

@@ -101,8 +101,7 @@ void DriverBase::ensureWire(size_t bytes, WireRam ram) {
     if (wire_ && wireCap_ >= bytes) return;
     freeWire();
     // AboveFloor: internal RAM while the floor WiFi and the web UI need stays intact, PSRAM past it, since a DMA frame keeps first claim on internal RAM.
-    const size_t free = platform::freeInternalHeap();
-    if (ram == WireRam::Internal || free == 0 || free >= bytes + platform::internalFreeFloor()) wire_ = static_cast<uint8_t*>(platform::allocInternal(bytes));
+    if (ram == WireRam::Internal || platform::internalAboveFloor() >= bytes) wire_ = static_cast<uint8_t*>(platform::allocInternal(bytes));
     if (!wire_) wire_ = static_cast<uint8_t*>(platform::alloc(bytes));
     wireCap_ = wire_ ? bytes : 0;
     frameReplaced();

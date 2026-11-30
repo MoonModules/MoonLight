@@ -122,11 +122,13 @@ static bool networkInPsram() {
 #endif
 }
 
-// A full PSRAM pool answers 1, since 0 is the contract's "unreported", which would lift every limit.
+// An exhausted pool answers 1, since 0 is the contract's "unreported", which would lift every limit; a PSRAM pool whose largest block holds no segment is exhausted too, since lwIP then falls back to internal RAM.
+constexpr size_t kSendSegmentBytes = CONFIG_LWIP_TCP_MSS + 128;   // one TCP segment's payload and its pbuf and headers
+
 size_t freeSendHeap() {
-    if (!networkInPsram()) return freeInternalHeap();
-    const size_t free = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
-    return free ? free : 1;
+    if (!networkInPsram()) { const size_t free = freeInternalHeap(); return free ? free : 1; }
+    if (heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) < kSendSegmentBytes) return 1;
+    return heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
 }
 
 size_t internalFreeFloor() { return networkInPsram() ? kInternalFreeFloorPsramNet : kInternalFreeFloor; }

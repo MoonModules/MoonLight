@@ -177,9 +177,14 @@
 #if defined(MM_GPIO_DMA_LEDS) || MM_LINKS_ALL_LED_DRIVERS
 #include "light/drivers/GpioDmaPeripheral.h"       // timer-paced GPIO DMA backend (GpioDmaPeripheral)
 #endif
+// The one home of "this chip runs a parallel DMA output": the parallel driver links on it, and SPI rides along.
+#if defined(CONFIG_SOC_LCD_I80_SUPPORTED) || defined(CONFIG_SOC_LCDCAM_I80_LCD_SUPPORTED) || defined(CONFIG_SOC_PARLIO_SUPPORTED) || defined(MM_GPIO_DMA_LEDS)
+#define MM_PARALLEL_DMA_ON_CHIP 1
+#else
+#define MM_PARALLEL_DMA_ON_CHIP 0
+#endif
 // SPI rides only where the parallel driver links already: on a chip with none, the C3, the driver alone costs 54 KB of flash for an output RMT covers.
-#if (defined(CONFIG_SOC_GPSPI_SUPPORTED) && (defined(CONFIG_SOC_LCD_I80_SUPPORTED) || defined(CONFIG_SOC_LCDCAM_I80_LCD_SUPPORTED) || \
-     defined(CONFIG_SOC_PARLIO_SUPPORTED) || defined(MM_GPIO_DMA_LEDS))) || MM_LINKS_ALL_LED_DRIVERS
+#if (defined(CONFIG_SOC_GPSPI_SUPPORTED) && MM_PARALLEL_DMA_ON_CHIP) || MM_LINKS_ALL_LED_DRIVERS
 #include "light/drivers/SpiPeripheral.h"           // SPI host backend, its data lines the lanes (SpiPeripheral)
 #endif
 // Panel receiver cards are opt-in per firmware rather than per chip: @xref{why-panel-cards-are-per-firmware-and-hub75-is-per-chip}.
@@ -389,8 +394,7 @@ void mm::registerModuleTypes() {
     mm::ModuleFactory::registerType<mm::PwmLightDriver>("PwmLightDriver", "light/drivers.md#pwm-light");
 #endif
     // One driver for the parallel output whatever the DMA peripheral: each backend self-registers when its header is included, so the control offers exactly the ones this chip links.
-#if defined(CONFIG_SOC_LCD_I80_SUPPORTED) || defined(CONFIG_SOC_LCDCAM_I80_LCD_SUPPORTED) || defined(CONFIG_SOC_PARLIO_SUPPORTED) || \
-    defined(MM_GPIO_DMA_LEDS) || MM_LINKS_ALL_LED_DRIVERS
+#if MM_PARALLEL_DMA_ON_CHIP || MM_LINKS_ALL_LED_DRIVERS
     mm::ModuleFactory::registerType<mm::ParallelLedDriver>("ParallelLedDriver", "light/drivers.md#parallelled");
 #endif
     mm::ModuleFactory::registerType<mm::HttpServerModule>("HttpServerModule", "core/system.md#httpserver");

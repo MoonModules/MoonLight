@@ -103,7 +103,7 @@ test("silence right after a refine counts as that refine failing, so the next tr
     while (s.stride === 16) s = step(s, 24, 0);       // clean windows earn the refine to 8
     assert.equal(s.stride, 8);
     const wait = s.refineWait;
-    s = step(s, 0, 0);                                // the finer frames never arrive
+    s = step(s, 0, 0);                                // the finer frames stay away: silence
     assert.equal(s.stride, 16);
     assert.equal(s.refineWait, wait * 2);
 });

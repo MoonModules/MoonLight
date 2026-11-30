@@ -118,6 +118,11 @@ void irStop();
 /// Open or confirm the IR channel and report whether it is live, which irRead cannot distinguish.
 bool irChannelReady(uint16_t pin);
 
+/// Whether RMT LEDs' high-priority refill owns the RMT interrupt, which an IR receiver on RMT shares: the classic ESP32 and the C3.
+bool irBlockedByLedRefill();
+/// Make irBlockedByLedRefill answer `blocked` on the host, so the IR service's status is testable.
+void setTestIrBlockedByLedRefill(bool blocked);
+
 // --- USB MIDI host, gated by `hasUsbMidiHost`: one class-compliant desk on the chip's own port ---
 
 /// Take the chip's USB port as a host for a MIDI desk, ending its serial log and USB flashing; false on a chip with no USB host or while another owner has it.

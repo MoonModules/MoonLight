@@ -3293,6 +3293,9 @@ void setTestAdcMv(uint8_t gpio, uint16_t mv) { if (gpio < kMaxGpio) g_adcMv[gpio
 bool irRead(uint16_t /*pin*/, uint32_t& /*codeOut*/) { return false; }
 void irStop() {}   // no IR hardware on host
 bool irChannelReady(uint16_t /*pin*/) { return true; }   // no channel to fail on host
+bool g_irBlockedForTest = false;
+bool irBlockedByLedRefill() { return g_irBlockedForTest; }   // no RMT refill on the host: a test sets it
+void setTestIrBlockedByLedRefill(bool blocked) { g_irBlockedForTest = blocked; }
 
 // A desk on the computer reaches the MIDI service through the browser, so the USB host here is a test desk only.
 namespace {

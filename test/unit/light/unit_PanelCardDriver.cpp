@@ -461,6 +461,26 @@ TEST_CASE("PanelCardDriver warns when its fps is past the 60 most cards take, an
     CHECK(driver.severity() == mm::MoonModule::Severity::Status);
 }
 
+// The lost total stays on the status while it rises, so a loss that stopped gives way to the frame-rate warning rather than hiding it for good.
+TEST_CASE("PanelCardDriver shows the fps warning again once packet loss has stopped") {
+    clearClaims();
+    mm::Buffer source;
+    mm::PanelCardDriver driver;
+    Wall wall(64, 1);
+    setUp(driver, source, wall, 64);
+    driver.fps = 120;
+    mm::platform::setTestNowMs(1000);
+    mm::platform::setTestEthSendFails(true);
+    driver.tick();   // a frame the wire refused
+    mm::platform::setTestEthSendFails(false);
+    driver.tick1s();
+    CHECK(std::string(driver.status()).find("lost") != std::string::npos);
+    mm::platform::setTestNowMs(1100);
+    driver.tick();   // sends recover
+    driver.tick1s();
+    CHECK(std::string(driver.status()) == "fps 120 past the 60 most cards take: lower it if the panel judders");
+}
+
 // A link that fails every send must not latch: the sync frame tells the cards to show what they have, so emitting one after a frame where nothing arrived would blank a wall that was previously showing a good image.
 TEST_CASE("PanelCardDriver does not latch a frame that never reached the wire") {
     clearClaims();

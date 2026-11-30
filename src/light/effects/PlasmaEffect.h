@@ -49,10 +49,10 @@ public:
         // The phase advances with time alone, not with the grid, so speed holds on any fixture.
         phase_.advanceTo(elapsed(), bpm);
         const uint32_t phase = phase_.phase(256);
-        // A flat layer keeps the four-sine path, and a volume adds a fifth driven by depth.
+        // A flat picture keeps the four-sine path, and a volume adds a fifth driven by depth: the whole picture's, so flat devices of a volume draw it alike.
         return Frame{static_cast<uint8_t>(256 / scale_x), static_cast<uint8_t>(256 / scale_y),
                      static_cast<uint8_t>(phase), static_cast<uint8_t>(phase * 2), static_cast<uint8_t>(phase * 3),
-                     hue_shift, depth() > 1, Palettes::active()};
+                     hue_shift, whole().z > 1, Palettes::active()};
     }
 
     /// Sum the sines at one light and read the palette at their average.

@@ -140,9 +140,9 @@ void Scheduler::release() {
     moduleCount_ = 0;
     instance_ = nullptr;
     // A document never applied goes with the tree it was meant for, and is answered as refused, so whoever queued it stops waiting.
-    for (auto& slot : pendingLive_) {
+    for (auto& slot : pendingAtBoundary_) {
         if (!slot.text) continue;
-        const PendingLive entry = slot;
+        const PendingAtBoundary entry = slot;
         slot = {};
         platform::free(entry.text);
         if (entry.done) {
@@ -159,8 +159,8 @@ uint32_t Scheduler::elapsed() const {
 }
 
 void Scheduler::preparePending() {
-    // A live document first, so the rebuild it asks for runs in this same frame.
-    applyPendingLive();
+    // A queued document first, so the rebuild it asks for runs in this same frame.
+    applyPendingAtBoundary();
     MoonModule* scopes[kPendingScopes];
     uint8_t scopeCount = 0;
     for (auto& slot : preparePending_)
@@ -174,9 +174,9 @@ void Scheduler::preparePending() {
     settleDemands();   // last, so the demands these prepares changed settle in this same frame
 }
 
-bool Scheduler::applyAtFrameBoundary(char* text, LiveDone done, uintptr_t tag, StateSource source) {
+bool Scheduler::applyAtFrameBoundary(char* text, BoundaryDone done, uintptr_t tag, StateSource source) {
     if (!text) return false;
-    for (auto& slot : pendingLive_) {
+    for (auto& slot : pendingAtBoundary_) {
         if (slot.text) continue;
         slot = {text, done, tag, source};
         return true;
@@ -184,10 +184,10 @@ bool Scheduler::applyAtFrameBoundary(char* text, LiveDone done, uintptr_t tag, S
     return false;
 }
 
-void Scheduler::applyPendingLive() {
-    for (auto& slot : pendingLive_) {
+void Scheduler::applyPendingAtBoundary() {
+    for (auto& slot : pendingAtBoundary_) {
         if (!slot.text) continue;
-        const PendingLive entry = slot;
+        const PendingAtBoundary entry = slot;
         slot = {};   // free before the apply, so a done callback may queue the next one
         const StateDocumentResult r = applyStateDocument(*this, entry.text, entry.source);
         platform::free(entry.text);

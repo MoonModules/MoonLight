@@ -2,7 +2,7 @@
 
 A 7 x 7 x 7 cube of 343 addressable RGB LEDs, built from seven identical lattice boards. Four of them run as one picture in SuperSync on the bench, with the cube effects ([Rain](../../moonmodules/light/effects.md#rain), [Planes](../../moonmodules/light/effects.md#planes)) made for it.
 
-**Source:** the cube's design repository, `ewowi/3dlib`, folder `mooncube/`; the power numbers come from its `power.py`, and its README's "Power" and "Next version improvements" sections hold the details. The version described is v0.3.
+**Source:** the cube's design files, in the product owner's private repository: its power model and README, with the figures a builder needs copied here. The version described is v0.3.
 
 ## Build
 
@@ -36,7 +36,7 @@ With one 5 V corner fed, all of the current goes through one standoff stack (0.3
 
 On the pin expander the 5 V goes by wire to one bottom 5 V corner. Both GND corners sit on metal standoffs on the expander's ground, and the 5 V corners stand on nylon.
 
-**Setting it up:** MoonLight has no current limiter, so the Drivers brightness caps the draw, which scales about linearly with it. Brightness 104 of 255 keeps full white near 5 A, the setting until the joints are known to be good, and 166 keeps it near 8 A. Wiring the second 5 V corner makes the full 12.3 A usable. The cube effects light 5 to 20% of the LEDs, so in use the cube draws a fraction of these figures.
+**Setting it up:** MoonLight has no current limiter, so the Drivers brightness caps the draw. On the default CIE 1931 curve, brightness 178 of 255 keeps full white near 5 A, the setting until the joints are known to be good, and 215 keeps it near 8 A; on the linear curve the same currents sit at 104 and 166. Wiring the second 5 V corner makes the full 12.3 A usable. Rain and a thin plane light 5 to 20% of the LEDs, so in use they draw a fraction of these figures; a thick plane or a dense effect lights far more, and the brightness is what holds the line.
 
 The numbers are calculated, none measured: joints of 2 or 10 mΩ, 1 oz copper, the expander's ground taken as perfect, and 4.5 V as the lowest an LED should see, taken from the 1010's datasheet since the V6 datasheet was unreadable.
 

@@ -117,5 +117,11 @@ size_t internalFreeFloor();
 constexpr size_t kInternalFreeFloor = 100 * 1024;
 /// The floor where the network stack queues into PSRAM, leaving internal RAM to WiFi's own receive buffers, the stacks and what interrupts read.
 constexpr size_t kInternalFreeFloorPsramNet = 40 * 1024;
+/// The internal RAM above the floor in `freeInternal`, what an allocator that keeps the floor may take; SIZE_MAX for 0, the platform reporting no free figure.
+inline size_t internalAboveFloor(size_t freeInternal = freeInternalHeap()) {
+    if (freeInternal == 0) return SIZE_MAX;
+    const size_t floor = internalFreeFloor();
+    return freeInternal > floor ? freeInternal - floor : 0;
+}
 
 }  // namespace mm::platform

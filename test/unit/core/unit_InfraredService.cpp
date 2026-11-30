@@ -262,3 +262,18 @@ TEST_CASE("an explicit false disarms a row, so a learn can be canceled") {
     rig.fire(0x2468);
     CHECK(std::strstr(rig.ir->status(), "unassigned") != nullptr);
 }
+
+// On the classic ESP32 and the C3, RMT LEDs' refill owns the interrupt an RMT receiver shares, so the card says the receiver is unavailable rather than "ready".
+TEST_CASE("beside RMT LEDs whose refill owns the interrupt, the receiver says it is unavailable") {
+    struct Unblock { ~Unblock() { mm::platform::setTestIrBlockedByLedRefill(false); } } unblock;
+    Rig rig;
+    mm::platform::setTestIrBlockedByLedRefill(true);
+    REQUIRE(rig.scheduler.setControl("Ir", "pin", "{\"value\":4}") == Scheduler::SetControlResult::Ok);
+    rig.ir->prepare();
+    REQUIRE(rig.ir->status() != nullptr);
+    CHECK(std::strstr(rig.ir->status(), "unavailable beside RMT LEDs") != nullptr);
+    CHECK(rig.ir->severity() == MoonModule::Severity::Warning);
+    mm::platform::setTestIrBlockedByLedRefill(false);
+    rig.ir->prepare();
+    CHECK(std::strcmp(rig.ir->status(), "ready") == 0);
+}

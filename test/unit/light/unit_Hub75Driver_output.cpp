@@ -167,10 +167,16 @@ TEST_CASE("Hub75Driver runs its panel shallower when the asked depth's frame lea
     mm::PortGuard guard;
     struct FreeInternal { explicit FreeInternal(size_t b) { mm::platform::setTestFreeInternalHeap(b); } ~FreeInternal() { mm::platform::setTestFreeInternalHeap(0); } };
     {
-        FreeInternal free(mm::platform::internalFreeFloor() + 4000);   // room for 5-bit's 2560 bytes, short of 6-bit's 6336
+        // The host has no PSRAM, so the 1536-byte correction buffer stays internal too and the frame leaves room for it.
+        FreeInternal free(mm::platform::internalFreeFloor() + 1536 + 4000);   // room for 5-bit's 2560 bytes, short of 6-bit's 6336
         auto w = std::make_unique<WiredDriver>();
         CHECK(w->driver.severity() == mm::MoonModule::Severity::Warning);
         CHECK(std::string(w->driver.status()) == "running 5-bit: 6-bit leaves too little internal RAM for WiFi and the web UI");
+    }
+    {
+        FreeInternal free(mm::platform::internalFreeFloor() + 4000);   // the same room, less the correction buffer: 2464 bytes, short of 5-bit
+        auto w = std::make_unique<WiredDriver>();
+        CHECK(std::string(w->driver.status()) == "running 4-bit: 6-bit leaves too little internal RAM for WiFi and the web UI");
     }
     {
         FreeInternal free(mm::platform::internalFreeFloor() + 500);    // short of even 2-bit's 1024
