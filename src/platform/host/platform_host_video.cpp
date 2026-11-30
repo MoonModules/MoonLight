@@ -124,24 +124,28 @@ bool spawnPosixChild(const char* exe, const char* const* argv, int& stdoutReadFd
     return true;
 }
 
+// Whether the child exited and was reaped within `ms`, polling without blocking.
+bool reapedWithin(pid_t pid, int ms) {
+    int status = 0;
+    for (int waitedMs = 0; waitedMs < ms; waitedMs += 5) {
+        const pid_t r = ::waitpid(pid, &status, WNOHANG);
+        if (r == pid || (r < 0 && errno != EINTR)) return true;
+        ::usleep(5000);
+    }
+    return false;
+}
+
 // Ask the child to end, then force it after a short bounded wait so the calling thread never hangs on a wedged ffmpeg.
 void stopPosixChild(pid_t& pid, int& outFd) {
     if (outFd >= 0) { ::close(outFd); outFd = -1; }
-    if (pid > 0) {
-        ::kill(pid, SIGTERM);
+    if (pid <= 0) return;
+    ::kill(pid, SIGTERM);
+    if (!reapedWithin(pid, 500)) {
+        ::kill(pid, SIGKILL);
         int status = 0;
-        bool reaped = false;
-        for (int waitedMs = 0; waitedMs < 500 && !reaped; waitedMs += 5) {
-            const pid_t r = ::waitpid(pid, &status, WNOHANG);
-            if (r == pid || (r < 0 && errno != EINTR)) reaped = true;
-            else ::usleep(5000);
-        }
-        if (!reaped) {
-            ::kill(pid, SIGKILL);
-            while (::waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
-        }
-        pid = -1;
+        while (::waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
     }
+    pid = -1;
 }
 
 bool spawnFfmpegPosix(HostVideoImpl& impl, const std::string& osPath,
