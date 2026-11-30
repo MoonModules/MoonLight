@@ -242,18 +242,19 @@ bool VideoDemux::findJpegSoi() {
     }
 }
 
-bool VideoDemux::copyJpegMarkerPayload(uint8_t marker, size_t& len) {
-    if (!markerHasLength(marker)) return true;
+// Returns: 0 = copied, -1 = EOF, -2 = Error.
+int VideoDemux::copyJpegMarkerPayload(uint8_t marker, size_t& len) {
+    if (!markerHasLength(marker)) return 0;
     uint8_t segLenBytes[2];
-    if (!readExact(segLenBytes, 2)) return false;
+    if (!readExact(segLenBytes, 2)) return -1;
     const uint16_t segLen = readU16BeBuf(segLenBytes);
-    if (segLen < 2) return fail("corrupt JPEG segment");
-    if (!appendFrameBytes(segLenBytes, 2, len)) return false;
+    if (segLen < 2) { fail("corrupt JPEG segment"); return -2; }
+    if (!appendFrameBytes(segLenBytes, 2, len)) return -2;
     const size_t body = static_cast<size_t>(segLen - 2u);
-    if (!ensureFrameCap(len + body)) return false;
-    if (body > 0 && !readExact(frame_.data() + len, body)) return false;
+    if (!ensureFrameCap(len + body)) return -2;
+    if (body > 0 && !readExact(frame_.data() + len, body)) return -1;
     len += body;
-    return true;
+    return 0;
 }
 
 int VideoDemux::readJpegMarkerAfterFf(size_t& len) {
@@ -277,7 +278,8 @@ int VideoDemux::stepMjpegScan(size_t& len, bool& inScan) {
     if (m < 0) return m;
     if (m == 0xD9) return 1;
     if (m == 0xDA || !inScan) {
-        if (!copyJpegMarkerPayload(static_cast<uint8_t>(m), len)) return -2;
+        const int rc = copyJpegMarkerPayload(static_cast<uint8_t>(m), len);
+        if (rc < 0) return rc;   // a source that ends inside a segment is the end of the clip, as it is between two bytes
         if (m == 0xDA) inScan = true;
     }
     return 0;

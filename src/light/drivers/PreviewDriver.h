@@ -27,7 +27,7 @@ namespace mm {
 ///
 /// ## It thins itself out
 ///
-/// The preview starts coarse, at 1/8 of the lights, and refines to full detail within seconds when the connection carries it. When the connection cannot carry full detail, it keeps showing a regular sample of the lights and the status reads `2 watching · 1/4`. Drop-free stretches earn detail back a step at a time. A slow effect drops nothing, so it never costs detail.
+/// The preview starts with every eighth light along each axis and refines to full detail within seconds when the connection carries it. Where it cannot, it shows a regular sample and the status reads `2 watching · 1/4`; drop-free stretches earn detail back step by step. A slow effect sends every frame, so it keeps its detail.
 ///
 /// ## If the preview looks choppy
 ///

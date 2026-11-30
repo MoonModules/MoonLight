@@ -238,7 +238,7 @@ def expand_fields(text: str, unit) -> str:
 
 
 def controls_of(cls) -> dict:
-    """Each control the `defineControls` the class runs publishes, in order, with its comment: the `///` on the member the `add…` call names, else the run above the call or a `///<` behind it, else the member an accessor in the call returns; empty when there is neither. A call to one of its own methods is followed as the virtual call resolves it, own to the class whose method is being read, so a base's template method and its helpers count, a strategy's too, and a branch on a method returning a literal `true` or `false` follows that value."""
+    """Each control the `defineControls` the class runs publishes, in order, with its comment: the `///` on the member the `add…` call names, else the run above the call or a `///<` behind it, else the member an accessor in the call returns, else empty. A call to one of its own methods is followed as the virtual call resolves it, own to the class whose method is being read, so a base's template method and its helpers count, a strategy's too, and a branch on a method returning a literal `true` or `false` follows that value."""
     controls, entered = {}, set()
 
     def own(node, owner):

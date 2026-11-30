@@ -34,10 +34,7 @@ void GifSource::onControlChanged(const char* controlName, PictureSourceHost& hos
 
 void GifSource::onFileChanged(const char* path, PictureSourceHost& host) {
     if (path && !hasGifExtension(path)) return;
-    if (!host.owner().enabled()) { files_.markStale(); return; }
-    files_.rescan(&hasGifExtension, knobs_.fileIndex);
-    host.rebuildServiceControls();
-    host.requestServicePrepare();
+    onMediaFileChanged(host, &hasGifExtension);
 }
 
 void GifSource::closeStreamAndDecoder() {
@@ -55,7 +52,6 @@ void GifSource::close(PictureSourceHost& /*host*/) {
     active_ = false;
     finished_ = false;
     isStatic_.store(false, std::memory_order_release);
-    loopsDone_ = 0;
     gifW_ = gifH_ = 0;
 }
 
@@ -101,7 +97,7 @@ void GifSource::publishCanvas(PictureSourceHost& host, uint16_t w, uint16_t h) {
 bool GifSource::open(PictureSourceHost& host) {
     close(host);
     knobs_.syncToAtomics();
-    if (files_.needsScan()) files_.rescan(&hasGifExtension, knobs_.fileIndex);
+    rescanIfStale(host, &hasGifExtension);
     if (files_.count() == 0) {
         host.setSourceStatus("no .gif files found", MoonModule::Severity::Status);
         return false;
@@ -137,7 +133,6 @@ bool GifSource::open(PictureSourceHost& host) {
     active_ = true;
     finished_ = false;
     isStatic_.store(false, std::memory_order_release);
-    loopsDone_ = 0;
     clock_.reset(platform::millis());
     nextFrameMediaMs_ = clampedDelayMs(info.delayMs);
     publishStatus(host);
@@ -161,10 +156,7 @@ void GifSource::handleEndOfFile(PictureSourceHost& host, uint64_t posMs, uint32_
         knobs_.stateAtom.store(PlaybackKnobs::kStill, std::memory_order_relaxed);
         return;
     }
-    const bool keepLooping = knobs_.loopAtom.load(std::memory_order_relaxed)
-        || (decoder_.hasLoopExtension()
-            && (decoder_.loopCount() == 0 || loopsDone_ < decoder_.loopCount()));
-    if (!keepLooping) {
+    if (!knobs_.loopAtom.load(std::memory_order_relaxed)) {   // the loop control decides, whatever loop count the file carries
         closeStreamAndDecoder();
         canvas_.resize(0);
         isStatic_.store(true, std::memory_order_release);
@@ -173,13 +165,19 @@ void GifSource::handleEndOfFile(PictureSourceHost& host, uint64_t posMs, uint32_
         return;
     }
 
-    loopsDone_++;
     const uint64_t loopDur = nextFrameMediaMs_ > 0 ? nextFrameMediaMs_ : kDefaultDelayMs;
     clock_.seek(posMs % loopDur, now);
 
     const char* err = nullptr;
     if (!openStreamAtStart(files_.path(knobs_.fileIndex), err)) {
         failWorker(err);
+        return;
+    }
+    if (decoder_.width() != gifW_ || decoder_.height() != gifH_) {
+        // The file was replaced by one of another size. The canvas and the pictures are sized at prepare, so playback rests until the prepare asked for here opens the new file.
+        closeStreamAndDecoder();
+        finished_ = true;
+        host.requestServicePrepare();
         return;
     }
     std::memset(canvas_.data(), 0, canvas_.bytes());

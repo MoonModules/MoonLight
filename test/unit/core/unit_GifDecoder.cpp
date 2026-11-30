@@ -162,10 +162,11 @@ struct MemReader {
     size_t len = 0;
     size_t pos = 0;
     size_t maxChunk = 512;
+    bool failAtEnd = false;   // a read error where the bytes run out, as a card pulled mid-file gives
 
     static int read(void* ctx, uint8_t* dst, size_t maxLen) {
         auto* m = static_cast<MemReader*>(ctx);
-        if (m->pos >= m->len) return 0;
+        if (m->pos >= m->len) return m->failAtEnd ? -1 : 0;
         size_t n = m->len - m->pos;
         if (n > maxLen) n = maxLen;
         if (n > m->maxChunk) n = m->maxChunk;
@@ -395,4 +396,54 @@ TEST_CASE("GifDecoder rejects invalid, oversized, and truncated streams cleanly"
     CHECK(dec.decodeNextFrame(canvas.data(), 4, 4, info) == mm::GifDecoder::FrameStatus::Error);
     dec.close();
     CHECK(dec.workspaceBytes() == 0);
+}
+
+// A Graphic Control Extension applies to the next graphic, and a Plain Text block is one: the image after it is drawn opaque, as a decoder that left the control pending would not.
+TEST_CASE("GifDecoder gives a Plain Text block its control extension, and the next image none") {
+    GifBuilder g;
+    g.header("GIF89a", 2, 2, {0, 0, 0,  200, 10, 20});
+    g.gce(1, 5, /*hasTrans=*/true, /*transIdx=*/1);   // index 1 transparent, for the text
+    g.bytes.insert(g.bytes.end(), {0x21, 0x01, 12, 0, 0, 0, 0, 2, 0, 2, 0, 1, 1, 1, 0, 1, 'A', 0});
+    g.frame(0, 0, 2, 2, {1, 1, 1, 1});
+    g.trailer();
+
+    GifHarness h(g, 2, 2);
+    REQUIRE(h.next(2, 2) == mm::GifDecoder::FrameStatus::Ok);
+    CHECK(h.info.hasDelay == false);              // the delay went with the text too
+    CHECK(pxAt(h.canvas, 2, 0, 0)[0] == 200);     // index 1 drawn, not skipped as transparent
+    CHECK(pxAt(h.canvas, 2, 1, 1)[0] == 200);
+}
+
+// A frame placed wholly beside the canvas and disposed to background leaves the canvas as it is, and the frames after it decode as usual.
+TEST_CASE("GifDecoder disposes a frame placed outside the canvas and decodes on") {
+    GifBuilder g;
+    g.header("GIF89a", 3, 1, {0, 0, 0,  10, 220, 30});
+    g.gce(2, 1);
+    g.frame(600, 0, 1, 1, {1});   // left of 600 on a canvas 3 wide
+    g.gce(1, 1);
+    g.frame(0, 0, 3, 1, {1, 1, 1});
+    g.trailer();
+
+    GifHarness h(g, 3, 1);
+    CHECK(h.next(3, 1) == mm::GifDecoder::FrameStatus::Ok);
+    CHECK(h.next(3, 1) == mm::GifDecoder::FrameStatus::Ok);
+    for (uint16_t x = 0; x < 3; x++) CHECK(pxAt(h.canvas, 3, x, 0)[1] == 220);
+}
+
+// A stream that ends after a frame is the end of the animation; a read that fails there is an error, so a source reports it instead of a still picture.
+TEST_CASE("GifDecoder reports a failed read after a frame as an error, and the end of the bytes as the end") {
+    GifBuilder g;
+    g.header("GIF89a", 2, 2, {0, 0, 0,  200, 10, 20});
+    g.frame(0, 0, 2, 2, {1, 1, 1, 1});   // no trailer: the bytes end at the frame
+
+    GifHarness ends(g, 2, 2);
+    REQUIRE(ends.next(2, 2) == mm::GifDecoder::FrameStatus::Ok);
+    CHECK(ends.next(2, 2) == mm::GifDecoder::FrameStatus::EndOfFile);
+
+    GifHarness fails(g, 2, 2);
+    fails.reader.failAtEnd = true;
+    REQUIRE(fails.next(2, 2) == mm::GifDecoder::FrameStatus::Ok);
+    CHECK(fails.next(2, 2) == mm::GifDecoder::FrameStatus::Error);
+    REQUIRE(fails.dec.error() != nullptr);
+    CHECK(std::string(fails.dec.error()) == "GIF read failed");
 }

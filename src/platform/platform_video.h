@@ -307,7 +307,7 @@ const char* videoFileLastError();
 /// True when `jpegDecodeRgb` can decode baseline JPEG frames on this target.
 bool jpegDecoderAvailable();
 
-/// Decode a baseline JPEG frame into `dst` (at most `maxW` x `maxH` x 3 bytes), downscaling to fit and reporting `outW`/`outH`.
+/// Decode a baseline JPEG frame into `dst` (`maxW` x `maxH` x 3 bytes), scaled to fill that size whatever the source's aspect; `outW`/`outH` report the size written.
 bool jpegDecodeRgb(const uint8_t* jpeg, size_t jpegLen,
                    uint8_t* dst, uint16_t maxW, uint16_t maxH,
                    uint16_t& outW, uint16_t& outH);

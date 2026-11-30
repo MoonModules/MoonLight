@@ -60,12 +60,11 @@ public:
         static constexpr const char* kFits[] = {"fit", "fill", "stretch"};
         static constexpr const char* kSamplings[] = {"point", "area"};
         refreshPictureOptions(/*preserveName=*/true);
-        const uint8_t optCount = pictureCount_ > 0 ? pictureCount_ : 1;
-        controls_.addSelect("picture", picture, pictureNames_, optCount);
+        publishedOptions_ = optionCount();
+        controls_.addSelect("picture", picture, pictureNames_, publishedOptions_);
         const uint8_t picIdx = static_cast<uint8_t>(controls_.count() - 1);
         controls_.setPersistLabel(picIdx);
-        pictureHidden_ = pictureCount_ <= 1;
-        controls_.setHidden(picIdx, pictureHidden_);
+        controls_.setHidden(picIdx, pictureCount_ <= 1);
         controls_.addSelect("fit", fit, kFits, kFitCount);
         controls_.addSelect("sampling", sampling, kSamplings, kSamplingCount);
         controls_.addControl("edgeDepth", edgeDepth, 0, 50);
@@ -87,9 +86,9 @@ public:
         if (pictureListChanged()) rebuildControls();
     }
 
-    /// Rebuild controls when Picture services are added or removed so the selector hides or shows automatically; the walk's prepare may have refreshed the options already, so the selector's own state is compared too.
+    /// Rebuild controls when Picture services are added or removed so the selector offers each one and hides for a single one; the walk's prepare may have refreshed the options already, so the count the selector was published with is compared too.
     void onTreePrepared() override {
-        if (pictureListChanged() || pictureHidden_ != (pictureCount_ <= 1)) rebuildControls();
+        if (pictureListChanged() || publishedOptions_ != optionCount()) rebuildControls();
     }
 
     /// The picture choice, placement, and sampling redraw or resize tables, so all re-prepare.
@@ -277,7 +276,10 @@ private:
         copyPictureName(pictureNames_[picture]);
     }
 
-    bool pictureHidden_ = true;   ///< whether the `picture` select was hidden when the controls were last defined
+    uint8_t publishedOptions_ = 1;   ///< the option count the `picture` select was last published with
+
+    /// The options the `picture` select offers: one per Picture service, and one placeholder when there is none.
+    uint8_t optionCount() const { return pictureCount_ > 0 ? pictureCount_ : 1; }
 
     bool pictureListChanged() const {
         const uint8_t liveCount = PictureService::instanceCount();

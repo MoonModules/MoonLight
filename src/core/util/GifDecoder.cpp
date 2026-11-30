@@ -30,6 +30,7 @@ void GifDecoder::close() {
     loopCount_ = 0;
     hasLoopExt_ = false;
     frameCount_ = 0;
+    readFailed_ = false;
     prevDisposal_ = kDisposeNone;
     prevHadTrans_ = false;
     prevLeft_ = prevTop_ = prevW_ = prevH_ = 0;
@@ -43,19 +44,14 @@ bool GifDecoder::fail(const char* msg) {
 }
 
 int GifDecoder::readByte() {
-    if (readPos_ >= readLen_) {
-        if (!src_.read || !work_) return -1;
-        const int got = src_.read(src_.ctx, readBuf(), kReadBufBytes);
-        if (got <= 0) return -1;
-        readPos_ = 0;
-        readLen_ = static_cast<size_t>(got);
-    }
+    if (readPos_ >= readLen_ && !refillReadBuf()) return -1;
     return readBuf()[readPos_++];
 }
 
 bool GifDecoder::refillReadBuf() {
     if (!src_.read || !work_) return false;
     const int got = src_.read(src_.ctx, readBuf(), kReadBufBytes);
+    if (got < 0) readFailed_ = true;   // a failed read, which the end of the stream (0) is told apart from
     if (got <= 0) return false;
     readPos_ = 0;
     readLen_ = static_cast<size_t>(got);
@@ -186,6 +182,11 @@ bool GifDecoder::parseExtension(GceState& gce) {
     if (label < 0) return false;
     if (label == 0xF9) return parseGraphicControl(gce);
     if (label == 0xFF) return parseApplicationExtension();
+    if (label == 0x01) {   // Plain Text is the graphic its control extension applied to (GIF89a section 23), so the control goes with it
+        if (!skipSubBlocks()) return false;
+        gce = {};
+        return true;
+    }
     return skipSubBlocks();
 }
 
@@ -194,6 +195,7 @@ void GifDecoder::fillCanvasRect(CanvasView cv, const uint8_t rgb[3]) const {
     const uint32_t yEnd = static_cast<uint32_t>(prevTop_) + prevH_;
     const uint32_t maxX = xEnd < cv.w ? xEnd : cv.w;
     const uint32_t maxY = yEnd < cv.h ? yEnd : cv.h;
+    if (prevLeft_ >= maxX) return;   // a rectangle wholly beside the canvas: the row pointer below would point past it
     for (uint32_t y = prevTop_; y < maxY; y++) {
         uint8_t* row = cv.rgb + (static_cast<size_t>(y) * cv.w + prevLeft_) * 3u;
         for (uint32_t x = prevLeft_; x < maxX; x++, row += 3) {
@@ -417,6 +419,7 @@ GifDecoder::FrameStatus GifDecoder::decodeNextFrame(uint8_t* canvasRgb, uint16_t
     for (;;) {
         const int block = readByte();
         if (block < 0) {
+            if (readFailed_) { error_ = "GIF read failed"; return FrameStatus::Error; }
             if (frameCount_ > 0) return FrameStatus::EndOfFile;
             error_ = "GIF stream ended before first frame";
             return FrameStatus::Error;

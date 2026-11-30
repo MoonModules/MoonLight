@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -35,6 +36,8 @@ std::atomic<uint8_t> g_testJpegR{0};
 std::atomic<uint8_t> g_testJpegG{0};
 std::atomic<uint8_t> g_testJpegB{0};
 thread_local const char* g_lastError = nullptr;
+// Held from a pipe's creation until the parent closes its write end, so a child spawned on another thread inherits no pipe but its own: a second holder of the write end would keep the reader from its end of file.
+std::mutex g_spawnMutex;
 
 struct HostVideoImpl {
 #ifdef _WIN32
@@ -46,7 +49,7 @@ struct HostVideoImpl {
 #endif
 };
 
-// Mirror platform_host.cpp's toFsPath() so MoonLight API paths resolve identically and never escape fsRootPath().
+// Mirror platform_host.cpp's toFsPath() so MoonLight API paths resolve identically and stay inside fsRootPath().
 bool resolveApiPath(const char* apiPath, std::string& out) {
     if (!apiPath || !apiPath[0]) return false;
     const char* rootStr = fsRootPath();
@@ -99,6 +102,7 @@ size_t readExactFd(int fd, uint8_t* dst, size_t len, bool& ioError) {
 }
 
 bool spawnPosixChild(const char* exe, const char* const* argv, int& stdoutReadFd, pid_t& outPid) {
+    const std::lock_guard<std::mutex> spawning(g_spawnMutex);
     int outPipe[2] = {-1, -1};
     if (::pipe(outPipe) != 0) return false;
 
@@ -124,7 +128,7 @@ bool spawnPosixChild(const char* exe, const char* const* argv, int& stdoutReadFd
     return true;
 }
 
-// Whether the child exited and was reaped within `ms`, polling without blocking.
+// Whether the child exited and was reaped within `ms`, polling with WNOHANG.
 bool reapedWithin(pid_t pid, int ms) {
     int status = 0;
     for (int waitedMs = 0; waitedMs < ms; waitedMs += 5) {
@@ -135,7 +139,7 @@ bool reapedWithin(pid_t pid, int ms) {
     return false;
 }
 
-// Ask the child to end, then force it after a short bounded wait so the calling thread never hangs on a wedged ffmpeg.
+// Ask the child to end, then force it after a short bounded wait so the calling thread returns within that wait even from a wedged ffmpeg.
 void stopPosixChild(pid_t& pid, int& outFd) {
     if (outFd >= 0) { ::close(outFd); outFd = -1; }
     if (pid <= 0) return;
@@ -173,11 +177,27 @@ bool binaryOnPath(const char* name) {
     return SearchPathA(nullptr, name, ".exe", MAX_PATH, buf, nullptr) != 0;
 }
 
+// As readExactFd: the bytes read, short at the end of the stream, with `ioError` set on a failed read. A pipe ffmpeg closed is the end, any other failure an error.
+size_t readExactHandle(HANDLE h, uint8_t* dst, size_t len, bool& ioError) {
+    size_t got = 0;
+    while (got < len) {
+        DWORD n = 0;
+        if (!ReadFile(h, dst + got, static_cast<DWORD>(len - got), &n, nullptr)) {
+            ioError = GetLastError() != ERROR_BROKEN_PIPE;
+            return got;
+        }
+        if (n == 0) return got;
+        got += static_cast<size_t>(n);
+    }
+    return got;
+}
+
 bool spawnFfmpegWin(HostVideoImpl& impl, const std::string& osPath,
                     uint16_t w, uint16_t h, uint8_t fps, bool loop) {
     SECURITY_ATTRIBUTES sa{};
     sa.nLength = sizeof(sa);
     sa.bInheritHandle = TRUE;
+    const std::lock_guard<std::mutex> spawning(g_spawnMutex);
     HANDLE rd = nullptr, wr = nullptr;
     if (!CreatePipe(&rd, &wr, &sa, 0)) return false;
     SetHandleInformation(rd, HANDLE_FLAG_INHERIT, 0);
@@ -288,22 +308,14 @@ bool videoFileOpen(VideoFileHandle& h, const char* apiPath, uint16_t width, uint
 VideoFrameStatus videoFileReadFrame(VideoFileHandle& h, uint8_t* dst, size_t dstBytes) {
     auto* impl = static_cast<HostVideoImpl*>(h.impl);
     if (!impl || !dst || dstBytes == 0) return VideoFrameStatus::Error;
-#ifdef _WIN32
-    size_t got = 0;
-    while (got < dstBytes) {
-        DWORD n = 0;
-        if (!ReadFile(impl->stdoutRd, dst + got, static_cast<DWORD>(dstBytes - got), &n, nullptr) || n == 0) {
-            return VideoFrameStatus::EndOfFile;
-        }
-        got += static_cast<size_t>(n);
-    }
-    return VideoFrameStatus::Ok;
-#else
     bool ioErr = false;
+#ifdef _WIN32
+    const size_t got = readExactHandle(impl->stdoutRd, dst, dstBytes, ioErr);
+#else
     const size_t got = readExactFd(impl->stdoutFd, dst, dstBytes, ioErr);
+#endif
     if (ioErr) return VideoFrameStatus::Error;
     return got == dstBytes ? VideoFrameStatus::Ok : VideoFrameStatus::EndOfFile;
-#endif
 }
 
 void videoFileClose(VideoFileHandle& h) {

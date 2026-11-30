@@ -14,20 +14,24 @@ namespace mm::test {
 
 /// Scoped temporary filesystem root mounted for GIF and video service tests.
 struct TempMediaFs {
+    /// The root before this one, put back when the fixture leaves.
+    std::string prev;
     /// Host path to the mounted temporary root directory.
     std::string dir;
 
     /// Create and mount a fresh temporary filesystem root prefixed with `prefix`.
-    explicit TempMediaFs(const char* prefix) : dir(mm::uniqueTempDir(prefix)) {
+    explicit TempMediaFs(const char* prefix)
+        : prev(mm::platform::fsRootPath() ? mm::platform::fsRootPath() : ""), dir(mm::uniqueTempDir(prefix)) {
         std::filesystem::create_directories(dir);
         mm::platform::fsUnmount();
         mm::platform::fsSetRoot(dir.c_str());
         REQUIRE(mm::platform::fsMount());
     }
 
-    /// Unmount and delete the temporary directory.
+    /// Unmount, put the earlier root back, and delete the temporary directory.
     ~TempMediaFs() {
         mm::platform::fsUnmount();
+        mm::platform::fsSetRoot(prev.c_str());
         std::error_code ec;
         std::filesystem::remove_all(dir, ec);
     }

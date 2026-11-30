@@ -1205,6 +1205,8 @@ std::filesystem::path toFsPath(const char* path) {
 
 void fsSetRoot(const char* path) {
     fsRoot_ = (path && *path) ? std::filesystem::path(path) : defaultRoot();
+    // A trailing separator leaves an empty last element, which the prefix check in toFsPath matches against no file: stored bare, as a root of "/" already is.
+    if (!fsRoot_.has_filename() && fsRoot_.has_relative_path()) fsRoot_ = fsRoot_.parent_path();
 }
 
 const char* fsRootPath() {

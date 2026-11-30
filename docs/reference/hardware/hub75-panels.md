@@ -44,7 +44,7 @@ Every bit plane is a full scan, so `bitDepth` costs refresh and memory in propor
 
 On the bench (2026-10-06, the MoonHub75's panel on LCD_CAM) 4-bit refreshes at 2,157 Hz, against the 2,441 Hz [ceiling](hub75-refresh.md#how-drivers-set-the-lsb) its shift clock predicts. What a longer chain or deeper color costs: [HUB75 refresh rates](hub75-refresh.md). 6-bit costs about 2 ms more render tick, about 57 against 64 fps.
 
-A panel opens at the deepest `bitDepth` whose frame fits above the internal RAM floor and steps down when it does not. The card's status names the depth it runs.
+On an ESP32 a panel opens at the `bitDepth` the card sets when its frame fits above the internal RAM floor, and one plane shallower at a time until it does. The card's status names the depth it runs. A Raspberry Pi has no such floor, so its panel runs the depth the card sets.
 
 If a panel flickers, `refresh` is the measured rate to report. Flicker only in the dark areas, while bright ones hold still, is a refresh rate too low: a dim pixel is lit for one short pulse a refresh, and the eye catches the short pulse first.
 

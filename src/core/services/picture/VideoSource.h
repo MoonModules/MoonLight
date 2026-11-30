@@ -28,14 +28,14 @@ public:
 
     /// Rescan the files when the list is stale, then publish the playback controls.
     void defineControls(ControlList& controls, PictureSourceHost& host) override {
-        if (host.owner().enabled() && files_.needsScan()) files_.rescan(&hasVideoExtension, knobs_.fileIndex);
+        if (host.owner().enabled() && !host.workerRunning() && files_.needsScan()) files_.rescan(&hasVideoExtension, knobs_.fileIndex);
         addPlaybackControls(controls);
     }
     /// Return true when changing `controlName` requires re-opening the video file.
     bool affectsPrepare(const char* controlName) const override;
     /// Apply live speed, loop, or pause changes via atomics.
     void onControlChanged(const char* controlName, PictureSourceHost& host) override;
-    /// Rescan available video files when a supported media file changes on disk.
+    /// Scan the video files again when a supported media file changes on disk.
     void onFileChanged(const char* path, PictureSourceHost& host) override;
 
     /// Open the selected video file, allocate double buffers, and prepare playback.
@@ -64,6 +64,7 @@ private:
     bool decodeOneFrame(PictureSourceHost& host, bool& outEof, const char*& outErr);
     bool decodeDemuxFrame(PictureSourceHost& host, uint8_t* buf, bool& outEof, const char*& outErr);
     void handleEndOfFile(uint64_t posMs, uint32_t now);
+    void failWorker(const char* err);
     void publishStatus(PictureSourceHost& host);
 
     VideoDemux demux_;

@@ -38,7 +38,7 @@ public:
     virtual uint8_t* beginWrite() = 0;
     /// Publish the write buffer at `w` x `h` and bump the frame generation.
     virtual void endWrite(uint16_t w, uint16_t h) = 0;
-    /// Release the write buffer while leaving the published frame unchanged.
+    /// Release the write buffer under the generation the frame had. With two pictures the published one is untouched; with one, the pixels already written stay in it until the next publish.
     virtual void abortWrite() = 0;
 
     /// Record the clock time of the latest live frame arrival for stale-picture dropping.

@@ -110,7 +110,7 @@ TEST_CASE("VideoSource plays embedded raw MJPEG and AVI, loops, ignores PPM/MP4 
         0xFF, 0xD8, 0xFF, 0xDA, 0x00, 0x04, 0x01, 0x00, 0x66, 0xFF, 0xD9
     };
     fs.writeBytes("/videos/clip.mjpg", mjpg);
-    // PPM is no user format and MP4 is computer-only: neither appears in board video scans.
+    // PPM is a test fixture and MP4 is computer-only: board video scans list AVI and MJPEG alone.
     fs.writeBytes("/videos/fixture.ppm", {'P', '6', '\n', '1', ' ', '1', '\n', '2', '5', '5', '\n', 255, 0, 0});
     fs.writeBytes("/videos/h264_only.mp4", {0, 0, 0, 8, 'f', 't', 'y', 'p'});
 
@@ -130,11 +130,54 @@ TEST_CASE("VideoSource plays embedded raw MJPEG and AVI, loops, ignores PPM/MP4 
     // Uploading an alphabetically earlier video keeps the active selection on /videos/clip.mjpg.
     fs.writeBytes("/videos/alpha.mjpg", mjpg);
     svc.onFileChanged("/videos/alpha.mjpg");
+    svc.prepare();   // the frame boundary: the scan waits for it, since the task plays from the list
     CHECK(vsrc->scannedFileCount() == 2);
     CHECK(std::string(vsrc->scannedFile(vsrc->fileIndex())) == "/videos/clip.mjpg");
 
     svc.release();
     CHECK(svc.dynamicBytes() == 0);
+}
+
+namespace {
+// The status once it starts with `prefix`, read as the main thread reads the worker's state each second; empty after two seconds of other text.
+std::string statusStarting(mm::PictureService& svc, const char* prefix) {
+    for (int i = 0; i < 400; i++) {
+        svc.tick1s();
+        if (svc.status() && std::string(svc.status()).rfind(prefix, 0) == 0) return svc.status();
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    return {};
+}
+}  // namespace
+
+// A file that ends before its first frame shows no picture, so its status is an error, where "still" would name a picture that is absent.
+TEST_CASE("a video file with no frame in it reports an error, not a still picture") {
+    TempFs fs;
+    ForceEmbeddedGuard guard(1, 2, 3);
+    fs.writeBytes("/videos/empty.mjpg", {0x00, 0x01, 0x02});
+
+    mm::PictureService svc;
+    prepareVideoService(svc, "EmptyVid", 12, 8);
+    CHECK(statusStarting(svc, "video error: ") == "video error: no frames in the file");
+    CHECK(svc.severity() == mm::MoonModule::Severity::Warning);
+    svc.release();
+}
+
+// A looping clip whose file is gone at the restart says why it stopped, where "finished" would hide that the loop was refused.
+TEST_CASE("a looping video whose file is gone at the restart reports the error") {
+    TempFs fs;
+    ForceEmbeddedGuard guard(77, 188, 99);
+    fs.writeBytes("/videos/clip.mjpg", {
+        0xFF, 0xD8, 0xFF, 0xDA, 0x00, 0x04, 0x01, 0x00, 0x55, 0xFF, 0xD9,
+        0xFF, 0xD8, 0xFF, 0xDA, 0x00, 0x04, 0x01, 0x00, 0x66, 0xFF, 0xD9
+    });
+
+    mm::PictureService svc;
+    auto* vsrc = prepareVideoService(svc, "GoneVid", 12, 8);
+    REQUIRE(waitForDecoded(vsrc, 3));   // looping
+    std::filesystem::remove(fs.osPath("videos/clip.mjpg"));
+    CHECK(statusStarting(svc, "video error: ") == "video error: video file could not be opened");
+    svc.release();
 }
 
 TEST_CASE("VideoSource plays shipped RIFF AVI MJPEG fixture on the embedded path") {
@@ -174,8 +217,11 @@ TEST_CASE("VideoSource decodes real MP4 (H.264) and WebM via long-lived host ffm
     const std::string cmdWebm = "ffmpeg -y -hide_banner -loglevel error -f lavfi -i color=c=0x10E0FF:s=32x24:d=0.3:r=20 "
                                 "-c:v libvpx \"" + webmPath + "\"";
 
-    REQUIRE(std::system(cmdMp4.c_str()) == 0);
-    REQUIRE(std::system(cmdWebm.c_str()) == 0);
+    // The fixtures need an ffmpeg built with libx264 and libvpx, which a distribution's build may leave out: without them there is nothing to play.
+    if (std::system(cmdMp4.c_str()) != 0 || std::system(cmdWebm.c_str()) != 0) {
+        MESSAGE("skipped: this ffmpeg encodes no libx264 or libvpx fixture");
+        return;
+    }
 
     {
         mm::PictureService svc;

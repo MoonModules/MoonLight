@@ -42,6 +42,19 @@ void bootLayer(mm::Scheduler& scheduler, mm::FilesystemModule*& fs, mm::Layer*& 
 
 }  // namespace
 
+// A root typed with a trailing separator, as a shell's tab completion leaves it, is the same directory: every file under it resolves.
+TEST_CASE("A settings directory given with a trailing separator serves its files") {
+    const std::string root = mm::systemTempDir() + "/mm_root_slash_" + std::to_string(mm::platform::millis());
+    mm::platform::fsSetRoot((root + "/").c_str());
+    REQUIRE(mm::platform::fsMount());
+    CHECK(std::string(mm::platform::fsRootPath()) == root);
+    CHECK(mm::platform::fsWriteAtomic("/a/b.txt", "x", 1));
+    CHECK(mm::platform::fsExists("/a/b.txt"));
+
+    mm::platform::fsSetRoot("");
+    std::filesystem::remove_all(root);
+}
+
 // The settings directory is created when the filesystem mounts, not left for the first save to discover. A shipped binary starts in a directory that has never held one, and before this the first WRITE was what failed, then every write after it, once per save, forever.
 TEST_CASE("A settings directory that does not exist yet is created when the filesystem mounts") {
     const std::string root = mm::systemTempDir() + "/mm_root_new_" + std::to_string(mm::platform::millis());

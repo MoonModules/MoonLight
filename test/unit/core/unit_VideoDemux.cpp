@@ -168,6 +168,21 @@ TEST_CASE("VideoDemux scans concatenated MJPEG frames while skipping decoy EOI i
     CHECK(demux.workspaceBytes() == 0);
 }
 
+// A recording cut short ends its clip wherever the cut falls: inside a marker segment as between two bytes, so a looping source starts again instead of stopping on an error.
+TEST_CASE("VideoDemux ends the clip at a frame cut off inside a marker segment") {
+    DummyModule owner;
+    std::vector<uint8_t> stream = makeFakeJpeg(0xAA, /*withDecoyEoi=*/false);
+    stream.insert(stream.end(), {0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 'J', 'F'});   // an APP0 of 16 bytes, 2 of them there
+
+    MemReader reader{stream.data(), stream.size(), 0, 7};
+    mm::VideoDemux demux(owner);
+    REQUIRE(demux.open(reader.source(), mm::VideoDemux::Format::Mjpeg));
+    mm::VideoDemux::Frame whole{}, cut{};
+    CHECK(demux.readNextFrame(whole) == mm::VideoDemux::FrameStatus::Ok);
+    CHECK(demux.readNextFrame(cut) == mm::VideoDemux::FrameStatus::EndOfFile);
+    CHECK(demux.error() == nullptr);
+}
+
 TEST_CASE("VideoDemux preserves leading bytes when raw MJPEG frame grows past 8 KB") {
     DummyModule owner;
     std::vector<uint8_t> big = {0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x06, 0x12, 0x34, 0x56, 0x78,

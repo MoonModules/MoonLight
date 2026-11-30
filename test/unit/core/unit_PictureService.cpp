@@ -14,6 +14,7 @@
 #include <cstring>
 #include <string>
 #include <thread>
+#include <vector>
 
 namespace {
 // A service drawing a `w` x `h` test pattern, as the UI's prepare does.
@@ -28,11 +29,31 @@ struct Picture {
     }
 };
 const uint8_t* pixel(const mm::PictureFrame& f, uint32_t x, uint32_t y) { return f.rgb + (y * f.width + x) * 3; }
-// The active service's frame, read through a Reader as an effect does.
+// The active service's frame, read through a Reader as an effect does. A writing task holds the lock for a swap, or for a whole decode on one picture, so the read tries again as an effect's next tick does.
 mm::PictureFrame current() {
-    const mm::PictureService::Reader r;
-    REQUIRE(bool(r));
-    return r.frame();
+    for (int i = 0; i < 400; i++) {
+        const mm::PictureService::Reader r;
+        if (r) return r.frame();
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    FAIL("the picture stayed locked for two seconds");
+    return {};
+}
+// The option labels the control `name` offers.
+std::vector<std::string> optionsOf(const mm::PictureService& svc, const char* name) {
+    std::vector<std::string> labels;
+    for (uint8_t i = 0; i < svc.controls().count(); i++) {
+        const mm::ControlDescriptor& c = svc.controls()[i];
+        if (std::strcmp(c.name, name) != 0) continue;
+        const auto* options = reinterpret_cast<const char* const*>(c.aux);
+        for (int32_t k = 0; k < c.max; k++) labels.emplace_back(options[k]);
+    }
+    return labels;
+}
+bool hasControl(const mm::PictureService& svc, const char* name) {
+    for (uint8_t i = 0; i < svc.controls().count(); i++)
+        if (std::strcmp(svc.controls()[i].name, name) == 0) return true;
+    return false;
 }
 }  // namespace
 
@@ -58,13 +79,17 @@ TEST_CASE("the test pattern publishes the test card") {
 // Self-registered sources expose only what this build can open: test pattern, gif, and video everywhere, plus usb capture where supported.
 TEST_CASE("the source list holds only what the build can open") {
     Picture p(16, 9);
-    uint8_t options = 0;
-    for (uint8_t i = 0; i < p.svc.controls().count(); i++)
-        if (std::strcmp(p.svc.controls()[i].name, "source") == 0) options = p.svc.controls()[i].max;
+    const std::vector<std::string> labels = optionsOf(p.svc, "source");
+    const auto offers = [&](const char* label) {
+        for (const std::string& l : labels) if (l == label) return true;
+        return false;
+    };
+    CHECK(offers("test pattern"));
+    CHECK(offers("gif"));
+    CHECK(offers("video"));
+    CHECK(offers("usb capture") == mm::platform::hasUsbVideo);
     const uint8_t total = mm::PictureService::registeredSourceCount();
-    const uint8_t expected = mm::platform::hasUsbVideo ? total : static_cast<uint8_t>(total - 1u);
-    CHECK(options == expected);
-    CHECK(expected >= 3);
+    CHECK(labels.size() == (mm::platform::hasUsbVideo ? total : total - 1u));
 }
 
 // A consumer compares generations to skip a picture it already sampled, so a new size is a new generation.
@@ -90,6 +115,12 @@ TEST_CASE("with no Picture service the frame is empty") {
 }
 
 namespace {
+// Whether the picture is one value throughout, as each picture the writer below publishes is.
+bool oneValue(const mm::PictureFrame& f) {
+    const size_t bytes = static_cast<size_t>(f.width) * f.height * 3;
+    for (size_t i = 1; i < bytes; i++) if (f.rgb[i] != f.rgb[0]) return false;
+    return true;
+}
 // A writer task publishing `pictures` whole pictures, each one value throughout, while this thread reads: every picture read must be whole.
 void writeWhileReading(Picture& p, int pictures) {
     // A uniform first picture, since the test pattern the service starts with is not one value throughout.
@@ -97,27 +128,30 @@ void writeWhileReading(Picture& p, int pictures) {
     std::memset(p.svc.beginWrite(), 0, seed);
     p.svc.endWrite();
     std::atomic<bool> done{false};
+    std::atomic<int> reads{0};
     std::thread writer([&] {
         const size_t bytes = static_cast<size_t>(p.svc.width) * p.svc.height * 3;
-        for (int k = 1; k <= pictures; k++) {
+        // The writer keeps publishing until the reader has read between its pictures, so a loaded machine cannot let it finish unread; the last picture's value repeats past `pictures`.
+        for (int k = 1; k <= pictures || reads < 20; k++) {
             uint8_t* px = p.svc.beginWrite();
-            for (size_t i = 0; i < bytes; i++) px[i] = static_cast<uint8_t>(k);
+            const uint8_t value = static_cast<uint8_t>(k < pictures ? k : pictures);
+            for (size_t i = 0; i < bytes; i++) px[i] = value;
             p.svc.endWrite();
         }
         done = true;
     });
-    int torn = 0, reads = 0;
-    while (!done || reads == 0) {   // at least one read, since a loaded machine can let the writer finish first
-        const mm::PictureService::Reader r;
-        if (!r) continue;   // the writer holds it: an effect samples on the next tick
-        const mm::PictureFrame& f = r.frame();
-        const size_t bytes = static_cast<size_t>(f.width) * f.height * 3;
-        for (size_t i = 1; i < bytes; i++) if (f.rgb[i] != f.rgb[0]) { torn++; break; }
-        reads++;
+    int torn = 0;
+    while (!done) {
+        if (const mm::PictureService::Reader r; r) {   // else the writer holds it: an effect samples on the next tick
+            if (!oneValue(r.frame())) torn++;
+            reads++;
+        }
+        // A pause between reads, as an effect's ticks have: the writer sleeps while it waits for the lock, and a reader spinning on it would leave that wait no gap.
+        std::this_thread::sleep_for(std::chrono::microseconds(100));
     }
     writer.join();
     CHECK(torn == 0);
-    CHECK(reads > 0);
+    CHECK(reads >= 20);   // read while the writer was still publishing
     CHECK(current().rgb[0] == static_cast<uint8_t>(pictures));   // the last picture is the one shown
 }
 }  // namespace
@@ -237,7 +271,19 @@ TEST_CASE("a failed open reports the step the platform stopped at") {
     mm::platform::setTestVideoCaptureFormats(nullptr, 0);
 }
 
-// A board whose USB port has nothing on it says so, rather than failing or waiting on a device.
+// A source switch that waited for its worker lands in prepare, after the controls were built for the old source. The controls follow it there, so each one points at the source now active.
+TEST_CASE("a source switched at prepare publishes the new source's controls") {
+    Picture p(16, 9);
+    REQUIRE_FALSE(hasControl(p.svc, "file"));
+    const std::vector<std::string> sources = optionsOf(p.svc, "source");
+    for (size_t i = 0; i < sources.size(); i++)
+        if (sources[i] == "gif") p.svc.source = static_cast<uint8_t>(i);   // the value set, the switch still to come
+    p.svc.prepare();
+    CHECK(hasControl(p.svc, "file"));   // the gif source's own control
+    p.svc.release();
+}
+
+// A board whose USB port has nothing on it says so, rather than failing or waiting on a device. The pictures sized for the capture go back while that status stays, so the board holds no picture memory for a grabber that is absent.
 TEST_CASE("the usb capture source without a grabber reports it") {
     mm::platform::setTestVideoCaptureFormats(nullptr, 0);
     Picture p(64, 48);
@@ -246,6 +292,9 @@ TEST_CASE("the usb capture source without a grabber reports it") {
     REQUIRE(p.svc.status() != nullptr);
     CHECK(std::string(p.svc.status()) == "no grabber attached");
     CHECK(p.svc.severity() == mm::MoonModule::Severity::Warning);
+    CHECK_FALSE(p.svc.twoBuffers());
+    CHECK(p.svc.dynamicBytes() == 0);
+    CHECK(current().rgb == nullptr);
     p.svc.release();
 }
 
@@ -304,13 +353,15 @@ TEST_CASE("the usb capture with one picture publishes, and the status says it ru
     p.svc.release();
 }
 
-// Switching back stops the decode and draws the card, so the grabber is released rather than still writing.
+// Switching back stops the decode and draws the card, so the grabber is released rather than still writing. The capture's status text lives in the capture source, so the switch clears it before the source goes.
 TEST_CASE("switching away from the capture stops its task") {
     Grabber g(320, 240, 30, 0, 0, 0);
     Picture p(160, 120);
     uint32_t was = 0;
     REQUIRE(startCapture(p, was));
+    REQUIRE(captureStatus(p.svc).rfind("live, ", 0) == 0);   // text held in the capture source
     REQUIRE(p.svc.selectSourceByName("test pattern"));
+    CHECK(p.svc.status() == nullptr);                        // cleared with it, where the next source's storage would be read
     p.svc.prepare();
     mm::platform::VideoCaptureHandle again;
     CHECK(mm::platform::videoCaptureInit(again, 320, 240, 30));   // the grabber was let go, so it opens anew

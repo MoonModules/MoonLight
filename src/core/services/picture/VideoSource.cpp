@@ -40,10 +40,7 @@ void VideoSource::onControlChanged(const char* controlName, PictureSourceHost& h
 
 void VideoSource::onFileChanged(const char* path, PictureSourceHost& host) {
     if (path && !hasVideoExtension(path)) return;
-    if (!host.owner().enabled()) { files_.markStale(); return; }
-    files_.rescan(&hasVideoExtension, knobs_.fileIndex);
-    host.rebuildServiceControls();
-    host.requestServicePrepare();
+    onMediaFileChanged(host, &hasVideoExtension);
 }
 
 void VideoSource::closeBackend() {
@@ -126,7 +123,7 @@ bool VideoSource::open(PictureSourceHost& host) {
     close(host);
     knobs_.syncToAtomics();
 
-    if (files_.needsScan()) files_.rescan(&hasVideoExtension, knobs_.fileIndex);
+    rescanIfStale(host, &hasVideoExtension);
     if (files_.count() == 0) {
         host.setSourceStatus("no video files found", MoonModule::Severity::Status);
         return false;
@@ -211,10 +208,19 @@ void VideoSource::handleEndOfFile(uint64_t posMs, uint32_t now) {
         clipFrameIdx_ = 0;
         return;
     }
+    if (decoded == 0) err = "no frames in the file";   // a clip that ends before its first frame shows no picture, so it is no still
+    if (err) { failWorker(err); return; }              // as is a restart the loop asked for and the file refused
     closeBackend();
     finished_ = true;
-    knobs_.stateAtom.store(decoded <= 1 ? PlaybackKnobs::kStill : PlaybackKnobs::kFinished,
+    knobs_.stateAtom.store(decoded == 1 ? PlaybackKnobs::kStill : PlaybackKnobs::kFinished,
                            std::memory_order_relaxed);
+}
+
+void VideoSource::failWorker(const char* err) {
+    knobs_.errorAtom.store(err ? err : "video decode failed", std::memory_order_release);
+    knobs_.stateAtom.store(PlaybackKnobs::kError, std::memory_order_relaxed);
+    closeBackend();
+    finished_ = true;
 }
 
 void VideoSource::stepTask(PictureSourceHost& host, uint32_t waitMs) {
@@ -238,10 +244,7 @@ void VideoSource::stepTask(PictureSourceHost& host, uint32_t waitMs) {
         return;
     }
     if (eof) { handleEndOfFile(posMs, now); return; }
-    knobs_.errorAtom.store(err ? err : "video decode failed", std::memory_order_release);
-    knobs_.stateAtom.store(PlaybackKnobs::kError, std::memory_order_relaxed);
-    closeBackend();
-    finished_ = true;
+    failWorker(err);
 }
 
 void VideoSource::tick1s(PictureSourceHost& host) {

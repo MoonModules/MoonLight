@@ -122,6 +122,7 @@ void PictureService::destroyActiveSource() {
     if (!activeSource_) return;
     activeSource_->close(*this);
     activeSource_->releaseResources();
+    clearStatus();   // a source's status text lives in the source, and the slot holds only its pointer
     activeSource_->~PictureSource();
     activeSource_ = nullptr;
     activeSourceId_ = 0xFF;
@@ -197,12 +198,18 @@ void PictureService::onDemandChanged() {
 }
 
 void PictureService::prepare() {
+    const uint8_t sourceBefore = activeSourceId_;
     syncSourceSelection();
+    // A source switch that waited for its worker lands here, after the controls were last built: they publish the source now active, as its descriptors point into the storage the two share.
+    if (activeSourceId_ != sourceBefore) rebuildControls();
     shownApplied_ = shown();
     if (!stopWorker()) return;   // tick1s retries once the worker is gone
     if (activeSource_) activeSource_->close(*this);
     if (!shownApplied_) {
-        if (activeSource_) activeSource_->releaseResources();
+        if (activeSource_) {
+            activeSource_->releaseResources();
+            rebuildControls();   // the released file list held the file select's option strings
+        }
         freePictures();
         return;
     }
@@ -210,16 +217,20 @@ void PictureService::prepare() {
         freePictures();
         return;
     }
-    if (!activeSource_->open(*this)) return;
-    if (activeSource_->runsInTask()) startWorker();
+    // A source that failed to open, or to get a task to run in, has no frame to fill the pictures with: its status stays and the pictures go.
+    if (!activeSource_->open(*this) || (activeSource_->runsInTask() && !startWorker())) dropPictures();
 }
 
-void PictureService::freePictures() {
+void PictureService::dropPictures() {
     a_.resize(0);
     b_.resize(0);
     front_ = back_ = nullptr;
     bufW_ = bufH_ = 0;
     frame_ = PictureFrame{nullptr, 0, 0, frame_.generation + 1};
+}
+
+void PictureService::freePictures() {
+    dropPictures();
     setStatus("idle: no Picture effect shows it", Severity::Status);
 }
 
@@ -288,15 +299,15 @@ void PictureService::requestServicePrepare() {
     if (Scheduler* s = Scheduler::instance()) s->requestPrepare(this);
 }
 
-void PictureService::startWorker() {
+bool PictureService::startWorker() {
     stop_.store(false, std::memory_order_release);
     workerExited_.store(false, std::memory_order_release);
     const uint32_t stackBytes = activeSource_ ? activeSource_->workerStackBytes() : 4096u;
-    if (!platform::spawnPinnedTask(task_, "mmPicCap", &workerTrampoline, this, stackBytes, 6, 1)) {
-        workerExited_.store(true, std::memory_order_release);
-        if (activeSource_) activeSource_->close(*this);
-        setStatus("no task for the capture", Severity::Error);
-    }
+    if (platform::spawnPinnedTask(task_, "mmPicCap", &workerTrampoline, this, stackBytes, 6, 1)) return true;
+    workerExited_.store(true, std::memory_order_release);
+    if (activeSource_) activeSource_->close(*this);
+    setStatus("no task for the capture", Severity::Error);
+    return false;
 }
 
 bool PictureService::stopWorker() {
@@ -322,10 +333,10 @@ void PictureService::workerTrampoline(void* self) {
 void PictureService::runWorker() {
     while (!stop_.load(std::memory_order_acquire)) {
         if (activeSource_) activeSource_->stepTask(*this, kFrameWaitMs);
-        // A tick of sleep per pass, whatever the source did: a decoder running behind never blocks, and a priority-6 loop without a wait starves every task under it on its core.
+        // A tick of sleep per pass, whatever the source did: a decoder running behind keeps decoding, and a priority-6 loop running straight on starves every task under it on its core.
         platform::delayMs(1);
     }
-    workerExited_.store(true, std::memory_order_release);   // the last access to this: a stop that timed out frees nothing under the loop until it is set
+    workerExited_.store(true, std::memory_order_release);   // the last access to this: a stop that timed out keeps the source and buffers until it is set
 }
 
 void PictureService::tick1s() MM_NONBLOCKING {
@@ -341,10 +352,13 @@ void PictureService::tick1s() MM_NONBLOCKING {
 }
 
 void PictureService::dropStalePicture() MM_NONBLOCKING {
-    if (!staleMs || platform::millis() - lastFrameMs_.load(std::memory_order_relaxed) <= staleMs) return;
-    if (!lock_.tryAcquire()) return;
+    if (!staleMs) return;
+    // The lock first, then the age: a source marks its frame before it publishes under this lock, so the age read here is the age of the frame cleared.
+    const LockGuard held(lock_);
+    if (!held) return;
+    const uint32_t last = lastFrameMs_.load(std::memory_order_relaxed);   // read before the clock, so a mark landing between the two reads as fresh
+    if (platform::millis() - last <= staleMs) return;
     if (frame_.rgb) frame_ = PictureFrame{nullptr, 0, 0, frame_.generation + 1};
-    lock_.release();
 }
 
 void PictureService::release() {

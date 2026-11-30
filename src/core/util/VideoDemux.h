@@ -37,7 +37,7 @@ public:
     struct Frame {
         /// Delivery mode: `JpegBytes` when `jpeg` holds the compressed frame.
         FramePayload payload = FramePayload::None;
-        /// Pointer to compressed JPEG bytes when `payload == FramePayload::JpegBytes`.
+        /// Pointer to compressed JPEG bytes when `payload == FramePayload::JpegBytes`, into the demuxer's own buffer: valid until the next `readNextFrame()` or `close()`.
         const uint8_t* jpeg = nullptr;
         /// Byte length of `jpeg`.
         size_t jpegLen = 0;
@@ -58,7 +58,7 @@ public:
     /// Open `src` as `format`, parsing any container header and allocating scratch buffers.
     bool open(ByteSource src, Format format);
 
-    /// Read the next frame, returning its JPEG bytes in `out.jpeg`.
+    /// Read the next frame, returning its JPEG bytes in `out.jpeg`, which the next read or `close()` overwrites.
     FrameStatus readNextFrame(Frame& out);
 
     /// Release all buffers and reset parser state.
@@ -100,7 +100,7 @@ private:
     bool appendFrameByte(uint8_t b, size_t& len);
     bool appendFrameBytes(const uint8_t* src, size_t n, size_t& len);
     bool findJpegSoi();
-    bool copyJpegMarkerPayload(uint8_t marker, size_t& len);
+    int copyJpegMarkerPayload(uint8_t marker, size_t& len);
     int readJpegMarkerAfterFf(size_t& len);
     int stepMjpegScan(size_t& len, bool& inScan);
     FrameStatus readMjpegFrame(Frame& out);

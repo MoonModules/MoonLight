@@ -28,14 +28,14 @@ public:
 
     /// Rescan the files when the list is stale, then publish the playback controls.
     void defineControls(ControlList& controls, PictureSourceHost& host) override {
-        if (host.owner().enabled() && files_.needsScan()) files_.rescan(&hasGifExtension, knobs_.fileIndex);
+        if (host.owner().enabled() && !host.workerRunning() && files_.needsScan()) files_.rescan(&hasGifExtension, knobs_.fileIndex);
         addPlaybackControls(controls);
     }
     /// Return true when changing `controlName` requires re-opening the GIF stream.
     bool affectsPrepare(const char* controlName) const override;
     /// Apply live speed, loop, or pause changes via atomics.
     void onControlChanged(const char* controlName, PictureSourceHost& host) override;
-    /// Rescan available GIF files when a `.gif` file changes on disk.
+    /// Scan the GIF files again when a `.gif` file changes on disk.
     void onFileChanged(const char* path, PictureSourceHost& host) override;
 
     /// Open the selected GIF, size buffers, and publish the first frame.
@@ -76,7 +76,6 @@ private:
     std::atomic<bool> isStatic_{false};
     std::atomic<size_t> workspaceBytes_{0};
     uint64_t nextFrameMediaMs_ = 0;
-    uint16_t loopsDone_ = 0;
     uint16_t gifW_ = 0;
     uint16_t gifH_ = 0;
     bool streamOpen_ = false;

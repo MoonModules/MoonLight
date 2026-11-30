@@ -41,14 +41,16 @@ struct ScanLevel {
     static constexpr size_t kCap = 128;
     char names[kMax][kCap];
     bool isDir[kMax];
+    MediaFileList::MatchFn match = nullptr;
     uint8_t count = 0;
     bool skipped = false;
 };
 
 void collectScanEntry(const char* name, bool isDir, uint32_t, void* user) {
     auto* lvl = static_cast<ScanLevel*>(user);
-    if (lvl->count >= ScanLevel::kMax) return;
     if (!name || name[0] == '.') return;
+    if (!isDir && !(lvl->match && lvl->match(name))) return;   // only a folder or a matching file takes a slot, so a folder full of other files hides none
+    if (lvl->count >= ScanLevel::kMax) { lvl->skipped = true; return; }
     if (std::strlen(name) >= sizeof(lvl->names[0])) { lvl->skipped = true; return; }
     copyBounded(lvl->names[lvl->count], sizeof(lvl->names[0]), name);
     lvl->isDir[lvl->count] = isDir;
@@ -87,17 +89,16 @@ void MediaFileList::visitEntry(const char* dir, const char* name, bool isDir, ui
     char child[kPathCap];
     if (!joinPath(dir, name, child, sizeof(child))) { scanSkipped_ = true; return; }
     if (isDir) { scanDir(child, static_cast<uint8_t>(depth + 1), match); return; }
-    if (match && match(name)) {
-        copyBounded(fileNames_.data() + static_cast<size_t>(fileCount_) * kPathCap, kPathCap, child);
-        fileCount_++;
-    }
+    copyBounded(fileNames_.data() + static_cast<size_t>(fileCount_) * kPathCap, kPathCap, child);
+    fileCount_++;
 }
 
 void MediaFileList::scanDir(const char* dir, uint8_t depth, MatchFn match) {
     if (depth > kMaxScanDepth || fileCount_ >= kMaxFiles) return;
     void* raw = platform::alloc(sizeof(ScanLevel));
-    if (!raw) return;
+    if (!raw) { scanned_ = false; return; }   // a folder left unread: the list stays stale, so the next open scans again
     auto& lvl = *static_cast<ScanLevel*>(raw);
+    lvl.match = match;
     lvl.count = 0;
     lvl.skipped = false;
     struct Freer { void* p; ~Freer() { platform::free(p); } } freer{raw};
@@ -185,10 +186,11 @@ bool PlaybackKnobs::applyControlChange(const char* controlName) {
     }
     if (std::strcmp(controlName, "paused") == 0) {
         pausedAtom.store(paused, std::memory_order_relaxed);
-        const uint8_t cur = stateAtom.load(std::memory_order_relaxed);
-        if (cur == kPlaying || cur == kPaused) {
-            stateAtom.store(paused ? kPaused : kPlaying, std::memory_order_relaxed);
-        }
+        // Compare-and-exchange, so a state the worker stores meanwhile (an error, the end) stays.
+        const uint8_t want = paused ? kPaused : kPlaying;
+        uint8_t cur = stateAtom.load(std::memory_order_relaxed);
+        while ((cur == kPlaying || cur == kPaused)
+               && !stateAtom.compare_exchange_weak(cur, want, std::memory_order_relaxed)) {}
         return true;
     }
     return false;

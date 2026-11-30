@@ -48,7 +48,7 @@ public:
         SourceAvailable available;
         /// Factory constructing the source in-place.
         SourceFactory make;
-        /// Deterministic sort key so cross-TU static-init order never shifts the default source.
+        /// Deterministic sort key, so the default source is the same whatever order translation units initialize in.
         uint8_t order;
     };
 
@@ -98,7 +98,7 @@ public:
         controls_.setPersistLabel(static_cast<uint8_t>(controls_.count() - 1));
         if (activeSource_) activeSource_->defineControls(controls_, *this);
         controls_.addControl("staleMs", staleMs, 100, 10000);
-        controls_.setHidden(static_cast<uint8_t>(controls_.count() - 1), !activeSource_ || !activeSource_->isLive());   // a file source never goes stale
+        controls_.setHidden(static_cast<uint8_t>(controls_.count() - 1), !activeSource_ || !activeSource_->isLive());   // a file source plays from storage, so staleness is a live source's
         const bool hideSize = activeSource_ && activeSource_->ownsCanvasSize();
         controls_.addControl("width", width, 1, kMaxSide);
         controls_.setHidden(static_cast<uint8_t>(controls_.count() - 1), hideSize);
@@ -144,7 +144,7 @@ public:
     void endWrite(uint16_t w, uint16_t h) override;
     /// Publish at the allocated buffer dimensions.
     void endWrite() { endWrite(bufW_, bufH_); }
-    /// Give back what beginWrite handed out while leaving the published frame unchanged.
+    /// Give back what beginWrite handed out, under the generation the frame had.
     void abortWrite() override;
 
     /// Drop a live source's picture past `staleMs` of silence.
@@ -198,7 +198,9 @@ private:
     void destroyActiveSource();
     void syncSourceSelection();
     void allocateBackBuffer(size_t bytes, bool writerTask);
-    void startWorker();
+    void dropPictures();
+    /// Start the worker task, false when the platform has none to give: the source is closed and the status says so.
+    bool startWorker();
     /// Stop the worker, true once its loop is gone; false leaves the source and buffers untouched, for tick1s to retry.
     bool stopWorker();
     /// Stop for teardown: the worker's exit awaited for up to kExitGraceMs.
@@ -228,7 +230,7 @@ private:
     TryLock lock_;
     platform::WorkerTask task_{};
     std::atomic<bool> stop_{false};
-    std::atomic<bool> workerExited_{true};   // the worker's last act, so a stop that detached never frees a source or buffer under it
+    std::atomic<bool> workerExited_{true};   // the worker's last act, so a stop that detached frees a source or buffer only once the worker is gone
     bool stopPending_ = false;
     std::atomic<uint32_t> lastFrameMs_{0};
     bool shownForTest_ = false;

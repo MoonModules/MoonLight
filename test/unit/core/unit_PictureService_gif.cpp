@@ -4,14 +4,20 @@
 /// Animated GIF playback on PictureService's worker task and multiple named Picture services.
 
 #include "doctest.h"
+#include "unit/core/conditional_controls.h"   // controlIndex
 #include "media_test_helpers.h"
+#include "core/module/Scheduler.h"
 #include "core/services/PictureService.h"
 #include "core/services/picture/GifSource.h"
+#include "core/services/picture/MediaFileList.h"
 #include "platform/platform_clock.h"
+#include "platform/platform_heap.h"   // setTestAllocRefusedFrom
 
 #include <chrono>
 #include <cstdint>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -157,7 +163,7 @@ TEST_CASE("GifSource decodes on the worker task, loops by clock, pauses, and ign
         if (std::strcmp(svc.controls()[i].name, "width") == 0) widthHidden = svc.controls()[i].hidden;
     CHECK(widthHidden);
 
-    // Worker task advances through frame 1 and loops back to frame 0 without calling tick20ms().
+    // Worker task advances through frame 1 and loops back to frame 0 on its own, tick20ms() left uncalled.
     REQUIRE(waitForGifFrames(gif, 3));
 
     // Pause freezes decoding and recorded source is not blanked by staleMs.
@@ -194,10 +200,12 @@ TEST_CASE("Static GIF with disposal 2 keeps its frame, frees decoder RAM, and pr
     REQUIRE(settled.valid);
     CHECK(settled.b == 240);
 
-    // Uploading an alphabetically earlier GIF keeps the active selection on /gifs/still.gif.
+    // Uploading an alphabetically earlier GIF keeps the active selection on /gifs/still.gif. The worker task reads the list, so the scan waits for the prepare the upload asks for, which stops the task first.
     const uint8_t yellow[3] = {240, 230, 0};
     fs.writeGif("/gifs/aaa_first.gif", makeSolidGif(4, 3, yellow, nullptr, 2));
     svc.onFileChanged("/gifs/aaa_first.gif");
+    CHECK(gif->scannedFileCount() == 1);   // the list the task plays from, untouched under it
+    svc.prepare();                         // the frame boundary
     CHECK(gif->scannedFileCount() == 2);
     CHECK(std::strcmp(gif->scannedFile(gif->fileIndex()), "/gifs/still.gif") == 0);
 
@@ -244,4 +252,148 @@ TEST_CASE("Two named PictureService instances play independent GIFs simultaneous
 
     svc1.release();
     svc2.release();
+}
+
+// The loop control decides whether a GIF starts again, whatever loop count the file carries: nearly every animated GIF asks to loop forever, and with loop off it plays once and holds its last frame.
+TEST_CASE("a GIF that asks to loop forever plays once with loop off") {
+    TempFs fs;
+    const uint8_t red[3] = {220, 10, 20};
+    const uint8_t green[3] = {10, 230, 30};
+    fs.writeGif("/gifs/anim.gif", makeSolidGif(6, 4, red, green, /*delayCs=*/3));   // carries a NETSCAPE loop count of 0, forever
+
+    mm::PictureService svc;
+    REQUIRE(svc.selectSourceByName("gif"));
+    svc.defineControls();
+    svc.setShownForTest(true);
+    auto* gif = static_cast<mm::GifSource*>(svc.activeSourceForTest());
+    REQUIRE(gif != nullptr);
+    gif->setLoopForTest(false);
+    svc.prepare();
+
+    REQUIRE(waitForStatic(gif));
+    CHECK(gif->framesDecoded() == 2);
+    CHECK(readNamed().g == 230);   // the last frame stays
+    svc.tick1s();
+    REQUIRE(svc.status() != nullptr);
+    CHECK(std::string(svc.status()) == "finished anim.gif (6x4)");
+    svc.release();
+}
+
+// A playing file replaced by one of another size, as a copy over it from the computer's file manager does: the next loop finds the new size and asks for a prepare, which sizes the pictures for it.
+TEST_CASE("a playing GIF replaced by one of another size is opened again at its new size") {
+    TempFs fs;
+    const uint8_t red[3] = {220, 10, 20};
+    const uint8_t green[3] = {10, 230, 30};
+    const uint8_t blue[3] = {10, 20, 240};
+    fs.writeGif("/gifs/anim.gif", makeSolidGif(6, 4, red, green, /*delayCs=*/3));
+
+    mm::Scheduler sched;
+    mm::PictureService svc;
+    REQUIRE(svc.selectSourceByName("gif"));
+    svc.defineControls();
+    svc.setShownForTest(true);
+    sched.addModule(&svc);
+    sched.setup();   // the instance the source asks for a prepare
+    svc.prepare();
+    REQUIRE(readNamed().w == 6);
+
+    // Written beside it and renamed over it, so the task reads either the old file or the new one, whole.
+    const std::vector<uint8_t> smaller = makeSolidGif(3, 2, blue, blue, /*delayCs=*/3);
+    {
+        std::ofstream out(fs.osPath("gifs/next.tmp"), std::ios::binary);
+        out.write(reinterpret_cast<const char*>(smaller.data()), static_cast<std::streamsize>(smaller.size()));
+    }
+    std::filesystem::rename(fs.osPath("gifs/next.tmp"), fs.osPath("gifs/anim.gif"));
+
+    FrameRgb f;
+    for (int i = 0; i < 400 && f.w != 3; i++) {
+        sched.tick();   // the prepare the task asked for, run where the Scheduler runs it
+        f = readNamed();
+        if (f.w != 3) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    CHECK(f.w == 3);
+    CHECK(f.h == 2);
+    CHECK(f.b == 240);
+    svc.release();
+}
+
+namespace {
+struct ListOwner : mm::MoonModule {};
+bool isGifName(const char* name) { return mm::MediaFileList::hasExtension(name, ".gif"); }
+}  // namespace
+
+// Only a folder or a matching file takes one of a folder's scan slots, so a folder full of other files hides none of its media.
+TEST_CASE("a folder full of other files hides no media file") {
+    TempFs fs;
+    for (int i = 0; i < 200; i++) fs.writeBytes(("/mixed/note" + std::to_string(i) + ".txt").c_str(), {'x'});
+    for (int i = 0; i < 5; i++) fs.writeBytes(("/mixed/clip" + std::to_string(i) + ".gif").c_str(), {'G'});
+
+    ListOwner owner;
+    mm::MediaFileList list(owner);
+    uint8_t selected = 0;
+    list.rescan(&isGifName, selected);
+    CHECK(list.count() == 5);
+    CHECK_FALSE(list.skipped());
+    list.release();
+}
+
+// A scan that runs out of memory for a folder's workspace has read part of the tree at most, so the list stays stale and the next open scans again.
+TEST_CASE("a file scan cut short by memory stays stale, and the next scan fills the list") {
+    TempFs fs;
+    fs.writeBytes("/gifs/a.gif", {'G'});
+
+    ListOwner owner;
+    mm::MediaFileList list(owner);
+    uint8_t selected = 0;
+    // Room for the list's own path storage, none for the larger workspace a folder is read into.
+    mm::platform::setTestAllocRefusedFrom(static_cast<size_t>(mm::MediaFileList::kMaxFiles) * mm::MediaFileList::kPathCap + 8);
+    list.rescan(&isGifName, selected);
+    mm::platform::setTestAllocRefusedFrom(0);
+    CHECK(list.count() == 0);
+    CHECK(list.needsScan());
+
+    list.rescan(&isGifName, selected);
+    CHECK(list.count() == 1);
+    CHECK_FALSE(list.needsScan());
+    list.release();
+}
+
+// At a slow speed the clock holds a fraction of a media millisecond between ticks, and the wait to the next frame counts it: 9 ms at 10% is 0.9 ms played, so 1 ms of media is 1 ms of wall time away.
+TEST_CASE("the wait to the next frame counts the fraction of a millisecond already played") {
+    mm::MediaClock clock;
+    clock.reset(0);
+    CHECK(clock.wallWaitMs(1, 10, 50) == 10);   // nothing played: 1 ms of media at 10% is 10 ms
+    CHECK(clock.advance(9, 10) == 0);
+    CHECK(clock.wallWaitMs(1, 10, 50) == 1);
+    CHECK(clock.wallWaitMs(1, 10, 0) == 0);     // capped at the caller's longest wait
+}
+
+// A pause changes a playing or paused status only: a decode error the worker stored stays on the card.
+TEST_CASE("a pause leaves a decode error standing") {
+    mm::PlaybackKnobs knobs;
+    knobs.stateAtom.store(mm::PlaybackKnobs::kError);
+    knobs.paused = true;
+    CHECK(knobs.applyControlChange("paused"));
+    CHECK(knobs.stateAtom.load() == mm::PlaybackKnobs::kError);
+    knobs.stateAtom.store(mm::PlaybackKnobs::kPlaying);
+    CHECK(knobs.applyControlChange("paused"));
+    CHECK(knobs.stateAtom.load() == mm::PlaybackKnobs::kPaused);
+}
+
+// A service no effect shows releases its file list on prepare; the file select's option strings lived there, so the controls are rebuilt and the select reads a list that exists.
+TEST_CASE("an idle prepare that releases the file list leaves the file select on live options") {
+    TempFs fs;
+    const uint8_t red[3] = {220, 10, 20};
+    fs.writeGif("/gifs/a.gif", makeSolidGif(4, 4, red, red, /*delayCs=*/3));
+    mm::PictureService svc;
+    REQUIRE(svc.selectSourceByName("gif"));
+    svc.defineControls();
+    svc.setShownForTest(false);   // no effect shows it
+    svc.prepare();
+    const int i = controlIndex(svc, "file");
+    REQUIRE(i >= 0);
+    const mm::ControlDescriptor& c = svc.controls()[static_cast<uint8_t>(i)];
+    const char* const* options = reinterpret_cast<const char* const*>(c.aux);
+    REQUIRE(c.max == 1);
+    CHECK(std::strstr(options[0], "a.gif") != nullptr);   // the rebuild rescanned: the label lives in the new list, which the sanitizer suite would catch reading the old one
 }

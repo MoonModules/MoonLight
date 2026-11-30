@@ -3952,7 +3952,7 @@
     },
     {
      "title": "It thins itself out",
-     "text": "The preview starts coarse, at 1/8 of the lights, and refines to full detail within seconds when the connection carries it. When the connection cannot carry full detail, it keeps showing a regular sample of the lights and the status reads `2 watching · 1/4`. Drop-free stretches earn detail back a step at a time. A slow effect drops nothing, so it never costs detail."
+     "text": "The preview starts with every eighth light along each axis and refines to full detail within seconds when the connection carries it. Where it cannot, it shows a regular sample and the status reads `2 watching · 1/4`; drop-free stretches earn detail back step by step. A slow effect sends every frame, so it keeps its detail."
     },
     {
      "title": "If the preview looks choppy",
@@ -4972,7 +4972,7 @@
     },
     "file": {
      "line": "The media file to play, from the filesystem.",
-     "more": "The list is every matching file under the filesystem root, sorted by name. A file added or removed shows on the next rescan, and the selection follows its file."
+     "more": "The list holds the matching files under the filesystem root, sorted by name: up to 64 files, in folders up to six deep, each path under 128 characters. A file added or removed shows on the next rescan, and the selection follows its file."
     },
     "speed": {
      "line": "Playback speed in percent of the file's own."

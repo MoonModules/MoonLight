@@ -328,3 +328,41 @@ TEST_CASE("PictureEffect selects among named PictureService instances and hides 
     CHECK(isPictureHidden(fx1));
     pic1.release();
 }
+
+// The walk's prepare refreshes the option list before the effect hears the tree changed, so the selector compares the count it was published with: a third service joins the options, and leaves them again.
+TEST_CASE("PictureEffect's picture select follows a third Picture service in and out") {
+    const auto pictureOptions = [](const mm::PictureEffect& fx) -> int32_t {
+        for (uint8_t i = 0; i < fx.controls().count(); i++)
+            if (std::strcmp(fx.controls()[i].name, "picture") == 0) return fx.controls()[i].max;
+        return -1;
+    };
+
+    mm::Layouts layouts;
+    mm::GridLayout grid;
+    grid.width = 4;
+    grid.height = 4;
+    grid.depth = 1;
+    layouts.addChild(&grid);
+
+    mm::PictureService left, right;
+    left.setName("Left");
+    right.setName("Right");
+
+    mm::Layer layer;
+    mm::PictureEffect fx;
+    layer.setLayouts(&layouts);
+    layer.setChannelsPerLight(3);
+    layer.addChild(&fx);
+    fx.defineControls();
+    mm::Scheduler tree;
+    tree.addModule(&layer);
+    CHECK(pictureOptions(fx) == 2);
+    {
+        mm::PictureService third;
+        third.setName("Third");
+        tree.prepareTree();
+        CHECK(pictureOptions(fx) == 3);
+    }
+    tree.prepareTree();
+    CHECK(pictureOptions(fx) == 2);
+}

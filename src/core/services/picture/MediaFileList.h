@@ -43,7 +43,7 @@ public:
     bool needsScan() const { return !scanned_ || !fileNames_; }
     /// Return the number of files stored in the list.
     uint8_t count() const { return fileCount_; }
-    /// Return true when a scan hit `kMaxFiles` and skipped additional entries.
+    /// Return true when a scan left an entry out: a name or path of `kPathCap` bytes or more, or more folders and matching files in one folder than a scan level holds.
     bool skipped() const { return scanSkipped_; }
     /// Return the full path at `index`, or nullptr when out of range.
     const char* path(uint8_t index) const;
@@ -104,7 +104,7 @@ struct MediaClock {
         if (targetMediaMs <= mediaMs_) return 0;
         const uint64_t remMedia = targetMediaMs - mediaMs_;
         const uint32_t spd = speedPct >= 10u ? speedPct : 10u;
-        const uint64_t wait = (remMedia * 100u + spd - 1u) / spd;
+        const uint64_t wait = (remMedia * 100u - accumRem_ + spd - 1u) / spd;   // less the fraction of a media millisecond the clock already holds
         return wait < maxWaitMs ? static_cast<uint32_t>(wait) : maxWaitMs;
     }
 
@@ -120,7 +120,7 @@ struct PlaybackKnobs {
     enum State : uint8_t { kPlaying, kPaused, kStill, kFinished, kError };
 
     /// The media file to play, from the filesystem.
-    /// @guide The list is every matching file under the filesystem root, sorted by name. A file added or removed shows on the next rescan, and the selection follows its file.
+    /// @guide The list holds the matching files under the filesystem root, sorted by name: up to 64 files, in folders up to six deep, each path under 128 characters. A file added or removed shows on the next rescan, and the selection follows its file.
     uint8_t fileIndex = 0;
     /// Playback speed in percent of the file's own.
     uint16_t speed = 100;
@@ -189,6 +189,20 @@ public:
     void setPausedForTest(bool on) { knobs_.paused = on; knobs_.pausedAtom.store(on, std::memory_order_relaxed); }
 
 protected:
+    /// A matching file changed: the list is scanned again, here while no worker reads it, else at the prepare this asks for, which stops the worker first.
+    void onMediaFileChanged(PictureSourceHost& host, MediaFileList::MatchFn match) {
+        files_.markStale();
+        if (!host.owner().enabled()) return;
+        if (!host.workerRunning()) rescanIfStale(host, match);
+        host.requestServicePrepare();
+    }
+    /// Scan a stale list as the source opens, its worker stopped, and publish the file options again.
+    void rescanIfStale(PictureSourceHost& host, MediaFileList::MatchFn match) {
+        if (!files_.needsScan()) return;
+        files_.rescan(match, knobs_.fileIndex);
+        host.rebuildServiceControls();
+    }
+
     /// Publish the file selector and the speed, loop and paused controls, the knobs every recorded source plays by.
     void addPlaybackControls(ControlList& controls) {
         static constexpr const char* kNone[] = {"none"};

@@ -168,6 +168,7 @@ private:
     uint16_t loopCount_ = 0;
     bool hasLoopExt_ = false;
     uint32_t frameCount_ = 0;
+    bool readFailed_ = false;   ///< the byte source reported an error, where a stream that ends reports 0
 
     uint8_t prevDisposal_ = kDisposeNone;
     bool prevHadTrans_ = false;
