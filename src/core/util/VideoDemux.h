@@ -11,7 +11,7 @@ class MoonModule;
 
 /// Pure-core streaming container demuxer for embedded-friendly video files.
 ///
-/// Streams forward-only from a ByteSource (FsReadStream or memory buffer) and supports raw Motion-JPEG (.mjpeg/.mjpg), RIFF AVI (.avi) with MJPEG tracks, and binary P6 Netpbm (.ppm) test fixtures.
+/// Streams forward-only from a ByteSource (FsReadStream or memory buffer) and supports raw Motion-JPEG (.mjpeg/.mjpg), RIFF AVI (.avi) with MJPEG tracks.
 ///
 /// All dynamic storage lives in two ScratchBuffers bound to `owner` and is released on `close()`.
 class VideoDemux {
@@ -25,17 +25,17 @@ public:
     };
 
     /// Supported container types.
-    enum class Format : uint8_t { Unknown, Ppm, Mjpeg, Avi };
+    enum class Format : uint8_t { Unknown, Mjpeg, Avi };
 
     /// Result of attempting to read the next video frame.
     enum class FrameStatus : uint8_t { Ok, EndOfFile, Error };
 
     /// How the frame is delivered in `Frame`.
-    enum class FramePayload : uint8_t { None, RgbReady, JpegBytes };
+    enum class FramePayload : uint8_t { None, JpegBytes };
 
     /// One demuxed video frame.
     struct Frame {
-        /// Delivery mode indicating whether pixels are in `rgbDst` or `jpeg`.
+        /// Delivery mode: `JpegBytes` when `jpeg` holds the compressed frame.
         FramePayload payload = FramePayload::None;
         /// Pointer to compressed JPEG bytes when `payload == FramePayload::JpegBytes`.
         const uint8_t* jpeg = nullptr;
@@ -58,8 +58,8 @@ public:
     /// Open `src` as `format`, parsing any container header and allocating scratch buffers.
     bool open(ByteSource src, Format format);
 
-    /// Read the next frame, writing PPM pixels directly into `rgbDst` or returning JPEG bytes in `out.jpeg`.
-    FrameStatus readNextFrame(uint8_t* rgbDst, uint16_t dstW, uint16_t dstH, Frame& out);
+    /// Read the next frame, returning its JPEG bytes in `out.jpeg`.
+    FrameStatus readNextFrame(Frame& out);
 
     /// Release all buffers and reset parser state.
     void close();
@@ -84,7 +84,6 @@ public:
 private:
     static constexpr size_t kReadBufBytes = 2048;
     static constexpr size_t kMaxJpegBytes = 131072;
-    static constexpr uint16_t kMaxPpmSide = 1024;
 
     uint8_t* readBuf() { return work_.data(); }
 
@@ -97,12 +96,6 @@ private:
     bool readU32Be(uint32_t& out);
     bool readU32Le(uint32_t& out);
     bool ensureFrameCap(size_t needed);
-
-    bool readPpmToken(char* buf, size_t cap);
-    bool readPpmU16(uint16_t& out);
-    bool parsePpmDimensions(uint16_t& w, uint16_t& h);
-    FrameStatus readPpmFrame(uint8_t* rgbDst, uint16_t dstW, uint16_t dstH, Frame& out);
-    bool readPpmPixels(uint8_t* rgbDst, uint16_t dstW, uint16_t dstH, uint16_t srcW, uint16_t srcH);
 
     bool appendFrameByte(uint8_t b, size_t& len);
     bool appendFrameBytes(const uint8_t* src, size_t n, size_t& len);
@@ -129,7 +122,7 @@ private:
 
     ByteSource src_{};
     ScratchBuffer<uint8_t> work_;   ///< [0..kReadBufBytes) read cache
-    ScratchBuffer<uint8_t> frame_;  ///< JPEG frame bytes or PPM scanline scratch
+    ScratchBuffer<uint8_t> frame_;  ///< JPEG frame bytes
 
     size_t readPos_ = 0;
     size_t readLen_ = 0;

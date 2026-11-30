@@ -302,7 +302,7 @@ void videoFileClose(VideoFileHandle& h);
 /// Diagnostic string describing why the last videoFileOpen failed, or null.
 const char* videoFileLastError();
 
-// --- Single-frame JPEG decode: ROM TJpgDec on ESP32-S3/ESP32, HW JPEG on P4, ffmpeg on host ---
+// --- Single-frame JPEG decode: ROM TJpgDec on ESP32-S3/ESP32, HW JPEG on P4, the test fill on host ---
 
 /// True when `jpegDecodeRgb` can decode baseline JPEG frames on this target.
 bool jpegDecoderAvailable();
@@ -317,7 +317,7 @@ bool jpegDecodeRgb(const uint8_t* jpeg, size_t jpegLen,
 enum class VideoFileTestMode : uint8_t { Off, ForceMissing };
 /// Apply a host video decoder test mode.
 void setTestVideoFileMode(VideoFileTestMode mode);
-/// Make host jpegDecodeRgb fill every pixel with (r, g, b) so embedded MJPEG/AVI/MP4 tests run standalone.
+/// Make host jpegDecodeRgb fill every pixel with (r, g, b) so embedded MJPEG/AVI tests run standalone.
 void setTestJpegDecodeFill(bool enable, uint8_t r, uint8_t g, uint8_t b);
 #endif
 

@@ -1,4 +1,4 @@
-/// ESP32 JPEG frame decoding for local MJPEG / AVI / MJPEG-MP4 video files.
+/// ESP32 JPEG frame decoding for local MJPEG and AVI video files.
 ///
 /// Uses silicon ROM TJpgDec (`rom/tjpgd.h`) on ESP32-S3, ESP32, C3, C5, C6, and S31 (~3.5 KB work RAM, native 1/1..1/8 DCT downscaling into RGB888), and the hardware JPEG engine (`driver/jpeg_decode.h`) on ESP32-P4.
 #include "platform/platform_heap.h"

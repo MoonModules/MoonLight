@@ -29,11 +29,6 @@ bool VideoSource::hasVideoExtension(const char* path) {
         || MediaFileList::hasExtension(path, ".mov");
 }
 
-void VideoSource::defineControls(ControlList& controls, PictureSourceHost& host) {
-    if (host.owner().enabled() && files_.needsScan()) files_.rescan(&hasVideoExtension, knobs_.fileIndex);
-    files_.addPlaybackControls(controls, knobs_.fileIndex, knobs_.speed, knobs_.loop, knobs_.paused);
-}
-
 bool VideoSource::affectsPrepare(const char* controlName) const {
     if (controlName && usingExternalDecoder() && std::strcmp(controlName, "loop") == 0) return true;
     return !MediaFileList::isPlaybackControl(controlName);
@@ -158,7 +153,7 @@ bool VideoSource::open(PictureSourceHost& host) {
 
 bool VideoSource::decodeDemuxFrame(PictureSourceHost& host, uint8_t* buf, bool& outEof, const char*& outErr) {
     VideoDemux::Frame frame{};
-    const VideoDemux::FrameStatus st = demux_.readNextFrame(buf, dstW_, dstH_, frame);
+    const VideoDemux::FrameStatus st = demux_.readNextFrame(frame);
     if (st == VideoDemux::FrameStatus::EndOfFile) {
         outEof = true;
         return false;

@@ -195,6 +195,16 @@ void Scheduler::applyPendingLive() {
     }
 }
 
+namespace {
+// One walk for every tree-wide notification, so each hook reaches the same set of modules.
+template <class F>
+void forEachInTree(MoonModule* m, F&& f) {
+    f(*m);
+    for (uint8_t i = 0; i < m->childCount(); i++)
+        if (MoonModule* c = m->child(i)) forEachInTree(c, f);
+}
+}  // namespace
+
 void Scheduler::prepareTree() {
     // This walk is the one a pending request asked for; a request made during it still stands.
     prepareRequested_.store(false, std::memory_order_relaxed);
@@ -204,7 +214,8 @@ void Scheduler::prepareTree() {
     // Controls a state document named before their script compiled; this prepare compiled it.
     applyDeferredControls(*this);
     // Last, so a module reading across the tree sees every script's controls.
-    for (uint8_t i = 0; i < moduleCount_; i++) modules_[i]->onTreePrepared();
+    for (uint8_t i = 0; i < moduleCount_; i++)
+        if (modules_[i]) forEachInTree(modules_[i], [](MoonModule& m) { m.onTreePrepared(); });
 }
 
 namespace {
@@ -229,18 +240,9 @@ void Scheduler::prepareSubtrees(MoonModule* const* scopes, uint8_t count) {
     }
     for (uint8_t s = 0; s < count; s++) scopes[s]->applyState();
     applyDeferredControls(*this);
-    for (uint8_t i = 0; i < moduleCount_; i++) modules_[i]->onTreePrepared();
+    for (uint8_t i = 0; i < moduleCount_; i++)
+        if (modules_[i]) forEachInTree(modules_[i], [](MoonModule& m) { m.onTreePrepared(); });
 }
-
-namespace {
-// One walk for every tree-wide notification, so each hook reaches the same set of modules.
-template <class F>
-void forEachInTree(MoonModule* m, F&& f) {
-    f(*m);
-    for (uint8_t i = 0; i < m->childCount(); i++)
-        if (MoonModule* c = m->child(i)) forEachInTree(c, f);
-}
-}  // namespace
 
 void Scheduler::notifyFileChanged(const char* path) {
     for (uint8_t i = 0; i < moduleCount_; i++)

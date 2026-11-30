@@ -21,13 +21,17 @@ public:
     /// Live capture source whose picture drops after `staleMs` of silence.
     bool isLive() const override { return true; }
 
-    /// Frames a second asked of a capture device.
+    /// Frames a second asked of a capture device, which streams the nearest rate it offers.
     uint8_t fps = 30;
-    /// Source bytes at or below this read as black on capture frames.
+    /// Source bytes at or below this read as black.
+    /// @guide A grabber's black is rarely a 0: a dark frame decodes to a 1 or 2, which no screen shows and every LED does. Raise **noiseFloor** to the level its noise reaches.
     uint8_t noiseFloor = 1;
 
-    /// Register fps, noiseFloor, and staleMs capture controls.
-    void defineControls(ControlList& controls, PictureSourceHost& host) override;
+    /// Publish the capture controls.
+    void defineControls(ControlList& controls, PictureSourceHost& /*host*/) override {
+        controls.addControl("fps", fps, 1, 120);
+        controls.addControl("noiseFloor", noiseFloor, 0, 64);
+    }
     /// Allocate double buffers and open the USB/HDMI capture device.
     bool open(PictureSourceHost& host) override;
     /// Deinitialize the active capture handle while keeping the USB stack ready for re-open.

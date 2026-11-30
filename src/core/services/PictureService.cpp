@@ -94,7 +94,7 @@ PictureService::PictureService() {
 }
 
 PictureService::~PictureService() {
-    stopWorker();
+    stopWorkerAndWait();
     destroyActiveSource();
     unlinkInstance();
 }
@@ -132,7 +132,7 @@ void PictureService::syncSourceSelection() {
     const uint8_t wantedId = resolvedRegistryId();
     if (activeSource_ && activeSourceId_ == wantedId) return;
 
-    stopWorker();
+    if (!stopWorker()) return;   // the old source stays until the worker is gone: tick1s retries
     destroyActiveSource();
 
     if (wantedId < g_sourceRegistryCount && g_sourceRegistry[wantedId].make) {
@@ -160,22 +160,6 @@ bool PictureService::selectSourceByName(const char* name) {
         }
     }
     return false;
-}
-
-void PictureService::defineControls() {
-    buildVisibleSources();
-    syncSourceSelection();
-
-    controls_.addSelect("source", source, visibleNames_, visibleCount_);
-    controls_.setPersistLabel(static_cast<uint8_t>(controls_.count() - 1));
-
-    if (activeSource_) activeSource_->defineControls(controls_, *this);
-
-    const bool hideSize = activeSource_ && activeSource_->ownsCanvasSize();
-    controls_.addControl("width", width, 1, kMaxSide);
-    controls_.setHidden(static_cast<uint8_t>(controls_.count() - 1), hideSize);
-    controls_.addControl("height", height, 1, kMaxSide);
-    controls_.setHidden(static_cast<uint8_t>(controls_.count() - 1), hideSize);
 }
 
 bool PictureService::affectsPrepare(const char* controlName) const {
@@ -215,7 +199,7 @@ void PictureService::onDemandChanged() {
 void PictureService::prepare() {
     syncSourceSelection();
     shownApplied_ = shown();
-    stopWorker();
+    if (!stopWorker()) return;   // tick1s retries once the worker is gone
     if (activeSource_) activeSource_->close(*this);
     if (!shownApplied_) {
         if (activeSource_) activeSource_->releaseResources();
@@ -268,9 +252,14 @@ bool PictureService::prepareBuffers(uint16_t w, uint16_t h, bool writerTask) {
     return true;
 }
 
+void PictureService::waitForLock() {
+    // A sleep, not a yield: a yield reaches only equal priorities and above, and the reader holding the lock runs below the worker's 6.
+    while (!lock_.tryAcquire()) platform::delayMs(1);
+}
+
 uint8_t* PictureService::beginWrite() {
     if (back_) return back_;
-    while (!lock_.tryAcquire()) platform::yield();
+    waitForLock();
     return front_;
 }
 
@@ -278,7 +267,7 @@ void PictureService::endWrite(uint16_t w, uint16_t h) {
     if (w > bufW_) w = bufW_;
     if (h > bufH_) h = bufH_;
     if (back_) {
-        while (!lock_.tryAcquire()) platform::yield();
+        waitForLock();
         uint8_t* filled = back_;
         back_ = front_;
         front_ = filled;
@@ -301,18 +290,29 @@ void PictureService::requestServicePrepare() {
 
 void PictureService::startWorker() {
     stop_.store(false, std::memory_order_release);
+    workerExited_.store(false, std::memory_order_release);
     const uint32_t stackBytes = activeSource_ ? activeSource_->workerStackBytes() : 4096u;
     if (!platform::spawnPinnedTask(task_, "mmPicCap", &workerTrampoline, this, stackBytes, 6, 1)) {
+        workerExited_.store(true, std::memory_order_release);
         if (activeSource_) activeSource_->close(*this);
         setStatus("no task for the capture", Severity::Error);
     }
 }
 
-void PictureService::stopWorker() {
+bool PictureService::stopWorker() {
     if (task_.impl) {
         stop_.store(true, std::memory_order_release);
-        platform::stopPinnedTask(task_);
+        platform::stopPinnedTask(task_);   // detaches after its deadline, and a detached worker keeps running its step
     }
+    stopPending_ = !workerExited_.load(std::memory_order_acquire);
+    if (stopPending_) setStatus("picture task did not stop: the source stays open until it does", Severity::Error);
+    return !stopPending_;
+}
+
+void PictureService::stopWorkerAndWait() {
+    stopWorker();
+    // Teardown cannot defer: wait for the detached worker's last act, bounded so a hung decoder cannot hang the removal.
+    for (uint32_t waited = 0; !workerExited_.load(std::memory_order_acquire) && waited < kExitGraceMs; waited++) platform::delayMs(1);
 }
 
 void PictureService::workerTrampoline(void* self) {
@@ -322,11 +322,19 @@ void PictureService::workerTrampoline(void* self) {
 void PictureService::runWorker() {
     while (!stop_.load(std::memory_order_acquire)) {
         if (activeSource_) activeSource_->stepTask(*this, kFrameWaitMs);
-        else platform::yield();
+        // A tick of sleep per pass, whatever the source did: a decoder running behind never blocks, and a priority-6 loop without a wait starves every task under it on its core.
+        platform::delayMs(1);
     }
+    workerExited_.store(true, std::memory_order_release);   // the last access to this: a stop that timed out frees nothing under the loop until it is set
 }
 
 void PictureService::tick1s() MM_NONBLOCKING {
+    if (stopPending_ && workerExited_.load(std::memory_order_acquire)) {
+        stopPending_ = false;
+        clearStatus();
+        requestServicePrepare();
+        return;
+    }
     if (!shownApplied_ || !activeSource_) return;
     if (activeSource_->isLive()) dropStalePicture();
     activeSource_->tick1s(*this);
@@ -340,7 +348,7 @@ void PictureService::dropStalePicture() MM_NONBLOCKING {
 }
 
 void PictureService::release() {
-    stopWorker();
+    stopWorkerAndWait();
     if (activeSource_) {
         activeSource_->close(*this);
         activeSource_->releaseResources();

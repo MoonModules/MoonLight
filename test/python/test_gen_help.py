@@ -364,6 +364,33 @@ def test_a_strategy_handed_the_control_list_publishes_its_controls_with_their_he
                                                   "dcPin": "The data/command select."}
 
 
+STRATEGY_BASE = """
+struct ControlList { void addControl(const char*, int&) {} };
+struct Source { virtual void addSourceControls(ControlList&) {} };
+struct Recorded : Source {
+    /// Playback speed in percent.
+    int speed = 100;
+protected:
+    void addPlayback(ControlList& c) { c.addControl("speed", speed); }
+};
+struct Gif : Recorded {
+    void addSourceControls(ControlList& c) override { addPlayback(c); }
+};
+struct Service {
+    ControlList controls_;
+    Source* source_ = nullptr;
+    void defineControls() { if (source_) source_->addSourceControls(controls_); }
+};
+"""
+
+
+def test_a_strategy_s_own_base_method_publishes_its_controls_too(tmp_path):
+    """A source's controls published from a helper its base defines count as the source's own: own methods resolve against the class whose method is being read, so playback controls shared by the GIF and video sources reach the service's card."""
+    ci, tu = parsed(tmp_path / "StrategyBase.h", STRATEGY_BASE)
+    cls = {c.spelling: c for c in tu.cursor.walk_preorder() if c.kind == ci.CursorKind.STRUCT_DECL and c.is_definition()}
+    assert gen_help.controls_of(cls["Service"]) == {"speed": "Playback speed in percent."}
+
+
 def test_controls_defined_in_the_cpp_beside_the_header_and_through_a_local_add_lambda_count(tmp_path):
     """A class that only declares `defineControls` is read from its `.cpp`, and a lambda named `add…` publishes as a method does."""
     header = tmp_path / "Slot.h"

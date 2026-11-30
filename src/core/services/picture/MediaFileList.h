@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/module/Control.h"   // ControlList: the playback controls the recorded sources publish
 #include "core/services/picture/PictureSource.h"
 #include "core/util/ScratchBuffer.h"
 
@@ -9,7 +10,6 @@
 
 namespace mm {
 
-class ControlList;
 class MoonModule;
 
 /// Recursive sorted file list shared by local media PictureSources (GIF, Video).
@@ -54,8 +54,6 @@ public:
     static const char* baseName(const char* path);
     /// Case-insensitive extension check (e.g. `hasExtension(path, ".mp4")`).
     static bool hasExtension(const char* path, const char* ext);
-    /// Register file selector plus speed, loop, and paused controls for a local media source.
-    void addPlaybackControls(ControlList& controls, uint8_t& fileIndex, uint16_t& speed, bool& loop, bool& paused);
     /// Return true when `controlName` is a live playback knob (speed, loop, or paused).
     static bool isPlaybackControl(const char* controlName);
     /// ByteSource read callback forwarding to `platform::fsReadStreamRead`.
@@ -121,13 +119,14 @@ struct PlaybackKnobs {
     /// Worker lifecycle states mirrored to the main thread for status display.
     enum State : uint8_t { kPlaying, kPaused, kStill, kFinished, kError };
 
-    /// Selected file index in MediaFileList.
+    /// The media file to play, from the filesystem.
+    /// @guide The list is every matching file under the filesystem root, sorted by name. A file added or removed shows on the next rescan, and the selection follows its file.
     uint8_t fileIndex = 0;
-    /// Playback speed percentage (10..400).
+    /// Playback speed in percent of the file's own.
     uint16_t speed = 100;
-    /// True when playback repeats after reaching EOF.
+    /// Start again from the first frame after the last.
     bool loop = true;
-    /// True while playback is paused.
+    /// Hold the current frame.
     bool paused = false;
 
     /// Atomic mirror of `speed` read by the worker task.
@@ -190,6 +189,21 @@ public:
     void setPausedForTest(bool on) { knobs_.paused = on; knobs_.pausedAtom.store(on, std::memory_order_relaxed); }
 
 protected:
+    /// Publish the file selector and the speed, loop and paused controls, the knobs every recorded source plays by.
+    void addPlaybackControls(ControlList& controls) {
+        static constexpr const char* kNone[] = {"none"};
+        if (files_.count() > 0 && files_.options()) {
+            controls.addSelect("file", knobs_.fileIndex, files_.options(), files_.count());
+        } else {
+            knobs_.fileIndex = 0;
+            controls.addSelect("file", knobs_.fileIndex, kNone, 1);
+        }
+        controls.setPersistLabel(static_cast<uint8_t>(controls.count() - 1));
+        controls.addControl("speed", knobs_.speed, 10, 400);
+        controls.addControl("loop", knobs_.loop);
+        controls.addControl("paused", knobs_.paused);
+    }
+
     /// Recursive sorted file list scanned for matching media extensions.
     MediaFileList files_;
     /// Monotonic playback clock for arithmetic frame timing and looping.

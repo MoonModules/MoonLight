@@ -110,8 +110,8 @@ TEST_CASE("VideoSource plays embedded raw MJPEG and AVI, loops, ignores PPM/MP4 
         0xFF, 0xD8, 0xFF, 0xDA, 0x00, 0x04, 0x01, 0x00, 0x66, 0xFF, 0xD9
     };
     fs.writeBytes("/videos/clip.mjpg", mjpg);
-    // PPM stays a test fixture and MP4 is computer-only: neither appears in board video scans.
-    fs.writeBytes("/videos/fixture.ppm", mm::test::makeSolidPpmFrame(4, 4, 255, 0, 0));
+    // PPM is no user format and MP4 is computer-only: neither appears in board video scans.
+    fs.writeBytes("/videos/fixture.ppm", {'P', '6', '\n', '1', ' ', '1', '\n', '2', '5', '5', '\n', 255, 0, 0});
     fs.writeBytes("/videos/h264_only.mp4", {0, 0, 0, 8, 'f', 't', 'y', 'p'});
 
     mm::PictureService svc;

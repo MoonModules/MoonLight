@@ -194,7 +194,7 @@ public:
     void setEnabled(bool e);
     /// The effect enabled or added last, the one someone just switched to, or null once it leaves the tree.
     static MoonModule* lastEnabledEffect() { return lastEnabledEffect_; }
-    /// React once a rebuild walk has finished, for a top-level module that reads across the tree.
+    /// React once a rebuild walk has finished, for a module that reads across the tree, at any depth.
     virtual void onTreePrepared() {}
 
     /// Whether the enabled flag gates this module's ticks, which a system module declines.

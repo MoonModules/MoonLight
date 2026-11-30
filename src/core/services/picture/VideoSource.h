@@ -26,8 +26,11 @@ public:
     /// Scales decoded frames to the service's configured width and height controls.
     bool ownsCanvasSize() const override { return false; }
 
-    /// Register file selector, speed, loop, and paused controls.
-    void defineControls(ControlList& controls, PictureSourceHost& host) override;
+    /// Rescan the files when the list is stale, then publish the playback controls.
+    void defineControls(ControlList& controls, PictureSourceHost& host) override {
+        if (host.owner().enabled() && files_.needsScan()) files_.rescan(&hasVideoExtension, knobs_.fileIndex);
+        addPlaybackControls(controls);
+    }
     /// Return true when changing `controlName` requires re-opening the video file.
     bool affectsPrepare(const char* controlName) const override;
     /// Apply live speed, loop, or pause changes via atomics.

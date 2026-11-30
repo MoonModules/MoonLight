@@ -107,7 +107,7 @@ void writeWhileReading(Picture& p, int pictures) {
         done = true;
     });
     int torn = 0, reads = 0;
-    while (!done) {
+    while (!done || reads == 0) {   // at least one read, since a loaded machine can let the writer finish first
         const mm::PictureService::Reader r;
         if (!r) continue;   // the writer holds it: an effect samples on the next tick
         const mm::PictureFrame& f = r.frame();

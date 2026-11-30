@@ -4913,13 +4913,38 @@
    "image": "https://moonmodules.org/MoonLight/assets/core/PictureService.png",
    "controls": {
     "source": {
-     "line": "Selected source index in the visible source list (persisted by label)."
+     "line": "Where the picture comes from.",
+     "more": "The test pattern is a test card in the layout of Philips' PM5544, drawn at any size. With **usb capture**, MJPEG from an HDMI grabber fills the picture; the status names the grabber's mode. **gif** and **video** play a file from the filesystem."
+    },
+    "file": {
+     "line": "The media file to play, from the filesystem.",
+     "more": "The list is every matching file under the filesystem root, sorted by name. A file added or removed shows on the next rescan, and the selection follows its file."
+    },
+    "speed": {
+     "line": "Playback speed in percent of the file's own."
+    },
+    "loop": {
+     "line": "Start again from the first frame after the last."
+    },
+    "paused": {
+     "line": "Hold the current frame."
+    },
+    "fps": {
+     "line": "Frames a second asked of a capture device, which streams the nearest rate it offers."
+    },
+    "noiseFloor": {
+     "line": "Source bytes at or below this read as black.",
+     "more": "A grabber's black is rarely a 0: a dark frame decodes to a 1 or 2, which no screen shows and every LED does. Raise **noiseFloor** to the level its noise reaches."
+    },
+    "staleMs": {
+     "line": "Gap tolerated before the picture is dropped, in milliseconds.",
+     "more": "A source that stops leaves its last picture on the lights, which reads as the room lit from a frozen frame. Past **staleMs** the picture goes, and the lights with it."
     },
     "width": {
-     "line": "Picture width in pixels for sources that take an explicit size."
+     "line": "The picture's width in pixels, and the most a capture scales its frames to."
     },
     "height": {
-     "line": "Picture height in pixels for sources that take an explicit size."
+     "line": "The picture's height in pixels, under the same ceiling as the width."
     }
    },
    "role": "service",

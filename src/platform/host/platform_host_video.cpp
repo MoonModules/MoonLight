@@ -9,7 +9,6 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
-#include <mutex>
 #include <string>
 #include <vector>
 
@@ -87,17 +86,6 @@ bool binaryOnPath(const char* name) {
     return false;
 }
 
-bool writeAllFd(int fd, const uint8_t* src, size_t len) {
-    size_t sent = 0;
-    while (sent < len) {
-        const ssize_t n = ::write(fd, src + sent, len - sent);
-        if (n < 0 && errno == EINTR) continue;
-        if (n <= 0) return false;
-        sent += static_cast<size_t>(n);
-    }
-    return true;
-}
-
 size_t readExactFd(int fd, uint8_t* dst, size_t len, bool& ioError) {
     size_t got = 0;
     while (got < len) {
@@ -110,25 +98,13 @@ size_t readExactFd(int fd, uint8_t* dst, size_t len, bool& ioError) {
     return got;
 }
 
-bool spawnPosixChild(const char* exe, const char* const* argv, int* stdinWriteFd, int& stdoutReadFd, pid_t& outPid) {
+bool spawnPosixChild(const char* exe, const char* const* argv, int& stdoutReadFd, pid_t& outPid) {
     int outPipe[2] = {-1, -1};
-    int inPipe[2] = {-1, -1};
     if (::pipe(outPipe) != 0) return false;
-    if (stdinWriteFd && ::pipe(inPipe) != 0) {
-        ::close(outPipe[0]);
-        ::close(outPipe[1]);
-        return false;
-    }
 
     posix_spawn_file_actions_t fa;
     posix_spawn_file_actions_init(&fa);
-    if (stdinWriteFd) {
-        posix_spawn_file_actions_adddup2(&fa, inPipe[0], 0);
-        posix_spawn_file_actions_addclose(&fa, inPipe[0]);
-        posix_spawn_file_actions_addclose(&fa, inPipe[1]);
-    } else {
-        posix_spawn_file_actions_addopen(&fa, 0, "/dev/null", O_RDONLY, 0);
-    }
+    posix_spawn_file_actions_addopen(&fa, 0, "/dev/null", O_RDONLY, 0);
     posix_spawn_file_actions_adddup2(&fa, outPipe[1], 1);
     posix_spawn_file_actions_addopen(&fa, 2, "/dev/null", O_WRONLY, 0);
     posix_spawn_file_actions_addclose(&fa, outPipe[0]);
@@ -138,30 +114,32 @@ bool spawnPosixChild(const char* exe, const char* const* argv, int* stdinWriteFd
     const int rc = ::posix_spawnp(&pid, exe, &fa, nullptr, const_cast<char* const*>(argv), environ);
     posix_spawn_file_actions_destroy(&fa);
     ::close(outPipe[1]);
-    if (stdinWriteFd) ::close(inPipe[0]);
     if (rc != 0) {
         ::close(outPipe[0]);
-        if (stdinWriteFd) ::close(inPipe[1]);
         return false;
     }
-    ::signal(SIGPIPE, SIG_IGN);
     setCloexec(outPipe[0]);
-    if (stdinWriteFd) {
-        setCloexec(inPipe[1]);
-        *stdinWriteFd = inPipe[1];
-    }
     stdoutReadFd = outPipe[0];
     outPid = pid;
     return true;
 }
 
-void stopPosixChild(pid_t& pid, int& inFd, int& outFd) {
-    if (inFd >= 0) { ::close(inFd); inFd = -1; }
+// Ask the child to end, then force it after a short bounded wait so the calling thread never hangs on a wedged ffmpeg.
+void stopPosixChild(pid_t& pid, int& outFd) {
     if (outFd >= 0) { ::close(outFd); outFd = -1; }
     if (pid > 0) {
         ::kill(pid, SIGTERM);
         int status = 0;
-        while (::waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+        bool reaped = false;
+        for (int waitedMs = 0; waitedMs < 500 && !reaped; waitedMs += 5) {
+            const pid_t r = ::waitpid(pid, &status, WNOHANG);
+            if (r == pid || (r < 0 && errno != EINTR)) reaped = true;
+            else ::usleep(5000);
+        }
+        if (!reaped) {
+            ::kill(pid, SIGKILL);
+            while (::waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+        }
         pid = -1;
     }
 }
@@ -183,69 +161,7 @@ bool spawnFfmpegPosix(HostVideoImpl& impl, const std::string& osPath,
         "-pix_fmt", "rgb24",
         "-f", "rawvideo", "-", nullptr
     });
-    return spawnPosixChild("ffmpeg", argv.data(), nullptr, impl.stdoutFd, impl.pid);
-}
-
-// Single long-lived ffmpeg MJPEG-pipe decoder shared across jpegDecodeRgb calls to avoid spawning per frame.
-class PersistentJpegDecoder {
-public:
-    ~PersistentJpegDecoder() { stop(); }
-
-    bool decode(const uint8_t* jpeg, size_t jpegLen, uint8_t* dst, uint16_t w, uint16_t h) {
-        std::lock_guard<std::mutex> lock(mu_);
-        if (!ensureRunning(w, h)) return false;
-        const size_t want = static_cast<size_t>(w) * h * 3u;
-        if (writeAllFd(inFd_, jpeg, jpegLen)) {
-            bool ioErr = false;
-            if (readExactFd(outFd_, dst, want, ioErr) == want && !ioErr) return true;
-        }
-        // Broken pipe or malformed frame: restart once and retry on a clean decoder.
-        stop();
-        if (!ensureRunning(w, h)) return false;
-        if (!writeAllFd(inFd_, jpeg, jpegLen)) { stop(); return false; }
-        bool ioErr = false;
-        if (readExactFd(outFd_, dst, want, ioErr) == want && !ioErr) return true;
-        stop();
-        return false;
-    }
-
-private:
-    bool ensureRunning(uint16_t w, uint16_t h) {
-        if (pid_ > 0 && w == w_ && h == h_) return true;
-        stop();
-        char scaleArg[64];
-        std::snprintf(scaleArg, sizeof(scaleArg), "scale=%u:%u:flags=area",
-                      static_cast<unsigned>(w), static_cast<unsigned>(h));
-        const char* argv[] = {
-            "ffmpeg", "-hide_banner", "-loglevel", "error",
-            "-fflags", "+nobuffer+flush_packets", "-flags", "low_delay",
-            "-probesize", "32", "-analyzeduration", "0",
-            "-f", "mjpeg", "-i", "pipe:0",
-            "-vf", scaleArg, "-pix_fmt", "rgb24",
-            "-f", "rawvideo", "-flush_packets", "1", "pipe:1", nullptr
-        };
-        if (!spawnPosixChild("ffmpeg", argv, &inFd_, outFd_, pid_)) return false;
-        w_ = w;
-        h_ = h;
-        return true;
-    }
-
-    void stop() {
-        stopPosixChild(pid_, inFd_, outFd_);
-        w_ = h_ = 0;
-    }
-
-    std::mutex mu_;
-    pid_t pid_ = -1;
-    int inFd_ = -1;
-    int outFd_ = -1;
-    uint16_t w_ = 0;
-    uint16_t h_ = 0;
-};
-
-PersistentJpegDecoder& jpegPipeDecoder() {
-    static PersistentJpegDecoder instance;
-    return instance;
+    return spawnPosixChild("ffmpeg", argv.data(), impl.stdoutFd, impl.pid);
 }
 #else
 bool binaryOnPath(const char* name) {
@@ -397,16 +313,14 @@ void videoFileClose(VideoFileHandle& h) {
         CloseHandle(impl->process);
     }
 #else
-    int noIn = -1;
-    stopPosixChild(impl->pid, noIn, impl->stdoutFd);
+    stopPosixChild(impl->pid, impl->stdoutFd);
 #endif
     delete impl;
     h.impl = nullptr;
 }
 
 bool jpegDecoderAvailable() {
-    if (g_testJpegFill.load(std::memory_order_acquire)) return true;
-    return videoFileDecoderAvailable();
+    return g_testJpegFill.load(std::memory_order_acquire);
 }
 
 bool jpegDecodeRgb(const uint8_t* jpeg, size_t jpegLen,
@@ -419,14 +333,7 @@ bool jpegDecodeRgb(const uint8_t* jpeg, size_t jpegLen,
         outH = maxH;
         return true;
     }
-#ifndef _WIN32
-    if (videoFileDecoderAvailable() && jpegPipeDecoder().decode(jpeg, jpegLen, dst, maxW, maxH)) {
-        outW = maxW;
-        outH = maxH;
-        return true;
-    }
-#endif
-    return false;
+    return false;   // the host plays video through ffmpeg whole files; only the test fill stands in for a JPEG decoder
 }
 
 }  // namespace mm::platform

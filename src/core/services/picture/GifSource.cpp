@@ -24,11 +24,6 @@ uint32_t GifSource::clampedDelayMs(uint32_t rawDelayMs) {
     return base < kMinDelayMs ? kMinDelayMs : base;
 }
 
-void GifSource::defineControls(ControlList& controls, PictureSourceHost& host) {
-    if (host.owner().enabled() && files_.needsScan()) files_.rescan(&hasGifExtension, knobs_.fileIndex);
-    files_.addPlaybackControls(controls, knobs_.fileIndex, knobs_.speed, knobs_.loop, knobs_.paused);
-}
-
 bool GifSource::affectsPrepare(const char* controlName) const {
     return !MediaFileList::isPlaybackControl(controlName);
 }

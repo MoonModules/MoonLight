@@ -4,6 +4,7 @@
 /// The picture effect: each cell reads its part of the active picture, point or area, fitted or stretched, on a plane or a cube.
 
 #include "doctest.h"
+#include "core/module/Scheduler.h"
 #include "core/services/PictureService.h"
 #include "light/effects/PictureEffect.h"
 #include "light/layouts/GridLayout.h"
@@ -263,6 +264,8 @@ TEST_CASE("PictureEffect selects among named PictureService instances and hides 
     fx1.fit = mm::PictureEffect::kStretch;
     layer1.addChild(&fx1);
     fx1.defineControls();
+    mm::Scheduler tree;   // the walk a service added or removed triggers reaches the effect nested in its layer
+    tree.addModule(&layer1);
     // Only one PictureService exists: the `picture` select is hidden.
     CHECK(isPictureHidden(fx1));
 
@@ -279,7 +282,7 @@ TEST_CASE("PictureEffect selects among named PictureService instances and hides 
         for (size_t i = 0; i < 16; i++) { p2[i * 3] = 0; p2[i * 3 + 1] = 0; p2[i * 3 + 2] = 220; }
         pic2.endWrite();
 
-        fx1.onTreePrepared();
+        tree.prepareTree();
         CHECK_FALSE(isPictureHidden(fx1));
         CHECK(fx1.selectPicture("Left"));
 
@@ -321,7 +324,7 @@ TEST_CASE("PictureEffect selects among named PictureService instances and hides 
     }
 
     // Back to one PictureService: `picture` select hides again.
-    fx1.onTreePrepared();
+    tree.prepareTree();
     CHECK(isPictureHidden(fx1));
     pic1.release();
 }

@@ -43,21 +43,6 @@ struct TempMediaFs {
     }
 };
 
-/// Build a binary P6 Netpbm frame filled with solid RGB `(r, g, b)`.
-inline std::vector<uint8_t> makeSolidPpmFrame(uint16_t w, uint16_t h, uint8_t r, uint8_t g, uint8_t b,
-                                              bool withComment = false) {
-    std::string hdr = "P6\n";
-    if (withComment) hdr += "# test frame\n";
-    hdr += std::to_string(w) + " " + std::to_string(h) + "\n255\n";
-    std::vector<uint8_t> out(hdr.begin(), hdr.end());
-    for (size_t i = 0; i < static_cast<size_t>(w) * h; i++) {
-        out.push_back(r);
-        out.push_back(g);
-        out.push_back(b);
-    }
-    return out;
-}
-
 /// Emit `packed` LZW bytes as length-prefixed GIF sub-blocks terminated by 0x00.
 inline void appendGifSubBlocks(std::vector<uint8_t>& out, const std::vector<uint8_t>& packed) {
     for (size_t off = 0; off < packed.size(); off += 255) {

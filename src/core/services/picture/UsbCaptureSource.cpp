@@ -8,12 +8,6 @@ UsbCaptureSource::~UsbCaptureSource() {
     releaseResources();
 }
 
-void UsbCaptureSource::defineControls(ControlList& controls, PictureSourceHost& host) {
-    controls.addControl("fps", fps, 1, 120);
-    controls.addControl("noiseFloor", noiseFloor, 0, 64);
-    controls.addControl("staleMs", host.staleMsControl(), 100, 10000);
-}
-
 bool UsbCaptureSource::open(PictureSourceHost& host) {
     if (!host.prepareBuffers(host.targetWidth(), host.targetHeight(), /*writerTask=*/true)) return false;
     floor_.store(noiseFloor, std::memory_order_relaxed);

@@ -64,7 +64,8 @@ public:
         controls_.addSelect("picture", picture, pictureNames_, optCount);
         const uint8_t picIdx = static_cast<uint8_t>(controls_.count() - 1);
         controls_.setPersistLabel(picIdx);
-        controls_.setHidden(picIdx, pictureCount_ <= 1);
+        pictureHidden_ = pictureCount_ <= 1;
+        controls_.setHidden(picIdx, pictureHidden_);
         controls_.addSelect("fit", fit, kFits, kFitCount);
         controls_.addSelect("sampling", sampling, kSamplings, kSamplingCount);
         controls_.addControl("edgeDepth", edgeDepth, 0, 50);
@@ -86,9 +87,9 @@ public:
         if (pictureListChanged()) rebuildControls();
     }
 
-    /// Rebuild controls when Picture services are added or removed so the selector hides or shows automatically.
+    /// Rebuild controls when Picture services are added or removed so the selector hides or shows automatically; the walk's prepare may have refreshed the options already, so the selector's own state is compared too.
     void onTreePrepared() override {
-        if (pictureListChanged()) rebuildControls();
+        if (pictureListChanged() || pictureHidden_ != (pictureCount_ <= 1)) rebuildControls();
     }
 
     /// The picture choice, placement, and sampling redraw or resize tables, so all re-prepare.
@@ -275,6 +276,8 @@ private:
         }
         copyPictureName(pictureNames_[picture]);
     }
+
+    bool pictureHidden_ = true;   ///< whether the `picture` select was hidden when the controls were last defined
 
     bool pictureListChanged() const {
         const uint8_t liveCount = PictureService::instanceCount();

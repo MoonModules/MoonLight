@@ -22,8 +22,6 @@ public:
     /// Target picture height configured on the service.
     virtual uint16_t targetHeight() const = 0;
 
-    /// Shared live-source stale-timeout control reference in milliseconds.
-    virtual uint16_t& staleMsControl() = 0;
 
     /// Size one buffer (or two when `writerTask` is true) to `w` x `h` RGB888; returns false on allocation failure.
     virtual bool prepareBuffers(uint16_t w, uint16_t h, bool writerTask) = 0;

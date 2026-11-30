@@ -1,7 +1,5 @@
-/// Pure-core streaming container demuxer for raw MJPEG, AVI (MJPEG), and PPM test fixtures.
+/// Pure-core streaming container demuxer for raw MJPEG and AVI (MJPEG).
 #include "core/util/VideoDemux.h"
-
-#include "core/util/AreaSample.h"
 
 #include <cstring>
 
@@ -46,18 +44,6 @@ bool endsWithCi(const char* s, const char* suffix) {
     return true;
 }
 
-bool parseU16Ascii(const char* s, uint16_t& out) {
-    if (!s || !s[0]) return false;
-    uint32_t val = 0;
-    for (size_t i = 0; s[i]; i++) {
-        if (s[i] < '0' || s[i] > '9') return false;
-        val = val * 10u + static_cast<uint32_t>(s[i] - '0');
-        if (val > 65535u) return false;
-    }
-    out = static_cast<uint16_t>(val);
-    return true;
-}
-
 uint8_t clampFps(uint32_t fps) {
     if (fps < 1u) return 1u;
     if (fps > 60u) return 60u;
@@ -66,10 +52,6 @@ uint8_t clampFps(uint32_t fps) {
 
 uint32_t delayFromFps(uint8_t fps) {
     return fps > 0 ? (1000u + fps / 2u) / fps : 40u;
-}
-
-bool isWhitespace(int c) {
-    return c == ' ' || c == '\t' || c == '\r' || c == '\n';
 }
 
 bool isAviVideoChunk(uint32_t id) {
@@ -83,28 +65,12 @@ bool markerHasLength(uint8_t m) {
     return !(m >= 0xD0 && m <= 0xD7);
 }
 
-void scaleRgbRowToDst(const uint8_t* srcRow, uint16_t srcW, uint8_t* dstRow, uint16_t dstW) {
-    if (srcW == dstW) {
-        std::memcpy(dstRow, srcRow, static_cast<size_t>(dstW) * 3u);
-        return;
-    }
-    for (uint16_t x = 0; x < dstW; x++) {
-        const Span sx = cellSpan(x, dstW, srcW);
-        const RGB px = areaMean(srcRow, static_cast<size_t>(srcW) * 3u, sx, Span{0, 1}, 0);
-        uint8_t* out = dstRow + static_cast<size_t>(x) * 3u;
-        out[0] = px.r;
-        out[1] = px.g;
-        out[2] = px.b;
-    }
-}
-
 }  // namespace
 
 VideoDemux::VideoDemux(MoonModule& owner)
     : work_(owner), frame_(owner) {}
 
 VideoDemux::Format VideoDemux::formatFromPath(const char* path) {
-    if (endsWithCi(path, ".ppm")) return Format::Ppm;
     if (endsWithCi(path, ".mjpeg") || endsWithCi(path, ".mjpg")) return Format::Mjpeg;
     if (endsWithCi(path, ".avi")) return Format::Avi;
     return Format::Unknown;
@@ -249,83 +215,6 @@ bool VideoDemux::open(ByteSource src, Format format) {
     }
     open_ = true;
     return true;
-}
-
-// --- PPM P6 reader ------------------------------------------------------------------------------
-
-bool VideoDemux::readPpmToken(char* buf, size_t cap) {
-    int c = readByte();
-    while (c >= 0) {
-        if (isWhitespace(c)) { c = readByte(); continue; }
-        if (c == '#') {
-            while (c >= 0 && c != '\n') c = readByte();
-            c = readByte();
-            continue;
-        }
-        break;
-    }
-    if (c < 0) return false;
-    size_t n = 0;
-    while (c >= 0 && !isWhitespace(c)) {
-        if (n + 1 < cap) buf[n++] = static_cast<char>(c);
-        c = readByte();
-    }
-    buf[n] = '\0';
-    return n > 0;
-}
-
-bool VideoDemux::readPpmU16(uint16_t& out) {
-    char tok[16];
-    return readPpmToken(tok, sizeof(tok)) && parseU16Ascii(tok, out);
-}
-
-bool VideoDemux::parsePpmDimensions(uint16_t& w, uint16_t& h) {
-    uint16_t maxVal = 0;
-    if (!readPpmU16(w) || !readPpmU16(h) || !readPpmU16(maxVal)) {
-        return fail("invalid PPM header");
-    }
-    const bool ok = w > 0 && h > 0 && w <= kMaxPpmSide && h <= kMaxPpmSide && maxVal > 0 && maxVal <= 255;
-    return ok ? true : fail("invalid PPM dimensions");
-}
-
-bool VideoDemux::readPpmPixels(uint8_t* rgbDst, uint16_t dstW, uint16_t dstH, uint16_t srcW, uint16_t srcH) {
-    const size_t srcRowBytes = static_cast<size_t>(srcW) * 3u;
-    if (frame_.bytes() < srcRowBytes && !frame_.resize(srcRowBytes)) {
-        return fail("out of memory for PPM row");
-    }
-    uint16_t curSrcY = 0;
-    for (uint16_t y = 0; y < dstH; y++) {
-        const Span sy = cellSpan(y, dstH, srcH);
-        const uint16_t wantY = static_cast<uint16_t>((static_cast<uint32_t>(sy.lo) + sy.hi - 1u) / 2u);
-        while (curSrcY <= wantY) {
-            if (!readExact(frame_.data(), srcRowBytes)) return fail("truncated PPM frame");
-            curSrcY++;
-        }
-        scaleRgbRowToDst(frame_.data(), srcW, rgbDst + static_cast<size_t>(y) * dstW * 3u, dstW);
-    }
-    if (curSrcY < srcH) {
-        const uint64_t remRows = static_cast<uint64_t>(srcH - curSrcY);
-        if (!skipBytes(remRows * srcRowBytes)) return fail("truncated PPM tail");
-    }
-    return true;
-}
-
-VideoDemux::FrameStatus VideoDemux::readPpmFrame(uint8_t* rgbDst, uint16_t dstW, uint16_t dstH, Frame& out) {
-    if (!rgbDst || dstW == 0 || dstH == 0) return FrameStatus::Error;
-    char magic[16];
-    if (!readPpmToken(magic, sizeof(magic))) return FrameStatus::EndOfFile;
-    if (std::strcmp(magic, "P6") != 0) {
-        fail("unsupported PPM header (need P6 binary)");
-        return FrameStatus::Error;
-    }
-    uint16_t w = 0, h = 0;
-    if (!parsePpmDimensions(w, h)) return FrameStatus::Error;
-    if (!readPpmPixels(rgbDst, dstW, dstH, w, h)) return FrameStatus::Error;
-    width_ = w;
-    height_ = h;
-    frameCount_++;
-    out = Frame{FramePayload::RgbReady, nullptr, 0, dstW, dstH, frameDelayMs_};
-    return FrameStatus::Ok;
 }
 
 // --- Raw MJPEG reader ---------------------------------------------------------------------------
@@ -554,10 +443,9 @@ VideoDemux::FrameStatus VideoDemux::readAviFrame(Frame& out) {
     return FrameStatus::EndOfFile;
 }
 
-VideoDemux::FrameStatus VideoDemux::readNextFrame(uint8_t* rgbDst, uint16_t dstW, uint16_t dstH, Frame& out) {
+VideoDemux::FrameStatus VideoDemux::readNextFrame(Frame& out) {
     out = Frame{};
     if (!open_) return FrameStatus::Error;
-    if (format_ == Format::Ppm) return readPpmFrame(rgbDst, dstW, dstH, out);
     if (format_ == Format::Mjpeg) return readMjpegFrame(out);
     if (format_ == Format::Avi) return readAviFrame(out);
     return FrameStatus::Error;

@@ -1,6 +1,6 @@
 /// @module VideoDemux
 
-/// Pure-core streaming container demuxer tests: PPM P6 fixture, raw MJPEG, and RIFF AVI (MJPEG).
+/// Pure-core streaming container demuxer tests: raw MJPEG, and RIFF AVI (MJPEG).
 
 #include "doctest.h"
 #include "media_test_helpers.h"
@@ -48,10 +48,6 @@ void pushU32Le(std::vector<uint8_t>& v, uint32_t x) {
 
 void pushFourcc(std::vector<uint8_t>& v, const char s[4]) {
     v.insert(v.end(), s, s + 4);
-}
-
-std::vector<uint8_t> makePpmFrame(uint16_t w, uint16_t h, uint8_t r, uint8_t g, uint8_t b, bool withComment = false) {
-    return mm::test::makeSolidPpmFrame(w, h, r, g, b, withComment);
 }
 
 // Synthetic JPEG byte sequence (SOI + APP0 containing an embedded FF D9 decoy + SOS + EOI).
@@ -131,7 +127,6 @@ std::vector<uint8_t> makeAvi(const char codec[4], uint32_t usPerFrame,
 }  // namespace
 
 TEST_CASE("VideoDemux infers container format from extension case-insensitively") {
-    CHECK(mm::VideoDemux::formatFromPath("/v/clip.ppm") == mm::VideoDemux::Format::Ppm);
     CHECK(mm::VideoDemux::formatFromPath("/v/CLIP.MJPEG") == mm::VideoDemux::Format::Mjpeg);
     CHECK(mm::VideoDemux::formatFromPath("/v/clip.mjpg") == mm::VideoDemux::Format::Mjpeg);
     CHECK(mm::VideoDemux::formatFromPath("/v/clip.AVI") == mm::VideoDemux::Format::Avi);
@@ -140,52 +135,20 @@ TEST_CASE("VideoDemux infers container format from extension case-insensitively"
     CHECK(mm::VideoDemux::formatFromPath("/v/clip.webm") == mm::VideoDemux::Format::Unknown);
 }
 
-TEST_CASE("VideoDemux decodes multi-frame binary P6 PPM with comments and downscaling") {
-    DummyModule owner;
-    auto stream = makePpmFrame(8, 6, 200, 30, 40, true);
-    auto f2 = makePpmFrame(8, 6, 10, 210, 50, false);
-    stream.insert(stream.end(), f2.begin(), f2.end());
-
-    MemReader reader{stream.data(), stream.size(), 0, 17};
-    mm::VideoDemux demux(owner);
-    REQUIRE(demux.open(reader.source(), mm::VideoDemux::Format::Ppm));
-
-    uint8_t rgb[4 * 3 * 3] = {};
-    mm::VideoDemux::Frame info{};
-    REQUIRE(demux.readNextFrame(rgb, 4, 3, info) == mm::VideoDemux::FrameStatus::Ok);
-    CHECK(info.payload == mm::VideoDemux::FramePayload::RgbReady);
-    CHECK(info.width == 4);
-    CHECK(info.height == 3);
-    CHECK(rgb[0] == 200);
-    CHECK(rgb[1] == 30);
-    CHECK(rgb[2] == 40);
-
-    REQUIRE(demux.readNextFrame(rgb, 4, 3, info) == mm::VideoDemux::FrameStatus::Ok);
-    CHECK(rgb[0] == 10);
-    CHECK(rgb[1] == 210);
-    CHECK(rgb[2] == 50);
-
-    CHECK(demux.readNextFrame(rgb, 4, 3, info) == mm::VideoDemux::FrameStatus::EndOfFile);
-    CHECK(demux.frameCount() == 2);
-
-    demux.close();
-    CHECK(demux.workspaceBytes() == 0);
-}
-
 namespace {
 
 void expectJpegPair(mm::VideoDemux& demux, const std::vector<uint8_t>& j1, const std::vector<uint8_t>& j2) {
     mm::VideoDemux::Frame f{};
-    REQUIRE(demux.readNextFrame(nullptr, 0, 0, f) == mm::VideoDemux::FrameStatus::Ok);
+    REQUIRE(demux.readNextFrame(f) == mm::VideoDemux::FrameStatus::Ok);
     REQUIRE(f.payload == mm::VideoDemux::FramePayload::JpegBytes);
     REQUIRE(f.jpegLen == j1.size());
     CHECK(std::memcmp(f.jpeg, j1.data(), j1.size()) == 0);
 
-    REQUIRE(demux.readNextFrame(nullptr, 0, 0, f) == mm::VideoDemux::FrameStatus::Ok);
+    REQUIRE(demux.readNextFrame(f) == mm::VideoDemux::FrameStatus::Ok);
     REQUIRE(f.jpegLen == j2.size());
     CHECK(std::memcmp(f.jpeg, j2.data(), j2.size()) == 0);
 
-    CHECK(demux.readNextFrame(nullptr, 0, 0, f) == mm::VideoDemux::FrameStatus::EndOfFile);
+    CHECK(demux.readNextFrame(f) == mm::VideoDemux::FrameStatus::EndOfFile);
 }
 
 }  // namespace
@@ -218,13 +181,13 @@ TEST_CASE("VideoDemux preserves leading bytes when raw MJPEG frame grows past 8 
     REQUIRE(demux.open(reader.source(), mm::VideoDemux::Format::Mjpeg));
 
     mm::VideoDemux::Frame f{};
-    REQUIRE(demux.readNextFrame(nullptr, 0, 0, f) == mm::VideoDemux::FrameStatus::Ok);
+    REQUIRE(demux.readNextFrame(f) == mm::VideoDemux::FrameStatus::Ok);
     REQUIRE(f.payload == mm::VideoDemux::FramePayload::JpegBytes);
     REQUIRE(f.jpegLen == big.size());
     CHECK(f.jpeg[0] == 0xFF);
     CHECK(f.jpeg[1] == 0xD8);
     CHECK(std::memcmp(f.jpeg, big.data(), big.size()) == 0);
-    CHECK(demux.readNextFrame(nullptr, 0, 0, f) == mm::VideoDemux::FrameStatus::EndOfFile);
+    CHECK(demux.readNextFrame(f) == mm::VideoDemux::FrameStatus::EndOfFile);
     demux.close();
 }
 
@@ -268,7 +231,7 @@ TEST_CASE("VideoDemux verifies shipped Waveshare AVI MJPEG sample video") {
 
     uint32_t count = 0;
     mm::VideoDemux::Frame frame{};
-    while (demux.readNextFrame(nullptr, 0, 0, frame) == mm::VideoDemux::FrameStatus::Ok) {
+    while (demux.readNextFrame(frame) == mm::VideoDemux::FrameStatus::Ok) {
         REQUIRE(frame.payload == mm::VideoDemux::FramePayload::JpegBytes);
         REQUIRE(frame.jpegLen >= 4);
         CHECK(frame.jpeg[0] == 0xFF);

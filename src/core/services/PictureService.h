@@ -74,13 +74,15 @@ public:
     /// Stop the worker, close the active source, release buffers, and unlink from the live instance list.
     ~PictureService() override;
 
-    /// Selected source index in the visible source list (persisted by label).
+    /// Where the picture comes from.
+    /// @guide The test pattern is a test card in the layout of Philips' PM5544, drawn at any size. With **usb capture**, MJPEG from an HDMI grabber fills the picture; the status names the grabber's mode. **gif** and **video** play a file from the filesystem.
     uint8_t source = 0;
-    /// Gap tolerated before a live picture is dropped, in milliseconds.
+    /// Gap tolerated before the picture is dropped, in milliseconds.
+    /// @guide A source that stops leaves its last picture on the lights, which reads as the room lit from a frozen frame. Past **staleMs** the picture goes, and the lights with it.
     uint16_t staleMs = 2000;
-    /// Picture width in pixels for sources that take an explicit size.
+    /// The picture's width in pixels, and the most a capture scales its frames to.
     uint16_t width = 64;
-    /// Picture height in pixels for sources that take an explicit size.
+    /// The picture's height in pixels, under the same ceiling as the width.
     uint16_t height = 48;
 
     /// Return this instance's module name, falling back to "Picture" when unnamed in standalone tests.
@@ -88,8 +90,21 @@ public:
         return (name() && name()[0]) ? name() : "Picture";
     }
 
-    /// Register source selector, active-source controls, and canvas size controls.
-    void defineControls() override;
+    /// Publish the source selector, the active source's own controls, and the canvas size; in the header, so the help reads each source's controls beside it.
+    void defineControls() override {
+        buildVisibleSources();
+        syncSourceSelection();
+        controls_.addSelect("source", source, visibleNames_, visibleCount_);
+        controls_.setPersistLabel(static_cast<uint8_t>(controls_.count() - 1));
+        if (activeSource_) activeSource_->defineControls(controls_, *this);
+        controls_.addControl("staleMs", staleMs, 100, 10000);
+        controls_.setHidden(static_cast<uint8_t>(controls_.count() - 1), !activeSource_ || !activeSource_->isLive());   // a file source never goes stale
+        const bool hideSize = activeSource_ && activeSource_->ownsCanvasSize();
+        controls_.addControl("width", width, 1, kMaxSide);
+        controls_.setHidden(static_cast<uint8_t>(controls_.count() - 1), hideSize);
+        controls_.addControl("height", height, 1, kMaxSide);
+        controls_.setHidden(static_cast<uint8_t>(controls_.count() - 1), hideSize);
+    }
     /// Return true when changing `controlName` requires re-opening the active source.
     bool affectsPrepare(const char* controlName) const override;
     /// Forward live control changes that skip a full re-prepare to the active source.
@@ -161,11 +176,11 @@ public:
 
 private:
     static constexpr uint32_t kFrameWaitMs = 50;
+    static constexpr uint32_t kExitGraceMs = 2000;
 
     MoonModule& owner() override { return *this; }
     uint16_t targetWidth() const override { return width; }
     uint16_t targetHeight() const override { return height; }
-    uint16_t& staleMsControl() override { return staleMs; }
     uint8_t* frontBuffer() override { return front_; }
     uint16_t bufWidth() const override { return bufW_; }
     uint16_t bufHeight() const override { return bufH_; }
@@ -184,7 +199,11 @@ private:
     void syncSourceSelection();
     void allocateBackBuffer(size_t bytes, bool writerTask);
     void startWorker();
-    void stopWorker();
+    /// Stop the worker, true once its loop is gone; false leaves the source and buffers untouched, for tick1s to retry.
+    bool stopWorker();
+    /// Stop for teardown: the worker's exit awaited for up to kExitGraceMs.
+    void stopWorkerAndWait();
+    void waitForLock();
     static void workerTrampoline(void* self);
     void runWorker();
 
@@ -209,6 +228,8 @@ private:
     TryLock lock_;
     platform::WorkerTask task_{};
     std::atomic<bool> stop_{false};
+    std::atomic<bool> workerExited_{true};   // the worker's last act, so a stop that detached never frees a source or buffer under it
+    bool stopPending_ = false;
     std::atomic<uint32_t> lastFrameMs_{0};
     bool shownForTest_ = false;
     bool shownApplied_ = false;
