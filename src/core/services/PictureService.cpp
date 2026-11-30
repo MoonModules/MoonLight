@@ -1,0 +1,361 @@
+/// PictureService orchestrator delegating frame production to self-registered PictureSources.
+#include "core/services/PictureService.h"
+
+#include "core/module/Scheduler.h"
+#include "platform/platform_clock.h"
+#include "platform/platform_heap.h"
+
+#include <cstring>
+
+namespace mm {
+
+namespace {
+
+PictureService::SourceEntry g_sourceRegistry[PictureService::kMaxSources] = {};
+uint8_t g_sourceRegistryCount = 0;
+PictureService* g_instancesHead = nullptr;
+
+bool entryComesAfter(const PictureService::SourceEntry& e, uint8_t order, const char* label) {
+    return e.order > order || (e.order == order && std::strcmp(e.label, label) > 0);
+}
+
+}  // namespace
+
+bool PictureService::registerSource(const char* label, SourceFactory make,
+                                    SourceAvailable available, uint8_t order) {
+    if (!label || !make || g_sourceRegistryCount >= kMaxSources) return false;
+    for (uint8_t i = 0; i < g_sourceRegistryCount; i++) {
+        if (std::strcmp(g_sourceRegistry[i].label, label) == 0) return false;
+    }
+    uint8_t pos = g_sourceRegistryCount;
+    while (pos > 0 && entryComesAfter(g_sourceRegistry[pos - 1], order, label)) {
+        g_sourceRegistry[pos] = g_sourceRegistry[pos - 1];
+        pos--;
+    }
+    g_sourceRegistry[pos] = {label, available, make, order};
+    g_sourceRegistryCount++;
+    return true;
+}
+
+uint8_t PictureService::registeredSourceCount() {
+    return g_sourceRegistryCount;
+}
+
+const PictureService::SourceEntry* PictureService::registeredSource(uint8_t index) {
+    return index < g_sourceRegistryCount ? &g_sourceRegistry[index] : nullptr;
+}
+
+void PictureService::linkInstance() {
+    nextInstance_ = nullptr;
+    PictureService** cur = &g_instancesHead;
+    while (*cur) cur = &(*cur)->nextInstance_;
+    *cur = this;
+}
+
+void PictureService::unlinkInstance() {
+    PictureService** cur = &g_instancesHead;
+    while (*cur) {
+        if (*cur == this) {
+            *cur = nextInstance_;
+            nextInstance_ = nullptr;
+            return;
+        }
+        cur = &(*cur)->nextInstance_;
+    }
+}
+
+uint8_t PictureService::instanceCount() MM_NONBLOCKING {
+    uint8_t n = 0;
+    for (PictureService* p = g_instancesHead; p; p = p->nextInstance_) {
+        if (n < 255) n++;
+    }
+    return n;
+}
+
+PictureService* PictureService::instanceAt(uint8_t index) MM_NONBLOCKING {
+    uint8_t i = 0;
+    for (PictureService* p = g_instancesHead; p; p = p->nextInstance_, i++) {
+        if (i == index) return p;
+    }
+    return nullptr;
+}
+
+PictureService* PictureService::findByName(const char* target) MM_NONBLOCKING {
+    if (!target || !target[0]) return g_instancesHead;
+    for (PictureService* p = g_instancesHead; p; p = p->nextInstance_) {
+        if (std::strcmp(p->displayName(), target) == 0) return p;
+    }
+    return nullptr;
+}
+
+PictureService::PictureService() {
+    linkInstance();
+    buildVisibleSources();
+}
+
+PictureService::~PictureService() {
+    stopWorkerAndWait();
+    destroyActiveSource();
+    unlinkInstance();
+}
+
+void PictureService::buildVisibleSources() {
+    visibleCount_ = 0;
+    for (uint8_t i = 0; i < g_sourceRegistryCount && visibleCount_ < kMaxSources; i++) {
+        const SourceEntry& e = g_sourceRegistry[i];
+        if (!e.available || e.available()) {
+            visibleNames_[visibleCount_] = e.label;
+            visibleIds_[visibleCount_] = i;
+            visibleCount_++;
+        }
+    }
+}
+
+uint8_t PictureService::resolvedRegistryId() const {
+    if (forcedSourceId_ < g_sourceRegistryCount) return forcedSourceId_;
+    if (source < visibleCount_) return visibleIds_[source];
+    if (visibleCount_ > 0) return visibleIds_[0];
+    return 0xFF;
+}
+
+void PictureService::destroyActiveSource() {
+    if (!activeSource_) return;
+    activeSource_->close(*this);
+    activeSource_->releaseResources();
+    activeSource_->~PictureSource();
+    activeSource_ = nullptr;
+    activeSourceId_ = 0xFF;
+}
+
+void PictureService::syncSourceSelection() {
+    if (visibleCount_ == 0) buildVisibleSources();
+    const uint8_t wantedId = resolvedRegistryId();
+    if (activeSource_ && activeSourceId_ == wantedId) return;
+
+    if (!stopWorker()) return;   // the old source stays until the worker is gone: tick1s retries
+    destroyActiveSource();
+
+    if (wantedId < g_sourceRegistryCount && g_sourceRegistry[wantedId].make) {
+        activeSource_ = g_sourceRegistry[wantedId].make(sourceStorage_, *this);
+        activeSourceId_ = wantedId;
+    }
+}
+
+bool PictureService::selectSourceByName(const char* name) {
+    if (!name) return false;
+    buildVisibleSources();
+    for (uint8_t i = 0; i < visibleCount_; i++) {
+        if (std::strcmp(visibleNames_[i], name) == 0) {
+            source = i;
+            forcedSourceId_ = 0xFF;
+            syncSourceSelection();
+            return true;
+        }
+    }
+    for (uint8_t i = 0; i < g_sourceRegistryCount; i++) {
+        if (std::strcmp(g_sourceRegistry[i].label, name) == 0) {
+            forcedSourceId_ = i;
+            syncSourceSelection();
+            return true;
+        }
+    }
+    return false;
+}
+
+bool PictureService::affectsPrepare(const char* controlName) const {
+    if (!controlName) return true;
+    if (std::strcmp(controlName, "source") == 0
+        || std::strcmp(controlName, "width") == 0
+        || std::strcmp(controlName, "height") == 0) {
+        return true;
+    }
+    return activeSource_ ? activeSource_->affectsPrepare(controlName) : true;
+}
+
+void PictureService::onControlChanged(const char* controlName) {
+    if (!controlName) return;
+    if (std::strcmp(controlName, "source") == 0) {
+        forcedSourceId_ = 0xFF;
+        syncSourceSelection();
+        return;
+    }
+    if (activeSource_) activeSource_->onControlChanged(controlName, *this);
+}
+
+void PictureService::onFileChanged(const char* path) {
+    if (activeSource_) activeSource_->onFileChanged(path, *this);
+}
+
+bool PictureService::shown() const {
+    if (shownForTest_) return true;
+    const Scheduler* tree = Scheduler::instance();
+    return tree && (tree->demandsOf(PictureDemand::kProvider) & PictureDemand::kPicture);
+}
+
+void PictureService::onDemandChanged() {
+    if (shown() != shownApplied_) prepare();
+}
+
+void PictureService::prepare() {
+    syncSourceSelection();
+    shownApplied_ = shown();
+    if (!stopWorker()) return;   // tick1s retries once the worker is gone
+    if (activeSource_) activeSource_->close(*this);
+    if (!shownApplied_) {
+        if (activeSource_) activeSource_->releaseResources();
+        freePictures();
+        return;
+    }
+    if (!activeSource_) {
+        freePictures();
+        return;
+    }
+    if (!activeSource_->open(*this)) return;
+    if (activeSource_->runsInTask()) startWorker();
+}
+
+void PictureService::freePictures() {
+    a_.resize(0);
+    b_.resize(0);
+    front_ = back_ = nullptr;
+    bufW_ = bufH_ = 0;
+    frame_ = PictureFrame{nullptr, 0, 0, frame_.generation + 1};
+    setStatus("idle: no Picture effect shows it", Severity::Status);
+}
+
+void PictureService::allocateBackBuffer(size_t bytes, bool writerTask) {
+    const bool wantBack = writerTask && platform::fitsWithReserve(bytes);
+    back_ = (wantBack && b_.resize(bytes)) ? b_.data() : nullptr;
+    if (!back_) b_.resize(0);
+    if (writerTask && !back_) {
+        setStatus("one picture buffer: not enough memory, a capture may skip frames", Severity::Warning);
+    } else {
+        clearStatus();
+    }
+}
+
+bool PictureService::prepareBuffers(uint16_t w, uint16_t h, bool writerTask) {
+    const bool badSize = (w == 0 || h == 0 || w > kMaxSide || h > kMaxSide);
+    const size_t bytes = badSize ? 0 : static_cast<size_t>(w) * h * 3u;
+    if (badSize || !a_.resize(bytes)) {
+        b_.resize(0);
+        front_ = back_ = nullptr;
+        frame_ = PictureFrame{nullptr, 0, 0, frame_.generation + 1};
+        setStatus(badSize ? "invalid picture size" : "not enough memory for the picture", Severity::Error);
+        return false;
+    }
+    front_ = a_.data();
+    bufW_ = w;
+    bufH_ = h;
+    allocateBackBuffer(bytes, writerTask);
+    frame_ = PictureFrame{writerTask ? nullptr : front_, w, h, frame_.generation + 1};
+    return true;
+}
+
+void PictureService::waitForLock() {
+    // A sleep, not a yield: a yield reaches only equal priorities and above, and the reader holding the lock runs below the worker's 6.
+    while (!lock_.tryAcquire()) platform::delayMs(1);
+}
+
+uint8_t* PictureService::beginWrite() {
+    if (back_) return back_;
+    waitForLock();
+    return front_;
+}
+
+void PictureService::endWrite(uint16_t w, uint16_t h) {
+    if (w > bufW_) w = bufW_;
+    if (h > bufH_) h = bufH_;
+    if (back_) {
+        waitForLock();
+        uint8_t* filled = back_;
+        back_ = front_;
+        front_ = filled;
+    }
+    frame_ = PictureFrame{front_, w, h, frame_.generation + 1};
+    lock_.release();
+}
+
+void PictureService::abortWrite() {
+    if (!back_) lock_.release();
+}
+
+void PictureService::markFrameArrived() {
+    lastFrameMs_.store(platform::millis(), std::memory_order_relaxed);
+}
+
+void PictureService::requestServicePrepare() {
+    if (Scheduler* s = Scheduler::instance()) s->requestPrepare(this);
+}
+
+void PictureService::startWorker() {
+    stop_.store(false, std::memory_order_release);
+    workerExited_.store(false, std::memory_order_release);
+    const uint32_t stackBytes = activeSource_ ? activeSource_->workerStackBytes() : 4096u;
+    if (!platform::spawnPinnedTask(task_, "mmPicCap", &workerTrampoline, this, stackBytes, 6, 1)) {
+        workerExited_.store(true, std::memory_order_release);
+        if (activeSource_) activeSource_->close(*this);
+        setStatus("no task for the capture", Severity::Error);
+    }
+}
+
+bool PictureService::stopWorker() {
+    if (task_.impl) {
+        stop_.store(true, std::memory_order_release);
+        platform::stopPinnedTask(task_);   // detaches after its deadline, and a detached worker keeps running its step
+    }
+    stopPending_ = !workerExited_.load(std::memory_order_acquire);
+    if (stopPending_) setStatus("picture task did not stop: the source stays open until it does", Severity::Error);
+    return !stopPending_;
+}
+
+void PictureService::stopWorkerAndWait() {
+    stopWorker();
+    // Teardown cannot defer: wait for the detached worker's last act, bounded so a hung decoder cannot hang the removal.
+    for (uint32_t waited = 0; !workerExited_.load(std::memory_order_acquire) && waited < kExitGraceMs; waited++) platform::delayMs(1);
+}
+
+void PictureService::workerTrampoline(void* self) {
+    static_cast<PictureService*>(self)->runWorker();
+}
+
+void PictureService::runWorker() {
+    while (!stop_.load(std::memory_order_acquire)) {
+        if (activeSource_) activeSource_->stepTask(*this, kFrameWaitMs);
+        // A tick of sleep per pass, whatever the source did: a decoder running behind never blocks, and a priority-6 loop without a wait starves every task under it on its core.
+        platform::delayMs(1);
+    }
+    workerExited_.store(true, std::memory_order_release);   // the last access to this: a stop that timed out frees nothing under the loop until it is set
+}
+
+void PictureService::tick1s() MM_NONBLOCKING {
+    if (stopPending_ && workerExited_.load(std::memory_order_acquire)) {
+        stopPending_ = false;
+        clearStatus();
+        requestServicePrepare();
+        return;
+    }
+    if (!shownApplied_ || !activeSource_) return;
+    if (activeSource_->isLive()) dropStalePicture();
+    activeSource_->tick1s(*this);
+}
+
+void PictureService::dropStalePicture() MM_NONBLOCKING {
+    if (!staleMs || platform::millis() - lastFrameMs_.load(std::memory_order_relaxed) <= staleMs) return;
+    if (!lock_.tryAcquire()) return;
+    if (frame_.rgb) frame_ = PictureFrame{nullptr, 0, 0, frame_.generation + 1};
+    lock_.release();
+}
+
+void PictureService::release() {
+    stopWorkerAndWait();
+    if (activeSource_) {
+        activeSource_->close(*this);
+        activeSource_->releaseResources();
+    }
+    shownApplied_ = false;
+    freePictures();
+    MoonModule::release();
+}
+
+}  // namespace mm

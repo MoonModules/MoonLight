@@ -1972,6 +1972,9 @@
    "summary": "A modifier rotates, mirrors or tiles it as it does any effect, and a cube shows it on every slice.",
    "image": "https://moonmodules.org/MoonLight/assets/light/effects/PictureEffect.gif",
    "controls": {
+    "picture": {
+     "line": "Picture service this effect samples."
+    },
     "fit": {
      "line": "Keep the aspect with bands or cropped, or stretch it to the grid.",
      "more": "**fit** shows the whole picture, with bands where its aspect leaves the grid empty. With **fill** it covers the grid and crops what overflows, and **stretch** distorts it to the grid's aspect."
@@ -4959,13 +4962,26 @@
    "tests": "https://moonmodules.org/MoonLight/reference/tests.html#audioservice"
   },
   "PictureService": {
-   "line": "The picture the Picture effect samples onto the lights, from one source at a time.",
-   "summary": "One picture service is active at a time, as with Audio, and any number of effects read its picture.\n\nThe picture is drawn or decoded only while a Picture effect shows it, as Demand.h describes: with none the capture closes, the pictures are freed and the card says it is idle.",
+   "line": "The picture PictureEffect samples onto the lights, fed by a self-registered PictureSource.",
+   "summary": "Multiple PictureService instances can be added under Services, each with its own name and source, and each PictureEffect picks which Picture service to display.",
    "image": "https://moonmodules.org/MoonLight/assets/core/PictureService.png",
    "controls": {
     "source": {
      "line": "Where the picture comes from.",
-     "more": "The test pattern is a test card in the layout of Philips' PM5544, drawn at any size. With **usb capture**, MJPEG from an HDMI grabber fills the picture; the status names the grabber's mode."
+     "more": "The test pattern is a test card in the layout of Philips' PM5544, drawn at any size. With **usb capture**, MJPEG from an HDMI grabber fills the picture; the status names the grabber's mode. **gif** and **video** play a file from the filesystem."
+    },
+    "file": {
+     "line": "The media file to play, from the filesystem.",
+     "more": "The list is every matching file under the filesystem root, sorted by name. A file added or removed shows on the next rescan, and the selection follows its file."
+    },
+    "speed": {
+     "line": "Playback speed in percent of the file's own."
+    },
+    "loop": {
+     "line": "Start again from the first frame after the last."
+    },
+    "paused": {
+     "line": "Hold the current frame."
     },
     "fps": {
      "line": "Frames a second asked of a capture device, which streams the nearest rate it offers."

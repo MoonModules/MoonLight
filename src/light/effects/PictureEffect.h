@@ -18,6 +18,11 @@ public:
     /// A picture is a plane, and a cube takes it extruded.
     Dim dimensions() const override { return Dim::D2; }
 
+    /// Maximum Picture service names shown in the picture selector.
+    static constexpr uint8_t kMaxPictures = 16;
+
+    /// Picture service this effect samples.
+    uint8_t picture = 0;
     /// The ways `fit` places the picture, in option order.
     enum Fit : uint8_t { kFit, kFill, kStretch, kFitCount };
     /// Keep the aspect with bands or cropped, or stretch it to the grid.
@@ -37,26 +42,67 @@ public:
     /// A channel moving further than this jumps instead of easing.
     uint8_t snapAbove = 80;
 
-    /// Publish the placement and the sampling.
+    /// Select a Picture service by module name; returns true when that service is live.
+    bool selectPicture(const char* name) {
+        if (!name || !name[0]) { pictureName_[0] = '\0'; picture = 0; return true; }
+        copyPictureName(name);
+        refreshPictureOptions(/*preserveName=*/true);
+        return picture < pictureCount_ && std::strcmp(pictureNames_[picture], name) == 0;
+    }
+
+    /// Return the selected Picture service name, or empty when targeting the default service.
+    const char* selectedPictureName() const MM_NONBLOCKING {
+        return pictureName_[0] ? pictureName_ : nullptr;
+    }
+
+    /// Publish the picture selector, placement, and sampling controls.
     void defineControls() override {
         static constexpr const char* kFits[] = {"fit", "fill", "stretch"};
         static constexpr const char* kSamplings[] = {"point", "area"};
+        refreshPictureOptions(/*preserveName=*/true);
+        const uint8_t optCount = pictureCount_ > 0 ? pictureCount_ : 1;
+        controls_.addSelect("picture", picture, pictureNames_, optCount);
+        const uint8_t picIdx = static_cast<uint8_t>(controls_.count() - 1);
+        controls_.setPersistLabel(picIdx);
+        pictureHidden_ = pictureCount_ <= 1;
+        controls_.setHidden(picIdx, pictureHidden_);
         controls_.addSelect("fit", fit, kFits, kFitCount);
         controls_.addSelect("sampling", sampling, kSamplings, kSamplingCount);
         controls_.addControl("edgeDepth", edgeDepth, 0, 50);
         controls_.addControl("smoothing", smoothing, 0, 255);
         controls_.addControl("snapAbove", snapAbove, 0, 255);
-        controls_.setHidden(controls_.count() - 1, smoothing == 0);
+        controls_.setHidden(static_cast<uint8_t>(controls_.count() - 1), smoothing == 0);
     }
-    /// The placement changes the ranges and the sampling the picture drawn, so both redraw.
+
+    /// Track the chosen Picture service name when the `picture` select changes.
+    void onControlChanged(const char* controlName) override {
+        if (controlName && std::strcmp(controlName, "picture") == 0) syncNameFromIndex();
+    }
+
+    /// Follow a renamed Picture service and refresh the selector options.
+    void onModuleRenamed(const char* from, const char* to) override {
+        if (from && to && pictureName_[0] && std::strcmp(pictureName_, from) == 0) {
+            copyPictureName(to);
+        }
+        if (pictureListChanged()) rebuildControls();
+    }
+
+    /// Rebuild controls when Picture services are added or removed so the selector hides or shows automatically; the walk's prepare may have refreshed the options already, so the selector's own state is compared too.
+    void onTreePrepared() override {
+        if (pictureListChanged() || pictureHidden_ != (pictureCount_ <= 1)) rebuildControls();
+    }
+
+    /// The picture choice, placement, and sampling redraw or resize tables, so all re-prepare.
     bool affectsPrepare(const char* name) const override {
-        // edgeDepth moves the ranges, and smoothing allocates or frees the accumulators.
-        return std::strcmp(name, "fit") == 0 || std::strcmp(name, "sampling") == 0
+        return std::strcmp(name, "picture") == 0
+            || std::strcmp(name, "fit") == 0 || std::strcmp(name, "sampling") == 0
             || std::strcmp(name, "edgeDepth") == 0 || std::strcmp(name, "smoothing") == 0;
     }
 
     /// Size the range tables to the grid; the first picture fills them.
     void prepare() override {
+        if (pictureListChanged()) refreshPictureOptions(/*preserveName=*/true);
+        syncNameFromIndex();
         picture_.set(true);   // the picture, decoded or drawn while this effect shows it
         cols_.resize(width());
         rows_.resize(height());
@@ -65,6 +111,8 @@ public:
         state_.resize(smoothing != 0 ? cells * 3u : 0);
         primed_ = false;
         picW_ = picH_ = 0;   // stale, so the next tick refills and draws
+        lastGen_ = 0;
+        lastLayerGen_ = UINT32_MAX;
     }
 
     /// Sample a picture that is new, or redraw one the layer overwrote; with nothing to sample the layer is cleared once.
@@ -74,7 +122,7 @@ public:
         dtMs_ = ticked_ ? now - lastMs_ : 0;
         lastMs_ = now;
         ticked_ = true;
-        const PictureService::Reader reader;
+        const PictureService::Reader reader(selectedPictureName());
         if (!reader) return;   // the source is swapping or filling its only picture: sample on the next tick
         const PictureFrame* f = &reader.frame();
         const Layer* l = layer();
@@ -208,6 +256,70 @@ private:
     static RGB average(const PictureFrame& f, Range c, Range r) {
         return areaMean(f.rgb, static_cast<size_t>(f.width) * 3u, c, r);
     }
+
+    static void copyLabel(char (&dst)[MoonModule::kNameLen], const char* src) {
+        if (!src) { dst[0] = '\0'; return; }
+        size_t len = std::strlen(src);
+        if (len >= MoonModule::kNameLen) len = MoonModule::kNameLen - 1;
+        std::memcpy(dst, src, len);
+        dst[len] = '\0';
+    }
+
+    void copyPictureName(const char* src) { copyLabel(pictureName_, src); }
+
+    void syncNameFromIndex() {
+        if (pictureCount_ == 0) { picture = 0; pictureName_[0] = '\0'; return; }
+        if (picture >= pictureCount_) picture = 0;
+        if (pictureCount_ == 1) {
+            pictureName_[0] = '\0';
+            return;
+        }
+        copyPictureName(pictureNames_[picture]);
+    }
+
+    bool pictureHidden_ = true;   ///< whether the `picture` select was hidden when the controls were last defined
+
+    bool pictureListChanged() const {
+        const uint8_t liveCount = PictureService::instanceCount();
+        const uint8_t capped = liveCount < kMaxPictures ? liveCount : kMaxPictures;
+        if (capped != pictureCount_) return true;
+        for (uint8_t i = 0; i < capped; i++) {
+            const PictureService* s = PictureService::instanceAt(i);
+            if (!s || std::strcmp(pictureLabelBuf_[i], s->displayName()) != 0) return true;
+        }
+        return false;
+    }
+
+    void refreshPictureOptions(bool preserveName) {
+        const uint8_t liveCount = PictureService::instanceCount();
+        pictureCount_ = liveCount < kMaxPictures ? liveCount : kMaxPictures;
+        if (pictureCount_ == 0) {
+            copyLabel(pictureLabelBuf_[0], "Picture");
+            pictureNames_[0] = pictureLabelBuf_[0];
+            picture = 0;
+            return;
+        }
+        for (uint8_t i = 0; i < pictureCount_; i++) {
+            const PictureService* s = PictureService::instanceAt(i);
+            const char* n = s ? s->displayName() : "Picture";
+            copyLabel(pictureLabelBuf_[i], n);
+            pictureNames_[i] = pictureLabelBuf_[i];
+        }
+        if (preserveName && pictureName_[0]) {
+            for (uint8_t i = 0; i < pictureCount_; i++) {
+                if (std::strcmp(pictureNames_[i], pictureName_) == 0) {
+                    picture = i;
+                    return;
+                }
+            }
+        }
+        if (picture >= pictureCount_) picture = 0;
+    }
+
+    char pictureLabelBuf_[kMaxPictures][MoonModule::kNameLen] = {};
+    const char* pictureNames_[kMaxPictures] = {};
+    uint8_t pictureCount_ = 0;
+    char pictureName_[MoonModule::kNameLen] = {};
 
     ScratchBuffer<uint16_t> state_{*this};   ///< 8.8 per channel per cell, only while smoothing
     bool primed_ = false;                    ///< whether a first picture has landed whole

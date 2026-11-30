@@ -1,0 +1,247 @@
+/// @module PictureService
+/// @also GifDecoder
+
+/// Animated GIF playback on PictureService's worker task and multiple named Picture services.
+
+#include "doctest.h"
+#include "media_test_helpers.h"
+#include "core/services/PictureService.h"
+#include "core/services/picture/GifSource.h"
+#include "platform/platform_clock.h"
+
+#include <chrono>
+#include <cstdint>
+#include <cstring>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace {
+
+// Build a minimal valid uncompressed-LZW (minCodeSize=2) GIF89a with 1 or 2 solid frames and chosen disposal.
+std::vector<uint8_t> makeSolidGif(uint16_t w, uint16_t h,
+                                  const uint8_t c0[3], const uint8_t* c1,
+                                  uint16_t delayCs = 3, uint8_t disposal = 1) {
+    std::vector<uint8_t> out;
+    auto pushU16 = [&](uint16_t v) {
+        out.push_back(static_cast<uint8_t>(v & 0xFFu));
+        out.push_back(static_cast<uint8_t>((v >> 8) & 0xFFu));
+    };
+    const char* sig = "GIF89a";
+    out.insert(out.end(), sig, sig + 6);
+    pushU16(w);
+    pushU16(h);
+    out.push_back(0x81);   // GCT present, 4 entries
+    out.push_back(0);
+    out.push_back(0);
+    out.insert(out.end(), c0, c0 + 3);
+    if (c1) out.insert(out.end(), c1, c1 + 3);
+    else    out.insert(out.end(), c0, c0 + 3);
+    for (int i = 0; i < 6; i++) out.push_back(0);
+
+    if (c1) {
+        out.push_back(0x21); out.push_back(0xFF); out.push_back(11);
+        const char* app = "NETSCAPE2.0";
+        out.insert(out.end(), app, app + 11);
+        out.push_back(3); out.push_back(1); pushU16(0); out.push_back(0);
+    }
+
+    auto appendSolidFrame = [&](uint8_t colorIdx) {
+        out.push_back(0x21); out.push_back(0xF9); out.push_back(4);
+        out.push_back(static_cast<uint8_t>((disposal & 0x07u) << 2));
+        pushU16(delayCs);
+        out.push_back(0); out.push_back(0);
+
+        out.push_back(0x2C);
+        pushU16(0); pushU16(0); pushU16(w); pushU16(h);
+        out.push_back(0);
+        out.push_back(2);  // minCodeSize = 2
+
+        uint32_t bitBuf = 0;
+        uint8_t bitCount = 0;
+        std::vector<uint8_t> packed;
+        auto pushCode = [&](uint16_t code) {
+            bitBuf |= static_cast<uint32_t>(code) << bitCount;
+            bitCount = static_cast<uint8_t>(bitCount + 3u);
+            while (bitCount >= 8) {
+                packed.push_back(static_cast<uint8_t>(bitBuf & 0xFFu));
+                bitBuf >>= 8;
+                bitCount = static_cast<uint8_t>(bitCount - 8u);
+            }
+        };
+        pushCode(4);
+        for (size_t i = 0; i < static_cast<size_t>(w) * h; i++) {
+            pushCode(colorIdx);
+            if ((i + 1) % 2 == 0) pushCode(4);
+        }
+        pushCode(5);
+        if (bitCount > 0) packed.push_back(static_cast<uint8_t>(bitBuf & 0xFFu));
+        mm::test::appendGifSubBlocks(out, packed);
+    };
+
+    appendSolidFrame(0);
+    if (c1) appendSolidFrame(1);
+    out.push_back(0x3B);
+    return out;
+}
+
+struct TempFs : mm::test::TempMediaFs {
+    TempFs() : TempMediaFs("mm_gif_test") {}
+    void writeGif(const char* path, const std::vector<uint8_t>& bytes) { writeBytes(path, bytes); }
+};
+
+struct FrameRgb {
+    uint8_t r = 0, g = 0, b = 0;
+    uint16_t w = 0, h = 0;
+    bool valid = false;
+};
+
+FrameRgb readNamed(const char* name = nullptr) {
+    for (int i = 0; i < 200; i++) {
+        const mm::PictureService::Reader r(name);
+        if (r) {
+            const mm::PictureFrame& f = r.frame();
+            if (!f.rgb) return {};
+            return {f.rgb[0], f.rgb[1], f.rgb[2], f.width, f.height, true};
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    return {};
+}
+
+bool waitForGifFrames(const mm::GifSource* gif, uint32_t minFrames, int maxMs = 2000) {
+    for (int i = 0; i < maxMs / 10; i++) {
+        if (gif && gif->framesDecoded() >= minFrames) return true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    return false;
+}
+
+bool waitForStatic(const mm::GifSource* gif, int maxMs = 2000) {
+    for (int i = 0; i < maxMs / 10; i++) {
+        if (gif && gif->isStatic()) return true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    return false;
+}
+
+}  // namespace
+
+TEST_CASE("GifSource decodes on the worker task, loops by clock, pauses, and ignores staleMs") {
+    TempFs fs;
+    const uint8_t red[3] = {220, 10, 20};
+    const uint8_t green[3] = {10, 230, 30};
+    fs.writeGif("/gifs/anim.gif", makeSolidGif(6, 4, red, green, /*delayCs=*/3));
+
+    mm::PictureService svc;
+    REQUIRE(svc.selectSourceByName("gif"));
+    svc.defineControls();
+    svc.setShownForTest(true);
+    svc.staleMs = 50;
+    svc.prepare();
+
+    auto* gif = static_cast<mm::GifSource*>(svc.activeSourceForTest());
+    REQUIRE(gif != nullptr);
+    CHECK(gif->runsInTask());
+
+    // Native dimensions from GIF header, frame 0 published immediately.
+    const FrameRgb f0 = readNamed();
+    REQUIRE(f0.valid);
+    CHECK(f0.w == 6);
+    CHECK(f0.h == 4);
+    CHECK(f0.r == 220);
+
+    // Width and height controls are hidden when GIF owns the canvas size.
+    bool widthHidden = false;
+    for (uint8_t i = 0; i < svc.controls().count(); i++)
+        if (std::strcmp(svc.controls()[i].name, "width") == 0) widthHidden = svc.controls()[i].hidden;
+    CHECK(widthHidden);
+
+    // Worker task advances through frame 1 and loops back to frame 0 without calling tick20ms().
+    REQUIRE(waitForGifFrames(gif, 3));
+
+    // Pause freezes decoding and recorded source is not blanked by staleMs.
+    gif->setPausedForTest(true);
+    svc.onControlChanged("paused");
+    std::this_thread::sleep_for(std::chrono::milliseconds(80));
+    svc.tick1s();
+    const FrameRgb pausedFrame = readNamed();
+    CHECK(pausedFrame.valid);
+    CHECK((pausedFrame.r == 220 || pausedFrame.g == 230));
+
+    svc.release();
+}
+
+TEST_CASE("Static GIF with disposal 2 keeps its frame, frees decoder RAM, and preserves selection on upload") {
+    TempFs fs;
+    const uint8_t blue[3] = {10, 20, 240};
+    fs.writeGif("/gifs/still.gif", makeSolidGif(4, 3, blue, nullptr, /*delayCs=*/2, /*disposal=*/2));
+
+    mm::PictureService svc;
+    REQUIRE(svc.selectSourceByName("gif"));
+    svc.defineControls();
+    svc.setShownForTest(true);
+    svc.prepare();
+
+    auto* gif = static_cast<mm::GifSource*>(svc.activeSourceForTest());
+    REQUIRE(gif != nullptr);
+    CHECK(gif->scannedFileCount() == 1);
+
+    // Worker hits EOF after delay, frees decoder workspace, and keeps the blue frame intact despite disposal=2.
+    REQUIRE(waitForStatic(gif));
+    CHECK(gif->decoderWorkspaceBytes() == 0);
+    const FrameRgb settled = readNamed();
+    REQUIRE(settled.valid);
+    CHECK(settled.b == 240);
+
+    // Uploading an alphabetically earlier GIF keeps the active selection on /gifs/still.gif.
+    const uint8_t yellow[3] = {240, 230, 0};
+    fs.writeGif("/gifs/aaa_first.gif", makeSolidGif(4, 3, yellow, nullptr, 2));
+    svc.onFileChanged("/gifs/aaa_first.gif");
+    CHECK(gif->scannedFileCount() == 2);
+    CHECK(std::strcmp(gif->scannedFile(gif->fileIndex()), "/gifs/still.gif") == 0);
+
+    svc.release();
+}
+
+TEST_CASE("Two named PictureService instances play independent GIFs simultaneously") {
+    TempFs fs;
+    const uint8_t red[3] = {200, 0, 0};
+    const uint8_t yellow[3] = {200, 200, 0};
+    const uint8_t blue[3] = {0, 0, 210};
+    const uint8_t cyan[3] = {0, 210, 210};
+    fs.writeGif("/gifs/a.gif", makeSolidGif(4, 4, red, yellow, /*delayCs=*/3));
+    fs.writeGif("/gifs/b.gif", makeSolidGif(5, 3, blue, cyan, /*delayCs=*/3));
+
+    mm::PictureService svc1, svc2;
+    svc1.setName("GifLeft");
+    svc2.setName("GifRight");
+    REQUIRE(svc1.selectSourceByName("gif"));
+    REQUIRE(svc2.selectSourceByName("gif"));
+    svc1.defineControls();
+    svc2.defineControls();
+    static_cast<mm::GifSource*>(svc2.activeSourceForTest())->setFileIndexForTest(1);
+    svc1.setShownForTest(true);
+    svc2.setShownForTest(true);
+    svc1.prepare();
+    svc2.prepare();
+
+    auto* g1 = static_cast<mm::GifSource*>(svc1.activeSourceForTest());
+    auto* g2 = static_cast<mm::GifSource*>(svc2.activeSourceForTest());
+    REQUIRE(waitForGifFrames(g1, 2));
+    REQUIRE(waitForGifFrames(g2, 2));
+
+    const FrameRgb left = readNamed("GifLeft");
+    const FrameRgb right = readNamed("GifRight");
+    REQUIRE(left.valid);
+    REQUIRE(right.valid);
+    CHECK(left.w == 4);
+    CHECK(left.h == 4);
+    CHECK(left.r == 200);
+    CHECK(right.w == 5);
+    CHECK(right.h == 3);
+    CHECK(right.b == 210);
+
+    svc1.release();
+    svc2.release();
+}

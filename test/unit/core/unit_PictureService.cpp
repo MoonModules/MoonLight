@@ -5,6 +5,7 @@
 #include "doctest.h"
 #include "core/module/Scheduler.h"
 #include "core/services/PictureService.h"
+#include "core/services/picture/UsbCaptureSource.h"
 #include "platform/platform_heap.h"   // setTestMaxAllocBlock
 #include "platform/platform_video.h"   // VideoCaptureFormat, setTestVideoCaptureFormats, setTestVideoCaptureColor
 
@@ -54,13 +55,16 @@ TEST_CASE("the test pattern publishes the test card") {
     CHECK(is(5, 2, 128, 128, 128));      // a grid square's gray
 }
 
-// The capture needs the transport to link, so a build without it offers the test pattern alone rather than a source that cannot open.
+// Self-registered sources expose only what this build can open: test pattern, gif, and video everywhere, plus usb capture where supported.
 TEST_CASE("the source list holds only what the build can open") {
     Picture p(16, 9);
     uint8_t options = 0;
     for (uint8_t i = 0; i < p.svc.controls().count(); i++)
         if (std::strcmp(p.svc.controls()[i].name, "source") == 0) options = p.svc.controls()[i].max;
-    CHECK(options == (mm::platform::hasUsbVideo ? mm::PictureService::kSourceCount : 1));
+    const uint8_t total = mm::PictureService::registeredSourceCount();
+    const uint8_t expected = mm::platform::hasUsbVideo ? total : static_cast<uint8_t>(total - 1u);
+    CHECK(options == expected);
+    CHECK(expected >= 3);
 }
 
 // A consumer compares generations to skip a picture it already sampled, so a new size is a new generation.
@@ -103,7 +107,7 @@ void writeWhileReading(Picture& p, int pictures) {
         done = true;
     });
     int torn = 0, reads = 0;
-    while (!done) {
+    while (!done || reads == 0) {   // at least one read, since a loaded machine can let the writer finish first
         const mm::PictureService::Reader r;
         if (!r) continue;   // the writer holds it: an effect samples on the next tick
         const mm::PictureFrame& f = r.frame();
@@ -185,7 +189,7 @@ std::string captureStatus(mm::PictureService& svc) {
 }
 // The capture source, started on a service sized `w` x `h`; false when no picture arrived.
 bool startCapture(Picture& p, uint32_t& was) {
-    p.svc.source = mm::PictureService::kUsbCapture;
+    REQUIRE(p.svc.selectSourceByName("usb capture"));
     p.svc.prepare();
     was = current().generation;   // prepareBuffers published the resized picture; a frame comes after it
     return publishedPast(was);
@@ -223,7 +227,7 @@ TEST_CASE("a failed open reports the step the platform stopped at") {
     mm::platform::VideoCaptureHandle held;
     REQUIRE(mm::platform::videoCaptureInit(held, 64, 48, 30));   // the one owner, taken before the service asks
     Picture p(64, 48);
-    p.svc.source = mm::PictureService::kUsbCapture;
+    REQUIRE(p.svc.selectSourceByName("usb capture"));
     p.svc.prepare();
     REQUIRE(p.svc.status() != nullptr);
     CHECK(std::string(p.svc.status()) == "a capture is already open");
@@ -237,7 +241,7 @@ TEST_CASE("a failed open reports the step the platform stopped at") {
 TEST_CASE("the usb capture source without a grabber reports it") {
     mm::platform::setTestVideoCaptureFormats(nullptr, 0);
     Picture p(64, 48);
-    p.svc.source = mm::PictureService::kUsbCapture;
+    REQUIRE(p.svc.selectSourceByName("usb capture"));
     p.svc.prepare();
     REQUIRE(p.svc.status() != nullptr);
     CHECK(std::string(p.svc.status()) == "no grabber attached");
@@ -250,7 +254,7 @@ TEST_CASE("a frame the decoder refuses publishes nothing, and recovery publishes
     Grabber g(320, 240, 30, 1, 2, 3);
     mm::platform::setTestVideoCaptureDecodeFails(true);
     Picture p(64, 48);
-    p.svc.source = mm::PictureService::kUsbCapture;
+    REQUIRE(p.svc.selectSourceByName("usb capture"));
     p.svc.prepare();
     const uint32_t settled = current().generation;
     REQUIRE(decodedAtLeast(3));   // three refusals answered
@@ -306,7 +310,7 @@ TEST_CASE("switching away from the capture stops its task") {
     Picture p(160, 120);
     uint32_t was = 0;
     REQUIRE(startCapture(p, was));
-    p.svc.source = mm::PictureService::kTestPattern;
+    REQUIRE(p.svc.selectSourceByName("test pattern"));
     p.svc.prepare();
     mm::platform::VideoCaptureHandle again;
     CHECK(mm::platform::videoCaptureInit(again, 320, 240, 30));   // the grabber was let go, so it opens anew
@@ -425,11 +429,14 @@ TEST_CASE("an ordinary gap between frames keeps the picture") {
 TEST_CASE("the noise floor cuts a grabber's near-black to black") {
     Grabber g(320, 240, 30, 2, 2, 2);   // a frame of 2s, which is what a dark source decodes to
     Picture p(8, 8);
-    uint32_t was = 0;
-    p.svc.noiseFloor = 0;
-    REQUIRE(startCapture(p, was));
+    REQUIRE(p.svc.selectSourceByName("usb capture"));
+    auto* cap = static_cast<mm::UsbCaptureSource*>(p.svc.activeSourceForTest());
+    REQUIRE(cap != nullptr);
+    cap->noiseFloor = 0;
+    p.svc.prepare();
+    REQUIRE(publishedPast(current().generation));
     CHECK(*pixel(current(), 4, 4) == 2);   // off: the byte arrives as sent
-    p.svc.noiseFloor = 4;
+    cap->noiseFloor = 4;
     p.svc.prepare();
     REQUIRE(publishedPast(current().generation));
     CHECK(*pixel(current(), 4, 4) == 0);   // at or under the floor: black, so the lights stay off
@@ -505,3 +512,20 @@ TEST_CASE("the picture is held only while a reader shows it") {
     CHECK(current().rgb == nullptr);   // freed again
     scheduler.release();
 }
+
+TEST_CASE("registered picture sources stay ordered with test pattern first") {
+    REQUIRE(mm::PictureService::registeredSourceCount() >= 4);
+    const auto* first = mm::PictureService::registeredSource(0);
+    REQUIRE(first != nullptr);
+    CHECK(std::strcmp(first->label, "test pattern") == 0);
+    for (uint8_t i = 1; i < mm::PictureService::registeredSourceCount(); i++) {
+        const auto* prev = mm::PictureService::registeredSource(i - 1);
+        const auto* cur = mm::PictureService::registeredSource(i);
+        REQUIRE(prev != nullptr);
+        REQUIRE(cur != nullptr);
+        const bool ordered = prev->order < cur->order ||
+                             (prev->order == cur->order && std::strcmp(prev->label, cur->label) < 0);
+        CHECK(ordered);
+    }
+}
+
