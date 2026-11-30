@@ -1870,6 +1870,16 @@
   "number": null
  },
  {
+  "title": "A faster help generator: measure where its minutes go, then save or split the parse",
+  "area": "Process and docs",
+  "module": "",
+  "kind": "",
+  "status": "Backlog",
+  "process": "",
+  "card": "https://github.com/users/MoonModules/projects/5?pane=issue&itemId=323259104",
+  "number": null
+ },
+ {
   "title": "A preview GIF for every MoonLive script (2026-10-19)",
   "area": "Process and docs",
   "module": "",
