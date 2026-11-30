@@ -67,7 +67,7 @@ public:
 
     /// What ringAuto picks: rows per buffer, buffers, and whether the floor cut the lead short.
     struct RingDepth { uint8_t rows; uint8_t bufs; bool shortOfLead; };
-    /// The depth the measured lead needs, no more than one buffer per slice, and never past the internal floor WiFi and HTTP need.
+    /// The depth the measured lead needs, no more than one buffer per slice, and within the internal floor WiFi and HTTP need, except the two-buffer minimum, which a lit strip takes over the floor and the card warns of ("short of RAM").
     static RingDepth autoDepth(size_t rowBytes, uint32_t totalRows, size_t freeInternal) {
         if (rowBytes == 0) rowBytes = 1;   // no row to size by: the depth falls to its limits rather than dividing by zero
         const uint32_t maxRows = static_cast<uint32_t>(platform::kRingNodeMaxBytes / rowBytes);

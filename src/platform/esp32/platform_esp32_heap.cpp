@@ -122,7 +122,12 @@ static bool networkInPsram() {
 #endif
 }
 
-size_t freeSendHeap() { return networkInPsram() ? heap_caps_get_free_size(MALLOC_CAP_SPIRAM) : freeInternalHeap(); }
+// A full PSRAM pool answers 1, since 0 is the contract's "unreported", which would lift every limit.
+size_t freeSendHeap() {
+    if (!networkInPsram()) return freeInternalHeap();
+    const size_t free = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+    return free ? free : 1;
+}
 
 size_t internalFreeFloor() { return networkInPsram() ? kInternalFreeFloorPsramNet : kInternalFreeFloor; }
 

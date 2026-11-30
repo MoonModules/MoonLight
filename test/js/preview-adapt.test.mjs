@@ -98,9 +98,19 @@ test("a rebuild or reconnect keeps the reached detail and restarts only the verd
     assert.equal(r.sinceRefine, -1);
 });
 
-test("a rebuild after silence resumes at most at the starting detail, so a first layout previews without a slow climb", () => {
+test("silence right after a refine counts as that refine failing, so the next try waits twice as long", () => {
+    let s = { ...initialPullState(), stride: 16 };
+    while (s.stride === 16) s = step(s, 24, 0);       // clean windows earn the refine to 8
+    assert.equal(s.stride, 8);
+    const wait = s.refineWait;
+    s = step(s, 0, 0);                                // the finer frames never arrive
+    assert.equal(s.stride, 16);
+    assert.equal(s.refineWait, wait * 2);
+});
+
+test("a rebuild after silence resumes at most at the starting detail, so a first layout previews at once", () => {
     let s = initialPullState();
-    for (let i = 0; i < 10; i++) s = step(s, 0, 0);   // an empty layout sends nothing: silence coarsens to the cap
+    for (let i = 0; i < 10; i++) s = step(s, 0, 0);   // an empty layout stays silent, which coarsens to the cap
     assert.equal(s.stride, 64);
     assert.equal(resumePullState(s).stride, 8);
 });

@@ -193,6 +193,9 @@ public:
     /// The offset in force now, which turns any local reading into fleet time.
     static int64_t offsetUs() MM_NONBLOCKING { return current().offsetAt(static_cast<int64_t>(platform::uptimeUs())); }
 
+    /// Fleet time, in milliseconds, at a local `platform::millis()` reading: the moment every animation and stamp of a fleet reads alike.
+    static int64_t msAt(uint32_t localMs) MM_NONBLOCKING { return static_cast<int64_t>(localMs) + offsetUs() / 1000; }
+
     /// Whether this device's fleet time follows a reference, or is the reference's own.
     static bool synced() MM_NONBLOCKING { return current().synced(); }
 

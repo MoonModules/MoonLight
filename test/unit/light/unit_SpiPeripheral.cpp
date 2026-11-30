@@ -2,10 +2,14 @@
 /// @also SpiPeripheral
 
 #include "doctest.h"
+#include "host_bus.h"     // wireParallel
 #include "hub75_port.h"   // optionIndex
+#include "light/drivers/Correction.h"
+#include "light/layers/Buffer.h"
 #include "light/drivers/SpiPeripheral.h"
 
 #include <cstdint>
+#include <string>
 #include <vector>
 
 // The parallel driver encodes byte slots, bit L for lane L; an SPI host shifts one, two, four or eight data lines a clock, most significant bit first.
@@ -57,8 +61,21 @@ TEST_CASE("The parallel driver offers SPI beside its other peripherals") {
     CHECK(mm::optionIndex(d, "peripheral", "SPI") >= 0);
 }
 
-// SPI builds no private bus for the loopback, so the parallel driver tests the live wire for it; the other backends keep their own bus test.
-TEST_CASE("the SPI backend sends the loopback to the live wire, where the backends with a private bus keep theirs") {
+// SPI has no loopback self-test, so the parallel driver says so rather than report a missing jumper.
+TEST_CASE("the SPI backend declares it has no loopback self-test, where the backends with a private bus keep theirs") {
     mm::SpiPeripheral spi;
     CHECK_FALSE(spi.hasBusLoopback());
+}
+
+TEST_CASE("the parallel driver on SPI answers a loopback request with a warning that the peripheral has no self-test") {
+    mm::SpiPeripheral spi;
+    mm::ParallelLedDriver d;
+    mm::Buffer src;
+    mm::Correction corr;
+    mm::wireParallel(d, spi, src, corr, 64, "18");
+    d.loopbackTest = true;
+    d.onControlChanged("loopbackTest");   // runs the self-test, as a live toggle does
+    REQUIRE(d.status() != nullptr);
+    CHECK(std::string(d.status()) == "loopback: this peripheral has no self-test");
+    CHECK(d.severity() == mm::MoonModule::Severity::Warning);
 }

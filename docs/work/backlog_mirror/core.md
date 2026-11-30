@@ -550,3 +550,11 @@ What it takes: a measurement on a P4 and an S3 with the worker, and two decision
 What: the Devices map reads an added address's MAC from ARP today. More uses, each its own decision: a MAC fallback for every row without one (any device this one has talked to); the vendor from the first three bytes against a small IEEE OUI table (Espressif, Signify, Raspberry Pi, Apple), which tells an ESP32 from a Pi or a bridge without asking it; Wake-on-LAN for a sleeping PC or Pi running MoonLight; an active scan that asks every address of the subnet as `arp-scan` does, on demand since it is a burst of broadcast; changes spotted (a MAC at a new address is a device that moved, a new MAC at a known address is another device that took it).
 Why: the map shows only what it hears, and the MAC names what a row is.
 What it takes: the ARP read already on the Discovery card, plus a table and the on-demand rules.
+
+### Preview and program: build the next look on a second device, then Take
+
+[Card](https://github.com/users/MoonModules/projects/5?pane=issue&itemId=322946798)
+
+What: the broadcast vision mixer's preview and program buses for a group: a second device (a small HUB75 panel, a monitor through a computer or Pi, or its web preview) builds the next look while the live rig plays, and Take (a cut) or Auto (a timed crossfade) sends it to the group, every device switching on the same fleet-clock frame. Madrix's and Resolume's preview work the same way; ewowi and Troy discussed it as a two-deck setup like DJs mixing (Discord, 2026-11-30).
+Why: a VJ or an operator prepares the next look without the audience seeing it being built.
+What it takes: what exists covers most of it: the group look push and its save on every member (#278), fleet-clock timed apply, the Control desk's pads for Take. Two new parts: a preview role on a group member, which pushes its look only on Take rather than on each edit, and a crossfade transition on a look change (useful for presets and playlists too). Two devices keep the live rig untouched; a one-device version, both buses on one board at double the render cost, can follow on a computer or a P4.

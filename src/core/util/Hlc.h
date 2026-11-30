@@ -64,7 +64,7 @@ public:
 private:
     /// The textbook update: the physical part is the largest of ours, the one seen and the clock's; the counter grows when that part does not move.
     void advance(uint64_t seen) MM_NONBLOCKING {
-        const uint64_t pt = static_cast<uint64_t>(std::max<int64_t>(0, platform::millis() + FleetTime::offsetUs() / 1000)) << 16;   // the device's uptime on the fleet clock
+        const uint64_t pt = static_cast<uint64_t>(std::max<int64_t>(0, FleetTime::msAt(platform::millis()))) << 16;   // the device's uptime on the fleet clock
         const uint64_t l = last_ & ~kCounter, s = seen & ~kCounter;
         const uint64_t top = l > s ? (l > pt ? l : pt) : (s > pt ? s : pt);
         uint64_t counter = 0;

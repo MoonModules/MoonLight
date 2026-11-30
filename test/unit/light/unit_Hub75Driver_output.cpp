@@ -327,6 +327,46 @@ TEST_CASE("Hub75Driver reads its output's lights once, in prepare(), and a frame
     CHECK(w->out.lightsCalls == 1);
 }
 
+// The correction buffer is the CPU's alone, so it leaves internal RAM to the panel's DMA frame once taking it would cross the floor: there it comes from the PSRAM-first heap, which this test refuses, so a refusal shows which heap was asked.
+TEST_CASE("Hub75Driver takes its correction buffer from internal RAM while the floor stays intact, and from PSRAM past it") {
+    struct Heap { ~Heap() { mm::platform::setTestFreeInternalHeap(0); mm::platform::setTestAllocRefusedFrom(0); } } heap;
+    {
+        auto w = std::make_unique<CountedDriver>();
+        w->out.count = 16u * 16u;
+        mm::platform::setTestAllocRefusedFrom(1);   // the PSRAM-first heap refuses every request
+        mm::platform::setTestFreeInternalHeap(mm::platform::internalFreeFloor() + 16u * 16u * 3u);   // room above the floor
+        w->driver.prepare();
+        CHECK(w->driver.severity() == mm::MoonModule::Severity::Status);
+        mm::platform::setTestAllocRefusedFrom(0);
+    }
+    {
+        auto w = std::make_unique<CountedDriver>();
+        w->out.count = 16u * 16u;
+        mm::platform::setTestAllocRefusedFrom(1);
+        mm::platform::setTestFreeInternalHeap(mm::platform::internalFreeFloor() + 100u);   // taking it would cross the floor
+        w->driver.prepare();
+        CHECK(std::string(w->driver.status()) == "not enough memory for the correction buffer");
+    }
+}
+
+namespace {
+// A driver whose correction scratch a test sizes directly, with each placement.
+struct WireProbe : mm::DriverBase {
+    using DriverBase::WireRam;
+    void setSourceBuffer(mm::Buffer* /*buf*/) override {}
+    bool take(size_t bytes, WireRam ram) { ensureWire(bytes, ram); const bool got = wire_ != nullptr; freeWire(); return got; }
+};
+}  // namespace
+
+TEST_CASE("A small scratch an interrupt reads stays in internal RAM below the floor, where a frame-sized one moves to PSRAM") {
+    struct Heap { ~Heap() { mm::platform::setTestFreeInternalHeap(0); mm::platform::setTestAllocRefusedFrom(0); } } heap;
+    WireProbe d;
+    mm::platform::setTestAllocRefusedFrom(1);   // the PSRAM-first heap refuses every request, so only internal RAM answers
+    mm::platform::setTestFreeInternalHeap(mm::platform::internalFreeFloor() + 100u);   // under the floor once 512 bytes are taken
+    CHECK(d.take(512, WireProbe::WireRam::Internal));          // the parallel driver's encode scratch: the ring refuses one in PSRAM
+    CHECK_FALSE(d.take(512, WireProbe::WireRam::AboveFloor));  // HUB75's frame: past the floor it goes to PSRAM, refused here
+}
+
 TEST_CASE("Hub75Driver reads its output's lights again on every prepare, and the next frame has the new length") {
     auto w = std::make_unique<CountedDriver>();
     w->out.count = 16u * 16u;

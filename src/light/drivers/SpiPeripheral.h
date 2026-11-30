@@ -51,9 +51,9 @@ public:
     /// Release the SPI host and its DMA buffers.
     void     busDeinit() override                 { platform::spiWs2812Deinit(spi_); }
 
-    /// Whether this backend builds a private bus for the loopback. It rides the live wire instead, through the driver's intrusive loopback.
+    /// Whether this backend has a loopback self-test. SPI has none, and the driver's status says so.
     bool hasBusLoopback() const override { return false; }
-    /// Unreached: the driver takes the intrusive loopback where hasBusLoopback() is false.
+    /// Unreached: the driver stops before a backend whose hasBusLoopback() is false.
     platform::RmtLoopbackResult busLoopback(const uint8_t*, size_t, size_t, uint8_t) override { return {}; }
 
 private:

@@ -350,6 +350,16 @@
   "number": null
  },
  {
+  "title": "Preview and program: build the next look on a second device, then Take",
+  "area": "Core",
+  "module": "",
+  "kind": "",
+  "status": "Backlog",
+  "process": "",
+  "card": "https://github.com/users/MoonModules/projects/5?pane=issue&itemId=322946798",
+  "number": null
+ },
+ {
   "title": "Refresh a multicast membership on a fixed pace (2026-10-09)",
   "area": "Core",
   "module": "NetworkModule",

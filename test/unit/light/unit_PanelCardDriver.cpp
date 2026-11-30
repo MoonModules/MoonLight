@@ -442,6 +442,25 @@ TEST_CASE("PanelCardDriver reports a failing transmit path instead of a healthy 
     CHECK(mm::platform::ethSendFailStreak() == 0);   // a success clears it: back-pressure is not a fault
 }
 
+// A card takes about 60 frames a second and drops the rest unevenly, so a wall sent more judders while every frame is right; the status says so and the rate stays the user's.
+TEST_CASE("PanelCardDriver warns when its fps is past the 60 most cards take, and leaves the rate as set") {
+    clearClaims();
+    mm::Buffer source;
+    mm::PanelCardDriver driver;
+    Wall wall(64, 1);
+    setUp(driver, source, wall, 64);
+    driver.fps = 120;
+    mm::platform::setTestNowMs(1000);
+    driver.tick();
+    driver.tick1s();
+    CHECK(driver.severity() == mm::MoonModule::Severity::Warning);
+    CHECK(std::string(driver.status()) == "fps 120 past the 60 most cards take: lower it if the panel judders");
+    CHECK(driver.fps == 120);
+    driver.fps = 60;
+    driver.tick1s();
+    CHECK(driver.severity() == mm::MoonModule::Severity::Status);
+}
+
 // A link that fails every send must not latch: the sync frame tells the cards to show what they have, so emitting one after a frame where nothing arrived would blank a wall that was previously showing a good image.
 TEST_CASE("PanelCardDriver does not latch a frame that never reached the wire") {
     clearClaims();

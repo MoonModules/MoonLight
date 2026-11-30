@@ -21,3 +21,4 @@ The plans being built, each counted from its own step markers by `moondeck/repor
 | [HDMI scaled by the display controller](Plan-20261123%20-%20HDMI%20scaled%20by%20the%20display%20controller.md) | 20261123 | 0 | 0 | 2 | 1 | 3 |
 | [LEDs from a Pi's own pins](Plan-20261123%20-%20LEDs%20from%20a%20Pi%27s%20own%20pins.md) | 20261123 | 0 | 0 | 0 | 8 | 8 |
 | [MoonShine, the running device seen as its pipeline](Plan-20261124%20-%20MoonShine%2C%20the%20running%20device%20seen%20as%20its%20pipeline.md) | 20261124 | 2 | 0 | 1 | 6 | 9 |
+| [The effect set, on strips, panels and cubes](Plan-20261129%20-%20The%20effect%20set%2C%20on%20strips%2C%20panels%20and%20cubes.md) | 20261129 | 0 | 0 | 4 | 36 | 40 |

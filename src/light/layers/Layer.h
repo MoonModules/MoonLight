@@ -110,7 +110,7 @@ public:
         if (selfApplies_) { Palettes::applyRequest(); applyPending(); }
         // Gated per child here because the layer iterates its own children, not through the Scheduler.
         const uint32_t local = platform::millis();
-        elapsed_ = static_cast<uint32_t>(local + FleetTime::offsetUs() / 1000);   // fleet time: devices side by side show one moment
+        elapsed_ = static_cast<uint32_t>(FleetTime::msAt(local));   // fleet time: devices side by side show one moment
         frameMs_ = frameStarted_ ? local - lastLocalMs_ : 0;   // the frame's length on the local clock, untouched by a fleet-clock step
         lastLocalMs_ = local;
         frameStarted_ = true;

@@ -63,7 +63,7 @@ test("the resolution order prefers the explicit link over the saved habit", () =
         "the link is a default applied once, not a standing instruction on every render");
 });
 
-test("a picker opened for a device card neither reads nor writes the saved device key", () => {
+test("a picker opened for a device card leaves the saved device key alone, reading and writing it only in the standalone installer", () => {
     // One browser-wide key would carry a pick made on one node's card onto another node's; only the standalone installer keeps it.
     assert.match(src, /const saved = state\.targetChip \? null :/, "the card reads no saved device");
     const writes = src.match(/.*safeLocalSet\(PREF_DEVICE_KEY,.*/g) || [];

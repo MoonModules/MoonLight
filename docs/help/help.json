@@ -2018,7 +2018,7 @@
      "line": "Rotates the palette index."
     }
    },
-   "role": "effect",
+   "role": "generic",
    "tags": "💫🦅🧩",
    "dim": 3,
    "doc": "light/effects.md#plasma",
@@ -2095,6 +2095,56 @@
    "dim": 3,
    "doc": "light/effects.md#pulse",
    "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/effects/PulseEffect.h"
+  },
+  "PlanesEffect": {
+   "line": "A thin plane of light sweeping through the picture along an axis, or spinning around it.",
+   "summary": "On a cube it is a slab moving through the volume or a door turning around its middle, the rest dark so the cube stays see-through. On a panel the plane is a line, sweeping across or turning like a radar; on a strip, a dot running end to end.",
+   "image": "https://moonmodules.org/MoonLight/assets/light/effects/PlanesEffect.gif",
+   "controls": {
+    "mode": {
+     "line": "Sweep along the axis, or spin around it."
+    },
+    "axis": {
+     "line": "The axis to sweep along or spin around: y is a floor, or a door."
+    },
+    "bpm": {
+     "line": "Sweeps or turns a minute."
+    },
+    "thickness": {
+     "line": "The plane's thickness in lights."
+    }
+   },
+   "role": "generic",
+   "tags": "💫🧩",
+   "dim": 3,
+   "doc": "light/effects.md#planes",
+   "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/effects/PlanesEffect.h",
+   "tests": "https://moonmodules.org/MoonLight/reference/tests.html#planeseffect"
+  },
+  "RainEffect": {
+   "line": "Raindrops falling down their columns, each landing in a ring that spreads across the floor.",
+   "summary": "Most columns are dry at any moment, so the volume stays see-through: on a cube the drops fall through the space between the lights, and on a panel they fall down its rows.",
+   "image": "https://moonmodules.org/MoonLight/assets/light/effects/RainEffect.gif",
+   "controls": {
+    "speed": {
+     "line": "How fast a drop falls, in steps a second."
+    },
+    "density": {
+     "line": "The share of columns raining, out of 255."
+    },
+    "tail": {
+     "line": "The lights a drop's fading tail spans behind it."
+    },
+    "splash": {
+     "line": "Whether a landing drop spreads a ring across the floor."
+    }
+   },
+   "role": "generic",
+   "tags": "💫🧩",
+   "dim": 3,
+   "doc": "light/effects.md#rain",
+   "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/effects/RainEffect.h",
+   "tests": "https://moonmodules.org/MoonLight/reference/tests.html#raineffect"
   },
   "RainbowEffect": {
    "line": "A diagonal animated rainbow: the always-visible default and test effect.",
@@ -4240,7 +4290,8 @@
      "more": "`none (capture only)` records frames without sending. Sending needs root or `CAP_NET_RAW` on Linux, BPF on macOS, Npcap on Windows ([steps](https://moonmodules.org/MoonLight/reference/hardware/panel-cards.html#6-from-a-host))."
     },
     "fps": {
-     "line": "Frame-rate limit, so a fast render tick does not saturate the link."
+     "line": "Frame-rate limit, so a fast render tick does not saturate the link.",
+     "more": "Most receiving cards take about 60 frames a second; above it they drop frames unevenly and the panel judders, so the status warns past 60 ([Panel cards](https://moonmodules.org/MoonLight/reference/hardware/panel-cards.html))."
     }
    },
    "role": "driver",

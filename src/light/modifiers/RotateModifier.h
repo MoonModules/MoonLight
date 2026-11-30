@@ -2,7 +2,8 @@
 
 #include "light/modifiers/ModifierBase.h"
 #include "core/services/AudioService.h"   // the beat a beat-synced turn lands on
-#include "platform/platform_clock.h"   // millis
+#include "core/util/ClockSync.h"          // FleetTime: the clock a free turn reads, alike on every device
+#include "platform/platform_clock.h"      // millis
 
 namespace mm {
 
@@ -77,20 +78,18 @@ public:
         t.apply(pos.x, pos.y);
     }
 
-    /// The angle for this frame: on `beat` the beat's place with each step eased, held while no beat runs; on `free` the timer.
+    /// The angle for this frame: on `beat` the beat's place with each step eased, held while no beat runs; on `free` a function of fleet time, so devices side by side turn together; a speed change jumps the angle, as in an effect.
     void tick() MM_NONBLOCKING override {
-        const uint32_t now = platform::millis();
-        if (lastElapsed_ == 0) lastElapsed_ = now;
-        const uint32_t dt = now - lastElapsed_;
-        lastElapsed_ = now;
         if (sync == kBeat) {
             const BeatNow& beat = AudioService::beatNow();
             if (beat.live() && AudioService::latestFrame()->heard()) angle_ = beatAngle(beat.count, beat.phase, beats, ease);   // a tracker can hold its beat through a silence; the image holds too
             return;
         }
-        phaseNum_ += static_cast<uint64_t>(dt) * speed;
-        angle_ = static_cast<angle16>(phaseNum_ << 2);   // 16384 accumulator units a full turn, the rate it had, in 16-bit angle units
+        angle_ = freeAngle(static_cast<uint32_t>(FleetTime::msAt(platform::millis())), speed);
     }
+
+    /// The angle on `free` at fleet time `nowMs`: `speed` × 4 angle units a millisecond, a full turn every 16384 / `speed` ms.
+    static angle16 freeAngle(uint32_t nowMs, uint8_t speed) { return static_cast<angle16>((static_cast<uint64_t>(nowMs) * speed) << 2); }
 
     /// The angle on beat `count` at `phase` with `perTurn` beats a turn: whole steps on the beats, each step eased by `ease`.
     static angle16 beatAngle(uint16_t count, uint8_t phase, uint8_t perTurn, uint8_t ease) {
@@ -106,10 +105,7 @@ public:
 
 private:
     /// Current rotation angle, 65536 a full turn.
-    angle16  angle_ = 0;
-    /// Dt·speed accumulator.
-    uint64_t phaseNum_ = 0;
-    uint32_t lastElapsed_ = 0;
+    angle16 angle_ = 0;
 };
 
 } // namespace mm

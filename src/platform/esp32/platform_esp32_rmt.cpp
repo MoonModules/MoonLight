@@ -383,9 +383,9 @@ bool rmtWs2812Transmit(RmtWs2812Handle& h, const uint8_t* wire, size_t byteCount
         rmt_ll_clear_interrupt_status(&RMT, RMT_LL_EVENT_TX_THRES(ch) | RMT_LL_EVENT_TX_DONE(ch));
         rmtHiFill(ch);                     // both halves primed before the start
         rmtHiFill(ch);
+        c.timing = false;   // before the start, so the first refill sets the mark however late this task runs again
         rmt_ll_enable_interrupt(&RMT, RMT_LL_EVENT_TX_THRES(ch) | RMT_LL_EVENT_TX_DONE(ch), true);
         rmt_ll_tx_start(&RMT, ch);
-        c.timing = false;   // the first refill sets the mark, so a preempted start stays out of the figure
         return true;
     }
 #endif

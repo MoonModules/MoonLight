@@ -1,28 +1,28 @@
 {
-  "commit": "5ce54eaef",
+  "commit": "e57fab478",
   "flash": {
-    "esp32": 2526256,
+    "esp32": 2530576,
     "esp32s31": 2887824,
     "qemu": 1383648,
-    "host-macos": 2960144,
+    "host-macos": 2963328,
     "host-windows": 1925120,
-    "esp32c3": 2500896,
+    "esp32c3": 2505056,
     "host-linux": 2548000,
     "teensy41": 1426388,
     "esp32-ethonly": 2128832,
-    "esp32-lite": 2415472,
+    "esp32-lite": 2419712,
     "esp32-rev1-lite": 2441664,
-    "esp32p4rev1": 2985632,
-    "esp32s3-opi": 2618864,
+    "esp32p4rev1": 2987936,
+    "esp32s3-opi": 2623200,
     "esp32s3-opi-oflash": 2618512,
     "esp32s3-qspi": 2619920,
-    "esp32s3-qspi-lite": 2395824,
+    "esp32s3-qspi-lite": 2399968,
     "esp32p4rev3": 2958464
   },
   "measured": {
     "esp32p4rev1-eth": "2026-11-18",
     "esp32s31": "2026-11-22",
-    "esp32": "2026-11-29",
+    "esp32": "2026-11-30",
     "esp32-pico": "2026-11-18",
     "esp32s3-n16r8": "2026-11-20",
     "esp32s3-n8r8": "2026-10-30",
@@ -31,9 +31,9 @@
     "esp32p4rev1-eth-wifi": "2026-11-18",
     "esp32-eth": "2026-11-18",
     "esp32p4rev3-eth": "2026-11-11",
-    "host-macos": "2026-11-29",
+    "host-macos": "2026-11-30",
     "host-windows": "2026-09-30",
-    "esp32c3": "2026-11-29",
+    "esp32c3": "2026-11-30",
     "host-linux": "2026-10-12",
     "esp32s3-n32r16": "2026-11-20",
     "teensy41": "2026-11-27",
@@ -41,14 +41,14 @@
     "esp32p4rev3-eth-wifi": "2026-11-16",
     "esp32s3-n8r2": "2026-10-30",
     "esp32-ethonly": "2026-11-22",
-    "esp32-lite": "2026-11-29",
+    "esp32-lite": "2026-11-30",
     "esp32-rev1": "2026-11-22",
     "esp32-rev1-lite": "2026-11-22",
-    "esp32p4rev1": "2026-11-29",
-    "esp32s3-opi": "2026-11-29",
+    "esp32p4rev1": "2026-11-30",
+    "esp32s3-opi": "2026-11-30",
     "esp32s3-opi-oflash": "2026-11-29",
     "esp32s3-qspi": "2026-11-22",
-    "esp32s3-qspi-lite": "2026-11-29",
+    "esp32s3-qspi-lite": "2026-11-30",
     "esp32p4rev3": "2026-11-28"
   },
   "perf": {
@@ -758,8 +758,8 @@
       }
     },
     "host-macos": {
-      "tick_us": 10,
-      "fps": 100000,
+      "tick_us": 43,
+      "fps": 23255,
       "scenario_p50": {
         "Effects_pipeline_builds_and_renders": {
           "p50": 7,
@@ -799,24 +799,24 @@
     }
   },
   "loc": {
-    "core": 42555,
-    "light": 41225,
-    "platform": 35017,
-    "ui": 15991,
-    "test": 107664,
+    "core": 42558,
+    "light": 41506,
+    "platform": 35022,
+    "ui": 15992,
+    "test": 107927,
     "moondeck": 37110
   },
   "comments": {
     "core": {
-      "lines": 8063,
+      "lines": 8064,
       "ratio": 0.211
     },
     "light": {
-      "lines": 8600,
-      "ratio": 0.234
+      "lines": 8679,
+      "ratio": 0.235
     },
     "platform": {
-      "lines": 6384,
+      "lines": 6385,
       "ratio": 0.206
     },
     "ui": {
@@ -824,7 +824,7 @@
       "ratio": 0.255
     },
     "test": {
-      "lines": 8966,
+      "lines": 8977,
       "ratio": 0.095
     },
     "moondeck": {
@@ -833,20 +833,20 @@
     }
   },
   "tests": {
-    "cases": 4155,
+    "cases": 4170,
     "scenarios": 37
   },
   "docs": {
-    "md_files": 132,
-    "md_lines": 20954,
-    "plans_files": 17,
-    "backlog_lines": 3123,
+    "md_files": 134,
+    "md_lines": 21407,
+    "plans_files": 18,
+    "backlog_lines": 3131,
     "lessons_lines": 458,
     "claude_md_lines": 139,
     "moonwalk_kb": 51
   },
   "complexity": {
-    "functions": 7874,
+    "functions": 7892,
     "over_threshold": 315,
     "worst_ccn": 130
   }

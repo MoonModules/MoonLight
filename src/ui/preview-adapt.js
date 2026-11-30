@@ -39,8 +39,11 @@ export function resumePullState(st) {
 
 export function nextPullState(st, delivered, dropped) {
     const s = { ...st, request: false };
+    // A refine done within the last two windows is what brought back silence or drops: the next attempt waits twice as long.
+    const failedRefine = s.sinceRefine >= 0 && s.sinceRefine < 2;
     // A silent window (0 delivered, 0 dropped) is a link too slow to carry even one frame: it coarsens at once, and the refine rule walks back up when frames return.
     if (delivered === 0 && dropped === 0) {
+        if (failedRefine) s.refineWait = Math.min(32, s.refineWait * 2);
         s.cleanRun = 0;
         s.dropRun = 0;
         s.sinceRefine = -1;
@@ -56,9 +59,7 @@ export function nextPullState(st, delivered, dropped) {
     if (dirty) {
         s.cleanRun = 0;
         s.dropRun++;
-        // A refine done within the last two windows is what brought the drops back: take it back
-        // and make the next attempt wait twice as long.
-        const failedRefine = s.sinceRefine >= 0 && s.sinceRefine < 2;
+        // A failed refine is taken back at once.
         if (failedRefine || s.dropRun >= 2 || heavy) {
             if (s.stride < 64) { s.stride *= 2; s.request = true; }
             if (failedRefine) s.refineWait = Math.min(32, s.refineWait * 2);

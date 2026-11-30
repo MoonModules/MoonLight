@@ -65,6 +65,8 @@
 #include "light/effects/MoonManEffect.h"
 #include "light/effects/PictureEffect.h"
 #include "light/effects/PlasmaEffect.h"
+#include "light/effects/PlanesEffect.h"
+#include "light/effects/RainEffect.h"
 #include "light/effects/PulseEffect.h"
 #include "light/effects/MetaballsEffect.h"
 #include "light/effects/FireEffect.h"
@@ -297,6 +299,8 @@ void mm::registerModuleTypes() {
     mm::ModuleFactory::registerType<mm::PlasmaEffect>("PlasmaEffect", "light/effects.md#plasma");
     mm::ModuleFactory::registerType<mm::PraxisEffect>("PraxisEffect", "light/effects.md#praxis");
     mm::ModuleFactory::registerType<mm::PulseEffect>("PulseEffect", "light/effects.md#pulse");
+    mm::ModuleFactory::registerType<mm::PlanesEffect>("PlanesEffect", "light/effects.md#planes");
+    mm::ModuleFactory::registerType<mm::RainEffect>("RainEffect", "light/effects.md#rain");
     mm::ModuleFactory::registerType<mm::RainbowEffect>("RainbowEffect", "light/effects.md#rainbow");
     mm::ModuleFactory::registerType<mm::RandomEffect>("RandomEffect", "light/effects.md#random");
     mm::ModuleFactory::registerType<mm::RingsEffect>("RingsEffect", "light/effects.md#rings");

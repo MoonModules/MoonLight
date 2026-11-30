@@ -79,7 +79,7 @@ That is also why this needs none of the physical detail you may have filled in e
 
 **Do HUB75 panels snake?** Not in the sense these controls mean. A HUB75 panel is addressed by row and column over the ribbon, so its internal pixel order is fixed by the panel's own driver ICs and is not something a layout re-maps. A *chain* of panels can be arranged in any order, including a serpentine one, but that is configured on the card, not here. So if you are driving panels through a receiving card and every other row looks reversed, the setting to revisit is in LEDVision.
 
-The `interface` control is ignored on an ESP32, which has one MAC. `fps` of 40 is a good start (1-120), and `start` and `count` stay at their defaults unless one picture is split across several controllers.
+The `interface` control is ignored on an ESP32, which has one MAC. `fps` of 40 is a good start (1-120), and `start` and `count` stay at their defaults unless one picture is split across several controllers. Stay at or below 60: a card takes about 60 frames a second and drops the rest unevenly, so a higher rate judders on the panel while every frame sent is right, and the status warns past 60 (a 5A-75 on a NanoPi R28S, 2026-11-30).
 
 ---
 

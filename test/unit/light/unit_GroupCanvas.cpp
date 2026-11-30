@@ -1,5 +1,5 @@
 /// @module Layouts
-/// @also Layer, LinesEffect, TruchetEffect, RaymarchEffect, PlasmaEffect, SphereMoveEffect, LissajousEffect, RipplesEffect, BouncingBallsEffect, PaintBrushEffect
+/// @also Layer, RainEffect, PlanesEffect, LinesEffect, TruchetEffect, RaymarchEffect, PlasmaEffect, SphereMoveEffect, LissajousEffect, RipplesEffect, BouncingBallsEffect, PaintBrushEffect
 
 /// A device placed in a wall of several, its position and the wall's size on its Layouts: a region effect's tiles rendered apart, each only its own lights, equal the whole wall rendered at once, and a mirrored effect draws as it always has.
 
@@ -9,7 +9,9 @@
 #include "light/effects/LinesEffect.h"
 #include "light/effects/LissajousEffect.h"
 #include "light/effects/PaintBrushEffect.h"
+#include "light/effects/PlanesEffect.h"
 #include "light/effects/PlasmaEffect.h"
+#include "light/effects/RainEffect.h"
 #include "light/effects/RainbowEffect.h"
 #include "light/effects/RaymarchEffect.h"
 #include "light/effects/RipplesEffect.h"
@@ -191,6 +193,22 @@ TEST_CASE("Lissajous on each of nine boards traces its part of one figure, its t
 
 TEST_CASE("Ripples on each of nine boards draws its part of one surface around the wall's center") {
     checkSplitEqualsWhole<RipplesEffect>([](RipplesEffect&) {}, 120);
+}
+
+TEST_CASE("Rain on each of nine boards draws its part of one shower, a drop and its splash crossing from one board to the next") {
+    checkSplitEqualsWhole<RainEffect>([](RainEffect& e) { e.density = 120; }, 90);
+}
+
+TEST_CASE("Planes on each of nine boards draws its part of one turning plane") {
+    checkSplitEqualsWhole<PlanesEffect>([](PlanesEffect& e) { e.mode = PlanesEffect::kRotate; e.axis = PlanesEffect::kZ; }, 60);
+}
+
+TEST_CASE("Two cubes stacked in depth draw their parts of one sweeping plane") {
+    checkStackEqualsWhole<PlanesEffect>([](PlanesEffect& e) { e.axis = PlanesEffect::kZ; }, 60);
+}
+
+TEST_CASE("Two cubes stacked in depth draw their parts of one shower") {
+    checkStackEqualsWhole<RainEffect>([](RainEffect& e) { e.density = 120; }, 90);
 }
 
 TEST_CASE("Two cubes stacked in depth draw their parts of one rippling surface") {
