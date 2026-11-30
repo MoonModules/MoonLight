@@ -101,6 +101,13 @@ mm::VideoSource* prepareVideoService(mm::PictureService& svc, const char* name, 
 
 }  // namespace
 
+// Windows refuses to rename over or remove a file another handle has open, so a file changing under a playing source cannot happen there.
+#ifdef _WIN32
+constexpr bool kOpenFilesLocked = true;
+#else
+constexpr bool kOpenFilesLocked = false;
+#endif
+
 TEST_CASE("VideoSource plays embedded raw MJPEG and AVI, loops, ignores PPM/MP4 on boards, and preserves selection") {
     TempFs fs;
     ForceEmbeddedGuard guard(77, 188, 99);
@@ -164,7 +171,7 @@ TEST_CASE("a video file with no frame in it reports an error, not a still pictur
 }
 
 // A looping clip whose file is gone at the restart says why it stopped, where "finished" would hide that the loop was refused.
-TEST_CASE("a looping video whose file is gone at the restart reports the error") {
+TEST_CASE("a looping video whose file is gone at the restart reports the error" * doctest::skip(kOpenFilesLocked)) {
     TempFs fs;
     ForceEmbeddedGuard guard(77, 188, 99);
     fs.writeBytes("/videos/clip.mjpg", {

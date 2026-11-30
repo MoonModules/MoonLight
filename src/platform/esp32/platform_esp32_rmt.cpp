@@ -142,8 +142,10 @@ static inline void IRAM_ATTR rmtHiTime(RmtHiChannel& c) {
 // The level-5 handler: called from rmt_hi_vector.S on the classic chip, from the generic vector on RISC-V; must return promptly and must clear what it handles, the interrupt is level-triggered.
 extern "C" void IRAM_ATTR rmtHiIsr(void*) {
     const uint32_t st = RMT.int_st.val;
+    uint32_t served = 0;
     // The transmit channels only: on the C3 the receive channels' bits sit where TX_DONE(2..3) and TX_THRES(2..3) would.
     for (uint8_t ch = 0; ch < RMT_LL_TX_CANDIDATES_PER_INST; ch++) {
+        served |= RMT_LL_EVENT_TX_THRES(ch) | RMT_LL_EVENT_TX_DONE(ch);
         const uint32_t thres = RMT_LL_EVENT_TX_THRES(ch), done = RMT_LL_EVENT_TX_DONE(ch);
         if (st & thres) {
             rmt_ll_clear_interrupt_status(&RMT, thres);
@@ -154,6 +156,11 @@ extern "C" void IRAM_ATTR rmtHiIsr(void*) {
             s_hi[ch].busy = false;
             rmt_ll_enable_interrupt(&RMT, thres | done, false);
         }
+    }
+    // A level-triggered line fires until every source is cleared, so any other event (a receive channel's) is cleared and switched off: it has no handler while this one owns the line.
+    if (const uint32_t other = st & ~served) {
+        rmt_ll_clear_interrupt_status(&RMT, other);
+        rmt_ll_enable_interrupt(&RMT, other, false);
     }
 }
 

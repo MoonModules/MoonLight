@@ -123,6 +123,7 @@ void PictureService::destroyActiveSource() {
     activeSource_->close(*this);
     activeSource_->releaseResources();
     clearStatus();   // a source's status text lives in the source, and the slot holds only its pointer
+    clearControlsRecursive();   // its controls point into the source and its file list: dropped before they go, so the next rebuild reads none of them
     activeSource_->~PictureSource();
     activeSource_ = nullptr;
     activeSourceId_ = 0xFF;
@@ -207,8 +208,9 @@ void PictureService::prepare() {
     if (activeSource_) activeSource_->close(*this);
     if (!shownApplied_) {
         if (activeSource_) {
+            clearControlsRecursive();   // the file select's option strings live in the list released next
             activeSource_->releaseResources();
-            rebuildControls();   // the released file list held the file select's option strings
+            rebuildControls();
         }
         freePictures();
         return;

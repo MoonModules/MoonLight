@@ -133,6 +133,13 @@ bool waitForStatic(const mm::GifSource* gif, int maxMs = 2000) {
 
 }  // namespace
 
+// Windows refuses to rename over or remove a file another handle has open, so a file changing under a playing source cannot happen there.
+#ifdef _WIN32
+constexpr bool kOpenFilesLocked = true;
+#else
+constexpr bool kOpenFilesLocked = false;
+#endif
+
 TEST_CASE("GifSource decodes on the worker task, loops by clock, pauses, and ignores staleMs") {
     TempFs fs;
     const uint8_t red[3] = {220, 10, 20};
@@ -280,7 +287,7 @@ TEST_CASE("a GIF that asks to loop forever plays once with loop off") {
 }
 
 // A playing file replaced by one of another size, as a copy over it from the computer's file manager does: the next loop finds the new size and asks for a prepare, which sizes the pictures for it.
-TEST_CASE("a playing GIF replaced by one of another size is opened again at its new size") {
+TEST_CASE("a playing GIF replaced by one of another size is opened again at its new size" * doctest::skip(kOpenFilesLocked)) {
     TempFs fs;
     const uint8_t red[3] = {220, 10, 20};
     const uint8_t green[3] = {10, 230, 30};
@@ -387,7 +394,7 @@ TEST_CASE("an idle prepare that releases the file list leaves the file select on
     fs.writeGif("/gifs/a.gif", makeSolidGif(4, 4, red, red, /*delayCs=*/3));
     mm::PictureService svc;
     REQUIRE(svc.selectSourceByName("gif"));
-    svc.defineControls();
+    svc.rebuildControls();        // as the scheduler defines them, which records their signature
     svc.setShownForTest(false);   // no effect shows it
     svc.prepare();
     const int i = controlIndex(svc, "file");
