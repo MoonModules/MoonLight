@@ -10,7 +10,7 @@
 #include "core/util/JsonUtil.h"
 #include "http_loopback.h"
 #include "platform/platform_clock.h"   // delayMs
-#include "platform/platform_heap.h"   // setTestMaxAllocBlock, setTestFreeInternalHeap, setTestAllocRefusedFrom
+#include "platform/platform_heap.h"   // setTestMaxAllocBlock, setTestFreeSendHeap, setTestAllocRefusedFrom
 #include "platform/platform_net.h"   // TcpConnection
 
 #include <algorithm> // std::max
@@ -385,11 +385,11 @@ TEST_CASE("the full state streams as one fragmented message that reassembles to 
 
 // Below the headroom the stream once waited for room a classic ESP32 never has, so its page got no state. It now takes its turn with the other sends.
 TEST_CASE("the state stream still arrives whole while internal RAM is short") {
-    struct Heap { ~Heap() { mm::platform::setTestFreeInternalHeap(0); } } heap;   // restored however the test ends
+    struct Heap { ~Heap() { mm::platform::setTestFreeSendHeap(0); } } heap;   // restored however the test ends
     Served sv;
     WsClient c{sv.http, {}, {}};
     REQUIRE(c.open(kTestPort));
-    mm::platform::setTestFreeInternalHeap(mm::HttpServerModule::kSendHeadroom - 1);
+    mm::platform::setTestFreeSendHeap(mm::HttpServerModule::kSendHeadroom - 1);
     REQUIRE(c.send("{\"subscribe\":[\"B\"]}"));
     std::vector<uint8_t> opcodes;
     const std::string message = c.message(opcodes);

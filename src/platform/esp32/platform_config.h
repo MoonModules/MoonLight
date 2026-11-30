@@ -109,8 +109,12 @@ constexpr uint8_t ethFixedPadCount = 0;
 // RMT TX channels this chip offers, which the driver guards on rather than on a chip family.
 #ifdef CONFIG_SOC_RMT_SUPPORTED
 constexpr uint8_t rmtTxChannels = RMT_LL_TX_CANDIDATES_PER_INST;
+/// The memory blocks the transmit strands share: every transmit channel's, less one where receive draws on the same channels (the classic chip), so a receiver started later still finds one.
+constexpr uint8_t rmtTxBlocks = RMT_LL_TX_CANDIDATES_PER_INST
+    - (RMT_LL_TX_CANDIDATES_PER_INST + RMT_LL_RX_CANDIDATES_PER_INST > RMT_LL_CHANS_PER_INST ? 1 : 0);
 #else
 constexpr uint8_t rmtTxChannels = 0;
+constexpr uint8_t rmtTxBlocks = 0;
 #endif
 
 // Lanes over the LCD_CAM i80 bus. The gate names its own mode: the broader flag once hung a boot.
@@ -122,6 +126,15 @@ constexpr uint8_t lcdLanes = 0;
 
 /// Separate from the lane count because the host reports lanes while having no such silicon.
 constexpr bool hasLcdCam = (lcdLanes > 0);
+
+// Lanes over a general-purpose SPI host: its data lines, eight where the host runs octal, else four.
+#if !CONFIG_SOC_GPSPI_SUPPORTED
+constexpr uint8_t spiLanes = 0;
+#elif CONFIG_SOC_SPI_SUPPORT_OCT
+constexpr uint8_t spiLanes = 8;
+#else
+constexpr uint8_t spiLanes = 4;
+#endif
 
 // Lanes over Parlio, which takes the GPIOs directly and runs any count from 1 to 16.
 #ifdef CONFIG_SOC_PARLIO_SUPPORTED

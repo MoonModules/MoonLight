@@ -4,6 +4,7 @@
 /// The picture effect: each cell reads its part of the active picture, point or area, fitted or stretched, on a plane or a cube.
 
 #include "doctest.h"
+#include "core/module/Scheduler.h"
 #include "core/services/PictureService.h"
 #include "light/effects/PictureEffect.h"
 #include "light/layouts/GridLayout.h"
@@ -19,6 +20,7 @@ void writeBars(mm::PictureService& pic) {
                                              {255, 0, 255}, {255, 0, 0}, {0, 0, 255}, {0, 0, 0}};
     const uint32_t w = pic.width, h = pic.height, barsBottom = (h * 2 + 2) / 3;
     uint8_t* rgb = pic.beginWrite();
+    REQUIRE(rgb != nullptr);
     for (uint32_t y = 0; y < h; y++)
         for (uint32_t x = 0; x < w; x++) {
             uint8_t* p = rgb + (y * w + x) * 3;
@@ -198,25 +200,9 @@ TEST_CASE("PictureEffect smoothing arrives exactly, and no time passed moves not
     CHECK(mm::PictureEffect::easeToward(100, 5000, mm::halfLifeKeep(0, 500)) == 100);
 }
 
-// A cut is a real jump, and easing through it reads as the lights lagging the picture.
-TEST_CASE("PictureEffect snapAbove lands a cut whole instead of easing into it") {
-    PictureRig rig(8, 8, 8, 8, 1, mm::PictureEffect::kStretch, mm::PictureEffect::kPoint);
-    rig.fx.smoothing = 200;
-    rig.fx.snapAbove = 40;    // 255 to 0 is far beyond this
-    rig.fx.prepare();
-    rig.layer.tick();
-    REQUIRE(rig.cell(0, 0)[0] == 255);
+namespace {
 
-    uint8_t* rgb = rig.pic.beginWrite();
-    std::memset(rgb, 0, static_cast<size_t>(rig.pic.width) * rig.pic.height * 3);
-    rig.pic.endWrite();
-    rig.layer.tick();
-    CHECK(rig.cell(0, 0)[0] == 0);   // one tick, not four hundred
-}
-
-// Smoothing off is the default, so it must cost nothing and follow the picture exactly.
-TEST_CASE("PictureEffect without smoothing follows the picture tick for tick") {
-    PictureRig rig(8, 8, 8, 8, 1, mm::PictureEffect::kStretch, mm::PictureEffect::kPoint);
+void checkTickToBlack(PictureRig& rig) {
     rig.layer.tick();
     REQUIRE(rig.cell(0, 0)[0] == 255);
     uint8_t* rgb = rig.pic.beginWrite();
@@ -224,4 +210,159 @@ TEST_CASE("PictureEffect without smoothing follows the picture tick for tick") {
     rig.pic.endWrite();
     rig.layer.tick();
     CHECK(rig.cell(0, 0)[0] == 0);
+}
+
+}  // namespace
+
+// A cut is a real jump, and easing through it reads as the lights lagging the picture.
+TEST_CASE("PictureEffect snapAbove lands a cut whole instead of easing into it") {
+    PictureRig rig(8, 8, 8, 8, 1, mm::PictureEffect::kStretch, mm::PictureEffect::kPoint);
+    rig.fx.smoothing = 200;
+    rig.fx.snapAbove = 40;    // 255 to 0 is far beyond this
+    rig.fx.prepare();
+    checkTickToBlack(rig);    // one tick, not four hundred
+}
+
+// Smoothing off is the default, so it must cost nothing and follow the picture exactly.
+TEST_CASE("PictureEffect without smoothing follows the picture tick for tick") {
+    PictureRig rig(8, 8, 8, 8, 1, mm::PictureEffect::kStretch, mm::PictureEffect::kPoint);
+    checkTickToBlack(rig);
+}
+
+// Multiple named PictureService instances feed independent PictureEffects via the `picture` select, hidden while only one exists.
+TEST_CASE("PictureEffect selects among named PictureService instances and hides the select when only one exists") {
+    auto isPictureHidden = [](const mm::PictureEffect& fx) {
+        for (uint8_t i = 0; i < fx.controls().count(); i++) {
+            if (std::strcmp(fx.controls()[i].name, "picture") == 0) return fx.controls()[i].hidden;
+        }
+        return false;
+    };
+
+    mm::Layouts layouts;
+    mm::GridLayout grid;
+    grid.width = 4;
+    grid.height = 4;
+    grid.depth = 1;
+    grid.serpentine = false;
+    layouts.addChild(&grid);
+
+    mm::PictureService pic1;
+    pic1.setName("Left");
+    pic1.defineControls();
+    pic1.setShownForTest(true);
+    pic1.width = pic1.height = 4;
+    pic1.prepare();
+
+    uint8_t* p1 = pic1.beginWrite();
+    for (size_t i = 0; i < 16; i++) { p1[i * 3] = 200; p1[i * 3 + 1] = 0; p1[i * 3 + 2] = 0; }
+    pic1.endWrite();
+
+    mm::Layer layer1;
+    mm::PictureEffect fx1;
+    layer1.setLayouts(&layouts);
+    layer1.setChannelsPerLight(3);
+    fx1.fit = mm::PictureEffect::kStretch;
+    layer1.addChild(&fx1);
+    fx1.defineControls();
+    mm::Scheduler tree;   // the walk a service added or removed triggers reaches the effect nested in its layer
+    tree.addModule(&layer1);
+    // Only one PictureService exists: the `picture` select is hidden.
+    CHECK(isPictureHidden(fx1));
+
+    // Adding a second PictureService unhides the `picture` select and lets two layers sample independently by name.
+    {
+        mm::PictureService pic2;
+        pic2.setName("Right");
+        pic2.defineControls();
+        pic2.setShownForTest(true);
+        pic2.width = pic2.height = 4;
+        pic2.prepare();
+
+        uint8_t* p2 = pic2.beginWrite();
+        for (size_t i = 0; i < 16; i++) { p2[i * 3] = 0; p2[i * 3 + 1] = 0; p2[i * 3 + 2] = 220; }
+        pic2.endWrite();
+
+        tree.prepareTree();
+        CHECK_FALSE(isPictureHidden(fx1));
+        CHECK(fx1.selectPicture("Left"));
+
+        mm::Layer layer2;
+        mm::PictureEffect fx2;
+        layer2.setLayouts(&layouts);
+        layer2.setChannelsPerLight(3);
+        fx2.fit = mm::PictureEffect::kStretch;
+        layer2.addChild(&fx2);
+        fx2.defineControls();
+        CHECK_FALSE(isPictureHidden(fx2));
+        CHECK(fx2.selectPicture("Right"));
+
+        layer1.applyState();
+        layer2.applyState();
+        layer1.tick();
+        layer2.tick();
+        CHECK(layer1.buffer().data()[0] == 200);
+        CHECK(layer1.buffer().data()[2] == 0);
+        CHECK(layer2.buffer().data()[0] == 0);
+        CHECK(layer2.buffer().data()[2] == 220);
+
+        // Switching fx1 to "Right" picks up pic2's blue frame.
+        fx1.picture = 1;
+        fx1.onControlChanged("picture");
+        fx1.prepare();
+        layer1.tick();
+        CHECK(layer1.buffer().data()[0] == 0);
+        CHECK(layer1.buffer().data()[2] == 220);
+
+        // Renaming "Right" -> "Stage" keeps fx2 tracking it.
+        pic2.setName("Stage");
+        fx2.onModuleRenamed("Right", "Stage");
+        CHECK(std::strcmp(fx2.selectedPictureName(), "Stage") == 0);
+        layer2.tick();
+        CHECK(layer2.buffer().data()[2] == 220);
+
+        pic2.release();
+    }
+
+    // Back to one PictureService: `picture` select hides again.
+    tree.prepareTree();
+    CHECK(isPictureHidden(fx1));
+    pic1.release();
+}
+
+// The walk's prepare refreshes the option list before the effect hears the tree changed, so the selector compares the count it was published with: a third service joins the options, and leaves them again.
+TEST_CASE("PictureEffect's picture select follows a third Picture service in and out") {
+    const auto pictureOptions = [](const mm::PictureEffect& fx) -> int32_t {
+        for (uint8_t i = 0; i < fx.controls().count(); i++)
+            if (std::strcmp(fx.controls()[i].name, "picture") == 0) return fx.controls()[i].max;
+        return -1;
+    };
+
+    mm::Layouts layouts;
+    mm::GridLayout grid;
+    grid.width = 4;
+    grid.height = 4;
+    grid.depth = 1;
+    layouts.addChild(&grid);
+
+    mm::PictureService left, right;
+    left.setName("Left");
+    right.setName("Right");
+
+    mm::Layer layer;
+    mm::PictureEffect fx;
+    layer.setLayouts(&layouts);
+    layer.setChannelsPerLight(3);
+    layer.addChild(&fx);
+    fx.defineControls();
+    mm::Scheduler tree;
+    tree.addModule(&layer);
+    CHECK(pictureOptions(fx) == 2);
+    {
+        mm::PictureService third;
+        third.setName("Third");
+        tree.prepareTree();
+        CHECK(pictureOptions(fx) == 3);
+    }
+    tree.prepareTree();
+    CHECK(pictureOptions(fx) == 2);
 }

@@ -6,7 +6,7 @@
 #include "core/util/BinaryBroadcaster.h"
 #include "core/util/JsonSink.h"   // walkPatch_ holds the second's gathered patch between ticks
 #include "core/util/EsphomeOta.h"   // a relay slot speaks ESPHome's update protocol to the device it hands an image
-#include "platform/platform_heap.h"   // kInternalFreeFloor, freeInternalHeap
+#include "platform/platform_heap.h"   // freeSendHeap
 #include "platform/platform_fs.h"   // FsWriteStream, FsReadStream
 #include "platform/platform_net.h"   // TcpServer, TcpConnection
 #include "platform/platform_ota.h"   // OtaTarget, OtaWrite
@@ -566,24 +566,24 @@ private:
     /// Record that `who` moved bytes, which keeps a lease it holds.
     void sent(const void* who, uint32_t now) { if (lowRamSender_ == who) lowRamProgressMs_ = now; }
     char leafValue_[128] = {};             ///< one value of the once-a-second walk, on the module rather than the stack, whose frame stays under 512 bytes
-    const void* lowRamSender_ = nullptr;   ///< the one send that queues while internal RAM is short
+    const void* lowRamSender_ = nullptr;   ///< the one send that queues while the send heap is short
     uint32_t lowRamProgressMs_ = 0;        ///< when it last moved bytes: one stalled this long passes the lease on
     const void* lowRamWaiter_ = nullptr;   ///< the first send refused while the lease was held, which takes it next
     uint32_t lowRamWaitMs_ = 0;            ///< when it asked: one that stops asking this long loses its place
 public:
-    /// The internal RAM a send leaves free. On a board without PSRAM every unacknowledged segment is internal RAM, and a page load or a preview over a slow link queued 52 KB of them.
-    static constexpr size_t kSendHeadroom = platform::kInternalFreeFloor / 2;
-    /// The internal RAM no send may queue into: what WiFi needs to keep receiving acknowledgements and requests. A classic ESP32 under a page load and a preview fell to 2.6 KB free and dropped off the network.
+    /// The send heap (`platform::freeSendHeap`) a send leaves free: a page load or a preview over a slow link queued 52 KB of unacknowledged segments on a classic ESP32 whose segments sit in internal RAM.
+    static constexpr size_t kSendHeadroom = 50 * 1024;
+    /// The send heap no send may queue into: what WiFi needs to keep receiving acknowledgements and requests; where that heap is internal RAM, a classic ESP32 under a page load and a preview fell to 2.6 KB free and dropped off the network.
     static constexpr size_t kSendFloor = 40 * 1024;
-    /// How many bytes a write may queue now: free internal RAM above kSendFloor, unlimited where it is unreported (0).
+    /// How many bytes a write may queue now: free send heap above kSendFloor, unlimited where it is unreported (0).
     static size_t sendRoom() {
-        const size_t f = platform::freeInternalHeap();
+        const size_t f = platform::freeSendHeap();
         if (f == 0) return SIZE_MAX;
         return f > kSendFloor ? f - kSendFloor : 0;
     }
-    /// Whether free internal RAM is above the headroom, or unreported (0). Below it every send takes its turn through `maySend`.
+    /// Whether the free send heap is above the headroom, or unreported (0). Below it every send takes its turn through `maySend`.
     static bool sendHasHeadroom() {
-        const size_t f = platform::freeInternalHeap();
+        const size_t f = platform::freeSendHeap();
         return f == 0 || f > kSendHeadroom;
     }
     /// What one control client views: modules named at any depth by name or type, each bringing its descendants unless named alone. @xref{state-by-subscription}

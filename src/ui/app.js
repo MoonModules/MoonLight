@@ -565,7 +565,7 @@ function disconnectPreview() {
 //             the control socket follows after a grace, so a quick alt-tab never pays the ~30 KB
 //             full-state resync. With both closed the device does nothing but render effects.
 //   visible → control reconnects first (the resync repaints the UI), then the preview via the
-//             normal wants-frames path, whose controller restarts fresh at full detail.
+//             normal wants-frames path, whose controller resumes at the detail it reached, at most the 1/8 starting detail, and refines from there.
 const WS_HIDE_GRACE_MS = 10000;
 let wsHideTimer = null;
 let hiddenByVisibility = false;
@@ -7566,7 +7566,7 @@ async function fmBackupConfig() {
         // byte-length check and restore a BOM-prefixed file without its BOM.
         return new TextDecoder("utf-8", { ignoreBOM: true }).decode(await res.arrayBuffer());
     };
-    const { files, skipped } = await collectFiles(fetchDir, fetchFile);
+    const { files, skipped, failed } = await collectFiles(fetchDir, fetchFile);
     // Device identity for the filename + header, straight off the held state: System and Firmware are always subscribed.
     let device = location.hostname || "device", firmware = "", build = "";
     (function walk(mods) { for (const m of mods || []) {
@@ -7584,7 +7584,11 @@ async function fmBackupConfig() {
     };
     const blob = new Blob([JSON.stringify(bundle, null, 1)], { type: "application/json" });
     saveBlob(blob, `MoonLight-config-${device}-${new Date().toISOString().slice(0, 10)}.json`);
-    if (skipped.length) {
+    // The bundle is saved either way, what was collected being worth keeping; a failed download is named as an incomplete backup, so the message matches what the bundle holds.
+    if (failed.length) {
+        alert("Backup incomplete. Download failed for:\n" + failed.join("\n")
+            + (skipped.length ? "\n\nSkipped (not text, the bundle carries text only):\n" + skipped.join("\n") : ""));
+    } else if (skipped.length) {
         alert("Backed up. Skipped (not text, the bundle carries text only):\n" + skipped.join("\n"));
     }
 }

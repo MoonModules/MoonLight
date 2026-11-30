@@ -238,26 +238,26 @@ def expand_fields(text: str, unit) -> str:
 
 
 def controls_of(cls) -> dict:
-    """Each control the `defineControls` the class runs publishes, in order, with its comment: the `///` on the member the `add…` call names, else the run above the call or a `///<` behind it, else the member an accessor in the call returns; empty when there is neither. A call to one of the class's own methods is followed as the virtual call resolves it, so a base's template method and its helpers count, and a branch on a method returning a literal `true` or `false` follows that value."""
+    """Each control the `defineControls` the class runs publishes, in order, with its comment: the `///` on the member the `add…` call names, else the run above the call or a `///<` behind it, else the member an accessor in the call returns, else empty. A call to one of its own methods is followed as the virtual call resolves it, own to the class whose method is being read, so a base's template method and its helpers count, a strategy's too, and a branch on a method returning a literal `true` or `false` follows that value."""
     controls, entered = {}, set()
 
-    def own(node):
-        """The method the class runs for a call to one of its own or its bases' methods, else None."""
+    def own(node, owner):
+        """The method `owner` runs for a call to one of its own or its bases' methods, else None."""
         ref = node.referenced
         if node.kind.name != "CALL_EXPR" or ref is None or ref.kind.name != "CXX_METHOD":
             return None
-        return _runs(cls, node.spelling) if _is_base_or_self(cls, ref.semantic_parent) else None
+        return _runs(owner, node.spelling) if _is_base_or_self(owner, ref.semantic_parent) else None
 
-    def visit(node):
+    def visit(node, owner=cls):
         if node.kind.name == "IF_STMT":
             kids = list(node.get_children())
-            cond = next((n for n in kids[0].walk_preorder() if own(n) is not None), None) if kids else None
-            value = _returns(cls, cond.spelling) if cond is not None else []
+            cond = next((n for n in kids[0].walk_preorder() if own(n, owner) is not None), None) if kids else None
+            value = _returns(owner, cond.spelling) if cond is not None else []
             if value in (["true"], ["false"]):
                 # The branch a literal return takes, flipped by a leading `!`; the else is kids[2] when there is one.
                 negated = next((t.spelling for t in kids[0].get_tokens()), "") == "!"
                 for k in (kids[1:2] if (value == ["true"]) != negated else kids[2:]):
-                    visit(k)
+                    visit(k, owner)
                 return
         if node.kind.name == "CALL_EXPR":
             args = list(node.get_arguments())
@@ -281,18 +281,19 @@ def controls_of(cls) -> dict:
                 text = comment_text(bank.raw_comment)
                 controls.setdefault(bank.spelling.rstrip("_"), expand_fields(text, node.translation_unit.cursor) if "@fields" in text else text)
                 return
-            method = own(node)
+            method = own(node, owner)
             if method is not None and method.hash not in entered:
                 entered.add(method.hash)
-                visit(method)
+                visit(method, owner)
                 return
             # A strategy handed the control list, such as a driver's peripheral, declares controls the module shows: each override can run, so each one's count.
             for impl in _overrides_given_controls(node):
                 if impl.hash not in entered:
                     entered.add(impl.hash)
-                    visit(impl)
+                    strategy = impl.semantic_parent
+                    visit(impl, strategy.get_definition() or strategy)
         for child in node.get_children():
-            visit(child)
+            visit(child, owner)
 
     root = _runs(cls, "defineControls")
     if root is not None:
@@ -332,8 +333,7 @@ def _is_base_or_self(cls, other) -> bool:
         if c.spelling == other.spelling:
             return True
         seen.add(c.hash)
-        queue += [(b.referenced.get_definition() or b.referenced) for b in c.get_children()
-                  if b.kind.name == "CXX_BASE_SPECIFIER" and b.referenced is not None]
+        queue += _bases(c)
     return False
 
 
@@ -348,9 +348,24 @@ def _runs(cls, name):
         for m in c.get_children():
             if m.kind.name == "CXX_METHOD" and m.spelling == name:
                 return m if m.is_definition() else (m.get_definition() or _out_of_line(m))
-        queue += [(b.referenced.get_definition() or b.referenced) for b in c.get_children()
-                  if b.kind.name == "CXX_BASE_SPECIFIER" and b.referenced is not None]
+        queue += _bases(c)
     return None
+
+
+def _bases(cls) -> list:
+    """The class's direct bases, a template base `LightEffectBase<Derived>` read from its template: clang hands over the implicit specialization empty."""
+    out = []
+    for b in cls.get_children():
+        if b.kind.name != "CXX_BASE_SPECIFIER" or b.referenced is None:
+            continue
+        base = b.referenced.get_definition() or b.referenced
+        if not any(True for _ in base.get_children()):
+            from clang import cindex   # loaded already: a cursor exists only once clang has parsed
+            template = cindex.conf.lib.clang_getSpecializedCursorTemplate(b.referenced)
+            if template is not None and not template.kind.is_invalid():
+                base = template
+        out.append(base)
+    return out
 
 
 # The clang bindings and flags `generate` loaded, and each `.cpp` read so far, since the registry's unit holds headers only.

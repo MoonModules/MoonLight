@@ -16,7 +16,7 @@ check_firmwares.py guards the committed file against drift from FIRMWARES.
 "Firmware" here is the compiled binary variant, separate from "board" (the
 physical hardware). See docs/explanation/architecture/index.md § Firmware vs board.
 
-The host rows also land in src/ui/install-picker.js, between its `generated:host-builds` markers: the picker is embedded in the firmware, where no firmwares.json can be fetched.
+The host rows and the rename map (OLD_NAMES) also land in src/ui/install-picker.js, between its `generated:host-builds` and `generated:old-names` markers: the picker is embedded in the firmware, where no firmwares.json can be fetched.
 
 Inputs:
   --out <path>   firmwares.json destination (mooninstaller/firmwares.json).
@@ -30,7 +30,7 @@ from pathlib import Path
 
 # firmwares.py joins each platform's slice into the one registry; import it so this script never holds a second hand-maintained list.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from firmwares import FIRMWARES  # noqa: E402
+from firmwares import FIRMWARES, OLD_NAMES  # noqa: E402
 
 
 def build_doc() -> dict:
@@ -69,6 +69,7 @@ def build_doc() -> dict:
 
 PICKER = Path(__file__).resolve().parent.parent.parent / "src" / "ui" / "install-picker.js"
 _BLOCK = re.compile(r"(// <generated:host-builds>.*?\n)(.*?)(// </generated:host-builds>)", re.S)
+_OLD_BLOCK = re.compile(r"(// <generated:old-names>.*?\n)(.*?)(// </generated:old-names>)", re.S)
 
 
 def picker_block(doc: dict) -> str:
@@ -78,9 +79,15 @@ def picker_block(doc: dict) -> str:
     return "const HOST_BUILDS = [\n" + "".join(rows) + "];\n"
 
 
+def old_names_block() -> str:
+    """The `OLD_FIRMWARE_NAMES` constant for install-picker.js: each renamed firmware with the one that serves it now."""
+    return f"const OLD_FIRMWARE_NAMES = {json.dumps(OLD_NAMES)};\n"
+
+
 def picker_source(text: str, doc: dict) -> str:
-    """install-picker.js with its generated block replaced by the registry's host rows."""
-    return _BLOCK.sub(lambda m: m.group(1) + picker_block(doc) + m.group(3), text, count=1)
+    """install-picker.js with its generated blocks replaced by the registry's host rows and rename map."""
+    text = _BLOCK.sub(lambda m: m.group(1) + picker_block(doc) + m.group(3), text, count=1)
+    return _OLD_BLOCK.sub(lambda m: m.group(1) + old_names_block() + m.group(3), text, count=1)
 
 
 def main() -> int:

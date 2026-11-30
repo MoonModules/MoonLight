@@ -1,7 +1,7 @@
 #pragma once
 
 #include "core/util/math16.h"            // BeatPhase: the phase of fleet time at a rate
-#include "light/effects/EffectBase.h"
+#include "light/effects/LightEffectBase.h"   // frame() once a frame, light() once a light
 
 namespace mm {
 
@@ -11,14 +11,12 @@ namespace mm {
 /// Four sines are summed per pixel, or five in a volume, with their average picking the palette index. A larger scale means a smaller per-pixel step, so the blobs grow bigger and calmer.
 ///
 /// @attribution FastLED, WLED, David Jupijn
-class PlasmaEffect : public EffectBase {
+class PlasmaEffect : public LightEffectBase<PlasmaEffect> {
 public:
     /// Catalog tags: MoonLight origin, David Jupijn and Rising Step.
     const char* tags() const override { return "💫🦅🧩"; }
     /// Volumetric: a fifth sine varies the field along the depth axis.
     Dim dimensions() const override { return Dim::D3; }
-    /// The field is a function of a light's place and the time, its scale independent of the size, so each device of a wall draws its own part.
-    Footprint footprint() const MM_NONBLOCKING override { return Footprint::Region; }
 
     /// How fast the field rolls.
     uint8_t bpm = 30;
@@ -37,35 +35,38 @@ public:
         controls_.addControl("hue_shift", hue_shift, 0, 255);
     }
 
-    /// Sum the sines per pixel and read the palette at their average.
-    void tick() MM_NONBLOCKING override {
+    /// What every light of a frame reads.
+    struct Frame {
+        uint8_t stepX, stepY;     ///< the per-light steps along x, and along y and z
+        uint8_t t1, t2, t3;       ///< the three phases
+        uint8_t hueShift;         ///< the palette rotation
+        bool is3d;                ///< whether the fifth, depth sine runs
+        const Palette* pal;       ///< the palette
+    };
+
+    /// Advance the roll clock and work out the frame's steps, once a frame.
+    Frame frame() MM_NONBLOCKING {
         // The phase advances with time alone, not with the grid, so speed holds on any fixture.
         phase_.advanceTo(elapsed(), bpm);
         const uint32_t phase = phase_.phase(256);
+        // A flat picture keeps the four-sine path, and a volume adds a fifth driven by depth: the whole picture's, so flat devices of a volume draw it alike.
+        return Frame{static_cast<uint8_t>(256 / scale_x), static_cast<uint8_t>(256 / scale_y),
+                     static_cast<uint8_t>(phase), static_cast<uint8_t>(phase * 2), static_cast<uint8_t>(phase * 3),
+                     hue_shift, whole().z > 1, Palettes::active()};
+    }
 
-        const uint8_t step_x = static_cast<uint8_t>(256 / scale_x);
-        const uint8_t step_y = static_cast<uint8_t>(256 / scale_y);
-        // Depth reuses the y scale, which keeps the control surface simple.
-        const uint8_t step_z = step_y;
-        const uint8_t t1 = static_cast<uint8_t>(phase);
-        const uint8_t t2 = static_cast<uint8_t>(phase * 2);
-        const uint8_t t3 = static_cast<uint8_t>(phase * 3);
-
-        // A flat layer keeps the four-sine path, and a volume adds a fifth driven by depth.
-        const bool is3d = depth() > 1;
-        const Palette& pal = *Palettes::active();
-        draw::eachLight(canvas(), [&](Coord3D p) {
-            const uint8_t wx = static_cast<uint8_t>(p.x), wy = static_cast<uint8_t>(p.y), wz = static_cast<uint8_t>(p.z);
-            const uint8_t s1 = sin8(static_cast<uint8_t>(wx * step_x + t1));
-            const uint8_t s2 = sin8(static_cast<uint8_t>(wy * step_y + t2));
-            const uint8_t s3 = sin8(static_cast<uint8_t>(wx * step_x + wy * step_x - t3));
-            const uint8_t s4 = sin8(static_cast<uint8_t>(wx * step_y + 128 - wy * step_y + t1));
-            // The divide stays literal, since the compiler already lowers it to a multiply.
-            const uint8_t hue = is3d
-                ? static_cast<uint8_t>(static_cast<uint16_t>(s1 + s2 + s3 + s4 + sin8(static_cast<uint8_t>(wz * step_z + t1))) / 5 + hue_shift)
-                : static_cast<uint8_t>(((s1 + s2 + s3 + s4) >> 2) + hue_shift);
-            return colorFromPalette(pal, hue);
-        });
+    /// Sum the sines at one light and read the palette at their average.
+    static RGB light(Coord3D p, const Frame& f) MM_NONBLOCKING {
+        const uint8_t wx = static_cast<uint8_t>(p.x), wy = static_cast<uint8_t>(p.y), wz = static_cast<uint8_t>(p.z);
+        const uint8_t s1 = sin8(static_cast<uint8_t>(wx * f.stepX + f.t1));
+        const uint8_t s2 = sin8(static_cast<uint8_t>(wy * f.stepY + f.t2));
+        const uint8_t s3 = sin8(static_cast<uint8_t>(wx * f.stepX + wy * f.stepX - f.t3));
+        const uint8_t s4 = sin8(static_cast<uint8_t>(wx * f.stepY + 128 - wy * f.stepY + f.t1));
+        // Depth reuses the y scale, which keeps the control surface simple; the divide stays literal, since the compiler lowers it to a multiply.
+        const uint8_t hue = f.is3d
+            ? static_cast<uint8_t>(static_cast<uint16_t>(s1 + s2 + s3 + s4 + sin8(static_cast<uint8_t>(wz * f.stepY + f.t1))) / 5 + f.hueShift)
+            : static_cast<uint8_t>(((s1 + s2 + s3 + s4) >> 2) + f.hueShift);
+        return colorFromPalette(*f.pal, hue);
     }
 
 private:

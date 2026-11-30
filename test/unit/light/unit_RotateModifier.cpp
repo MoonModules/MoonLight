@@ -79,6 +79,20 @@ TEST_CASE("RotateModifier's live affine map is the identity at angle 0") {
         }
 }
 
+// A free turn is a function of fleet time rather than of how long a device has run, so devices side by side turn together: one that has turned for two seconds and a new one show the same angle at the same moment.
+TEST_CASE("RotateModifier on free shows the same angle on every device at the same fleet time") {
+    mm::RotateModifier early, late;
+    early.speed = late.speed = 37;
+    for (uint32_t t = 1000; t < 3000; t += 20) { mm::platform::setTestNowMs(t); early.tick(); }
+    mm::platform::setTestNowMs(3000);
+    early.tick();
+    late.tick();
+    CHECK(early.angleForTest() == late.angleForTest());
+    CHECK(late.angleForTest() == mm::RotateModifier::freeAngle(3000, 37));
+    CHECK(mm::RotateModifier::freeAngle(16384 / 4, 4) == 0);   // speed 4 turns once in 16384 / 4 ms
+    mm::platform::setTestNowMs(0);
+}
+
 // On beat with no beat running the image holds still, as a sweep goes dark when the music stops.
 TEST_CASE("RotateModifier on beat holds still while no beat runs") {
     mm::RotateModifier m;

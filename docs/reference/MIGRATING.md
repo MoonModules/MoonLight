@@ -31,6 +31,12 @@ For a device still on old firmware (no Backup button yet), the [installer page](
 
 ## v7.1.0
 
+### MoonBase reads behind until it is updated
+
+**Action: update MoonBase once, from the device card's offer.**
+
+The app now saves the board's facts, its chip revision, flash and PSRAM, for MoonBase to answer, so a device card offers every firmware the board fits rather than only the one it ran. That raises the app's contract with MoonBase, and every device reads "MoonBase behind" until its MoonBase is updated; the update button on its card clears it. The app runs as before meanwhile.
+
 ### The Tasks card is MoonShine's System tasks band
 
 **Action: *none*; a saved Tasks card is ignored.**

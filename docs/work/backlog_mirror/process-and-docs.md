@@ -487,3 +487,11 @@ What: the same compiler warning flags on macOS, Linux and Android. Why: the macO
 [Card](https://github.com/users/MoonModules/projects/5?pane=issue&itemId=319296012)
 
 What: shorten the suite's build and run time while every behavior stays pinned. Why: the tests are about 60% of the host build's objects and carry most of the header fan-out; the run's time sits in a few slow cases. What it takes, each measured: slow cases found with doctest --duration (sleeps become polls on a condition); heavy test objects found from a compile trace (leaner fixture includes); cases whose covered lines are a subset of another's found with llvm-cov per case and merged, keeping the description; per-pixel CHECK loops in audit cases replaced by a mismatch count and one CHECK(mismatches == 0).
+
+### A faster help generator: measure where its minutes go, then save or split the parse
+
+[Card](https://github.com/users/MoonModules/projects/5?pane=issue&itemId=323259104)
+
+What: `gen_help.py` takes 2 to 6 minutes per gate run (236, 284 and 366 s on 2026-11-30, a median near 118 s): it reads every module through one clang parse of `module_types.cpp`, all 160 headers, and parses each `.cpp` an out-of-line `defineControls` needs.
+Why: it runs first in every commit and pre-merge run whose sources changed, so its minutes are paid on every round, and longer on a loaded machine.
+What it takes: measure first, the big parse against the `.cpp` parses and the walk itself. Then the fitting textbook step: clang's saved translation unit reparsed incrementally (`TranslationUnit.save` and `reparse`) for the big parse, and the `.cpp` parses in parallel. A per-header cache gains nothing, since one parse covers every header. About an hour to measure and try, with no win guaranteed until measured.

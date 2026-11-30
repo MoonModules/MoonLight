@@ -153,6 +153,39 @@ TEST_CASE("Hub75Driver's status names the geometry, the scan, the depth and the 
     CHECK(std::string(w->driver.status()) == "16x32, 1/16 scan, 6-bit (LCD_CAM)");
 }
 
+TEST_CASE("A HUB75 frame takes the deepest bit depth whose planes fit the budget, none when even two planes exceed it") {
+    mm::Hub75Geometry g;
+    g.width = 16; g.height = 32; g.scanRate = 16; g.bitDepth = 6;   // 6336 bytes at 6-bit, 2560 at 5, 1024 at 2
+    CHECK(mm::hub75DepthFitting(g, SIZE_MAX) == 6);
+    CHECK(mm::hub75DepthFitting(g, 6336) == 6);
+    CHECK(mm::hub75DepthFitting(g, 6335) == 5);
+    CHECK(mm::hub75DepthFitting(g, 1024) == 2);
+    CHECK(mm::hub75DepthFitting(g, 1023) == 0);
+}
+
+TEST_CASE("Hub75Driver runs its panel shallower when the asked depth's frame leaves internal RAM below the floor, and says so") {
+    mm::PortGuard guard;
+    struct FreeInternal { explicit FreeInternal(size_t b) { mm::platform::setTestFreeInternalHeap(b); } ~FreeInternal() { mm::platform::setTestFreeInternalHeap(0); } };
+    {
+        // The host has no PSRAM, so the 1536-byte correction buffer stays internal too and the frame leaves room for it.
+        FreeInternal free(mm::platform::internalFreeFloor() + 1536 + 4000);   // room for 5-bit's 2560 bytes, short of 6-bit's 6336
+        auto w = std::make_unique<WiredDriver>();
+        CHECK(w->driver.severity() == mm::MoonModule::Severity::Warning);
+        CHECK(std::string(w->driver.status()) == "running 5-bit: 6-bit leaves too little internal RAM for WiFi and the web UI");
+    }
+    {
+        FreeInternal free(mm::platform::internalFreeFloor() + 4000);   // the same room, less the correction buffer: 2464 bytes, short of 5-bit
+        auto w = std::make_unique<WiredDriver>();
+        CHECK(std::string(w->driver.status()) == "running 4-bit: 6-bit leaves too little internal RAM for WiFi and the web UI");
+    }
+    {
+        FreeInternal free(mm::platform::internalFreeFloor() + 500);    // short of even 2-bit's 1024
+        auto w = std::make_unique<WiredDriver>();
+        CHECK(w->driver.severity() == mm::MoonModule::Severity::Error);
+        CHECK(std::string(w->driver.status()) == "16x32: internal RAM too short even at 2-bit");
+    }
+}
+
 TEST_CASE("Hub75Driver holds the peripheral block only while its bus runs") {
     mm::PortGuard guard;
     auto w = std::make_unique<WiredDriver>();   // applying its state opens the bus
@@ -298,6 +331,46 @@ TEST_CASE("Hub75Driver reads its output's lights once, in prepare(), and a frame
     CHECK(w->out.lightsCalls == 1);   // five frames later, still the prepare()'s one
     w->driver.onCorrectionChanged();
     CHECK(w->out.lightsCalls == 1);
+}
+
+// The correction buffer is the CPU's alone, so it leaves internal RAM to the panel's DMA frame once taking it would cross the floor: there it comes from the PSRAM-first heap, which this test refuses, so a refusal shows which heap was asked.
+TEST_CASE("Hub75Driver takes its correction buffer from internal RAM while the floor stays intact, and from PSRAM past it") {
+    struct Heap { ~Heap() { mm::platform::setTestFreeInternalHeap(0); mm::platform::setTestAllocRefusedFrom(0); } } heap;
+    {
+        auto w = std::make_unique<CountedDriver>();
+        w->out.count = 16u * 16u;
+        mm::platform::setTestAllocRefusedFrom(1);   // the PSRAM-first heap refuses every request
+        mm::platform::setTestFreeInternalHeap(mm::platform::internalFreeFloor() + 16u * 16u * 3u);   // room above the floor
+        w->driver.prepare();
+        CHECK(w->driver.severity() == mm::MoonModule::Severity::Status);
+        mm::platform::setTestAllocRefusedFrom(0);
+    }
+    {
+        auto w = std::make_unique<CountedDriver>();
+        w->out.count = 16u * 16u;
+        mm::platform::setTestAllocRefusedFrom(1);
+        mm::platform::setTestFreeInternalHeap(mm::platform::internalFreeFloor() + 100u);   // taking it would cross the floor
+        w->driver.prepare();
+        CHECK(std::string(w->driver.status()) == "not enough memory for the correction buffer");
+    }
+}
+
+namespace {
+// A driver whose correction scratch a test sizes directly, with each placement.
+struct WireProbe : mm::DriverBase {
+    using DriverBase::WireRam;
+    void setSourceBuffer(mm::Buffer* /*buf*/) override {}
+    bool take(size_t bytes, WireRam ram) { ensureWire(bytes, ram); const bool got = wire_ != nullptr; freeWire(); return got; }
+};
+}  // namespace
+
+TEST_CASE("A small scratch an interrupt reads stays in internal RAM below the floor, where a frame-sized one moves to PSRAM") {
+    struct Heap { ~Heap() { mm::platform::setTestFreeInternalHeap(0); mm::platform::setTestAllocRefusedFrom(0); } } heap;
+    WireProbe d;
+    mm::platform::setTestAllocRefusedFrom(1);   // the PSRAM-first heap refuses every request, so only internal RAM answers
+    mm::platform::setTestFreeInternalHeap(mm::platform::internalFreeFloor() + 100u);   // under the floor once 512 bytes are taken
+    CHECK(d.take(512, WireProbe::WireRam::Internal));          // the parallel driver's encode scratch: the ring refuses one in PSRAM
+    CHECK_FALSE(d.take(512, WireProbe::WireRam::AboveFloor));  // HUB75's frame: past the floor it goes to PSRAM, refused here
 }
 
 TEST_CASE("Hub75Driver reads its output's lights again on every prepare, and the next frame has the new length") {

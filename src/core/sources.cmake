@@ -12,6 +12,8 @@ set(MM_CORE_SOURCES
     util/build_info.cpp
     util/JsonFetch.cpp
     util/parse.cpp
+    util/GifDecoder.cpp
+    util/VideoDemux.cpp
     util/ScratchBuffer.cpp
     util/sha256.cpp
     system/HttpServerModule.cpp
@@ -26,6 +28,12 @@ set(MM_CORE_SOURCES
     system/FilesystemModule.cpp
     system/FileManagerModule.cpp
     system/MqttModule.cpp
+    services/PictureService.cpp
+    services/picture/GifSource.cpp
+    services/picture/MediaFileList.cpp
+    services/picture/TestPatternSource.cpp
+    services/picture/UsbCaptureSource.cpp
+    services/picture/VideoSource.cpp
     services/SdCardService.cpp
     moonlive/MoonLive.cpp
     moonlive/MoonLiveCompiler.cpp

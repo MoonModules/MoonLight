@@ -410,6 +410,17 @@ const HOST_BUILDS = [
 // </generated:host-builds>
 const HOST_LABEL = Object.fromEntries(HOST_BUILDS.map(b => [b.key, b.label]));
 
+// A board built before the 2026-11-21 rename reports its firmware's old name; each maps to the firmware that serves it now (OLD_NAMES in the registry, written here by generate_firmwares.py).
+// <generated:old-names>
+const OLD_FIRMWARE_NAMES = {"esp32": "esp32-lite", "esp32-16mb": "esp32", "esp32-pico": "esp32", "esp32-eth": "esp32-ethonly", "esp32-wrover": "esp32-rev1-lite", "esp32s3-zero": "esp32s3-qspi-lite", "esp32s3-n8r2": "esp32s3-qspi", "esp32s3-n8r8": "esp32s3-opi", "esp32s3-n16r8": "esp32s3-opi", "esp32s3-n32r16": "esp32s3-opi-oflash", "esp32p4rev1-eth-wifi": "esp32p4rev1", "esp32p4rev3-eth-wifi": "esp32p4rev3", "esp32p4rev1-eth": "esp32p4rev1", "esp32p4rev3-eth": "esp32p4rev3"};
+// </generated:old-names>
+
+// The firmware name to match a board's reported one against `firmwares`: its own when the release has it, else the one that serves it now.
+function servedName(reported, firmwares) {
+    if (!reported || (firmwares || []).some(f => f.firmware === reported)) return reported;
+    return OLD_FIRMWARE_NAMES[reported] || reported;
+}
+
 // Which host archive belongs to the machine viewing this page. Null on an OS we do not package,
 // which leaves the list empty rather than offering a download that will not run.
 function hostKeyForThisHost() {
@@ -592,7 +603,7 @@ function render(state) {
             state.deviceResolved = true;
             // `??`, not `||`: an explicit "(any device)" is stored as "", which is falsy, so `||`
             // read a deliberate "no device" as "nothing saved" and fell through to the legacy key.
-            const saved = safeLocalGet(PREF_DEVICE_KEY) ?? safeLocalGet(PREF_DEVICE_KEY_LEGACY);
+            const saved = state.targetChip ? null : safeLocalGet(PREF_DEVICE_KEY) ?? safeLocalGet(PREF_DEVICE_KEY_LEGACY);   // a device card's picker keeps no pick of its own
             const wantedDevice = urlParam("device") ?? saved;
             if (wantedDevice === "") {
                 state.selectedDevice = "";
@@ -665,13 +676,14 @@ function render(state) {
         // offer "macOS arm64" as something to flash onto an ESP32. The target picked in the Port
         // row decides which kind is on offer.
         const wantHost = state.ownFirmwareKey === HOST_DOWNLOAD;
+        const own = servedName(state.ownFirmwareKey, r.firmwares);
         let compatible = (r.firmwares || [])
             .filter(f => ofOfferedKind(f, state.ownFirmwareKey))
             // A MoonBase key is a CHIP ("esp32s3"), not a firmware variant, so the variant rule
             // (which strips -eth and compares) does not apply: an exact chip match is the whole
             // question, and offering another chip's image is what the device's own header check
             // exists to refuse.
-            .filter(f => offersFirmware(state, f.firmware));
+            .filter(f => offersFirmware({ ...state, ownFirmwareKey: own }, f.firmware));
         // Narrow by selected device (web installer only, since selectedDevice stays
         // null on the on-device picker since the device <select> isn't rendered).
         // Defensive: a device the user picked that isn't in the catalog (e.g.
@@ -725,6 +737,8 @@ function render(state) {
             }
             firmwareEl.innerHTML = `<option value="">— ${reason} —</option>`;
             installBtn.disabled = true;
+            state.firmware = "";
+            showLiteHint();
             return;
         }
         // Same XSS guard as the release dropdown: textContent over innerHTML.
@@ -745,7 +759,7 @@ function render(state) {
                 ? HOST_LABEL[f.firmware] || f.firmware
                 : EXPERIMENTAL_FIRMWARES.has(f.firmware)
                     ? `⚠️ ${f.firmware} (untested: no device to verify on)`
-                    : state.suggested && f.firmware === state.suggested.firmware && f.firmware !== state.ownFirmwareKey
+                    : state.suggested && f.firmware === state.suggested.firmware && f.firmware !== own
                         ? `${f.firmware} (suggested for this board: ${state.suggested.note.split(":")[0]})`
                         : f.firmware;
             firmwareEl.appendChild(opt);
@@ -781,8 +795,8 @@ function render(state) {
         let preferred = null;
         if (linkHere) {
             preferred = linkFirmware;
-        } else if (state.ownFirmwareKey && compatible.find(f => f.firmware === state.ownFirmwareKey)) {
-            preferred = state.ownFirmwareKey;
+        } else if (own && compatible.find(f => f.firmware === own)) {
+            preferred = own;
         } else if (savedHere) {
             preferred = savedFirmware;
         } else if (state.selectedDevice) {
@@ -837,7 +851,7 @@ function render(state) {
         // choice persists.
         deviceEl.addEventListener("change", () => {
             state.selectedDevice = deviceEl.value;
-            safeLocalSet(PREF_DEVICE_KEY, state.selectedDevice);
+            if (!state.targetChip) safeLocalSet(PREF_DEVICE_KEY, state.selectedDevice);
             refreshFirmwareDropdown();
         });
     }
@@ -881,7 +895,7 @@ function render(state) {
                 // firmware flashes fine once picked manually.)
                 status = `Detect failed: ${e && e.message ? e.message : e}: pick your device below and flash anyway`;
             }
-            safeLocalSet(PREF_DEVICE_KEY, state.selectedDevice || "");
+            if (!state.targetChip) safeLocalSet(PREF_DEVICE_KEY, state.selectedDevice || "");
             refreshFirmwareDropdown();
             if (onStatus) onStatus(status);
             return status;
@@ -945,7 +959,7 @@ function render(state) {
 // Pure helpers exported for unit testing (test/js/installer-firmware-merge.test.mjs).
 // They take data and return data — no DOM, no fetch — so a node test can exercise
 // the real functions rather than a re-implemented copy.
-export { parseFirmwaresFromAssets, mergeFirmwares, isCompatible, offersFirmware, releaseLabel, firmwareChip, chipKey, chipFamilyOf,
+export { OLD_FIRMWARE_NAMES, servedName, parseFirmwaresFromAssets, mergeFirmwares, isCompatible, offersFirmware, releaseLabel, firmwareChip, chipKey, chipFamilyOf,
          loadReleases, latestStable, releaseByTag, releaseAsset, firmwareAssetName, moonbaseAssetName, migrateAssetName, mirrorUrl };
 
 export const installPicker = {

@@ -6,7 +6,7 @@
 #include "doctest.h"
 #include "core/system/HttpServerModule.h"
 #include "platform/platform_clock.h"   // setTestNowMs
-#include "platform/platform_heap.h"   // setTestFreeInternalHeap
+#include "platform/platform_heap.h"   // setTestFreeSendHeap
 #include "platform/platform_fs.h"   // fsSetRoot, setTestSdCardTotal, SdPinConfig
 #include "platform/platform_net.h"   // TcpConnection
 #include "http_loopback.h"
@@ -262,15 +262,15 @@ TEST_CASE("an SD download larger than one tick's chunk streams across several ti
 
 // streamFsFile once sent the 200 header before claiming a slot, so a busy slot answered with a body a dead connection never delivered.
 TEST_CASE("an SD download with no free send slot answers 503, not a broken 200") {
-    struct Heap { ~Heap() { mm::platform::setTestFreeInternalHeap(0); } } heap;   // restored however the test ends
+    struct Heap { ~Heap() { mm::platform::setTestFreeSendHeap(0); } } heap;   // restored however the test ends
     SdFixture fix;
     REQUIRE(mm::platform::fsWriteAtomic("/sd/noslot.bin", "x", 1));
     mm::HttpServerModule http;
     http.port = kTestPort;
     http.setup();
 
-    // Short of internal RAM, with the turn held elsewhere, every download waits in its slot.
-    mm::platform::setTestFreeInternalHeap(mm::HttpServerModule::kSendHeadroom - 1);
+    // Short of send heap, with the turn held elsewhere, every download waits in its slot.
+    mm::platform::setTestFreeSendHeap(mm::HttpServerModule::kSendHeadroom - 1);
     int elsewhere = 0;
     REQUIRE(http.maySendForTest(&elsewhere));
     std::vector<mm::platform::TcpConnection> held(mm::HttpServerModule::kSendSlots);
@@ -287,6 +287,30 @@ TEST_CASE("an SD download with no free send slot answers 503, not a broken 200")
 
     client.close();
     for (auto& c : held) c.close();
+    http.release();
+}
+
+// A waiting download whose browser left frees its slot, file handle and read buffer at once, so abandoned downloads cannot pile up into a 507.
+TEST_CASE("an SD download whose browser left releases its slot and buffer on the next tick") {
+    struct Heap { ~Heap() { mm::platform::setTestFreeSendHeap(0); } } heap;   // restored however the test ends
+    SdFixture fix;
+    REQUIRE(mm::platform::fsWriteAtomic("/sd/gone.bin", "x", 1));
+    mm::HttpServerModule http;
+    http.port = kTestPort;
+    http.setup();
+    mm::platform::setTestFreeSendHeap(mm::HttpServerModule::kSendHeadroom - 1);
+    int elsewhere = 0;
+    REQUIRE(http.maySendForTest(&elsewhere));   // the turn is held, so the download waits in its slot
+    const uint32_t before = mm::platform::allocatedCount();
+    mm::platform::TcpConnection client;
+    REQUIRE(connectAndAccept(http, client, kTestPort));
+    const char* req = "GET /api/file?path=/sd/gone.bin HTTP/1.1\r\n\r\n";
+    REQUIRE(client.write(reinterpret_cast<const uint8_t*>(req), std::strlen(req)));
+    tickWhileDelivering(http);
+    CHECK(mm::platform::allocatedCount() > before);   // the slot holds its file source
+    client.close();
+    tickWhileDelivering(http);
+    CHECK(mm::platform::allocatedCount() == before);
     http.release();
 }
 

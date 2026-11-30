@@ -11,6 +11,7 @@ Addressable LEDs (WS2812B, SK6812, WS2811) go out through one of two drivers: [R
 | Up to 16 strands on a **P4** | Parallel LED on **`Parlio`**, which needs no clock pin |
 | More lights than one DMA buffer holds, or more strands than you have GPIOs | Parallel LED on **`MoonI80`** |
 | Up to 16 strands on a **Teensy 4.1** | Parallel LED on **`GPIO-DMA`**, the one peripheral there |
+| A few strands with RAM to spare, immune to interrupt delays | Parallel LED on **`SPI`**, 72 bytes of internal RAM per light row across the strands, where RMT takes 3 a light |
 
 Start with `i80`. Choose `MoonI80` only when you hit one of those two limits. It drives the same pins the same way, streams the frame instead of holding it whole, and drives a 74HCT595 pin expander.
 
@@ -23,6 +24,7 @@ Start with `i80`. Choose `MoonI80` only when you hit one of those two limits. It
 | **`MoonI80`** | S3, P4, S31 | 1 to 16, or 8 per pin through an expander |
 | **`Parlio`** | P4 | 1 to 16 |
 | **`GPIO-DMA`** | Teensy 4.1 | 1 to 16, on pins 0, 1, 14 to 27 and 38 to 41, in any order |
+| **`SPI`** | the classic ESP32, S3, P4 | 1 to 4 per SPI host, or 8 on an S3 or P4; the C3 keeps RMT, since the parallel driver alone would take 54 KB of its flash |
 
 RMT LED cannot drive an expander: each channel emits its own self-timed stream with no clock line, and a '595 needs a shift clock.
 
@@ -48,7 +50,7 @@ The expander buys pins, not memory: the register is serial-in, so the DMA frame 
 
 `MoonI80` streams the frame through a ring of small buffers in internal RAM, refilled from an interrupt as the wire drains each one. The refill encodes faster than the wire drains, so the ring only absorbs the moments the interrupt is held off, up to about 1.1 ms. What prevents a lost frame is the ring's lead over the wire in rows, not its number of buffers. On a 3,840-light expander rig, 45 rows ran clean and 40 lost frames.
 
-`ringAuto` cuts the ring into 3-row buffers and takes enough for 54 rows of lead. It stops where free internal RAM would fall under 100 KB, and the status says when that cuts it short. With it off, `ringRows` and `ringBufs` are yours to set, at about 600 bytes a row on an 8-pin expander.
+`ringAuto` cuts the ring into 3-row buffers and takes enough for 54 rows of lead. It stops at the internal RAM floor (40 KB on a board whose network uses PSRAM, 100 KB elsewhere), and the status says when that cuts it short. With it off, `ringRows` and `ringBufs` are yours to set, at about 600 bytes a row on an 8-pin expander.
 
 `ringSnapshot` copies each frame into internal RAM before the ring sends it, 3 bytes per RGB light (11.5 KB for 3,840 lights). Off, the ring reads the live frame, and refuses where that frame is in PSRAM. A flash save on the other core switches PSRAM off in the middle of a refill.
 
@@ -74,7 +76,7 @@ The expander buys pins, not memory: the register is serial-in, so the DMA frame 
 
 ## Testing the wire with the loopback
 
-`loopbackTest` sends a known pattern out of a strand and reads it back through a jumper to `loopbackRxPin`, with its verdict in the status field. A `PASS` means the chip and the peripheral are clean, so flicker that remains is [signal integrity](../troubleshooting.md#stray-pixels-or-wrong-colors-on-lights-that-should-be-off).
+`loopbackTest` (every peripheral but SPI, which has no bus self-test and says so in the status field; its intrusive loopback still works) sends a known pattern out of a strand and reads it back through a jumper to `loopbackRxPin`, with its verdict in the status field. A `PASS` means the chip and the peripheral are clean, so flicker that remains is [signal integrity](../troubleshooting.md#stray-pixels-or-wrong-colors-on-lights-that-should-be-off).
 
 Wired directly, jumper a data GPIO straight to `loopbackRxPin`.
 

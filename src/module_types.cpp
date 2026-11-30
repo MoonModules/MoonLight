@@ -65,6 +65,8 @@
 #include "light/effects/MoonManEffect.h"
 #include "light/effects/PictureEffect.h"
 #include "light/effects/PlasmaEffect.h"
+#include "light/effects/PlanesEffect.h"
+#include "light/effects/RainEffect.h"
 #include "light/effects/PulseEffect.h"
 #include "light/effects/MetaballsEffect.h"
 #include "light/effects/FireEffect.h"
@@ -175,6 +177,16 @@
 #if defined(MM_GPIO_DMA_LEDS) || MM_LINKS_ALL_LED_DRIVERS
 #include "light/drivers/GpioDmaPeripheral.h"       // timer-paced GPIO DMA backend (GpioDmaPeripheral)
 #endif
+// The one home of "this chip runs a parallel DMA output": the parallel driver links on it, and SPI rides along.
+#if defined(CONFIG_SOC_LCD_I80_SUPPORTED) || defined(CONFIG_SOC_LCDCAM_I80_LCD_SUPPORTED) || defined(CONFIG_SOC_PARLIO_SUPPORTED) || defined(MM_GPIO_DMA_LEDS)
+#define MM_PARALLEL_DMA_ON_CHIP 1
+#else
+#define MM_PARALLEL_DMA_ON_CHIP 0
+#endif
+// SPI rides only where the parallel driver links already: on a chip with none, the C3, the driver alone costs 54 KB of flash for an output RMT covers.
+#if (defined(CONFIG_SOC_GPSPI_SUPPORTED) && MM_PARALLEL_DMA_ON_CHIP) || MM_LINKS_ALL_LED_DRIVERS
+#include "light/drivers/SpiPeripheral.h"           // SPI host backend, its data lines the lanes (SpiPeripheral)
+#endif
 // Panel receiver cards are opt-in per firmware rather than per chip: @xref{why-panel-cards-are-per-firmware-and-hub75-is-per-chip}.
 #if defined(MM_PANEL_CARDS) || MM_LINKS_ALL_LED_DRIVERS
 #include "light/drivers/PanelCardDriver.h"
@@ -190,6 +202,10 @@
 #include "core/services/Services.h"
 #include "core/services/AudioService.h"
 #include "core/services/PictureService.h"
+#include "core/services/picture/TestPatternSource.h"
+#include "core/services/picture/GifSource.h"
+#include "core/services/picture/UsbCaptureSource.h"
+#include "core/services/picture/VideoSource.h"
 #include "core/services/OscService.h"
 #include "core/system/I2cBusModule.h"
 #include "core/system/PinsModule.h"
@@ -292,6 +308,8 @@ void mm::registerModuleTypes() {
     mm::ModuleFactory::registerType<mm::PlasmaEffect>("PlasmaEffect", "light/effects.md#plasma");
     mm::ModuleFactory::registerType<mm::PraxisEffect>("PraxisEffect", "light/effects.md#praxis");
     mm::ModuleFactory::registerType<mm::PulseEffect>("PulseEffect", "light/effects.md#pulse");
+    mm::ModuleFactory::registerType<mm::PlanesEffect>("PlanesEffect", "light/effects.md#planes");
+    mm::ModuleFactory::registerType<mm::RainEffect>("RainEffect", "light/effects.md#rain");
     mm::ModuleFactory::registerType<mm::RainbowEffect>("RainbowEffect", "light/effects.md#rainbow");
     mm::ModuleFactory::registerType<mm::RandomEffect>("RandomEffect", "light/effects.md#random");
     mm::ModuleFactory::registerType<mm::RingsEffect>("RingsEffect", "light/effects.md#rings");
@@ -380,8 +398,7 @@ void mm::registerModuleTypes() {
     mm::ModuleFactory::registerType<mm::PwmLightDriver>("PwmLightDriver", "light/drivers.md#pwm-light");
 #endif
     // One driver for the parallel output whatever the DMA peripheral: each backend self-registers when its header is included, so the control offers exactly the ones this chip links.
-#if defined(CONFIG_SOC_LCD_I80_SUPPORTED) || defined(CONFIG_SOC_LCDCAM_I80_LCD_SUPPORTED) || defined(CONFIG_SOC_PARLIO_SUPPORTED) || \
-    defined(MM_GPIO_DMA_LEDS) || MM_LINKS_ALL_LED_DRIVERS
+#if MM_PARALLEL_DMA_ON_CHIP || MM_LINKS_ALL_LED_DRIVERS
     mm::ModuleFactory::registerType<mm::ParallelLedDriver>("ParallelLedDriver", "light/drivers.md#parallelled");
 #endif
     mm::ModuleFactory::registerType<mm::HttpServerModule>("HttpServerModule", "core/system.md#httpserver");

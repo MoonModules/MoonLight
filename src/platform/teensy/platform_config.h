@@ -28,6 +28,8 @@ constexpr bool isTeensy41 = true;
 
 /// No RMT peripheral on the i.MX RT1062.
 constexpr uint8_t rmtTxChannels = 0;
+/// No RMT memory blocks to share.
+constexpr uint8_t rmtTxBlocks = 0;
 
 /// One pad an EMAC's data interface owns, which the W5500 path has none of.
 struct EthFixedPad { const char* name; uint8_t gpio; };
@@ -42,6 +44,8 @@ constexpr uint8_t lcdLanes = 0;
 constexpr bool hasLcdCam = false;
 /// No Parlio peripheral.
 constexpr uint8_t parlioLanes = 0;
+/// SPI data lines for LEDs: none, since the Teensy drives its strands over GPIO DMA.
+constexpr uint8_t spiLanes = 0;
 /// No I2S parallel output.
 constexpr uint8_t i2sLanes = 0;
 /// One DMA channel writes all sixteen lanes, any pins of GPIO1/GPIO6.

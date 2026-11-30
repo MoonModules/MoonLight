@@ -307,7 +307,7 @@
        "line": "An output's bytes in DMA-capable memory, the buffers its peripheral's DMA engine reads."
       },
       "headroom": {
-       "line": "An output's margin before it glitches over the last second, in percent, where it measures one: a ring's refill lead, a send's unused pacing budget, a panel's refresh over flicker."
+       "line": "An output's margin before it glitches over the last second, in percent, where it measures one: a ring's refill lead, an RMT strand's refill deadline, a send's unused pacing budget, a panel's refresh over flicker."
       },
       "largest": {
        "line": "A memory bar's largest free block, which a fragmented heap holds far under its free part."
@@ -1935,7 +1935,7 @@
     }
    },
    "role": "effect",
-   "tags": "🌙🎶",
+   "tags": "🌙🎶🧩",
    "dim": 3,
    "doc": "light/effects.md#paintbrush",
    "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/effects/PaintBrushEffect.h",
@@ -1972,6 +1972,9 @@
    "summary": "A modifier rotates, mirrors or tiles it as it does any effect, and a cube shows it on every slice.",
    "image": "https://moonmodules.org/MoonLight/assets/light/effects/PictureEffect.gif",
    "controls": {
+    "picture": {
+     "line": "Picture service this effect samples."
+    },
     "fit": {
      "line": "Keep the aspect with bands or cropped, or stretch it to the grid.",
      "more": "**fit** shows the whole picture, with bands where its aspect leaves the grid empty. With **fill** it covers the grid and crops what overflows, and **stretch** distorts it to the grid's aspect."
@@ -2095,6 +2098,56 @@
    "dim": 3,
    "doc": "light/effects.md#pulse",
    "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/effects/PulseEffect.h"
+  },
+  "PlanesEffect": {
+   "line": "A thin plane of light sweeping through the picture along an axis, or spinning around it.",
+   "summary": "On a cube it is a slab moving through the volume or a door turning around its middle, the rest dark so the cube stays see-through. On a panel the plane is a line, sweeping across or turning like a radar; on a strip, a dot running end to end.",
+   "image": "https://moonmodules.org/MoonLight/assets/light/effects/PlanesEffect.gif",
+   "controls": {
+    "mode": {
+     "line": "Sweep along the axis, or spin around it."
+    },
+    "axis": {
+     "line": "The axis to sweep along or spin around: y is a floor, or a door."
+    },
+    "bpm": {
+     "line": "Sweeps or turns a minute."
+    },
+    "thickness": {
+     "line": "The plane's thickness in lights."
+    }
+   },
+   "role": "effect",
+   "tags": "💫🧩",
+   "dim": 3,
+   "doc": "light/effects.md#planes",
+   "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/effects/PlanesEffect.h",
+   "tests": "https://moonmodules.org/MoonLight/reference/tests.html#planeseffect"
+  },
+  "RainEffect": {
+   "line": "Raindrops falling down their columns, each landing in a ring that spreads across the floor.",
+   "summary": "Most columns are dry at any moment, so the volume stays see-through: on a cube the drops fall through the space between the lights, and on a panel they fall down its rows.",
+   "image": "https://moonmodules.org/MoonLight/assets/light/effects/RainEffect.gif",
+   "controls": {
+    "speed": {
+     "line": "How fast a drop falls, in steps a second."
+    },
+    "density": {
+     "line": "The share of columns raining, out of 255."
+    },
+    "tail": {
+     "line": "The lights a drop's fading tail spans behind it."
+    },
+    "splash": {
+     "line": "Whether a landing drop spreads a ring across the floor."
+    }
+   },
+   "role": "effect",
+   "tags": "💫🧩",
+   "dim": 3,
+   "doc": "light/effects.md#rain",
+   "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/effects/RainEffect.h",
+   "tests": "https://moonmodules.org/MoonLight/reference/tests.html#raineffect"
   },
   "RainbowEffect": {
    "line": "A diagonal animated rainbow: the always-visible default and test effect.",
@@ -3899,7 +3952,7 @@
     },
     {
      "title": "It thins itself out",
-     "text": "When the connection cannot carry full detail, the preview shows a regular sample of the lights and the status reads `2 watching · 1/4`. Drop-free stretches earn detail back a step at a time. A slow effect drops nothing, so it never costs detail."
+     "text": "The preview starts with every eighth light along each axis and refines to full detail within seconds when the connection carries it. Where it cannot, it shows a regular sample and the status reads `2 watching · 1/4`; drop-free stretches earn detail back step by step. A slow effect sends every frame, so it keeps its detail."
     },
     {
      "title": "If the preview looks choppy",
@@ -4240,7 +4293,8 @@
      "more": "`none (capture only)` records frames without sending. Sending needs root or `CAP_NET_RAW` on Linux, BPF on macOS, Npcap on Windows ([steps](https://moonmodules.org/MoonLight/reference/hardware/panel-cards.html#6-from-a-host))."
     },
     "fps": {
-     "line": "Frame-rate limit, so a fast render tick does not saturate the link."
+     "line": "Frame-rate limit, so a fast render tick does not saturate the link.",
+     "more": "Most receiving cards take about 60 frames a second; above it they drop frames unevenly and the panel judders, so the status warns past 60 ([Panel cards](https://moonmodules.org/MoonLight/reference/hardware/panel-cards.html))."
     }
    },
    "role": "driver",
@@ -4455,7 +4509,7 @@
    "guide": [
     {
      "title": "Which peripheral",
-     "text": "Start with `i80`. Choose `MoonI80` for frames too big for memory or a pin expander, `Parlio` on a P4, `GPIO-DMA` on a Teensy 4.1. [LED drivers](https://moonmodules.org/MoonLight/reference/hardware/led-drivers.html#which-one) has the chips, limits and wiring."
+     "text": "Start with `i80`. Choose `MoonI80` for frames too big for memory or a pin expander, `Parlio` on a P4, `GPIO-DMA` on a Teensy 4.1, `SPI` for a few strands with RAM to spare. [LED drivers](https://moonmodules.org/MoonLight/reference/hardware/led-drivers.html#which-one) has the chips, limits and wiring."
     }
    ],
    "image": "https://moonmodules.org/MoonLight/assets/light/drivers/ParallelLedDriver.png",
@@ -4619,6 +4673,9 @@
     },
     "firmware": {
      "line": "The build variant, kept for the MoonBase recovery image to read."
+    },
+    "hardware": {
+     "line": "The board's revision, flash, PSRAM and its interface, which MoonBase answers."
     },
     "uptime": {
      "line": "Time since boot."
@@ -4905,13 +4962,26 @@
    "tests": "https://moonmodules.org/MoonLight/reference/tests.html#audioservice"
   },
   "PictureService": {
-   "line": "The picture the Picture effect samples onto the lights, from one source at a time.",
-   "summary": "One picture service is active at a time, as with Audio, and any number of effects read its picture.\n\nThe picture is drawn or decoded only while a Picture effect shows it, as Demand.h describes: with none the capture closes, the pictures are freed and the card says it is idle.",
+   "line": "The picture PictureEffect samples onto the lights, fed by a self-registered PictureSource.",
+   "summary": "Multiple PictureService instances can be added under Services, each with its own name and source, and each PictureEffect picks which Picture service to display.",
    "image": "https://moonmodules.org/MoonLight/assets/core/PictureService.png",
    "controls": {
     "source": {
      "line": "Where the picture comes from.",
-     "more": "The test pattern is a test card in the layout of Philips' PM5544, drawn at any size. With **usb capture**, MJPEG from an HDMI grabber fills the picture; the status names the grabber's mode."
+     "more": "The test pattern is a test card in the layout of Philips' PM5544, drawn at any size. With **usb capture**, MJPEG from an HDMI grabber fills the picture; the status names the grabber's mode. **gif** and **video** play a file from the filesystem."
+    },
+    "file": {
+     "line": "The media file to play, from the filesystem.",
+     "more": "The list holds the matching files under the filesystem root, sorted by name: up to 64 files, in folders up to six deep, each path under 128 characters. A file added or removed shows on the next rescan, and the selection follows its file."
+    },
+    "speed": {
+     "line": "Playback speed in percent of the file's own."
+    },
+    "loop": {
+     "line": "Start again from the first frame after the last."
+    },
+    "paused": {
+     "line": "Hold the current frame."
     },
     "fps": {
      "line": "Frames a second asked of a capture device, which streams the nearest rate it offers."
@@ -5733,7 +5803,7 @@
     },
     {
      "title": "Shared controls",
-     "text": "Membership alone makes a device follow the group's controls. A switch, encoder or fader changed on one member sets what it drives on every member; an effects preset applied on one is applied on the others. Members restarting take the group's values. A slot holds a byte, so a wider control is shared as its slot sees it."
+     "text": "Membership makes a device follow the group's controls. A switch, encoder or fader changed on one member sets what it drives on every member; an effects preset applied on one is applied, and saved, on all. A restarted member takes the group's values. A slot holds a byte, so a wider control is shared at that width."
     },
     {
      "title": "Updating the members",

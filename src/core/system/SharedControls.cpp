@@ -462,7 +462,8 @@ void SharedControls::tickLooks(int64_t fleetNowUs, bool synced, int64_t maxHoldU
         char* copy = static_cast<char*>(platform::alloc(l.size + 1));   // the live apply frees what it takes
         if (!copy) continue;
         std::memcpy(copy, l.text, l.size + 1);
-        if (!sched->applyLive(copy, nullptr, 0)) { platform::free(copy); continue; }   // the next read tries again
+        // Applied as the maker applied it, so it saves here too and the group comes back from a power cycle on it.
+        if (!sched->applyAtFrameBoundary(copy, nullptr, 0, StateSource::Request)) { platform::free(copy); continue; }   // the next read tries again
         l.applied = true;
         lookNote_[0] = 0;
     }

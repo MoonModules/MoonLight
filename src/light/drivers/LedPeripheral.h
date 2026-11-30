@@ -11,7 +11,7 @@ namespace mm {
 class ParallelLedDriver;   // the orchestrator; a backend reads shared state through this back-pointer
 
 /// The physical peripheral block a backend drives, or PiHeader, a Raspberry Pi's header, which the PIO output drives; two backends on one block conflict.
-enum class LedHwBlock : uint8_t { None = 0, LcdCam, I2s, Parlio, GpioDma, PiHeader };
+enum class LedHwBlock : uint8_t { None = 0, LcdCam, I2s, Parlio, GpioDma, PiHeader, Spi };
 
 /// A parallel-WS2812 output peripheral, behind a runtime strategy interface.
 ///
@@ -64,6 +64,8 @@ public:
     virtual bool busWait(uint8_t i, uint32_t ms) = 0;
     /// The most recent DMA transfer's wire time (µs): the WS2812 output floor.
     virtual uint32_t busLastTransmitUs() const = 0;
+    /// Whether this backend has a loopback self-test; false makes the driver say so rather than run one.
+    virtual bool hasBusLoopback() const { return true; }
     /// Run the loopback self-test on this peripheral (each builds its own bus, per loopbackFullWidth).
     virtual platform::RmtLoopbackResult busLoopback(const uint8_t* frame, size_t frameBytes,
                                                     size_t dataBytes, uint8_t rowBits) = 0;

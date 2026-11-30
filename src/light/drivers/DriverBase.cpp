@@ -2,6 +2,7 @@
 
 #include "light/drivers/DriverBase.h"
 #include "core/module/Scheduler.h"   // the render rate, the pace of an output that keeps no count
+#include "platform/platform_heap.h"   // freeInternalHeap, internalFreeFloor: where the correction buffer goes
 
 #include <cstdio>
 #include <cstring>
@@ -96,10 +97,11 @@ bool DriverBase::sizeLightScratch() {
     return false;
 }
 
-void DriverBase::ensureWire(size_t bytes) {
+void DriverBase::ensureWire(size_t bytes, WireRam ram) {
     if (wire_ && wireCap_ >= bytes) return;
     freeWire();
-    wire_ = static_cast<uint8_t*>(platform::allocInternal(bytes));
+    // AboveFloor: internal RAM while the floor WiFi and the web UI need stays intact, PSRAM past it, since a DMA frame keeps first claim on internal RAM.
+    if (ram == WireRam::Internal || platform::internalAboveFloor() >= bytes) wire_ = static_cast<uint8_t*>(platform::allocInternal(bytes));
     if (!wire_) wire_ = static_cast<uint8_t*>(platform::alloc(bytes));
     wireCap_ = wire_ ? bytes : 0;
     frameReplaced();

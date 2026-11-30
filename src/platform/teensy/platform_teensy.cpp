@@ -165,6 +165,8 @@ uint32_t allocatedCount() { return g_allocCount; }
 
 size_t freeHeap() { return heapTop() + mallinfo().fordblks + (g_dtcmEnd - g_dtcmStart - g_dtcmTaken); }
 size_t freeInternalHeap() { return freeHeap(); }
+size_t freeSendHeap() { return freeHeap(); }   // one pool: lwIP's segments and everything else
+size_t internalFreeFloor() { return kInternalFreeFloor; }   // the network shares the one pool
 // The largest block malloc gives: its top chunk with the space it borders, or a free chunk inside, walking newlib's dlmalloc arena, where a chunk is free when the next one's PREV_INUSE bit is clear.
 size_t ocramMaxBlock() {
     constexpr size_t kSizeWord = sizeof(size_t), kPrevInUse = 1, kSizeFlags = 3, kMinChunk = 16;
@@ -754,6 +756,8 @@ bool UdpSocket::bind(uint16_t port, const uint8_t[4]) {
 
 bool UdpSocket::bindShared(uint16_t port) { return bind(port, nullptr); }   // one process on the board, so nothing to share with
 
+uint16_t UdpSocket::localPort() const { return fd_ < 0 ? 0 : g_udp[fd_].localPort(); }
+
 // One loop and no tasks: the receive side polls recvFrom from the render loop, so there is nothing to wait in.
 int UdpSocket::waitReadable(UdpSocket* const*, int, uint32_t) { return -1; }
 
@@ -909,6 +913,8 @@ size_t i2cScan(uint8_t*, size_t) { return kI2cBusUnavailable; }
 bool irRead(uint16_t, uint32_t&) { return false; }
 void irStop() {}
 bool irChannelReady(uint16_t) { return false; }
+bool irBlockedByLedRefill() { return false; }   // no RMT refill here
+void setTestIrBlockedByLedRefill(bool) {}
 size_t audioCaptureDevices(const char* const** optionsOut) { if (optionsOut) *optionsOut = nullptr; return 0; }
 const char* audioCaptureBackend() MM_NONBLOCKING { return "none"; }
 bool audioCaptureInit(AudioMicHandle&, uint8_t, uint32_t) { return false; }
@@ -933,5 +939,13 @@ bool videoCaptureDecodeInto(VideoCaptureHandle&, uint8_t*, uint16_t, uint16_t, u
 void videoCaptureDeinit(VideoCaptureHandle&) {}
 void videoCaptureShutdown() {}
 VideoCaptureStats videoCaptureStats() MM_NONBLOCKING { return VideoCaptureStats{}; }
+
+bool videoFileDecoderAvailable() { return false; }
+bool videoFileOpen(VideoFileHandle&, const char*, uint16_t, uint16_t, uint8_t&, bool) { return false; }
+VideoFrameStatus videoFileReadFrame(VideoFileHandle&, uint8_t*, size_t) { return VideoFrameStatus::Error; }
+void videoFileClose(VideoFileHandle&) {}
+const char* videoFileLastError() { return nullptr; }
+bool jpegDecoderAvailable() { return false; }
+bool jpegDecodeRgb(const uint8_t*, size_t, uint8_t*, uint16_t, uint16_t, uint16_t&, uint16_t&) { return false; }
 
 }  // namespace mm::platform

@@ -8,7 +8,7 @@
 #include "core/system/HttpServerModule.h"
 #include "http_loopback.h"
 #include "platform/platform_clock.h"   // delayMs, setTestNowMs
-#include "platform/platform_heap.h"   // setTestFreeInternalHeap
+#include "platform/platform_heap.h"   // setTestFreeSendHeap
 #include "platform/platform_fs.h"   // setUiFolder
 #include "platform/platform_net.h"   // TcpConnection, setTestBindFails
 #include "ui/ui_embedded.h"
@@ -226,10 +226,10 @@ TEST_CASE("HttpServer: a page load past the send slots gets every file whole or 
 
 // The preview drains first every tick and offers a frame after each one ends, so it took the lease again at once and a page file below the headroom crawled.
 TEST_CASE("HttpServer: below the headroom a send that waited goes before the one whose turn just ended") {
-    struct Restore { ~Restore() { mm::platform::setTestFreeInternalHeap(0); } } restore;
+    struct Restore { ~Restore() { mm::platform::setTestFreeSendHeap(0); } } restore;
     mm::HttpServerModule http;
     int previewSend = 0, fileSend = 0;
-    mm::platform::setTestFreeInternalHeap(mm::HttpServerModule::kSendHeadroom - 1);
+    mm::platform::setTestFreeSendHeap(mm::HttpServerModule::kSendHeadroom - 1);
     CHECK(http.maySendForTest(&previewSend));
     CHECK_FALSE(http.maySendForTest(&fileSend));   // waits its turn
     http.endSendForTest(&previewSend);
@@ -239,15 +239,31 @@ TEST_CASE("HttpServer: below the headroom a send that waited goes before the one
     CHECK(http.maySendForTest(&previewSend));
 }
 
+// lwIP queues segments into PSRAM where the board has it, so internal RAM running short leaves a send free to go: the guard reads the pool the segments are drawn from.
+TEST_CASE("HttpServer: sends are gated by the send heap, so a short internal RAM leaves them unlimited") {
+    struct Restore { ~Restore() { mm::platform::setTestFreeInternalHeap(0); mm::platform::setTestFreeSendHeap(0); } } restore;
+    mm::HttpServerModule http;
+    int a = 0, b = 0;
+    mm::platform::setTestFreeInternalHeap(mm::HttpServerModule::kSendFloor / 2);   // 20 KB internal, PSRAM ample
+    mm::platform::setTestFreeSendHeap(2 * 1024 * 1024);
+    CHECK(mm::HttpServerModule::sendHasHeadroom());
+    CHECK(mm::HttpServerModule::sendRoom() == 2 * 1024 * 1024 - mm::HttpServerModule::kSendFloor);
+    CHECK(http.maySendForTest(&a));
+    CHECK(http.maySendForTest(&b));   // no one waits for a turn
+    mm::platform::setTestFreeSendHeap(mm::HttpServerModule::kSendFloor);   // the send heap itself running out stops a send
+    CHECK(mm::HttpServerModule::sendRoom() == 0);
+    CHECK_FALSE(mm::HttpServerModule::sendHasHeadroom());
+}
+
 // Below the headroom files, state streams and preview frames take turns: one holds the lease until it ends, and one stalled past the stall guard hands it on. The queue stays one socket's buffer, and none waits forever.
 TEST_CASE("HttpServer: below the headroom one send queues at a time, and a stalled one hands its turn on") {
-    struct Restore { ~Restore() { mm::platform::setTestFreeInternalHeap(0); mm::platform::setTestNowMs(0); } } restore;
+    struct Restore { ~Restore() { mm::platform::setTestFreeSendHeap(0); mm::platform::setTestNowMs(0); } } restore;
     mm::HttpServerModule http;
     int fileSend = 0, previewSend = 0;
     mm::platform::setTestNowMs(1000);
     CHECK(http.maySendForTest(&fileSend));     // room enough: every send goes
     CHECK(http.maySendForTest(&previewSend));
-    mm::platform::setTestFreeInternalHeap(mm::HttpServerModule::kSendHeadroom - 1);
+    mm::platform::setTestFreeSendHeap(mm::HttpServerModule::kSendHeadroom - 1);
     CHECK(http.maySendForTest(&fileSend));     // short of room: the first to ask holds the turn
     CHECK_FALSE(http.maySendForTest(&previewSend));
     http.endSendForTest(&fileSend);
@@ -305,7 +321,7 @@ namespace {
 
 // A GET of the embedded app.js answered while internal RAM sits at the floor, so its header goes and its body waits.
 struct FloorGet {
-    struct Heap { ~Heap() { mm::platform::setTestFreeInternalHeap(0); } } heap;   // restored however the test ends
+    struct Heap { ~Heap() { mm::platform::setTestFreeSendHeap(0); } } heap;   // restored however the test ends
     const UiFolder embeddedOnly{nullptr};
     mm::HttpServerModule http;
     mm::platform::TcpConnection client;
@@ -314,7 +330,7 @@ struct FloorGet {
         http.port = kTestPort;
         http.setup();
         REQUIRE(connectAndAccept(http, client, kTestPort));
-        mm::platform::setTestFreeInternalHeap(mm::HttpServerModule::kSendFloor);
+        mm::platform::setTestFreeSendHeap(mm::HttpServerModule::kSendFloor);
         const char* req = "GET /app.js HTTP/1.1\r\nHost: test\r\n\r\n";
         REQUIRE(client.write(reinterpret_cast<const uint8_t*>(req), std::strlen(req)));
     }
@@ -336,7 +352,7 @@ TEST_CASE("HttpServer: a send queues nothing while internal RAM is at the floor,
     const size_t headerEnd = got.find("\r\n\r\n");
     REQUIRE(headerEnd != std::string::npos);
     CHECK(got.size() == headerEnd + 4);   // the header went, no byte of the body
-    mm::platform::setTestFreeInternalHeap(0);
+    mm::platform::setTestFreeSendHeap(0);
     for (int i = 0; i < 3000; i++) {
         f.http.tick20ms();
         const int n = f.client.read(reinterpret_cast<uint8_t*>(f.buf), sizeof(f.buf));
@@ -364,7 +380,7 @@ TEST_CASE("HttpServer: a send held at the internal-RAM floor a whole stall windo
 
 // A classic ESP32 keeps 40 to 55 KB free, below the headroom, and no page file went out at all: below it files go one at a time, never none.
 TEST_CASE("HttpServer: an embedded file still arrives whole while internal RAM is short") {
-    struct Heap { ~Heap() { mm::platform::setTestFreeInternalHeap(0); } } heap;   // restored however the test ends
+    struct Heap { ~Heap() { mm::platform::setTestFreeSendHeap(0); } } heap;   // restored however the test ends
     mm::HttpServerModule http;
     http.port = kTestPort;
     const UiFolder embeddedOnly(nullptr);   // no files on disk: the embedded copy is served, as on a device
@@ -372,7 +388,7 @@ TEST_CASE("HttpServer: an embedded file still arrives whole while internal RAM i
     mm::platform::TcpConnection client;
     REQUIRE(connectAndAccept(http, client, kTestPort));
 
-    mm::platform::setTestFreeInternalHeap(mm::HttpServerModule::kSendHeadroom - 1);
+    mm::platform::setTestFreeSendHeap(mm::HttpServerModule::kSendHeadroom - 1);
     const std::string got = getUntilClosed(http, client, "/app.js");
     const auto headerEnd = got.find("\r\n\r\n");
     REQUIRE(headerEnd != std::string::npos);

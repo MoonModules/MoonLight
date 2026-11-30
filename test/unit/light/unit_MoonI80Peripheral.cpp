@@ -8,7 +8,7 @@
 #include "light/drivers/MoonI80Peripheral.h"
 #include "light/layers/Buffer.h"
 #include "unit/core/conditional_controls.h"  // controlIndex/setControlValue: clockPin is set through the control the backend declares
-#include "platform/platform_heap.h"   // kInternalFreeFloor
+#include "platform/platform_heap.h"   // internalFreeFloor
 
 #include <cstring>
 
@@ -141,7 +141,7 @@ TEST_CASE("MoonI80Peripheral ringAuto never takes more than one buffer per slice
 }
 
 TEST_CASE("MoonI80Peripheral ringAuto stops at the internal floor and says the lead is short") {
-    const size_t freeInternal = mm::platform::kInternalFreeFloor + 6 * 3 * 585;   // room for 6 buffers above the floor
+    const size_t freeInternal = mm::platform::internalFreeFloor() + 6 * 3 * 585;   // room for 6 buffers above the floor
     const auto d = mm::MoonI80Peripheral::autoDepth(585, 259, freeInternal);
     CHECK(d.bufs == 6);
     CHECK(d.shortOfLead);

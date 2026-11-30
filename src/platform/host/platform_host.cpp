@@ -496,6 +496,15 @@ size_t freeInternalHeap() {
     return testFreeInternal.load(std::memory_order_relaxed);   // 0 = not meaningful on host (unlimited), unless a test sets it
 }
 
+static std::atomic<size_t> testFreeSend{0};
+void setTestFreeSendHeap(size_t bytes) { testFreeSend.store(bytes, std::memory_order_relaxed); }
+
+size_t freeSendHeap() {
+    return testFreeSend.load(std::memory_order_relaxed);   // 0 = not meaningful on host (unlimited), unless a test sets it
+}
+
+size_t internalFreeFloor() { return kInternalFreeFloor; }   // the floor of a board whose network shares internal RAM, which the tests size against
+
 // Test-only cap on the reported largest free block, so a test can force the paged fallback without a fragmented heap.
 static std::atomic<size_t> testMaxBlock{0};
 void setTestMaxAllocBlock(size_t bytes) { testMaxBlock.store(bytes, std::memory_order_relaxed); }
@@ -768,7 +777,7 @@ bool tlsRoom(const char* url) {
     if (!url || std::strncmp(url, "https://", 8) != 0) return true;
     // Zero is the host's "not measured", which only a test replaces with a board's figure.
     const size_t internal = freeInternalHeap();
-    return internal == 0 || internal >= kInternalFreeFloor + kTlsSessionBytes;
+    return internal == 0 || internal >= internalFreeFloor() + kTlsSessionBytes;
 }
 
 namespace {
@@ -1170,7 +1179,7 @@ std::filesystem::path fsRoot_{defaultRoot()};
 // No real card on a host, so "/sd" is a subfolder of the same root, gated by this flag the way a missing card gates the real mount: @xref{why-sd-is-a-subfolder-not-a-second-root}.
 bool sdMounted_ = false;
 // Every open /sd stream, counted so sdUnmount and sdFormat can refuse under one; a flash stream does not count, since unmounting the card does not touch it.
-int sdStreamsOpen_ = 0;
+std::atomic<int> sdStreamsOpen_{0};
 // True by default: a host has no real slot to pull a card from, so a test flips this to model one going missing or coming back.
 bool sdCardPresentForTest_ = true;
 bool sdCardHasFilesystemForTest_ = true;
@@ -1196,6 +1205,8 @@ std::filesystem::path toFsPath(const char* path) {
 
 void fsSetRoot(const char* path) {
     fsRoot_ = (path && *path) ? std::filesystem::path(path) : defaultRoot();
+    // A trailing separator leaves an empty last element, which the prefix check in toFsPath matches against no file: stored bare, as a root of "/" already is.
+    if (!fsRoot_.has_filename() && fsRoot_.has_relative_path()) fsRoot_ = fsRoot_.parent_path();
 }
 
 const char* fsRootPath() {
@@ -1267,8 +1278,12 @@ int fsRead(const char* path, char* buf, size_t maxLen) {
 
 namespace {
 // The files a read stream holds open. LittleFS, the device's filesystem, refuses to replace an open file, and a host that allowed it hid that.
+std::mutex openReadsMu_;
 std::vector<std::filesystem::path> openReads_;
-bool openForRead(const std::filesystem::path& p) { return std::find(openReads_.begin(), openReads_.end(), p) != openReads_.end(); }
+bool openForRead(const std::filesystem::path& p) {
+    std::lock_guard<std::mutex> lk(openReadsMu_);
+    return std::find(openReads_.begin(), openReads_.end(), p) != openReads_.end();
+}
 }
 
 // The folder a write lands in, made first, as the write's contract promises.
@@ -1332,7 +1347,10 @@ bool fsReadStreamOpen(FsReadStream& h, const char* path) {
     rh->f = f;
     rh->isSd = isSdPath(path);
     rh->path = toFsPath(path);
-    openReads_.push_back(rh->path);
+    {
+        std::lock_guard<std::mutex> lk(openReadsMu_);
+        openReads_.push_back(rh->path);
+    }
     if (rh->isSd) ++sdStreamsOpen_;
     h.impl = rh;
     return true;
@@ -1351,7 +1369,10 @@ void fsReadStreamClose(FsReadStream& h) {
     if (rh) {
         std::fclose(rh->f);
         if (rh->isSd) --sdStreamsOpen_;
-        if (auto it = std::find(openReads_.begin(), openReads_.end(), rh->path); it != openReads_.end()) openReads_.erase(it);
+        {
+            std::lock_guard<std::mutex> lk(openReadsMu_);
+            if (auto it = std::find(openReads_.begin(), openReads_.end(), rh->path); it != openReads_.end()) openReads_.erase(it);
+        }
         delete rh;
     }
     h.impl = nullptr;
@@ -2554,6 +2575,8 @@ bool UdpSocket::bind(uint16_t port, const uint8_t localIp[4]) {
     return bindAddress(sock(fd_), port, localIp);
 }
 
+uint16_t UdpSocket::localPort() const { return detail::boundPort(fd_, [](int fd) { return sock(fd); }); }
+
 bool UdpSocket::bindShared(uint16_t port) {
     if (fd_ < 0) return false;
     if (testBindFails.load(std::memory_order_relaxed)) return false;
@@ -2898,7 +2921,7 @@ HostRmt* hostRmt(void*& impl) {
 }  // namespace
 
 bool rmtWs2812Init(RmtWs2812Handle& h, uint8_t /*gpio*/, uint32_t resolutionHz,
-                   bool /*invert*/) {
+                   bool /*invert*/, uint8_t /*memBlocks*/) {
     // A zero resolution would make the driver divide by zero, so refuse it rather than hand back an unusable channel.
     if (resolutionHz == 0) return false;
     hostRmt(h.impl)->resolutionHz = resolutionHz;
@@ -2920,6 +2943,7 @@ void rmtWs2812Deinit(RmtWs2812Handle& h) {
     delete static_cast<HostRmt*>(h.impl);
     h.impl = nullptr;
 }
+RmtRefillStats rmtWs2812RefillStats(RmtWs2812Handle&) MM_NONBLOCKING { return {}; }   // no peripheral refills off-target
 size_t rmtWs2812RxCapture(uint8_t /*gpio*/, uint32_t /*resolutionHz*/,
                           uint32_t* /*outSymbols*/, size_t /*maxSymbols*/,
                           uint32_t /*timeoutMs*/) {
@@ -3077,6 +3101,26 @@ bool parlioWs2812Transmit(ParlioWs2812Handle& h, uint8_t buffer, size_t bytes) {
 bool parlioWs2812Wait(ParlioWs2812Handle& /*h*/, uint8_t /*buffer*/, uint32_t /*timeoutMs*/) { return true; }
 uint32_t parlioWs2812LastTransmitUs(const ParlioWs2812Handle& /*h*/) { return 0; }
 void parlioWs2812Deinit(ParlioWs2812Handle& h) { freeHostBus(h.impl); }
+
+// The SPI bus on the same memory-backed bus: no silicon, but the driver runs and its sizing is pinned by tests.
+bool spiWs2812Init(SpiWs2812Handle& h, const uint16_t* /*dataPins*/, uint8_t laneCount, uint32_t /*clockHz*/,
+                   size_t bufferBytes, bool wantSecondBuffer) {
+    if (bufferBytes == 0 || !spiLanesFit(laneCount)) return false;
+    return hostBus(h.impl)->init(bufferBytes, wantSecondBuffer);
+}
+uint8_t* spiWs2812Buffer(const SpiWs2812Handle& h, uint8_t buffer) {
+    return h.impl ? static_cast<HostBus*>(h.impl)->buffer(buffer) : nullptr;
+}
+size_t spiWs2812BufferCapacity(const SpiWs2812Handle& h) {
+    return h.impl ? static_cast<HostBus*>(h.impl)->capacity : 0;
+}
+size_t spiMaxTransferBytes() { return 0; }   // ordinary memory: no ceiling
+bool spiWs2812Transmit(SpiWs2812Handle& h, uint8_t buffer, size_t bytes) {
+    return h.impl && static_cast<HostBus*>(h.impl)->transmit(buffer, bytes);
+}
+bool spiWs2812Wait(SpiWs2812Handle& /*h*/, uint8_t /*buffer*/, uint32_t /*timeoutMs*/) { return true; }
+uint32_t spiWs2812LastTransmitUs(const SpiWs2812Handle& /*h*/) { return 0; }
+void spiWs2812Deinit(SpiWs2812Handle& h) { freeHostBus(h.impl); }
 
 // The GPIO-DMA bus on the same memory-backed bus: one buffer, as the Teensy's.
 bool gpioDmaWs2812Init(GpioDmaWs2812Handle& h, const uint16_t* /*dataPins*/, uint8_t /*laneCount*/,
@@ -3261,6 +3305,9 @@ void setTestAdcMv(uint8_t gpio, uint16_t mv) { if (gpio < kMaxGpio) g_adcMv[gpio
 bool irRead(uint16_t /*pin*/, uint32_t& /*codeOut*/) { return false; }
 void irStop() {}   // no IR hardware on host
 bool irChannelReady(uint16_t /*pin*/) { return true; }   // no channel to fail on host
+bool g_irBlockedForTest = false;
+bool irBlockedByLedRefill() { return g_irBlockedForTest; }   // no RMT refill on the host: a test sets it
+void setTestIrBlockedByLedRefill(bool blocked) { g_irBlockedForTest = blocked; }
 
 // A desk on the computer reaches the MIDI service through the browser, so the USB host here is a test desk only.
 namespace {

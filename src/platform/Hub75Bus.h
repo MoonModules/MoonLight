@@ -108,4 +108,11 @@ struct Hub75Geometry {
     size_t frameBytes() const { return frameSlots() * kBytesPerSlot; }
 };
 
+/// The deepest bit depth up to `g.bitDepth` whose frame fits `budget` bytes, 0 when even two planes exceed it: each plane dropped frees one plane's share of the frame.
+inline uint8_t hub75DepthFitting(Hub75Geometry g, size_t budget) {
+    for (; g.bitDepth >= 2; g.bitDepth--)
+        if (g.frameBytes() <= budget) return g.bitDepth;
+    return 0;
+}
+
 }  // namespace mm

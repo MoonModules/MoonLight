@@ -35,9 +35,9 @@ bool waitForWord(CopyLastFrame copyLast, size_t index, int bit, uint32_t expect,
     return false;
 }
 
-/// Wait up to `ms` for `done()` to hold, and say whether it did.
+/// Wait up to `ms` for `done()` to hold, and say whether it did. The wait ends the moment `done()` holds, so the limit only bounds a failure, long enough for a loaded machine's late wake-ups and a rate window that closes once a second.
 template <class Done>
-bool waitUntil(Done done, int ms = 2000) {
+bool waitUntil(Done done, int ms = 15000) {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
     while (!done() && std::chrono::steady_clock::now() < deadline) std::this_thread::sleep_for(std::chrono::milliseconds(1));
     return done();

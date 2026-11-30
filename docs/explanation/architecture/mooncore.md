@@ -139,9 +139,9 @@ On an ESP32 internal RAM is the scarce memory. WiFi, lwIP, the task stacks and e
 
 Everything else asks for PSRAM first: a module through `MoonModule`'s `operator new`, a buffer through `platform::alloc`, a plain `malloc` through `CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=0`. WiFi, lwIP and TLS do so through their options in `esp32/sdkconfig.defaults`, where each option carries its reason.
 
-**The floor.** `platform::kInternalFreeFloor`, 100 KB, is the internal RAM a board with PSRAM keeps free for WiFi, HTTP and the UI. Its largest free block stays at 50 KB, for a TLS handshake or a state send. What would take the rest respects it. LCD-MM's `ringAuto` sizes its ring by the lead the wire needs and stops at the floor. The HTTP server queues a send on a socket only while internal RAM stays above half of it, so a slow client waits rather than draining the board. `scenario_RAM_floor` holds the floor with the UI open on the S3 and the P4.
+**The floor.** `platform::internalFreeFloor()` is the internal RAM a board keeps free for WiFi, HTTP and the UI: 40 KB where the network stack queues into PSRAM, leaving internal RAM to WiFi's receive buffers, and 100 KB where the network shares internal RAM. What would take the rest respects it. LCD-MM's `ringAuto` sizes its ring by the lead the wire needs and stops at the floor, and a HUB75 frame runs one plane shallower at a time until it fits above it. The HTTP server measures its sends in the pool lwIP queues them into, PSRAM where it has it, so a slow client waits rather than draining the board. `scenario_RAM_floor` holds the floor with the UI open on the S3 and the P4.
 
-**A board without PSRAM** runs the same calls, which fall back to internal RAM. Its network buffers then share that RAM, so it holds no floor, and the send back-pressure is what keeps an open UI on a weak link from exhausting it. The measurements are in [performance.md](../../reference/performance.md#internal-ram).
+**A board whose RAM is all internal** runs the same calls, which fall back to internal RAM. Its network buffers then share that RAM, so it holds the 100 KB floor against what would take the rest, a HUB75 frame or an update's TLS, and the send back-pressure keeps an open UI on a weak link from exhausting it. The measurements are in [performance.md](../../reference/performance.md#internal-ram).
 
 ### The platform boundary
 

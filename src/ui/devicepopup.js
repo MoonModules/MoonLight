@@ -4,7 +4,7 @@
 // tab's map. What differs between the two comes in as hooks on the map's `opts.hooks`: how the detail is drawn, where the device
 // serving the list answers, and a section of the page's own, MoonDeck's USB and live-test actions.
 
-import { installPicker, loadReleases, releaseAsset, firmwareAssetName, moonbaseAssetName, migrateAssetName, chipKey } from "./install-picker.js";
+import { installPicker, loadReleases, releaseAsset, firmwareAssetName, moonbaseAssetName, migrateAssetName, chipKey, chipFamilyOf, firmwareChip } from "./install-picker.js";
 import { graphOutputs } from "./devicemap.js";
 import { fmtBytes, fmtTime, fwSleep, errorMessage, armPressTwice, fetchWithin } from "./uikit.js";
 import { channelUpdate, releaseOfVersion, moonbaseAssetKeyFrom, INSTALLER_URL } from "./releases.js";
@@ -226,7 +226,7 @@ function buildMoonBaseInstall(row, home) {
         const sys = await fetchJsonWithin(`${base}/api/system`);
         if (!sys || !sys.moonbase) { line.textContent = "MoonBase does not answer."; return; }
         line.textContent = `MoonBase ${sys.version} on an ${sys.chip}: MoonLight's installer holds this board.`;
-        mountMapPicker(box, base, sys.chip, sys.firmware, null, (binaryUrl, _tag, note) => moonBaseToMoonLight(base, binaryUrl, note));
+        mountMapPicker(box, base, sys.chip, sys.firmware, null, (binaryUrl, _tag, note) => moonBaseToMoonLight(base, binaryUrl, note), null, sys.hardware);
     })();
     return box;
 }
@@ -243,9 +243,9 @@ function loadMapDeviceSupport() {
 }
 
 // The shared install picker on a node's popup, as the web installer shows it: Release, Device and Firmware for `chip`, and Apply device defaults.
-// `move(binaryUrl, tag, note)` puts MoonLight on the board and answers its /api/system once MoonLight runs, or null when the user stops;
-// the picked device's defaults follow, and the status line says how it ended.
-async function mountMapPicker(box, base, chip, ranFirmware, extra, move, blocker = null) {
+// `move(binaryUrl, tag, note)` puts MoonLight on the board and answers its /api/system once MoonLight runs, or null when the user stops; the picked device's defaults follow, and the status line says how it ended.
+// `hardware`, the board's facts where it reports them, offers every firmware the board fits (firmwareFits) rather than the one it ran.
+async function mountMapPicker(box, base, chip, ranFirmware, extra, move, blocker = null, hardware = null) {
     const note = document.createElement("div");
     note.className = "graph-popup-note";
     const defaults = document.createElement("label");
@@ -263,6 +263,9 @@ async function mountMapPicker(box, base, chip, ranFirmware, extra, move, blocker
     box.appendChild(mount);
     const picker = await installPicker.init({
         container: mount, targetChip: chip, ownFirmwareKey: ranFirmware || null,
+        // The board facts under the family name the fit rules use, "ESP32-S3".
+        ownHardware: hardware ? Promise.resolve({ chip: chipFamilyOf(firmwareChip(chip)), hardware }) : null,
+        loadDeviceSupport: loadMapDeviceSupport,
         deviceSupport: await loadMapDeviceSupport(), installRowExtras: extras, extrasNeedRelease: true, blocker,
         onInstall: async (_firmware, _manifestUrl, binaryUrl, _entry, label, tag) => {
             const dlg = box.closest("dialog");

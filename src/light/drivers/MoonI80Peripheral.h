@@ -3,7 +3,7 @@
 #include <algorithm>   // std::min: the headroom capped at the whole
 
 #include "light/drivers/ParallelLedDriver.h"   // shared driver body + LedPeripheral
-#include "platform/platform_heap.h"   // InternalRamObject, kInternalFreeFloor, ptrIsPsram
+#include "platform/platform_heap.h"   // InternalRamObject, internalFreeFloor, ptrIsPsram
 #include "platform/platform_leds.h"   // kRingNodeMaxBytes, kRingAutoRows, kRingLeadRows
 
 
@@ -67,7 +67,7 @@ public:
 
     /// What ringAuto picks: rows per buffer, buffers, and whether the floor cut the lead short.
     struct RingDepth { uint8_t rows; uint8_t bufs; bool shortOfLead; };
-    /// The depth the measured lead needs, no more than one buffer per slice, and never past the internal floor WiFi and HTTP need.
+    /// The depth the measured lead needs, no more than one buffer per slice, and within the internal floor WiFi and HTTP need, except the two-buffer minimum, which a lit strip takes over the floor and the card warns of ("short of RAM").
     static RingDepth autoDepth(size_t rowBytes, uint32_t totalRows, size_t freeInternal) {
         if (rowBytes == 0) rowBytes = 1;   // no row to size by: the depth falls to its limits rather than dividing by zero
         const uint32_t maxRows = static_cast<uint32_t>(platform::kRingNodeMaxBytes / rowBytes);
@@ -78,8 +78,8 @@ public:
         uint32_t bufs = (platform::kRingLeadRows + rows - 1u) / rows + platform::kRingRefillGap + 1u;
         if (bufs > slices + 1u) bufs = slices + 1u;   // a buffer per slice and one spare: nothing races the wire
         if (bufs > platform::kRingBufsMax) bufs = platform::kRingBufsMax;
-        const size_t budget = freeInternal > platform::kInternalFreeFloor ? freeInternal - platform::kInternalFreeFloor : 0;
-        const uint32_t byRam = static_cast<uint32_t>(budget / bufBytes);
+        const size_t budget = platform::internalAboveFloor(freeInternal);
+        const uint32_t byRam = budget == SIZE_MAX ? UINT32_MAX : static_cast<uint32_t>(budget / bufBytes);
         const bool shortOfLead = bufs > byRam;
         if (shortOfLead) bufs = byRam;
         return {rows, static_cast<uint8_t>(bufs >= platform::kRingBufsMin ? bufs : platform::kRingBufsMin), shortOfLead};

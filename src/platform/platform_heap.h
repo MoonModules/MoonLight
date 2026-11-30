@@ -9,6 +9,12 @@
 ///
 /// A PSRAM-resident encode source measured about 595 microseconds per slice refill against a 151 microsecond drain budget. So a buffer an interrupt reads per byte comes from `allocInternal` rather than the PSRAM-first `alloc`.
 ///
+/// ## The floor follows the network stack
+///
+/// Where the network stack queues into PSRAM, internal RAM holds WiFi's own receive buffers, the stacks and what interrupts read, so the floor is the 40 KB those buffers need. Where the network shares internal RAM, each unacknowledged segment lands there too, and the floor is 100 KB.
+///
+/// A PSRAM firmware on a board whose PSRAM did not come up gets the higher floor, since lwIP falls back to internal RAM there.
+///
 
 #include "platform/platform_base.h"   // target flags, MM_NONBLOCKING and the compiler macros
 #include <new>      // std::nothrow_t, for InternalRamObject's allocation
@@ -18,6 +24,8 @@ namespace mm::platform {
 #ifndef ESP_PLATFORM   // host-test seams, which no ESP32 code calls
 /// Report this much free internal RAM, as a PSRAM-less board under load would; 0 restores the host's unreported figure.
 void setTestFreeInternalHeap(size_t bytes);
+/// Report this much free in the pool lwIP queues TCP segments into, as a board whose segments sit in PSRAM would; 0 restores the host's unreported figure.
+void setTestFreeSendHeap(size_t bytes);
 /// Report addresses in [begin, end) as PSRAM, as a board with PSRAM places a buffer; null restores the host's none.
 void setTestPsramRange(const void* begin, const void* end);
 #endif
@@ -75,6 +83,8 @@ void  writeExec(void* dst, const void* src, size_t len);
 size_t freeHeap();
 /// Free internal RAM, which is what the stack, HTTP and WiFi reserve is checked against.
 size_t freeInternalHeap();
+/// Free bytes of the pool lwIP queues unacknowledged TCP segments into: PSRAM where the board has it and `CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP` routes lwIP there, internal RAM otherwise; 0 where unreported.
+size_t freeSendHeap();
 /// Largest contiguous block of any memory type, PSRAM included.
 size_t maxAllocBlock();
 /// Largest contiguous block of internal RAM, the scarce one, so this is the memory-pressure KPI.
@@ -101,7 +111,17 @@ inline bool fitsWithReserve(size_t bytes) {
     const size_t free = freeHeap();
     return free == 0 || (free > HEAP_RESERVE && free - HEAP_RESERVE >= bytes);
 }
-/// The internal RAM a board keeps free, which an allocator that takes what is left stops at: WiFi, HTTP and the UI need it.
+/// The internal RAM a board keeps free, which an allocator that takes what is left stops at: WiFi, HTTP and the UI need it. @xref{the-floor-follows-the-network-stack}
+size_t internalFreeFloor();
+/// The floor where the network stack shares internal RAM with everything else.
 constexpr size_t kInternalFreeFloor = 100 * 1024;
+/// The floor where the network stack queues into PSRAM, leaving internal RAM to WiFi's own receive buffers, the stacks and what interrupts read.
+constexpr size_t kInternalFreeFloorPsramNet = 40 * 1024;
+/// The internal RAM above the floor in `freeInternal`, what an allocator that keeps the floor may take; SIZE_MAX for 0, the platform reporting no free figure.
+inline size_t internalAboveFloor(size_t freeInternal = freeInternalHeap()) {
+    if (freeInternal == 0) return SIZE_MAX;
+    const size_t floor = internalFreeFloor();
+    return freeInternal > floor ? freeInternal - floor : 0;
+}
 
 }  // namespace mm::platform

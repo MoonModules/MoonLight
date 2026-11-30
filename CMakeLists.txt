@@ -173,6 +173,7 @@ add_library(mm_platform
     src/platform/host/platform_host_audio.cpp
     src/platform/host/platform_host_hdmi.cpp
     src/platform/host/platform_host_hdmi_linux.cpp
+    src/platform/host/platform_host_video.cpp
     src/platform/host/platform_host_update.cpp
     src/platform/host/platform_host_machine.cpp
     src/platform/host/platform_host_threads.cpp
@@ -379,6 +380,8 @@ add_custom_target(moonlive_catalog DEPENDS ${MOONLIVE_CATALOG_STAMP})
 # the race (test/ compiles SystemModule.h while build_info_gen is still
 # running); wiring the dep here makes the ordering explicit on every consumer.
 add_dependencies(mm_core ui_embed build_info_gen moonlive_catalog)
+# That ordering does not recompile an object when the embed changes, so HttpServerModule.o depends on the embed itself.
+set_source_files_properties(${CMAKE_SOURCE_DIR}/src/core/system/HttpServerModule.cpp PROPERTIES OBJECT_DEPENDS ${CMAKE_SOURCE_DIR}/src/ui/ui_embedded.h)
 
 # Windows: give the exe its own icon, so it is recognizable in Explorer, the taskbar and the Start
 # menu whether it was installed or just unzipped. Generated from the same mooninstaller/favicon.png

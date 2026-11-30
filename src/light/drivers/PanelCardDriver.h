@@ -62,6 +62,7 @@ public:
     /// The row the last rebuild settled on, which tells a user's pick from a re-enumeration.
     uint8_t lastResolvedSel_ = 0;
     /// Frame-rate limit, so a fast render tick does not saturate the link.
+    /// @guide Most receiving cards take about 60 frames a second; above it they drop frames unevenly and the panel judders, so the status warns past 60 ([Panel cards](https://moonmodules.org/MoonLight/reference/hardware/panel-cards.html)).
     uint8_t fps = 40;
 
 
@@ -330,8 +331,10 @@ public:
             return;
         }
         const uint16_t mbps = platform::ethLinkSpeedMbps();
-        // A rising total says the sender is outrunning the wire, which explains a stuttering wall.
+        // A rising total says the sender is outrunning the wire, which explains a stuttering wall; the status names it while it rises.
         const uint32_t dropped = framesDroppedTotal_;
+        const bool losing = dropped != droppedReported_;
+        droppedReported_ = dropped;
         // The one number separating "not sending" from "sending and the card ignores it".
         const uint32_t sent = framesSent_ - framesReported_;
         framesReported_ = framesSent_;
@@ -345,7 +348,7 @@ public:
         // Re-armed only on evidence of FLOW, or a rebuilding wedge bounces the interface in a loop.
         if (sent > 0 && failStreak == 0) { restartTried_ = false; restartFailed_ = false; }
 
-        if (dropped) {
+        if (losing) {
             // Split by cause: a flapping link and a full TX ring need different fixes.
             uint32_t linkDown = 0, ringFull = 0;
             platform::ethSendFailCounts(linkDown, ringFull);
@@ -354,6 +357,12 @@ public:
                           static_cast<unsigned>(mbps), static_cast<unsigned>(sent),
                           static_cast<unsigned>(dropped),
                           static_cast<unsigned>(linkDown), static_cast<unsigned>(ringFull));
+        } else if (fps > kCardMaxFps) {
+            // A card past its frame rate drops frames unevenly: the wall judders while every frame sent is right.
+            mm::formatTo(statusBuf_, sizeof(statusBuf_), "fps %u past the %u most cards take: lower it if the panel judders",
+                          static_cast<unsigned>(fps), static_cast<unsigned>(kCardMaxFps));
+            setStatus(statusBuf_, Severity::Warning);
+            return;
         } else {
             mm::formatTo(statusBuf_, sizeof(statusBuf_), "%u Mbit - %u packets/s",
                           static_cast<unsigned>(mbps), static_cast<unsigned>(sent));
@@ -410,6 +419,7 @@ private:
     std::atomic<uint32_t> framesSent_{0};
     /// framesSent_ at the last status write: subtracting gives the rate without a timer.
     uint32_t framesReported_ = 0;
+    uint32_t droppedReported_ = 0;   ///< the lost total at the last status, so a loss that stopped gives way to the other verdicts
     /// Ethernet frames the MAC refused since boot, cumulative, since a rate hides a slow trickle.
     std::atomic<uint32_t> framesDroppedTotal_{0};
     /// Wall frames since boot, sent whole or with a packet refused, counted on the encode task: what framesPerSecond and framesDropped report.
@@ -417,6 +427,7 @@ private:
     uint32_t wallFramesAtSecond_ = 0, wallFramesLastSecond_ = 0;   ///< the sent count at the last tick1s, and the wall frames of the second before it
     /// Backing store for the status line, sized for the longest one, the split-drop report.
     char statusBuf_[96] = {};
+    static constexpr uint8_t kCardMaxFps = 60;   ///< the card limit the `fps` guide states (bench, a 5A-75 on a NanoPi R28S)
     /// Whether a restart was already attempted for the current wedge; one attempt per wedge.
     bool restartTried_ = false;
     /// Set when a recovery attempt itself failed, latched so the softer warning cannot hide it.

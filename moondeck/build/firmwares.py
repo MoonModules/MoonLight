@@ -51,3 +51,13 @@ def chip_family(firmware: str) -> str:
 
 # The host families a catalog entry's `chip` names for a computer: a machine class rather than a silicon family, so one host firmware serves several of them.
 HOST_FAMILIES = ["Raspberry Pi", "Linux", "macOS", "Windows", "Android", "Docker"]
+
+
+# The firmwares an installed device still asks for by an old name (`firmware-<name>-v<version>.bin`, before the firmware plan of 2026-11-21), each with the firmware that serves it now; every other name a device carried then serves itself under that prefix.
+# Removed once MoonCloud stats show no device on an old name.
+OLD_NAMES = {
+    "esp32": "esp32-lite", "esp32-16mb": "esp32", "esp32-pico": "esp32", "esp32-eth": "esp32-ethonly",
+    "esp32-wrover": "esp32-rev1-lite", "esp32s3-zero": "esp32s3-qspi-lite", "esp32s3-n8r2": "esp32s3-qspi",
+    "esp32s3-n8r8": "esp32s3-opi", "esp32s3-n16r8": "esp32s3-opi", "esp32s3-n32r16": "esp32s3-opi-oflash",
+    "esp32p4rev1-eth-wifi": "esp32p4rev1", "esp32p4rev3-eth-wifi": "esp32p4rev3", "esp32p4rev1-eth": "esp32p4rev1", "esp32p4rev3-eth": "esp32p4rev3",
+}

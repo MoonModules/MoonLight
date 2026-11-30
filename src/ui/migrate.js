@@ -493,7 +493,7 @@ export function applyMigrations(files, live = []) {
 // ---------------------------------------------------------------------------------------------
 
 /// Walk the whole device filesystem and build the backup bundle's files map. Returns
-/// {files, skipped}. fetchDir(absPath) -> [{name, isDir, size}]; fetchFile(absPath) -> string.
+/// {files, skipped, failed}. skipped lists non-text files; failed lists files whose download failed. fetchDir(absPath) -> [{name, isDir, size}]; fetchFile(absPath) -> string.
 /// Every file's byte length is verified against the listing's size: FEWER bytes than listed
 /// (a read stopping short of its promised length) throws rather than archiving a silently
 /// incomplete backup; MORE bytes means the file is not text (reading binary as UTF-8 inflates
@@ -501,6 +501,7 @@ export function applyMigrations(files, live = []) {
 export async function collectFiles(fetchDir, fetchFile, root = "/") {
     const files = {};
     const skipped = [];
+    const failed = [];
     // Transient machine output is not config: the HLS segment dir is rewritten every second
     // by the encoder and would only fill the report with skipped binaries.
     const kTransientDirs = ["/.hls"];
@@ -514,10 +515,10 @@ export async function collectFiles(fetchDir, fetchFile, root = "/") {
             } else {
                 let text;
                 // A failed read (the file vanished between listing and fetch, or its path
-                // exceeds the API's length cap) skips the file visibly instead of aborting
+                // exceeds the API's length cap) is reported as failed instead of aborting
                 // the whole backup; a SHORT read still aborts, silent truncation is worse.
                 try { text = await fetchFile(p); }
-                catch (_) { skipped.push(p); continue; }
+                catch (_) { failed.push(p); continue; }
                 let bytes = new TextEncoder().encode(text).length;
                 if (bytes !== e.size) {
                     // A mismatch can also be the device REWRITING the file between listing and
@@ -526,7 +527,7 @@ export async function collectFiles(fetchDir, fetchFile, root = "/") {
                     const relisted = (await fetchDir(dir)).find(x => x.name === e.name);
                     if (relisted) e = relisted;
                     try { text = await fetchFile(p); }
-                    catch (_) { skipped.push(p); continue; }
+                    catch (_) { failed.push(p); continue; }
                     bytes = new TextEncoder().encode(text).length;
                 }
                 if (bytes < e.size) {
@@ -538,7 +539,7 @@ export async function collectFiles(fetchDir, fetchFile, root = "/") {
         }
     }
     await walk(root);
-    return { files, skipped };
+    return { files, skipped, failed };
 }
 
 /// The directories a restore must create, parents before children (POST /api/dir is

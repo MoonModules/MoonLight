@@ -316,21 +316,29 @@ TEST_CASE("a look applied here goes out as its document in chunks, to every grou
     }
 }
 
-TEST_CASE("a member takes a pushed look from its chunk and applies it once whole, once per stamp") {
+// A member saves the look it takes, as the maker saves the preset it applied, so a group whose members all lose power comes back on it.
+TEST_CASE("a member takes a pushed look from its chunk, applies it once whole and once per stamp, and saves it as one applied here is") {
+    static int notes = 0;
+    notes = 0;
     Member m;
+    m.scheduler.setNoteDirtyHook([] { notes++; });
     {
         RecordingSync sync(*m.devices);
         sync.tick(*m.devices, m.saved, sizeof(m.saved));
+        m.lamp->clearDirty();
         const auto c = lookChunk(m.id(), "warm sunset", uint64_t{5000} << 16, speedDoc(), 0);
         sync.handle(*m.devices, c.data(), c.size());
         settleLook(sync, m);
         CHECK(m.lamp->speed == 33);
+        CHECK(m.lamp->dirty());   // marked to save
+        CHECK(notes > 0);         // and the debounced save asked for
         m.lamp->speed = 1;
         sync.handle(*m.devices, c.data(), c.size());   // the same chunk repeated
         settleLook(sync, m);
         CHECK(m.lamp->speed == 1);
         sync.close();
     }
+    m.scheduler.setNoteDirtyHook(nullptr);
 }
 
 TEST_CASE("a large look whose middle chunk is lost is asked for, and applied once it arrives") {

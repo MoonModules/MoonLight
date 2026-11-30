@@ -50,7 +50,7 @@ At **logLevel** `Info` or above, the device writes a status line to its serial c
 
 ## Free memory is low with the interface open
 
-The status bar's 🧠 is free internal RAM and 🧱 its largest block, the memory WiFi, the web server and the LED drivers share. A board with PSRAM keeps 100 KB free and a 50 KB block. A classic ESP32 without PSRAM runs with less. An open interface over a weak WiFi link takes more there, since what the board sends waits in that RAM until the browser acknowledges it. Ethernet, a better WiFi link or a closed preview gives it back. Where the RAM goes and what each board holds is in [performance.md](performance.md#internal-ram).
+The status bar's 🧠 is free internal RAM and 🧱 its largest block, the memory WiFi, the web server and the LED drivers share. A board with PSRAM keeps at least 40 KB free, and usually holds far more. A classic ESP32 whose RAM is all internal keeps 100 KB free, since its network buffers share that RAM, where a board with lwIP in PSRAM keeps 40 KB. An open interface over a weak WiFi link takes more there, since what the board sends waits in that RAM until the browser acknowledges it. Ethernet, a better WiFi link or a closed preview gives it back. Where the RAM goes and what each board holds is in [performance.md](performance.md#internal-ram).
 
 ## Colors are wrong everywhere
 

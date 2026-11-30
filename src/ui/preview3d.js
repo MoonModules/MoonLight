@@ -8,7 +8,7 @@
 // app only through the DOM (#preview canvas, --bg-0 theme color) and
 // localStorage (mm_cam). No app.js state crosses the boundary.
 
-import { nextPullState, initialPullState } from "./preview-adapt.js";
+import { nextPullState, initialPullState, resumePullState } from "./preview-adapt.js";
 
 let gl = null;
 let glProgram = null;
@@ -703,10 +703,10 @@ function parsePreviewCoords(view, buf) {
     const stride = view.getUint16(8, true) || 1;
     const epoch = view.getUint8(10);
     // A geometry change (a new epoch) is a NEW canvas: verdicts measured on the old one do not
-    // apply. Restart the controller and re-announce, exactly as a fresh connect does. A
+    // apply. Restart the verdict counters (the reached detail stays) and re-announce. A
     // stride-only table keeps the epoch and resets nothing.
     if (lastEpoch_ !== null && lastEpoch_ !== epoch) {
-        adaptState_ = initialPullState();
+        adaptState_ = resumePullState(adaptState_);
         adaptFrames_ = 0;
         announceRequest();
     }
@@ -1477,6 +1477,8 @@ function adaptTick() {
     const dropped = windowDrops_;
     adaptFrames_ = 0;
     windowDrops_ = 0;
+    // A hidden tab's silence is the browser's throttling, so only a visible tab's silence counts as congestion.
+    if (delivered === 0 && dropped === 0 && document.hidden) return;
     adaptState_ = nextPullState(adaptState_, delivered, dropped);
     if (adaptState_.request) announceRequest();
 }
@@ -1489,7 +1491,7 @@ export const preview = {
     saveLayout() { if (saveLayout_) saveLayout_(); },
     /// The adaptation loop follows the preview socket's lifecycle (app.js owns the socket).
     adaptStart() {
-        adaptState_ = initialPullState();
+        adaptState_ = resumePullState(adaptState_);
         adaptFrames_ = 0;
         windowDrops_ = 0;
         lastFrameAt_ = performance.now();
@@ -1506,7 +1508,7 @@ export const preview = {
     setTargetFps(v) {
         if (!(v > 0) || v === adaptTargetFps_) return;
         adaptTargetFps_ = Math.min(25, v);
-        adaptState_ = initialPullState();
+        adaptState_ = resumePullState(adaptState_);
         adaptFrames_ = 0;   // the frames counted so far belong to the OLD target's window
         windowDrops_ = 0;
         announceRequest();

@@ -3,7 +3,7 @@
 /// Pins the one HTTP client every outbound request shares: a request goes out with its method and body, and its answer comes back. An answer too big for the caller is refused rather than cut. An HTTPS request waits while a board without PSRAM has no internal RAM for a TLS session.
 
 #include "doctest.h"
-#include "platform/platform_heap.h"   // setTestFreeInternalHeap, kInternalFreeFloor
+#include "platform/platform_heap.h"   // setTestFreeInternalHeap, internalFreeFloor
 #include "platform/platform_net.h"   // setTestHttpFetch, httpFetch, kTlsSessionBytes
 
 #include <cstring>
@@ -63,7 +63,7 @@ TEST_CASE("a POST carries its body, and one that keeps no answer still answers i
 TEST_CASE("an HTTPS request waits while internal RAM cannot hold a TLS session") {
     StandIn s;
     // A board without PSRAM under load: the floor plus one session is not there.
-    platform::setTestFreeInternalHeap(platform::kInternalFreeFloor + platform::kTlsSessionBytes - 1);
+    platform::setTestFreeInternalHeap(platform::internalFreeFloor() + platform::kTlsSessionBytes - 1);
     CHECK_FALSE(platform::tlsRoom("https://api.example/"));
     CHECK(platform::httpFetch("GET", "https://api.example/", nullptr, 1000, nullptr, 0) == 0);
     CHECK(platform::httpFetch("POST", "https://cloud.example/event", "{}", 1000, nullptr, 0) == 0);
@@ -72,7 +72,7 @@ TEST_CASE("an HTTPS request waits while internal RAM cannot hold a TLS session")
     CHECK(platform::tlsRoom("http://192.168.1.50/api/state"));
     CHECK(platform::httpFetch("PATCH", "http://192.168.1.50/api/state", "{}", 1000, nullptr, 0) == 200);
     // Room again: the next request goes.
-    platform::setTestFreeInternalHeap(platform::kInternalFreeFloor + platform::kTlsSessionBytes);
+    platform::setTestFreeInternalHeap(platform::internalFreeFloor() + platform::kTlsSessionBytes);
     CHECK(platform::httpFetch("GET", "https://api.example/", nullptr, 1000, nullptr, 0) == 200);
 }
 

@@ -18,7 +18,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { parseFirmwaresFromAssets, mergeFirmwares, firmwareChip, chipKey, offersFirmware } from "../../src/ui/install-picker.js";
+import { parseFirmwaresFromAssets, mergeFirmwares, firmwareChip, chipKey, offersFirmware, servedName, OLD_FIRMWARE_NAMES, chipFamilyOf } from "../../src/ui/install-picker.js";
+import { measuredFirmware, factsFromDevice, firmwareFits } from "../../src/ui/install-picker-devices.js";
 
 // A GitHub-style asset entry: parse keys off `name`, the URL is `browser_download_url`.
 const asset = (name) => ({ name, browser_download_url: `https://gh/${name}` });
@@ -117,10 +118,20 @@ test("a map installing onto another device matches firmware and devices by that 
     assert.equal(chipKey("ESP32"), "esp32");
 });
 
+test("a MoonBase board that reports its facts is offered every firmware it fits, so a MatrixPortal on the 4 MB tier is offered its full firmware", () => {
+    // A MatrixPortal S3 (8 MB flash, 2 MB quad PSRAM) that ran the Zero image, as its MoonBase answers it.
+    const hardware = { revision: "v0.2", flashMB: 8, psramMB: 2, psramMode: "quad" };
+    const suggested = measuredFirmware(chipFamilyOf(firmwareChip("esp32s3")), factsFromDevice(hardware));   // MoonBase names its chip "esp32s3"
+    const board = { targetChip: "esp32s3", ownFirmwareKey: "esp32s3-qspi-lite", fits: (f) => firmwareFits(f, suggested) };
+    assert.ok(offersFirmware(board, "esp32s3-qspi"), "the full firmware its 8 MB and quad PSRAM take");
+    assert.ok(offersFirmware(board, "esp32s3-qspi-lite"), "the firmware it ran");
+    assert.ok(!offersFirmware(board, "esp32s3-opi"), "an octal-PSRAM build panics on quad PSRAM");
+});
+
 test("a board whose variant is known is offered that variant's firmwares only, the chip's other variants held back", () => {
-    const zero = { targetChip: "esp32s3", ownFirmwareKey: "esp32s3-zero" };
-    assert.ok(offersFirmware(zero, "esp32s3-zero"));
-    assert.ok(!offersFirmware(zero, "esp32s3-n16r8"), "an octal-PSRAM build panics on the Zero's quad PSRAM");
+    const zero = { targetChip: "esp32s3", ownFirmwareKey: "esp32s3-qspi-lite" };
+    assert.ok(offersFirmware(zero, "esp32s3-qspi-lite"));
+    assert.ok(!offersFirmware(zero, "esp32s3-opi"), "an octal-PSRAM build panics on the Zero's quad PSRAM");
     const p4 = { targetChip: "esp32p4", ownFirmwareKey: "esp32p4rev1" };
     assert.ok(offersFirmware(p4, "esp32p4rev1"), "the board's own firmware");
     assert.ok(!offersFirmware(p4, "esp32p4rev3"), "another chip revision");
@@ -130,8 +141,8 @@ test("a board whose variant is known is offered that variant's firmwares only, t
     assert.ok(offersFirmware({ targetChip: "esp32p4" }, "esp32p4rev1") && offersFirmware({ targetChip: "esp32p4" }, "esp32p4rev3"),
               "a P4 of unknown revision is offered both lines");
     const wled = { targetChip: "esp32s3", ownFirmwareKey: null };   // a WLED board moving over: no MoonLight variant yet, the Device row narrows
-    assert.ok(offersFirmware(wled, "esp32s3-n16r8") && offersFirmware(wled, "esp32s3-zero"));
-    assert.ok(!offersFirmware(wled, "esp32-eth"), "another chip");
+    assert.ok(offersFirmware(wled, "esp32s3-opi") && offersFirmware(wled, "esp32s3-qspi-lite"));
+    assert.ok(!offersFirmware(wled, "esp32-ethonly"), "another chip");
     assert.ok(offersFirmware({ moonbaseOnly: true, ownFirmwareKey: "esp32s3" }, "esp32s3") && !offersFirmware({ moonbaseOnly: true, ownFirmwareKey: "esp32s3" }, "esp32"));
 });
 
@@ -139,4 +150,21 @@ test("a sized bootloader or table is an install fragment, which the firmware lis
     const fws = parseFirmwaresFromAssets([asset("manifest-esp32.json"), asset("moonlight-esp32-v8.0.0.bin"), asset("moonlight-esp32-v8.0.0-bootloader-4mb.bin"),
                                           asset("moonlight-esp32-v8.0.0-partition-table-16mb.bin")], "v8.0.0");
     assert.deepEqual(fws.map((f) => [f.firmware, f.binaryUrl]), [["esp32", "https://gh/moonlight-esp32-v8.0.0.bin"]]);
+});
+
+test("a board reporting a name from before the rename is offered the firmware that serves it now", () => {
+    assert.ok(Object.keys(OLD_FIRMWARE_NAMES).length > 0, "the registry's rename map reaches the picker");
+    for (const [old, now] of Object.entries(OLD_FIRMWARE_NAMES)) {
+        const release = [{ firmware: now }];   // a release built after the rename holds the new name only, or, for `esp32`, a name that is old and current
+        const own = servedName(old, release);
+        assert.equal(own, now, `${old} is served by ${now}`);
+        assert.ok(offersFirmware({ targetChip: firmwareChip(now), ownFirmwareKey: own }, now), `${old} is offered ${now}`);
+    }
+});
+
+test("a reported name the release has is matched as it is, the rename map consulted only when it is missing", () => {
+    assert.equal(servedName("esp32", [{ firmware: "esp32" }, { firmware: "esp32-lite" }]), "esp32", "esp32 is old and current");
+    assert.equal(servedName("esp32", [{ firmware: "esp32-lite" }]), "esp32-lite");
+    assert.equal(servedName("esp32s3-opi", [{ firmware: "esp32s3-opi" }]), "esp32s3-opi");
+    assert.equal(servedName(null, []), null);
 });

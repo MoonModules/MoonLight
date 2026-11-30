@@ -206,7 +206,7 @@ void JsonFetch::dispatch(int index, char* body) {
     if (isSelf(reply.target)) {
         Scheduler* sched = Scheduler::instance();
         const uintptr_t tag = (static_cast<uintptr_t>(index) << 16) | reply.epoch;
-        if (!sched || !sched->applyLive(body, &JsonFetch::applied, tag)) { platform::free(body); lost(index); return; }
+        if (!sched || !sched->applyAtFrameBoundary(body, &JsonFetch::applied, tag)) { platform::free(body); lost(index); return; }
         reply.inFlight = true;
         busy_.fetch_add(1, std::memory_order_relaxed);
         return;

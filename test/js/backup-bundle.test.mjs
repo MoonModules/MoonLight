@@ -72,15 +72,16 @@ test("a mid-walk rewrite re-lists once and archives the fresh bytes", async () =
     assert.equal(files["/grow.json"], "grown-new");
 });
 
-test("a file that fails to read is skipped and named; the rest still archive", async () => {
+test("a file that fails to read is reported as failed, not as a skipped binary; the rest still archive", async () => {
     const t2 = { "/": [
         { name: "ok.json", isDir: false, size: 2 },
         { name: "gone.json", isDir: false, size: 5 },
     ] };
-    const { files, skipped } = await collectFiles(
+    const { files, skipped, failed } = await collectFiles(
         async d => t2[d] || [],
         async p => { if (p === "/gone.json") throw Error("404"); return "ok"; });
-    assert.deepEqual(skipped, ["/gone.json"]);
+    assert.deepEqual(failed, ["/gone.json"]);
+    assert.deepEqual(skipped, []);
     assert.deepEqual(Object.keys(files), ["/ok.json"]);
 });
 

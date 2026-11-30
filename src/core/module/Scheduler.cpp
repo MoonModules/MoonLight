@@ -140,9 +140,9 @@ void Scheduler::release() {
     moduleCount_ = 0;
     instance_ = nullptr;
     // A document never applied goes with the tree it was meant for, and is answered as refused, so whoever queued it stops waiting.
-    for (auto& slot : pendingLive_) {
+    for (auto& slot : pendingAtBoundary_) {
         if (!slot.text) continue;
-        const PendingLive entry = slot;
+        const PendingAtBoundary entry = slot;
         slot = {};
         platform::free(entry.text);
         if (entry.done) {
@@ -159,8 +159,8 @@ uint32_t Scheduler::elapsed() const {
 }
 
 void Scheduler::preparePending() {
-    // A live document first, so the rebuild it asks for runs in this same frame.
-    applyPendingLive();
+    // A queued document first, so the rebuild it asks for runs in this same frame.
+    applyPendingAtBoundary();
     MoonModule* scopes[kPendingScopes];
     uint8_t scopeCount = 0;
     for (auto& slot : preparePending_)
@@ -174,26 +174,36 @@ void Scheduler::preparePending() {
     settleDemands();   // last, so the demands these prepares changed settle in this same frame
 }
 
-bool Scheduler::applyLive(char* text, LiveDone done, uintptr_t tag) {
+bool Scheduler::applyAtFrameBoundary(char* text, BoundaryDone done, uintptr_t tag, StateSource source) {
     if (!text) return false;
-    for (auto& slot : pendingLive_) {
+    for (auto& slot : pendingAtBoundary_) {
         if (slot.text) continue;
-        slot = {text, done, tag};
+        slot = {text, done, tag, source};
         return true;
     }
     return false;
 }
 
-void Scheduler::applyPendingLive() {
-    for (auto& slot : pendingLive_) {
+void Scheduler::applyPendingAtBoundary() {
+    for (auto& slot : pendingAtBoundary_) {
         if (!slot.text) continue;
-        const PendingLive entry = slot;
+        const PendingAtBoundary entry = slot;
         slot = {};   // free before the apply, so a done callback may queue the next one
-        const StateDocumentResult r = applyStateDocument(*this, entry.text, StateSource::Live);
+        const StateDocumentResult r = applyStateDocument(*this, entry.text, entry.source);
         platform::free(entry.text);
         if (entry.done) entry.done(entry.tag, r);
     }
 }
+
+namespace {
+// One walk for every tree-wide notification, so each hook reaches the same set of modules.
+template <class F>
+void forEachInTree(MoonModule* m, F&& f) {
+    f(*m);
+    for (uint8_t i = 0; i < m->childCount(); i++)
+        if (MoonModule* c = m->child(i)) forEachInTree(c, f);
+}
+}  // namespace
 
 void Scheduler::prepareTree() {
     // This walk is the one a pending request asked for; a request made during it still stands.
@@ -204,7 +214,8 @@ void Scheduler::prepareTree() {
     // Controls a state document named before their script compiled; this prepare compiled it.
     applyDeferredControls(*this);
     // Last, so a module reading across the tree sees every script's controls.
-    for (uint8_t i = 0; i < moduleCount_; i++) modules_[i]->onTreePrepared();
+    for (uint8_t i = 0; i < moduleCount_; i++)
+        if (modules_[i]) forEachInTree(modules_[i], [](MoonModule& m) { m.onTreePrepared(); });
 }
 
 namespace {
@@ -229,18 +240,9 @@ void Scheduler::prepareSubtrees(MoonModule* const* scopes, uint8_t count) {
     }
     for (uint8_t s = 0; s < count; s++) scopes[s]->applyState();
     applyDeferredControls(*this);
-    for (uint8_t i = 0; i < moduleCount_; i++) modules_[i]->onTreePrepared();
+    for (uint8_t i = 0; i < moduleCount_; i++)
+        if (modules_[i]) forEachInTree(modules_[i], [](MoonModule& m) { m.onTreePrepared(); });
 }
-
-namespace {
-// One walk for every tree-wide notification, so each hook reaches the same set of modules.
-template <class F>
-void forEachInTree(MoonModule* m, F&& f) {
-    f(*m);
-    for (uint8_t i = 0; i < m->childCount(); i++)
-        if (MoonModule* c = m->child(i)) forEachInTree(c, f);
-}
-}  // namespace
 
 void Scheduler::notifyFileChanged(const char* path) {
     for (uint8_t i = 0; i < moduleCount_; i++)

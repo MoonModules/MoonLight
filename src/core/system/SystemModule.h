@@ -6,6 +6,7 @@
 #include "core/module/MoonModule.h"
 #include "core/module/Scheduler.h"
 #include "core/system/FilesystemModule.h"   // setDeviceModel() arms the debounced save (noteDirty)
+#include "core/system/DeviceSummary.h"   // formatHardware: the board facts persisted for MoonBase
 #include "core/util/build_info.h"        // kFirmwareName: the variant persisted for MoonBase
 #include "platform/platform_heap.h"   // totalInternalHeap, totalHeap, freeHeap
 #include "platform/platform_system.h"   // getMacAddress, resetReason, LogLevel
@@ -67,6 +68,11 @@ public:
         // Now, so a device that booted quiet is quiet from its first tick.
         applyLogLevel();
 
+        // The board's facts against what the config holds, which is none on a first boot and another board's after a restore: a difference saves this board's.
+        char now[sizeof(hardware_)];
+        formatHardware(now, sizeof(now));
+        if (std::strcmp(hardware_, now) != 0) { std::snprintf(hardware_, sizeof(hardware_), "%s", now); markDirty(); }
+
         if (safeMode()) {
             mm::formatTo(statusBuf_, sizeof(statusBuf_), "Safe mode after %u failed boots in a row (%s): lights dark and scripts off; restart to run normally",
                          static_cast<unsigned>(failedBoots()), platform::resetReason());
@@ -93,6 +99,7 @@ public:
             std::snprintf(firmwareVariant_, sizeof(firmwareVariant_), "%s", kFirmwareName);
             markDirty();
         }
+
     }
 
     /// Declare the identity controls, the live gauges and the static readouts.
@@ -117,6 +124,10 @@ public:
         std::snprintf(firmwareVariant_, sizeof(firmwareVariant_), "%s", kFirmwareName);
         controls_.addText("firmware", firmwareVariant_, sizeof(firmwareVariant_));
         controls_.setHidden(controls_.count() - 1, true);   // FirmwareUpdateModule's card shows it
+        controls_.setReadOnly(controls_.count() - 1, true);
+        // The board's facts, persisted so MoonBase answers them and a device card offers the firmware that fits; setup() writes them.
+        controls_.addText("hardware", hardware_, sizeof(hardware_));
+        controls_.setHidden(controls_.count() - 1, true);
         controls_.setReadOnly(controls_.count() - 1, true);
 
         // Dynamic (updated every second)
@@ -277,6 +288,8 @@ private:
     char deviceModel_[32] = {};
     /// The build variant, kept for the MoonBase recovery image to read.
     char     firmwareVariant_[24] = {};
+    /// The board's revision, flash, PSRAM and its interface, which MoonBase answers.
+    char     hardware_[40] = {};
 
     // Dynamic (updated in tick1s)
 

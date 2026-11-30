@@ -180,8 +180,14 @@ protected:
     uint8_t* wire_ = nullptr;
     size_t   wireCap_ = 0;   // bytes the allocation returned (0 when it failed)
 
-    /// Grow the correction scratch to at least `bytes`, keeping a big-enough existing block, in internal RAM first as the encoder's hottest data.
-    void ensureWire(size_t bytes);
+    /// Where the correction scratch goes: internal RAM first, or internal RAM only while the free-heap floor stays intact.
+    enum class WireRam : uint8_t {
+        Internal,     ///< a small scratch an interrupt reads, which only PSRAM's absence moves
+        AboveFloor,   ///< a frame-sized scratch the CPU alone reads, which yields internal RAM to WiFi and the web UI
+    };
+
+    /// Grow the correction scratch to at least `bytes`, keeping a big-enough existing block, placed as `ram` says.
+    void ensureWire(size_t bytes, WireRam ram = WireRam::Internal);
     /// Release the scratch (on the true teardown: release(), not a mid-life reinit).
     void freeWire();
 

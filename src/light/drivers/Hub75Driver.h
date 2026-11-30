@@ -155,7 +155,7 @@ public:
         // The output's box is fixed while it runs, so it is read here once and tick() reuses it.
         lights_ = output_->lights();
         // One whole frame of packed RGB: the output needs the frame, not one light at a time.
-        ensureWire(lights_ * 3);
+        ensureWire(lights_ * 3, WireRam::AboveFloor);
         if (!wire_) {
             setStatus("not enough memory for the correction buffer", Severity::Error);
             output_->close();
@@ -203,7 +203,7 @@ public:
         // A brightness change moves no buffer; a light scratch still missing retries at the same width.
         if (wireCap_ < frameBytes || rewired || lightScratchShort()) {
             if (parent()) parent()->quiesce();   // a resize frees the block the encode worker may be writing
-            ensureWire(frameBytes);
+            ensureWire(frameBytes, WireRam::AboveFloor);
             sizeLightScratch();
         }
         showStatus();   // the rebuild's verdicts take their place in the order
