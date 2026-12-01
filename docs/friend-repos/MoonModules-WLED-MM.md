@@ -2,6 +2,17 @@
 
 What landed on [WLED-MM](https://github.com/MoonModules/WLED-MM)'s `mdev` (default) branch, month by month. External-context reference, a factual log of a friend repo's releases, not MoonLight's own history or roadmap. Newest month on top. The reusable prompt that generates these lives in [index.md](index.md). Months are split at versioned-release boundaries (the rolling `nightly` tag is not a release).
 
+## November 2026
+
+*No commits on `mdev` this month (the tip is still 25a6073a of 2026-10-21); no versioned release, and the rolling `nightly` prerelease was not republished.*
+
+A dormant month for code. The two issues opened both come from MoonLight's maintainer and ask WLED-MM to adopt work from troyhacks' P4 branch.
+
+- Watching: an audio sync proposal to send and receive the MoonModules format ("MoMo") beside v2, as MoonLight and troyhacks' WLED already do (#375). troyhacks reports it running across his P4 boards and MoonLight, while plain WLED-MM keeps receiving v2 from the same sender.
+- Watching: one S3 build for both console types, with Improv answering over native USB and crash dumps staying on UART0, by porting troyhacks' two-device console (#374). Today WLED-MM's S3 builds keep the console on UART0, so web installers cannot hand Wi-Fi to a board connected by its native USB.
+
+_Checked: 0 commits on `mdev` for author-date 2026-11-01..2026-11-30, via `git log origin/mdev --first-parent` after `git fetch --all --tags` (tip 25a6073a, 2026-10-21). Issues checked: `search/issues?q=repo:MoonModules/WLED-MM+is:issue+created:2026-11-01..2026-11-30` (2: #374, #375, both open) and `closed:2026-11-01..2026-11-30` (0). Releases checked (`repos/MoonModules/WLED-MM/releases`): only the rolling `nightly` prerelease, still published 2026-09-05, no versioned release, so no month split; no workflow ran in November (`actions/runs`). Dependency context: `repos/MoonModules/WLED-AudioReactive-Usermod/commits?since=2026-11-01&until=2026-12-01` (0 commits on `main`)._
+
 ## October 2026
 
 *Summarized from 2 commits on `mdev`, both 2026-10-21 (no versioned release cut this month; the rolling `nightly` prerelease was not republished, its assets still date from 2026-09-05).*

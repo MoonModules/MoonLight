@@ -47,7 +47,7 @@ public:
     /// Decode and publish the next video frame on the worker task paced by MediaClock.
     void stepTask(PictureSourceHost& host, uint32_t waitMs) override;
     /// Refresh main-thread status text from worker state atomics.
-    void tick1s(PictureSourceHost& host) override;
+    void tick1s(PictureSourceHost& host) MM_NONBLOCKING override;
 
     /// Return true when decoding through the external host platform decoder.
     bool usingExternalDecoder() const { return backend_.load(std::memory_order_relaxed) == Backend::External; }
@@ -65,7 +65,7 @@ private:
     bool decodeDemuxFrame(PictureSourceHost& host, uint8_t* buf, bool& outEof, const char*& outErr);
     void handleEndOfFile(uint64_t posMs, uint32_t now);
     void failWorker(const char* err);
-    void publishStatus(PictureSourceHost& host);
+    void publishStatus(PictureSourceHost& host) MM_NONBLOCKING;
 
     VideoDemux demux_;
     platform::FsReadStream stream_{};

@@ -14,7 +14,7 @@ public:
     /// Draws synchronously during open() rather than on a worker task.
     bool runsInTask() const override { return false; }
     /// Static test card rather than a live capture source.
-    bool isLive() const override { return false; }
+    bool isLive() const MM_NONBLOCKING override { return false; }
 
     /// Allocate the canvas and draw the PM5544 test card into it.
     bool open(PictureSourceHost& host) override;

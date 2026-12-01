@@ -124,7 +124,7 @@ bool ensureUsbHost() {
     }
     // Core 1, with the UVC driver and the capture task, so no USB work lands on the render core.
     pumpRunning.store(true, std::memory_order_release);
-    if (xTaskCreatePinnedToCore(pumpTask, "usbpump", 4 * 1024, nullptr, 4, nullptr, 1) != pdPASS) {
+    if (xTaskCreatePinnedToCore(pumpTask, "usbpump", 4 * 1024, nullptr, static_cast<UBaseType_t>(TaskPriority::UsbDevice), nullptr, 1) != pdPASS) {
         pumpRunning.store(false, std::memory_order_release);
         ESP_LOGE(kTag, "no USB event task");
         usb_host_uninstall();
@@ -307,7 +307,7 @@ bool ensureUvcHost() {
     if (uvcReady) return true;
     uvc_host_driver_config_t driverCfg = {};
     driverCfg.driver_task_stack_size = 4 * 1024;
-    driverCfg.driver_task_priority = 5;
+    driverCfg.driver_task_priority = static_cast<unsigned>(TaskPriority::UsbVideoDriver);
     driverCfg.xCoreID = 1;   // core 1, with the pump and the capture task
     driverCfg.create_background_task = true;
     driverCfg.event_cb = onDriverEvent;   // fills the format bank as soon as a device enumerates

@@ -2505,26 +2505,42 @@ void HttpServerModule::queueFrame(int client, uint8_t opcode, const char* payloa
     if (!ws.valid()) return;
     uint8_t hdr[10];
     const size_t hl = writeWsFrameHeader(hdr, opcode, len);
-    // One frame always queues; more behind it only within the backlog, past which the client has stopped reading and is closed, to reconnect to a fresh document.
-    const bool over = s.queuedLen && s.queuedLen + hl + len > kFrameBacklogMax;
-    char* grown = over ? nullptr : static_cast<char*>(platform::alloc(s.queuedLen + hl + len));
-    if (!grown) {
+    // One frame always queues; more behind it while memory holds them, a bound on RAM alone: a client that stopped reading is the stall guard's to close, not one a patch or two behind.
+    const size_t want = s.queuedLen + hl + len;
+    if ((s.queuedLen && !backlogFits(want)) || !growBacklog(s, want)) {
         endSendSlot(s);
         ws.close();
         return;
     }
-    if (s.queued) {
-        std::memcpy(grown, s.queued, s.queuedLen);
-        platform::free(s.queued);
-    }
-    std::memcpy(grown + s.queuedLen, hdr, hl);
-    if (len) std::memcpy(grown + s.queuedLen + hl, payload, len);
-    s.queued = grown;
+    std::memcpy(s.queued + s.queuedLen, hdr, hl);
+    if (len) std::memcpy(s.queued + s.queuedLen + hl, payload, len);
     s.queuedLen += hl + len;
     if (!s.busy) {
         s.busy = true;
         s.lastActivityMs = platform::millis();
     }
+}
+
+bool HttpServerModule::backlogFits(size_t bytes) {
+    if (bytes > kFrameBacklogMax || !platform::fitsWithReserve(bytes)) return false;
+    // The send heap keeps its headroom, which the waiting send drains into: where the backlog shares it, as internal RAM does on a board with no PSRAM, a backlog eating it stalls that send.
+    const size_t sendFree = platform::freeSendHeap();
+    return sendFree == 0 || sendFree >= bytes + kSendHeadroom;
+}
+
+bool HttpServerModule::growBacklog(Send& s, size_t bytes) {
+    if (bytes <= s.queuedCap) return true;
+    size_t cap = s.queuedCap ? s.queuedCap : 1024;
+    while (cap < bytes) cap *= 2;   // doubled, so a growing backlog is copied a few times, not once per frame
+    char* grown = static_cast<char*>(platform::alloc(cap));
+    if (!grown) return false;
+    if (s.queued) {
+        std::memcpy(grown, s.queued, s.queuedLen);
+        platform::free(s.queued);
+    }
+    s.queued = grown;
+    s.queuedCap = cap;
+    return true;
 }
 
 void HttpServerModule::endSendSlot(Send& s) {
@@ -2541,7 +2557,7 @@ void HttpServerModule::endSendSlot(Send& s) {
     s.headLeft = s.bodyLeft = 0;
     s.owned = s.queued = nullptr;
     s.block = nullptr;
-    s.queuedLen = 0;
+    s.queuedLen = s.queuedCap = 0;
 }
 
 HttpServerModule::Refill HttpServerModule::refill(Send& s) {
@@ -2552,7 +2568,7 @@ HttpServerModule::Refill HttpServerModule::refill(Send& s) {
         s.body = reinterpret_cast<const uint8_t*>(s.queued);
         s.bodyLeft = s.queuedLen;
         s.queued = nullptr;
-        s.queuedLen = 0;
+        s.queuedLen = s.queuedCap = 0;
         return Refill::More;
     }
     if (s.closing) return Refill::End;

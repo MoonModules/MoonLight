@@ -274,12 +274,12 @@ MoonModule* Scheduler::topOfType(const char* typeName) const {
 }
 
 namespace {
-/// What `m`'s resources and its descendants' demand of `provider`.
-uint8_t demandsIn(const MoonModule& m, const char* provider) {
+/// What `m`'s resources and its descendants' demand of `provider`, of its instance `instance` when one is named.
+uint8_t demandsIn(const MoonModule& m, const char* provider, const char* instance, bool isDefault) {
     uint8_t d = 0;
-    for (const ModuleResource* r = m.resources(); r; r = r->nextResource()) d = static_cast<uint8_t>(d | r->demandsOf(provider));
-    for (uint8_t i = 0; i < m.childCount(); i++) if (const MoonModule* c = m.child(i)) d = static_cast<uint8_t>(d | demandsIn(*c, provider));
-    if (const MoonModule* h = m.hosted()) d = static_cast<uint8_t>(d | demandsIn(*h, provider));
+    for (const ModuleResource* r = m.resources(); r; r = r->nextResource()) d = static_cast<uint8_t>(d | r->demandsOf(provider, instance, isDefault));
+    for (uint8_t i = 0; i < m.childCount(); i++) if (const MoonModule* c = m.child(i)) d = static_cast<uint8_t>(d | demandsIn(*c, provider, instance, isDefault));
+    if (const MoonModule* h = m.hosted()) d = static_cast<uint8_t>(d | demandsIn(*h, provider, instance, isDefault));
     return d;
 }
 /// Tell `m` and its descendants of type `provider`, or every one with no provider named, that a demand on them changed.
@@ -290,9 +290,9 @@ void tellProviders(MoonModule& m, const char* provider) {
 }
 }  // namespace
 
-uint8_t Scheduler::demandsOf(const char* provider) const {
+uint8_t Scheduler::demandsOf(const char* provider, const char* instance, bool isDefault) const {
     uint8_t d = 0;
-    for (uint8_t i = 0; i < moduleCount_; i++) if (modules_[i]) d = static_cast<uint8_t>(d | demandsIn(*modules_[i], provider));
+    for (uint8_t i = 0; i < moduleCount_; i++) if (modules_[i]) d = static_cast<uint8_t>(d | demandsIn(*modules_[i], provider, instance, isDefault));
     return d;
 }
 

@@ -332,12 +332,12 @@ public:
     /// How much that message matters.
     Severity severity() const { return severity_; }
     /// Set the message, whose storage the caller owns since the slot does not copy.
-    void setStatus(const char* msg, Severity sev = Severity::Status) {
+    void setStatus(const char* msg, Severity sev = Severity::Status) MM_NONBLOCKING {
         status_ = msg;
         severity_ = sev;
     }
     /// Clear the message.
-    void clearStatus() { status_ = nullptr; severity_ = Severity::Status; }
+    void clearStatus() MM_NONBLOCKING { status_ = nullptr; severity_ = Severity::Status; }
 
     /// Average microseconds per tick over the last second, which parents measure for children.
     uint32_t tickTimeUs() const { return tickTimeUs_; }

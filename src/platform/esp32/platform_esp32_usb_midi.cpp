@@ -1,5 +1,4 @@
-/// The USB MIDI seam: one class-compliant desk on the chip's own USB port, the board being the host.
-/// Two blocking tasks own the host stack, as in Espressif's examples, and the render thread reaches them only through two queues of USB-MIDI packets.
+/// The USB MIDI seam: one class-compliant desk on the chip's own USB port, the board being the host. Two blocking tasks own the host stack, as in Espressif's examples, and the render thread reaches them only through two queues of USB-MIDI packets.
 
 #include "platform/platform.h"
 
@@ -218,8 +217,7 @@ bool usbMidiBegin() {
     xQueueReset(s.rx);   // a new owner starts with nothing the last one left
     xQueueReset(s.tx);
     s.stop = false;
-    // Below the render loop: both tasks block until the desk or a send needs them.
-    return xTaskCreate(runLibrary, "mmUsbMidi", 4096, nullptr, 4, &s.libTask) == pdPASS;
+    return xTaskCreate(runLibrary, "mmUsbMidi", 4096, nullptr, static_cast<UBaseType_t>(TaskPriority::UsbDevice), &s.libTask) == pdPASS;
 }
 
 void usbMidiEnd() {

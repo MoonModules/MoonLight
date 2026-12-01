@@ -51,13 +51,36 @@ void setTestTaskSnapshot(const TaskInfo* tasks, size_t count, const char* render
 
 // --- Pinned worker task and wake: FreeRTOS's lock-free pairing for a single producer ----------
 
+/// Every task MoonLight starts, by priority, the one home of their order: rate-monotonic, the shortest period or hardest deadline highest, so a new task takes its place here rather than copying a neighbor's number.
+enum class TaskPriority : uint8_t {
+    NetworkIo = 7,      ///< mmSend, mmReceive: a packet every few hundred microseconds, the shortest period on core 1, blocking between them
+    FleetClock = 7,     ///< mmClock: a stamp is only as good as the wake, and it blocks between rare datagrams
+    Audio = 6,          ///< mmAudio: a lost sample is lost for good, a late frame only late; under the encoder a busy core starved it to a third of its samples
+    Hub75Refill = 6,    ///< mmHub75: refills the scan the LCD peripheral clocks out
+    OneShotInit = 6,    ///< mmRmtInit: runs at once on the other core and returns
+    FrameEncoder = 5,   ///< mmEncode, mmH264: they feed the drivers, whose every layer is late when they are
+    Install = 5,        ///< urlOta, urlInstall, c6Link: above idle, below the system's critical drivers
+    UsbVideoDriver = 5, ///< the UVC driver's task, which the capture task waits on
+    Loopback = 5,       ///< the loopback self-test's receive task, which must catch the frame it sends
+    RenderWorker = 4,   ///< mmRender: under the drivers, audio and network on the second core
+    UsbDevice = 4,      ///< usbpump, mmUsbMidi, improv: each blocks until its bus has work
+    Picture = 3,        ///< mmPicCap: a picture a few ms late is invisible, while a held encoder or render worker stalls every layer
+    StorageFormat = 2,  ///< sdFormat: one above the render loop, the textbook favoring of an I/O-bound task
+    Hdmi = 2,           ///< mmHdmi: scales a frame handed over, away from the render loop
+    Background = 1,     ///< receivers, jsonFetch: network lookups off every frame's path
+};
+// The order the comments above rely on, checked where it is stated: a soft deadline under a harder one.
+static_assert(TaskPriority::Picture < TaskPriority::RenderWorker && TaskPriority::RenderWorker < TaskPriority::FrameEncoder
+              && TaskPriority::FrameEncoder < TaskPriority::Audio && TaskPriority::Audio < TaskPriority::NetworkIo,
+              "core 1's tasks run by deadline: picture, render worker, encoder, audio, network");
+
 /// An opaque handle to a spawned task, keeping FreeRTOS types out of the header.
 struct WorkerTask { void* impl = nullptr; };
 /// The body a pinned task runs; it owns its loop and returns once stopPinnedTask signals it.
 using WorkerFn = void(*)(void* user);
-/// Spawn `fn(user)` pinned to `core`, where -1 means no affinity; false when the task cannot be created.
+/// Spawn `fn(user)` at `priority` pinned to `core`, where -1 means no affinity; false when the task cannot be created.
 bool spawnPinnedTask(WorkerTask& t, const char* name, WorkerFn fn, void* user,
-                     size_t stackBytes, uint8_t priority, int core);
+                     size_t stackBytes, TaskPriority priority, int core);
 #ifndef ESP_PLATFORM   // host-test seams, which no ESP32 code calls
 /// Make spawnPinnedTask refuse, as a board out of task memory does, so a test reaches the inline fallback; false restores.
 void setTestSpawnFails(bool fail);

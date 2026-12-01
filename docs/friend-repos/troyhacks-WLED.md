@@ -6,6 +6,48 @@ This is a personal fork of [MoonModules/WLED-MM](https://github.com/MoonModules/
 
 **Branch note, the experiments live off `mdev`.** troyhacks branches heavily: `mdev` is the merge/alignment stream, but the distinctive work happens in named experimental branches (HDMI output, ESP32-P4, W5500 Ethernet, hardware-panel ports, voice control, a pure-IDFv5 port, a new settings subsystem, an FFT-free audio-reactive measurement, USB-host control surfaces). Those are *experiments*, not necessarily destined for `mdev`, so each month below carries a separate **Experimental branches** line for what moved on them, the frontier of what this fork is probing.
 
+## November 2026
+
+No activity on `mdev`: the tip is still the 2026-08-24 merge of `MoonModules:mdev`, so there are 0 commits in the window. No versioned release was published, so the month is kept whole.
+
+The October experiment continues as `P4_Experimental_Dev` (the `troy/hdmi-on-p4-experimental` branch no longer exists), with 158 commits from 2026-11-01 to 2026-11-23. Two branches start from its tip on 2026-11-23: `P4_Pure_IDF` (84 more) and `wip/display-and-usb-audio` (4 more), 246 commits in all.
+
+**Tempo and beat effects** (`P4_Experimental_Dev`)
+
+- AudioReactive gains a tempo tracker that finds the beat in the audio input itself (onsets in the 40 to 160 Hz band, a phase-locked comb), so beat effects run without a Pioneer deck attached. Two estimators, a narrow steady one and a whole-band one that must converge before it may move the grid, stop a 128 BPM track jumping to 160.
+- The bar's downbeat is the user's to set (a serial key, an info-pane button or `{"AudioReactive":{"setDownbeat":true}}`), and Scrolling Text's #BPM counts 1, 2, 3, 4 from it; later commands take the estimate, shift the bar, hint the rate and re-lock (`relockTempo`).
+- The tempo shows on the HDMI wall (macros, a spectrum analyzer with a scale and peak hold) and in the web UI as a tempo panel with a drift readout and a correct button.
+- Beat Strobe sweeps across the layout one region per flash, and a new Beat Sweep moves a light left then right across each bar over a ribbon of the 16 display bands, with 32 sub-effects picked by a slider. A Loop Sweep that followed the DJ's loop was added and undone the same day.
+
+**DJ sync sources**
+
+- The ProLink v3 usermod has a Safe Mode, on by default: the board only listens, with no announce packets and no metadata queries to the deck. BPM and beat still arrive; title, artwork and waveform do not.
+- A new Denon StageLinq usermod follows a PRIME GO's clock, and Ableton Link is decoded as a third source (tempo, transport and phase, with no peer handshake). One source drives at a time: Pioneer first, then Denon, then Ableton.
+- Audio sync sends and receives the MoonModules format ("MoMo") beside WLED v2, picked in the sync settings (v2 by default, MoMo or both), and a received beat becomes a fourth source, "NETWORK" (PR #14, from MoonLight's maintainer). PR #13 publishes the latest build on GitHub Pages with factory images and an ESP Web Tools manifest, so the board can be installed from a browser.
+
+**Control surfaces and remotes**
+
+- A generic USB HID control-surface usermod reads each controller from a JSON profile in the filesystem, so a controller can be added without a rebuild. It ships a Native Instruments Kontrol F1 profile (knobs, faders, 16 preset pads, an encoder that pages presets) and drives Soomfon CN003 and Mirabox stream decks over the OpenDeck protocol, with pictures on the keys; several devices can sit behind one hub.
+- An ESP32-C5 remote: a WaveShare C5 board with a 320x320 screen runs WLED as an audio-sync receiver, shows who is sending, the beat board's tempo and its own state, and changes the other board's presets. Only the changed parts of the screen are sent (102 ms down to 19 ms). Zigbee on the C5 was tried and parked, with ESPHome named as the way.
+- A button can trigger an action, and a usermod can own a button.
+- One firmware serves both console types: output goes to native USB and UART0, input comes from both. The HDMI bridge is detected at boot instead of assumed, the SD card takes its own power rail, the HDMI link waits 5 s per attempt instead of 15, and Art-Net works with no monitor attached.
+
+**Pure ESP-IDF build** (`P4_Pure_IDF`, from 2026-11-24)
+
+- The P4 firmware boots as a pure ESP-IDF project with no Arduino core: lights, audio from the ES8311, web server, Ethernet, HDMI and USB host all run on the board, over a platform layer that replaces the Arduino API.
+- The build moves to ESP-IDF 5.5.5 and then to ESP-IDF 6.1 (pioarduino 61.04.00, picolibc, mbedTLS 4).
+- New chips: the ESP32-P4 rev 3 (with a firmware bundle and zip), the ESP32-S31 (Wi-Fi 6 on the chip, gigabit Ethernet over RGMII on its CoreBoard) and the ESP32-S3.
+- A native HUB75 panel driver, ported from MoonLight (LCD_CAM or PARLIO), with a README mapping each file back to its MoonLight source. It then gains an "address leads the data" order after Espressif's example, a row offset setting for panels that decode one row late, a latch blanking margin against bright lines at row boundaries, a closing black row, and brightness applied as lit time at the output instead of twice.
+- Fixes found along the way: a crash from a websocket client freed during the tempo push (now used under the library's own lock); a `dtostrf` truncation that emptied the gamma field and blocked saving the LED settings page; a USB host that could not see past a hub and rejected every device; an SD card mounted on the Wi-Fi coprocessor's slot, which took the coprocessor down; and a lock deadlock that starved the watchdog.
+
+**Display and USB audio** (`wip/display-and-usb-audio`, 2026-11-23)
+
+- The P4's display is a setting instead of a build flag: a panel table (ILI9881C, EK79007, ST7703, or an HDMI bridge), a Config, Display page, and detection over I2C. USB audio as an analysis source is written but stops at the IDF's 256-byte control transfer limit.
+
+Most commit messages carry a MiniMax co-author trailer, some a Claude Code one. An outside pull request with audio-reactive fixes (PR #15) is open against `P4_Experimental_Dev`.
+
+_Checked: commits on `mdev` for author-date 2026-11-01..2026-11-30 (0 commits, tip b537e0c9 dated 2026-08-24), via `git log --first-parent origin/mdev` after `git fetch --all --tags`. All remote branches were scanned for November commits; three moved, nested: `P4_Experimental_Dev` 158 commits (cd4184dc 2026-11-01 .. e6c20ca2 2026-11-23, its local merges bringing in PRs #13 and #14), `P4_Pure_IDF` 242 (the same 158, then e5a49f83 2026-11-24 .. 150f6db3 2026-11-30; its 2026-12-01 commits fall outside the window) and `wip/display-and-usb-audio` 162 (the same 158, then cdf52d81 .. f0af6acf, 2026-11-23). Releases published in November 2026: none (`repos/troyhacks/WLED/releases` is empty). Issue search `repo:troyhacks/WLED+is:issue+created:2026-11-01..2026-11-30` and `closed:2026-11-01..2026-11-30` both return 0, the issue tracker is disabled on this fork._
+
 ## October 2026
 
 No activity on `mdev`: the branch tip is still the 2026-08-24 merge of `MoonModules:mdev`, so there are 0 commits in the window. No versioned release was published, so the month is kept whole.

@@ -53,7 +53,7 @@ namespace ui { struct EmbeddedFile; }   // one served UI file, from the generate
 ///
 /// A binary frame drains in memory-adaptive chunks per client per 20 ms tick. A large frame so crosses several ticks without a loop waiting on a socket, and still arrives as one message.
 ///
-/// One preview frame is in flight and a new offer meanwhile is dropped. On `/ws` a client's frames queue behind the one leaving, up to 8 KB, past which the client is closed and reconnects to a fresh document. A client is closed on a real error, a FIN or the stall guard, never for being slow.
+/// One preview frame is in flight and a new offer meanwhile is dropped. On `/ws` a client's frames queue behind the one leaving while memory holds them (backlogFits), past which the client is closed and reconnects to a fresh document. Besides that bound, a client is closed on a real error, a FIN or the stall guard, so a slow one stays.
 ///
 /// ## What a preview client may send back
 ///
@@ -519,12 +519,17 @@ private:
         void* block = nullptr;             ///< the source's own heap block: a file's stream and chunk, or a tree's cursor and fragment header
         char* queued = nullptr;            ///< whole frames due once the body is out, a control client's only
         size_t queuedLen = 0;
+        size_t queuedCap = 0;              ///< the block's size, doubled as frames queue
         uint32_t lastActivityMs = 0;       ///< a stall guard, not a size or time cap on the answer itself
     };
     std::array<Send, kSendSlots> sends_{};
     int sendTurn_ = 0;   ///< where the next tick's drain starts
-    /// The frames waiting behind one in flight that a control client may hold. Past it the client is closed and reconnects to a fresh document, since a client this far behind has stopped reading.
-    static constexpr size_t kFrameBacklogMax = 8192;
+    /// The frames waiting behind one in flight that a control client may hold, a bound on RAM: a few seconds of a busy page's patches, whose lists go whole at 4 to 10 KB each.
+    static constexpr size_t kFrameBacklogMax = 32768;
+    /// Whether a backlog of `bytes` fits: within kFrameBacklogMax, a block above the heap reserve, and the send heap's headroom left where the two share RAM.
+    static bool backlogFits(size_t bytes);
+    /// Grow client send `s`'s backlog block to hold `bytes`, doubling it; false when memory refuses.
+    static bool growBacklog(Send& s, size_t bytes);
     /// Answer with `header`, then `data`, a heap block of `len` bytes the send frees once it is out; freed here when no slot takes it.
     void answerBlock(platform::TcpConnection& conn, const char* header, char* data, size_t len);
     /// Answer 200 with the JSON a buffer-mode sink built, through a send slot; 500 when it overflowed.
@@ -541,7 +546,7 @@ private:
     Refill refill(Send& s);
     /// End a send: free its blocks and give up its lease turn, leaving its connection to the caller.
     void endSendSlot(Send& s);
-    /// Queue one whole frame for control client `client`, closing it when its backlog would pass kFrameBacklogMax.
+    /// Queue one whole frame for control client `client`, closing it when its backlog would not fit (backlogFits).
     void queueFrame(int client, uint8_t opcode, const char* payload, size_t len);
 
     ClientMessageSink* clientSink_ = nullptr;   // the producer's inbound-message sink (PreviewDriver) @xref{crossing-the-domain-boundary}

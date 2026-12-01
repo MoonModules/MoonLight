@@ -200,6 +200,7 @@ extern char** environ;   // posix_spawnp wants the environment explicitly
 #include "platform/select_wait.h"   // the select() wait the ESP32 shares
 #include "host_mdns.h"   // the responder a host lends the mDNS calls
 #include "platform/host/host_address.h"   // which held address is the LAN's
+#include "platform/host/host_fs.h"        // hostFsPath, defined here over toFsPath
 
 namespace mm::platform {
 
@@ -567,7 +568,7 @@ static std::atomic<bool> testSpawnFails{false};
 void setTestSpawnFails(bool fail) { testSpawnFails.store(fail, std::memory_order_relaxed); }
 
 bool spawnPinnedTask(WorkerTask& t, const char* name, WorkerFn fn, void* user,
-                     size_t /*stackBytes*/, uint8_t /*priority*/, int /*core*/) {
+                     size_t /*stackBytes*/, TaskPriority /*priority*/, int /*core*/) {
     if (testSpawnFails.load(std::memory_order_relaxed)) return false;
     auto* w = new (std::nothrow) HostWorker();
     if (!w) return false;
@@ -1202,6 +1203,8 @@ std::filesystem::path toFsPath(const char* path) {
     return candidate;
 }
 }
+
+std::filesystem::path hostFsPath(const char* apiPath) { return toFsPath(apiPath); }
 
 void fsSetRoot(const char* path) {
     fsRoot_ = (path && *path) ? std::filesystem::path(path) : defaultRoot();
@@ -2727,9 +2730,12 @@ bool TcpConnection::write(const uint8_t* data, size_t len) {
     return true;
 }
 
+static std::atomic<bool> testTcpWriteStalled{false};
+void setTestTcpWriteStalled(bool stalled) { testTcpWriteStalled.store(stalled, std::memory_order_relaxed); }
+
 int TcpConnection::writeSome(const uint8_t* data, size_t len) {
     if (fd_ < 0) return -1;
-    if (len == 0) return 0;
+    if (len == 0 || testTcpWriteStalled.load(std::memory_order_relaxed)) return 0;   // a stalled test socket reports itself full
     // The accepted socket is permanently non-blocking, so a full send buffer surfaces as would-block and is reported as nothing sent; the caller advances its own offset.
     auto n = ::send(sock(fd_), reinterpret_cast<const char*>(data), static_cast<int>(len), kSendFlags);
     if (n > 0) return static_cast<int>(n);
@@ -3306,7 +3312,7 @@ bool irRead(uint16_t /*pin*/, uint32_t& /*codeOut*/) { return false; }
 void irStop() {}   // no IR hardware on host
 bool irChannelReady(uint16_t /*pin*/) { return true; }   // no channel to fail on host
 bool g_irBlockedForTest = false;
-bool irBlockedByLedRefill() { return g_irBlockedForTest; }   // no RMT refill on the host: a test sets it
+bool irBlockedByLedRefill() MM_NONBLOCKING { return g_irBlockedForTest; }   // no RMT refill on the host: a test sets it
 void setTestIrBlockedByLedRefill(bool blocked) { g_irBlockedForTest = blocked; }
 
 // A desk on the computer reaches the MIDI service through the browser, so the USB host here is a test desk only.

@@ -44,8 +44,9 @@ public:
 
     /// Select a Picture service by module name; returns true when that service is live.
     bool selectPicture(const char* name) {
-        if (!name || !name[0]) { pictureName_[0] = '\0'; picture = 0; return true; }
+        if (!name || !name[0]) { pictureName_[0] = '\0'; picture = 0; picture_.setTarget(pictureName_); return true; }
         copyPictureName(name);
+        picture_.setTarget(pictureName_);
         refreshPictureOptions(/*preserveName=*/true);
         return picture < pictureCount_ && std::strcmp(pictureNames_[picture], name) == 0;
     }
@@ -83,6 +84,7 @@ public:
         if (from && to && pictureName_[0] && std::strcmp(pictureName_, from) == 0) {
             copyPictureName(to);
         }
+        picture_.setTarget(pictureName_);   // the services count again: a service renamed to the name this effect holds now serves it
         if (pictureListChanged()) rebuildControls();
     }
 
@@ -102,6 +104,7 @@ public:
     void prepare() override {
         if (pictureListChanged()) refreshPictureOptions(/*preserveName=*/true);
         syncNameFromIndex();
+        picture_.setTarget(pictureName_);   // the service this effect names, the default one while it names none
         picture_.set(true);   // the picture, decoded or drawn while this effect shows it
         cols_.resize(width());
         rows_.resize(height());

@@ -833,8 +833,7 @@ private:
         handSettings();
         audioStop_.store(false, std::memory_order_release);
         audioLoopExited_.store(false, std::memory_order_release);
-        // Priority 6, over the frame encoder's 5 and under the network's 7: a lost sample is lost for good, a late frame only late. Under the encoder a busy core starved it to a third of its samples.
-        if (!platform::spawnPinnedTask(audioTask_, "mmAudio", &audioTrampoline, this, 4096, 6, 1)) {
+        if (!platform::spawnPinnedTask(audioTask_, "mmAudio", &audioTrampoline, this, 4096, platform::TaskPriority::Audio, 1)) {
             audioTask_.impl = nullptr;
             audioLoopExited_.store(true, std::memory_order_release);
         }

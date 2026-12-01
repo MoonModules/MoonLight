@@ -28,10 +28,12 @@ public:
 
     /// Need the feature, or not; a change marks the provider, which hears of it at the next frame boundary.
     void set(bool on);
+    /// Address the need to the provider instance named `name`, a buffer the owner keeps, or to the default instance when null or empty; a change tells the providers.
+    void setTarget(const char* name);
     /// Whether the need is on.
     bool on() const { return on_; }
-    /// The feature's bit while the need is on and addressed to `provider`.
-    uint8_t demandsOf(const char* provider) const override;
+    /// The feature's bit while the need is on and addressed to `provider`, and to `instance` when one is named (`isDefault` when it serves an unnamed need).
+    uint8_t demandsOf(const char* provider, const char* instance = nullptr, bool isDefault = true) const override;
 
 protected:
     /// The module's release: the need goes with it.
@@ -39,6 +41,7 @@ protected:
 
 private:
     const char* provider_;   // the providing module's type name
+    const char* target_ = nullptr;   // the provider instance's name, null or empty for the default one
     uint8_t bit_;            // the feature's bit, by the provider's numbering
     bool on_ = false;        // whether the need is on
 };

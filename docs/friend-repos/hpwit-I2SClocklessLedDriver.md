@@ -6,6 +6,16 @@ The library: Yves Bazin's (hpwit) clockless-LED driver that clocks WS2812-class 
 
 > **Authorship note.** Most of the activity in this window is MoonLight's own, `ewowi` authored ~53 of the in-window commits, with the rest from the maintainer (Yves Bazin / hpwit) and a couple of others. The IDF 5.5 / arduino-less ESP-IDF / RGBCCT / >65K-LED work below is largely MoonLight upstreaming its driver needs into hpwit's library, then tracking the result here.
 
+## November 2026
+
+No commits. Nothing landed on `main` in November 2026, and nothing on any other branch. The driver last changed on 2026-04-06, and the `esp32-p4-support` branch last moved on 2026-04-11.
+
+The two outside pull requests from October, #57 (the ESP-IDF 5.5 link fix) and #58 (the ESP-IDF 6 build for the ESP32), are still open with no maintainer reply.
+
+No issues were opened or closed. No release; the most recent is 1.4 from April 2026.
+
+_Checked: `main` and every other remote branch (after `git fetch --all --tags`) for 2026-11-01..2026-11-30 (0 commits on each); releases published (none); issue search `repo:hpwit/I2SClocklessLedDriver is:issue created:2026-11-01..2026-11-30` and the same with `closed:` and `updated:` (0 results each); pull-request search `is:pr` with `created:` and `updated:` over the same range (0 each; #57 and #58 last updated 2026-10-13)._
+
 ## October 2026
 
 No commits. Nothing landed on `main` in October 2026, and nothing on any other branch. The driver last changed on 2026-04-06, and the `esp32-p4-support` branch last moved on 2026-04-11.

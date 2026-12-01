@@ -1,8 +1,8 @@
 /// Host video file and JPEG decoder backed by long-lived ffmpeg processes, matching MoonLight's no-SDK rule.
 #include "platform/platform_fs.h"
 #include "platform/platform_video.h"
+#include "platform/host/host_fs.h"   // hostFsPath: the one API-path mapping
 
-#include <algorithm>
 #include <atomic>
 #include <cerrno>
 #include <cstdio>
@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <mutex>
 #include <string>
+#include <iterator>   // std::begin, std::end over the fixed argument lists
 #include <vector>
 
 #ifdef _WIN32
@@ -47,25 +48,9 @@ struct HostVideoImpl {
     pid_t pid = -1;
     int stdoutFd = -1;
 #endif
+    char scaleArg[64] = {};   // ffmpeg's filter and rate arguments, held here rather than on the opening call's stack
+    char fpsArg[16] = {};
 };
-
-// Mirror platform_host.cpp's toFsPath() so MoonLight API paths resolve identically and stay inside fsRootPath().
-bool resolveApiPath(const char* apiPath, std::string& out) {
-    if (!apiPath || !apiPath[0]) return false;
-    const char* rootStr = fsRootPath();
-    if (!rootStr || !rootStr[0]) return false;
-    const char* p = apiPath;
-    while (*p == '/') p++;
-    if (!sdCardMounted() && isSdPath(p)) return false;
-    const std::filesystem::path rootNormal = std::filesystem::path(rootStr).lexically_normal();
-    const std::filesystem::path candidate = (rootNormal / p).lexically_normal();
-    auto [r, c] = std::mismatch(rootNormal.begin(), rootNormal.end(), candidate.begin(), candidate.end());
-    if (r != rootNormal.end()) return false;
-    std::error_code ec;
-    if (!std::filesystem::is_regular_file(candidate, ec)) return false;
-    out = candidate.string();
-    return true;
-}
 
 #ifndef _WIN32
 void setCloexec(int fd) {
@@ -154,21 +139,16 @@ void stopPosixChild(pid_t& pid, int& outFd) {
 
 bool spawnFfmpegPosix(HostVideoImpl& impl, const std::string& osPath,
                       uint16_t w, uint16_t h, uint8_t fps, bool loop) {
-    char scaleArg[64], fpsArg[16];
-    std::snprintf(scaleArg, sizeof(scaleArg), "scale=%u:%u:flags=area",
+    std::snprintf(impl.scaleArg, sizeof(impl.scaleArg), "scale=%u:%u:flags=area",
                   static_cast<unsigned>(w), static_cast<unsigned>(h));
-    std::snprintf(fpsArg, sizeof(fpsArg), "%u", static_cast<unsigned>(fps));
-
-    std::vector<const char*> argv = {"ffmpeg", "-hide_banner", "-loglevel", "error"};
+    std::snprintf(impl.fpsArg, sizeof(impl.fpsArg), "%u", static_cast<unsigned>(fps));
+    static constexpr const char* kHead[] = {"ffmpeg", "-hide_banner", "-loglevel", "error"};
+    static constexpr const char* kTail[] = {"-an", "-sn", "-dn", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"};
+    std::vector<const char*> argv(std::begin(kHead), std::end(kHead));
     if (loop) { argv.push_back("-stream_loop"); argv.push_back("-1"); }
-    argv.insert(argv.end(), {
-        "-i", osPath.c_str(),
-        "-an", "-sn", "-dn",
-        "-r", fpsArg,
-        "-vf", scaleArg,
-        "-pix_fmt", "rgb24",
-        "-f", "rawvideo", "-", nullptr
-    });
+    for (const char* a : {"-i", osPath.c_str(), "-r", static_cast<const char*>(impl.fpsArg), "-vf", static_cast<const char*>(impl.scaleArg)}) argv.push_back(a);
+    argv.insert(argv.end(), std::begin(kTail), std::end(kTail));
+    argv.push_back(nullptr);
     return spawnPosixChild("ffmpeg", argv.data(), impl.stdoutFd, impl.pid);
 }
 #else
@@ -283,11 +263,13 @@ bool videoFileOpen(VideoFileHandle& h, const char* apiPath, uint16_t width, uint
         g_lastError = "invalid video dimensions";
         return false;
     }
-    std::string osPath;
-    if (!resolveApiPath(apiPath, osPath)) {
+    const std::filesystem::path file = hostFsPath(apiPath);
+    std::error_code ec;
+    if (file.empty() || !std::filesystem::is_regular_file(file, ec)) {
         g_lastError = "video file not found";
         return false;
     }
+    const std::string osPath = file.string();
 
     auto* impl = new HostVideoImpl();
     outFps = kHostVideoFps;

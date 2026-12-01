@@ -490,7 +490,7 @@ What: shorten the suite's build and run time while every behavior stays pinned. 
 
 ### A faster help generator: measure where its minutes go, then save or split the parse
 
-[Card](https://github.com/users/MoonModules/projects/5?pane=issue&itemId=323259104)
+Status: In progress · [Card](https://github.com/users/MoonModules/projects/5?pane=issue&itemId=323259104)
 
 What: `gen_help.py` takes 2 to 6 minutes per gate run (236, 284 and 366 s on 2026-11-30, a median near 118 s): it reads every module through one clang parse of `module_types.cpp`, all 160 headers, and parses each `.cpp` an out-of-line `defineControls` needs.
 Why: it runs first in every commit and pre-merge run whose sources changed, so its minutes are paid on every round, and longer on a loaded machine.

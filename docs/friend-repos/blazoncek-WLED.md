@@ -6,6 +6,24 @@ This is the personal fork of upstream [wled/WLED](https://github.com/wled/WLED) 
 
 **Branch note.** The fork's default branch is `stable`, a release line that has 6 commits in the whole window (2025-12-31 and 2026-01-03, the "WLED-BB 0.15.2" release and four follow-ups). All day-to-day work lands on `dev`, so the months below summarize `dev` (first-parent view). Two side branches also saw work: `bus-memory` (HUB75 and bus memory calculation, January 2026) and `fastled_replacement` (a FastLED replacement brought in from upstream, March to June 2026). No versioned GitHub release is published (the releases list is empty and the issue tracker is disabled), so months are kept whole.
 
+## November 2026
+
+30 commits on `dev`: deferred segment updates, a heap fragmentation pass, faster file access, DDP and Ethernet work, and a safer factory reset.
+
+- **Segment changes are deferred**: a segment change from the JSON API is stashed and applied between frames, so it can no longer alter a segment while its effect is drawing, and the strip is paused for less time while segments load. The primary, secondary and nightlight colors move to the alpha-aware color type.
+- New segments start black (no orange flash) and carry their capabilities from the start, including a new 16-bit capability flag; an effect no longer runs on a segment that is off, and a Loxone and offset bug is fixed.
+- **Less heap fragmentation**: a segment name is only reallocated when it changes, an active ledmap is not reloaded, ledmaps parse without heap strings, the segment parameter stack uses a lighter list, a custom allocator works with standard containers (and a `d_realloc()` bug is fixed), and the LED settings page prints straight into the response.
+- **File access**: JSON files are read buffered, about five times faster, and file access waits for the LED outputs to go idle to prevent flicker; an IR and remote bug is fixed along the way.
+- The **UDP notifier** packet goes to version 13: it carries segment zoom and rotation, guards against out-of-bounds reads and sends fewer bytes.
+- **DDP**: DDP input gets a handler of its own, and a `WLED_USE_DDP_ONLY` build drops E1.31 and Art-Net, with the sync settings page hiding their fields.
+- **Ethernet**: changing the Ethernet board type asks for a reboot instead of re-initializing live, NTP restarts when the network comes back, and a race is removed from the network event callback.
+- **Time**: timers are checked once a minute with sunrise and sunset computed on demand, the NTP resend logic is rewritten around the next sync time, and the NTP server can be an mDNS host name.
+- **Factory reset**: the web UI's reset checks the request's Referer before erasing (a request without one gets "Access Denied"), it now also erases the stored Wi-Fi credentials, and the button reset takes the same path. The reboot after restoring a config waits longer so the response gets out.
+- Effects: Blobs is improved, and 13 effects (among them Black Hole, DNA, Drift, Frizzles, Plasma Ball and Fireworks 1D) lose their blur option.
+- New icons by Aircoookie for the favicon and the UI pages.
+
+_Checked: 30 commits on `origin/dev` dated 2026-11-01..2026-11-30 (newest 226e6668, oldest ea75e2f8), via `gh api repos/blazoncek/WLED/commits?sha=dev&since=2026-11-01T00:00:00Z&until=2026-12-01T00:00:00Z`; every commit has one parent, so this is the first-parent view. The default branch `stable` has no November commits (tip b8c96235, 2026-01-03), and no side branch moved (`simpler-tz` tip 22af3516, 2026-02-03; `fastled_replacement` 79ea6edd, 2026-06-08). Releases published: none (`repos/blazoncek/WLED/releases` is empty). Issues: the tracker is disabled on this fork (`has_issues` false). Build bumps, compiler warning fixes (signedness, underflow) and a comment update are omitted._
+
 ## October 2026
 
 40 commits on `dev`: custom palettes, Ethernet, the network bus and a long list of fixes.

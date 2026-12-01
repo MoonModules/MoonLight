@@ -2,6 +2,61 @@
 
 What landed on [FastLED](https://github.com/FastLED/FastLED)'s main branch, month by month. External-context reference (like the v1/v2/MoonLight inventories), a factual log of a friend repo's releases, not MoonLight's own history or roadmap. Newest month on top. The reusable prompt that generates these digests lives in [index.md](index.md).
 
+## November 2026 (up to 3.10.9)
+
+Released **3.10.9** (2026-11-01), cut from `master`: one day of release fixes on top of the late-October work described under October (post-3.10.8), which the release carries. The release notes measure ESP32 and ESP32-S3 sketches at 4.2 to 6.4 KB less flash and 300 to 730 bytes less static RAM than under 3.10.8, with AVR and Teensy 4.1 unchanged.
+
+- Clocked chipsets such as APA102 link the ESP-IDF SPI master driver only when a sketch picks an SPI host explicitly, so sketches on the default host no longer carry it (#5000).
+- Teknic ClearCore (SAME53) builds again; it had been treated as a SAMD21 or SAMD51 board (#4997).
+
+## November 2026 (3.10.9 to 3.10.10)
+
+Released **3.10.10** (2026-11-20), cut from `master`. Three threads: software (bit-bang) SPI is rewritten on every platform, `FASTLED_FORCE_SOFTWARE_PINS` either works or fails at compile time on each platform instead of being silently ignored, and the power limiter is reworked after a user report.
+
+**New**
+
+- `fl::gfx` gets `drawPolygon`, a filled polygon in exact and antialiased modes, contributed by sutaburosu; the same call works on 8-bit AVR (#5269).
+- Software SPI is faster on every platform whose GPIO has set and clear registers (AVR, Teensy, ESP32, ESP8266, SAMD, RP2040, RP2350, nRF52, STM32 and more); the ESP8266 bulk path goes from about 3.1 to 5.4 Mbit/s at 80 MHz.
+- `FastLED.enable<Bus>()` binds drivers on first use, so the Channel API no longer links every driver into a sketch (#5207), and `addLeds` falls back to the enabled driver with a once-per-second warning instead of failing silently (#5213).
+- ESP32-S3 LCD clockless: the worker task's core and priority can be set per channel, or build-wide with `FL_ENGINE_WORKER_CORE` and `FL_ENGINE_WORKER_PRIORITY`, answering a user request (#5001).
+- LPC845 and LPC804 get a native pin backend, and the LPC845 SCT+DMA clockless engine drives WS2812 on silicon.
+
+**Fixed**
+
+- The power limit is a strict upper bound: under 3.10.9 an ESP32-S3 lit nothing after `set_max_power_in_milliwatts(1000)` at startup (#5139). The strip now stays lit when the budget is below the LEDs' own idle draw, and dimming no longer increases as the budget grows.
+- ESP32-S3 RMT5: a short strip no longer gets a 4 KB DMA buffer, which cost about 7.7 KB more heap than 3.10.3 on a 12-LED strip, and `FL_RMT5_USE_DMA=0` opts out entirely (#5161).
+- ESP32: FastLED's weak C++ static-initialization guard no longer replaces ESP-IDF's thread-safe one under LTO (#4994), and RMT5 no longer leaks a callback context each time a channel is recreated (#4993).
+- ESP32: PSRAM pins are masked by the installed PSRAM size rather than the free size, and PARLIO sizes its DMA ring to the frame instead of a fixed worst case.
+- The nRF51 compiles and links again, SAMD21 boards such as the XIAO M0 build again after breaking in 3.10.4 (#5013), and the Adafruit NeoPixel backend no longer redefines a class (#5244).
+- `fl::sort` is an introsort with three-way partitioning, so many equal keys no longer slow it down.
+
+## November 2026 (post-3.10.10)
+
+No further release in November, and `master` last moved on 2026-11-25. Two threads: `show()` gets cheaper, and on the 25th about forty fixes make the ESP32 drivers survive a failed or timed-out transmission.
+
+**New**
+
+- ESP32 RMT5: `show()` returns as soon as every strip is on the wire, as in 3.10.3, instead of blocking for the whole wire time; this closes a June report of timing drift in a sketch with a 5 ms cadence (#2994).
+- Per-frame overhead is trimmed: RGB and RGBW frames are encoded in bulk, a reused RMT channel stays enabled between frames, PARLIO reuses its transmit unit, and the typed `add<Bus>()` API's extra flash over `addLeds<>` is cut by 54%.
+- Fast software SPI is on by default on every platform, with a per-platform define to fall back to the legacy writer.
+- A FluidSim example: a Stable Fluids (Navier-Stokes) solver on a 2D matrix, 64x64 on boards with PSRAM and 48x32 without.
+- The ESP32-S31 builds on ESP-IDF 6.1 (#5430), and the Arduino Nano R4 gets a pin table (#5318).
+- `fl::scratch<T>`, a fixed-capacity side stack for large scratch buffers, keeps the polygon and noise code off small stacks.
+
+**Fixed**
+
+- After a transmit timeout or a failed allocation, the RMT5, I2S, LCD, PARLIO, SPI and ObjectFLED drivers keep the frame the hardware is still reading instead of freeing or reusing it; wait timeouts are passed in milliseconds, and a failed pin or timing change no longer leaks or loses the channel.
+- The `FL_ESP32_STOCK_ARDUINO_MAIN` opt-out works again (FastLED replaces the startup of Arduino-ESP32 3.3.2 to 3.3.12 so an unused `Serial0` is not linked), and a reported HTTPS failure on core 3.3.12 was traced to the router's DNS, not FastLED (#5365).
+- SAMD21E boards compile again after 3.10.10 (#5373), and APA102 bit-bang SPI on the ATmega328P works again, broken since 3.10.3 (#5431).
+
+**Watching**
+
+- The flash regression against 3.10.3 stays open (#4707, #4870), and a new meta issue targets the legacy `show()` overhead inside the layered pipeline (#5375).
+- The audit of the legacy SPI output paths (#4928) closed with their removal descoped: they remain the production path on AVR, STM32, nRF, SAMD, ESP8266, Teensy 3.x and Apollo3.
+- The ESP32-P4 PARLIO loopback (#4669) and the reciprocal license proposal (#4046) are still open; `LICENSE` on master is still MIT.
+
+_Auditability: 304 commits on `origin/master` with committer date 2026-11-01..2026-11-30 via `git log --first-parent` (newest 73ccf91c85, oldest 5a8ae7d24d), split at the two releases cut from `master`: 5 up to 3.10.9 (dfbe01557a, published 2026-11-01), 173 to 3.10.10 (5e831b8203, published 2026-11-20), 126 after. Issues via `search/issues` for `repo:FastLED/FastLED+is:issue+created:2026-11-01..2026-11-30` (178 opened, 160 of them the maintainer's own tracking issues) and `repo:FastLED/FastLED+is:issue+closed:2026-11-01..2026-11-30` (182 closed); only user-facing ones surfaced. Releases via `repos/FastLED/FastLED/releases` (3.10.9 and 3.10.10 in November). Internal study/CI/test/lint/refactor commits are omitted._
+
 ## October 2026 (up to 3.10.6)
 
 Released **3.10.6** (2026-10-04), cut from `master`, the first published release since 3.10.4 in June. It carries the July to September work: the color pipeline at the output path, the slim bridge drivers, Pico 2 W WiFi and Bluetooth, the minimp3 decoder. The three days before it are release blockers: seven "Release blocker" issues (#4684 through #4690) opened on the 3rd and closed on the 4th, mostly toolchain pins.

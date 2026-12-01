@@ -364,7 +364,7 @@ bool encoderStart(const EncoderConfig& cfg) {
     // The second core and a doubled stack: @xref{the-encoder-tasks-core-and-stack|why both}.
     if (!spawnPinnedTask(task_, "mmH264", workerFn,
                          reinterpret_cast<void*>(static_cast<uintptr_t>(myGen)),
-                         16 * 1024, 5, 1)) {
+                         16 * 1024, TaskPriority::FrameEncoder, 1)) {
         running_ = false;
         freeAll();
         return false;

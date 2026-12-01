@@ -64,7 +64,7 @@ void GifSource::releaseResources() {
     files_.release();
 }
 
-void GifSource::publishStatus(PictureSourceHost& host) {
+void GifSource::publishStatus(PictureSourceHost& host) MM_NONBLOCKING {
     const bool warn = knobs_.formatStateStatus(files_, gifW_, gifH_, "GIF error: ", status_, sizeof(status_));
     host.setSourceStatus(status_, warn ? MoonModule::Severity::Warning : MoonModule::Severity::Status);
 }
@@ -113,7 +113,15 @@ bool GifSource::open(PictureSourceHost& host) {
     gifW_ = decoder_.width();
     gifH_ = decoder_.height();
     const size_t canvasBytes = static_cast<size_t>(gifW_) * gifH_ * 3u;
-    if (!canvas_.resize(canvasBytes) || !host.prepareBuffers(gifW_, gifH_, /*writerTask=*/true)) {
+    if (!canvas_.resize(canvasBytes)) {
+        // The canvas is the GIF's own logical screen, so a file larger than the free memory says so rather than staying dark.
+        mm::formatTo(status_, sizeof(status_), "not enough memory for a %ux%u GIF",
+                     static_cast<unsigned>(gifW_), static_cast<unsigned>(gifH_));
+        close(host);
+        host.setSourceStatus(status_, MoonModule::Severity::Error);
+        return false;
+    }
+    if (!host.prepareBuffers(gifW_, gifH_, /*writerTask=*/true)) {   // it sets its own status
         close(host);
         return false;
     }
@@ -224,7 +232,7 @@ void GifSource::stepTask(PictureSourceHost& host, uint32_t waitMs) {
     failWorker(decoder_.error());
 }
 
-void GifSource::tick1s(PictureSourceHost& host) {
+void GifSource::tick1s(PictureSourceHost& host) MM_NONBLOCKING {
     if (active_) publishStatus(host);
 }
 

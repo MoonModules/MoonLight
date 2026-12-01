@@ -410,7 +410,7 @@ bool hub75Start(Hub75Handle& h) {
         ok = st->io && esp_lcd_panel_io_tx_color(st->io, -1, st->frame, st->frameBytes) == ESP_OK;
         if (ok) {
             st->refillParked.store(false, std::memory_order_release);
-            ok = xTaskCreatePinnedToCore(&hub75RefillTask, "mmHub75", 4096, st, 6, &st->refill, xPortGetCoreID()) == pdPASS;   // the core hub75Init ran on, which holds the LCD interrupt
+            ok = xTaskCreatePinnedToCore(&hub75RefillTask, "mmHub75", 4096, st, static_cast<UBaseType_t>(TaskPriority::Hub75Refill), &st->refill, xPortGetCoreID()) == pdPASS;   // the core hub75Init ran on, which holds the LCD interrupt
             if (!ok) st->refill = nullptr;
         }
 #endif

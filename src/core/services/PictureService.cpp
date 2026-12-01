@@ -97,6 +97,8 @@ PictureService::~PictureService() {
     stopWorkerAndWait();
     destroyActiveSource();
     unlinkInstance();
+    // The next instance may be the default one now, which serves the readers naming none: the instances count again.
+    if (Scheduler* tree = Scheduler::instance()) tree->demandChanged(PictureDemand::kProvider);
 }
 
 void PictureService::buildVisibleSources() {
@@ -191,7 +193,8 @@ void PictureService::onFileChanged(const char* path) {
 bool PictureService::shown() const {
     if (shownForTest_) return true;
     const Scheduler* tree = Scheduler::instance();
-    return tree && (tree->demandsOf(PictureDemand::kProvider) & PictureDemand::kPicture);
+    // Only the instance a reader names, or the first one for a reader naming none, as the Reader finds it.
+    return tree && (tree->demandsOf(PictureDemand::kProvider, displayName(), findByName(nullptr) == this) & PictureDemand::kPicture);
 }
 
 void PictureService::onDemandChanged() {
@@ -265,22 +268,25 @@ bool PictureService::prepareBuffers(uint16_t w, uint16_t h, bool writerTask) {
     return true;
 }
 
-void PictureService::waitForLock() {
-    // A sleep, not a yield: a yield reaches only equal priorities and above, and the reader holding the lock runs below the worker's 6.
-    while (!lock_.tryAcquire()) platform::delayMs(1);
+bool PictureService::waitForLock() {
+    // A sleep, not a yield: a yield reaches only equal priorities and above, and the reader holding the lock may run below the worker.
+    while (!lock_.tryAcquire()) {
+        if (stop_.load(std::memory_order_acquire)) return false;   // a stop cancels the wait, so a held lock cannot outlast the teardown
+        platform::delayMs(1);
+    }
+    return true;
 }
 
 uint8_t* PictureService::beginWrite() {
     if (back_) return back_;
-    waitForLock();
-    return front_;
+    return waitForLock() ? front_ : nullptr;
 }
 
 void PictureService::endWrite(uint16_t w, uint16_t h) {
     if (w > bufW_) w = bufW_;
     if (h > bufH_) h = bufH_;
     if (back_) {
-        waitForLock();
+        if (!waitForLock()) return;   // stopping: the frame is dropped, and the lock was not taken
         uint8_t* filled = back_;
         back_ = front_;
         front_ = filled;
@@ -297,7 +303,7 @@ void PictureService::markFrameArrived() {
     lastFrameMs_.store(platform::millis(), std::memory_order_relaxed);
 }
 
-void PictureService::requestServicePrepare() {
+void PictureService::requestServicePrepare() MM_NONBLOCKING {
     if (Scheduler* s = Scheduler::instance()) s->requestPrepare(this);
 }
 
@@ -305,7 +311,7 @@ bool PictureService::startWorker() {
     stop_.store(false, std::memory_order_release);
     workerExited_.store(false, std::memory_order_release);
     const uint32_t stackBytes = activeSource_ ? activeSource_->workerStackBytes() : 4096u;
-    if (platform::spawnPinnedTask(task_, "mmPicCap", &workerTrampoline, this, stackBytes, 6, 1)) return true;
+    if (platform::spawnPinnedTask(task_, "mmPicCap", &workerTrampoline, this, stackBytes, platform::TaskPriority::Picture, 1)) return true;
     workerExited_.store(true, std::memory_order_release);
     if (activeSource_) activeSource_->close(*this);
     setStatus("no task for the capture", Severity::Error);
@@ -319,13 +325,14 @@ bool PictureService::stopWorker() {
     }
     stopPending_ = !workerExited_.load(std::memory_order_acquire);
     if (stopPending_) setStatus("picture task did not stop: the source stays open until it does", Severity::Error);
+    else stop_.store(false, std::memory_order_release);   // gone: a lock wait on this thread, as an open's first frame, takes no stale stop
     return !stopPending_;
 }
 
 void PictureService::stopWorkerAndWait() {
     stopWorker();
-    // Teardown cannot defer: wait for the detached worker's last act, bounded so a hung decoder cannot hang the removal.
-    for (uint32_t waited = 0; !workerExited_.load(std::memory_order_acquire) && waited < kExitGraceMs; waited++) platform::delayMs(1);
+    // The destructor frees the memory the worker reads, so it waits for the worker's last act, the last resort a release defers to: the stop cancels the lock wait, leaving at most the step it is in.
+    while (!workerExited_.load(std::memory_order_acquire)) platform::delayMs(1);
 }
 
 void PictureService::workerTrampoline(void* self) {
@@ -335,7 +342,7 @@ void PictureService::workerTrampoline(void* self) {
 void PictureService::runWorker() {
     while (!stop_.load(std::memory_order_acquire)) {
         if (activeSource_) activeSource_->stepTask(*this, kFrameWaitMs);
-        // A tick of sleep per pass, whatever the source did: a decoder running behind keeps decoding, and a priority-6 loop running straight on starves every task under it on its core.
+        // A tick of sleep per pass, whatever the source did: a decoder running behind keeps decoding, and a loop running straight on starves every task under it on its core.
         platform::delayMs(1);
     }
     workerExited_.store(true, std::memory_order_release);   // the last access to this: a stop that timed out keeps the source and buffers until it is set
@@ -344,6 +351,7 @@ void PictureService::runWorker() {
 void PictureService::tick1s() MM_NONBLOCKING {
     if (stopPending_ && workerExited_.load(std::memory_order_acquire)) {
         stopPending_ = false;
+        stop_.store(false, std::memory_order_release);
         clearStatus();
         requestServicePrepare();
         return;
@@ -364,7 +372,8 @@ void PictureService::dropStalePicture() MM_NONBLOCKING {
 }
 
 void PictureService::release() {
-    stopWorkerAndWait();
+    // A worker still in its step keeps the source and pictures it reads, its status saying so: the release finishes at the next prepare, or in the destructor, so a disable cannot hang the app or trip the watchdog.
+    if (!stopWorker()) return;
     if (activeSource_) {
         activeSource_->close(*this);
         activeSource_->releaseResources();

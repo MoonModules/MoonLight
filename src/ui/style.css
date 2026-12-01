@@ -1145,6 +1145,7 @@ body.help-hidden .control-row.has-help { margin-bottom: 6px; }
 .surface-popup-row { display: flex; align-items: center; gap: 6px; font-size: 12px; }
 .surface-popup-row span { min-width: 44px; color: var(--fg-dim, var(--fg)); }
 .surface-popup-primary,
+.surface-popup-secondary,
 .surface-popup-danger {
     padding: 4px 8px;
     font-size: 12px;
@@ -1153,6 +1154,7 @@ body.help-hidden .control-row.has-help { margin-bottom: 6px; }
 }
 .surface-popup-primary { background: var(--accent); color: var(--bg); border: 1px solid var(--accent); }
 .surface-popup-danger  { background: transparent; color: #f87171; border: 1px solid #f87171; }
+.surface-popup-secondary { background: transparent; color: var(--accent); border: 1px solid var(--accent); }
 .surface-popup-document { width: min(480px, 80vw); height: 240px; font: 11px/1.4 monospace; background: var(--bg); color: var(--fg); border: 1px solid var(--accent-soft); border-radius: 4px; }
 
 /* The gallery under the pads: closed until opened, so a page load never reaches the internet unasked. */
@@ -1384,6 +1386,7 @@ body.help-hidden .control-row.has-help { margin-bottom: 6px; }
 .control-row button.control-select,
 .control-row .control-textarea {
     flex: 1;
+    min-width: 0;   /* a flex item keeps its content width by default, and a text field's is about twenty characters: it shrinks to the row instead, in a popup or on a phone */
     background: var(--bg-0);
     border: 1px solid var(--border);
     color: var(--fg);

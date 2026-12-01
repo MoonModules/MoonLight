@@ -40,6 +40,7 @@ void UsbCaptureSource::stepTask(PictureSourceHost& host, uint32_t waitMs) {
     if (!platform::videoCaptureAwaitFrame(capture_, waitMs)) return;
     uint16_t w = 0, h = 0;
     uint8_t* px = host.beginWrite();
+    if (!px) return;   // stopping: no buffer and no lock to give back
     const uint8_t fl = floor_.load(std::memory_order_relaxed);
     if (platform::videoCaptureDecodeInto(capture_, px, host.bufWidth(), host.bufHeight(), w, h, fl)) {
         host.markFrameArrived();
@@ -60,7 +61,7 @@ struct CaptureMetrics {
     bool one;
 };
 
-void formatCaptureStatus(char* out, size_t outCap, const platform::VideoCaptureStats& st, const CaptureMetrics& m) {
+void formatCaptureStatus(char* out, size_t outCap, const platform::VideoCaptureStats& st, const CaptureMetrics& m) MM_NONBLOCKING {
     char skipText[24] = {};
     char tail[56] = {};
     if (m.skipped) mm::formatTo(skipText, sizeof(skipText), ", %u skipped", static_cast<unsigned>(m.skipped));
@@ -81,7 +82,7 @@ void formatCaptureStatus(char* out, size_t outCap, const platform::VideoCaptureS
 
 }  // namespace
 
-void UsbCaptureSource::tick1s(PictureSourceHost& host) {
+void UsbCaptureSource::tick1s(PictureSourceHost& host) MM_NONBLOCKING {
     const uint32_t gen = platform::videoCaptureFormatGeneration();
     if (gen != openedGen_) {
         openedGen_ = gen;

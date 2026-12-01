@@ -486,8 +486,7 @@ private:
         taskStarts_++;
         sendStop_.store(false, std::memory_order_release);
         frameState_.exchange(kFrameIdle, std::memory_order_acq_rel);
-        // Priority 7, above the encode (5) and capture (6) tasks on core 1: it wakes every gap, the shortest period there (rate-monotonic priority).
-        platform::spawnPinnedTask(sendTask_, "mmSend", &sendTrampoline, this, 4096, 7, 1);
+        platform::spawnPinnedTask(sendTask_, "mmSend", &sendTrampoline, this, 4096, platform::TaskPriority::NetworkIo, 1);
     }
 
     void stopSendTask() {

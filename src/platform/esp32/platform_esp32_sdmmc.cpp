@@ -36,6 +36,7 @@
 #include "esp_log.h"
 #include "esp_heap_caps.h"
 #include "platform/esp32/platform_esp32_heap.h"   // allocCaps, freeCaps: MoonLight's blocks, counted
+#include "platform/platform_tasks.h"              // TaskPriority
 #include "driver/gpio.h"
 
 #include <atomic>
@@ -370,8 +371,7 @@ bool sdFormat() {
     if (!g_formatUnmounted && (!g_mounted || !g_card)) return false;
     g_mounted = false;   // every file call refuses until the task publishes its result
     g_formatState = SdFormatState::Running;
-    // One above the render loop, the textbook favoring of an I/O-bound task: it takes the CPU only between transfers it waits on.
-    if (xTaskCreate(&formatTask, "sdFormat", 4096, nullptr, 2, nullptr) == pdPASS) return true;
+    if (xTaskCreate(&formatTask, "sdFormat", 4096, nullptr, static_cast<UBaseType_t>(TaskPriority::StorageFormat), nullptr) == pdPASS) return true;
     g_mounted = !g_formatUnmounted;
     g_formatState = SdFormatState::Failed;
     return false;

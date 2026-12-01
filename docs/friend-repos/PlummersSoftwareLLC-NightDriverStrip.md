@@ -4,6 +4,17 @@ What landed on [NightDriverStrip](https://github.com/PlummersSoftwareLLC/NightDr
 
 Summarized via the GitHub commits API, with no local clone. Counts are all commits on `main`, not first-parent merges, and the bullets leave out dependency bumps, whitespace and pure refactors. Releases are noted as context rather than used as month boundaries: **v1.3.0** (published 2026-01-10) was tagged from a late-November commit, and the latest are **v2.0.0** and **v2.0.1**, both published 2026-06-14. v1.3.0 is not a clean month boundary so its month is kept whole; June IS split at v2.0.0, which was cut from `main` mid-month (see the two June sections below).
 
+## November 2026
+
+Two fixes landed on 2026-11-04, the first commits on `main` since August.
+
+- **Fixed: effect settings are saved again on the Mesmerizer.** Since commit 966c1e8a, reordering effects, switching them on or off and changing the interval held only until the next reboot: the effect list no longer fit in the 34 KB of free internal RAM, so `/effects.cfg` was never written. The settings are now built in PSRAM, and only the finished text uses internal RAM during the write (issue #911, reported and fixed by gthelding in #912).
+- **Fixed: a fresh build compiles again.** FastLED is pinned to 3.10.3, since 3.10.4 and later break the project's `CRGB` forward declaration (#910, the October watching item).
+
+No versioned release in November; the most recent is v2.0.1 from June 2026.
+
+_Checked: `repos/PlummersSoftwareLLC/NightDriverStrip/commits?sha=main` for 2026-11-01..2026-12-01 (4 commits dated November: the merges of #907, #910 and #912 and the #912 fix 6d9f9ac2; the merges bring in four older commits, three from August for #907 and one from October for #910; the tip of `main` is 971c066b, 2026-11-04); releases published in the window (none); issue search `repo:PlummersSoftwareLLC/NightDriverStrip is:issue created:2026-11-01..2026-11-30` (1, #911) and the same with `closed:` (1, #911); PR search with `merged:` (2, #907 and #912; #910 no longer resolves on GitHub, its merge commit d561fa18 is on `main`). #907, a CI package cache, is omitted._
+
 ## October 2026
 
 Dormant month: no commits landed on `main`, and no issue was opened or closed. Two user-facing events happened around the repo.

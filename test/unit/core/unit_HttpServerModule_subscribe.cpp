@@ -534,13 +534,24 @@ TEST_CASE("a client that never subscribes is sent the WLED frame and no module s
     CHECK(first.find("\"patch\"") == std::string::npos);
 }
 
+namespace {
+// A served tree with one client subscribed to root B and its first document read: where a patch test starts.
+struct SubscribedToB {
+    Served sv;
+    WsClient c{sv.http, {}, {}};
+    SubscribedToB() {
+        REQUIRE(c.open(kTestPort));
+        REQUIRE(c.settleOn("{\"subscribe\":[\"B\"]}"));
+    }
+};
+}  // namespace
+
 // Under memory pressure a patch was sent as far as its buffer got: invalid JSON the page rejected, the change lost until the value moved again.
 TEST_CASE("a patch memory cuts short is never sent, and the client takes its whole state again") {
     struct Refuse { ~Refuse() { mm::platform::setTestAllocRefusedFrom(0); } } refuse;   // restored however the test ends
-    Served sv;
-    WsClient c{sv.http, {}, {}};
-    REQUIRE(c.open(kTestPort));
-    REQUIRE(c.settleOn("{\"subscribe\":[\"B\"]}"));
+    SubscribedToB b;
+    Served& sv = b.sv;
+    WsClient& c = b.c;
     std::vector<uint8_t> opcodes;
 
     sv.t.l->value = 3;
@@ -556,10 +567,9 @@ TEST_CASE("a patch memory cuts short is never sent, and the client takes its who
 
 // The second's walk holds what it gathered until it ends, so a value that goes out early meanwhile would be overtaken by the older one the walk took.
 TEST_CASE("a value sent early while the second's walk is under way is the last one the client sees") {
-    Served sv;
-    WsClient c{sv.http, {}, {}};
-    REQUIRE(c.open(kTestPort));
-    REQUIRE(c.settleOn("{\"subscribe\":[\"B\"]}"));
+    SubscribedToB b;
+    Served& sv = b.sv;
+    WsClient& c = b.c;
     std::vector<uint8_t> opcodes;
 
     sv.t.l->value = 1;
@@ -574,6 +584,61 @@ TEST_CASE("a value sent early while the second's walk is under way is the last o
         for (size_t at = m.find(key); at != std::string::npos; at = m.find(key, at + 1))
             last = m.substr(at + key.size(), 1);
     CHECK(last == "2");
+}
+
+namespace {
+// Twelve patches of W's forty values, about 1.2 KB each, sent while the socket is stalled: what a busy page sends a slow peer.
+void sendWidePatches(Served& sv, uint8_t rounds) {
+    for (uint8_t round = 1; round <= rounds; round++) {
+        for (uint8_t& v : sv.t.w->values) v = round;
+        sv.t.w->notifyValuesChanged();
+        mm::platform::delayMs(45);   // past the early patch's pacing
+        sv.http.tick20ms();
+    }
+}
+// The last value of W/c00 among every message the client still receives, empty when the server closed it first.
+std::string lastWideValue(WsClient& c) {
+    std::vector<uint8_t> opcodes;
+    std::string last;
+    const std::string key = "\"path\":\"W/c00\",\"value\":";
+    for (std::string m = c.message(opcodes, 200); !m.empty(); m = c.message(opcodes, 200))
+        for (size_t at = m.find(key); at != std::string::npos; at = m.find(key, at + 1))
+            last = m.substr(at + key.size(), 2);
+    return last;
+}
+// `rounds` of those patches behind a stalled socket, which then moves again.
+void sendStalled(Served& sv, uint8_t rounds) {
+    mm::platform::setTestTcpWriteStalled(true);
+    sendWidePatches(sv, rounds);
+    mm::platform::setTestTcpWriteStalled(false);
+}
+struct Unstall { ~Unstall() { mm::platform::setTestTcpWriteStalled(false); mm::platform::setTestFreeSendHeap(0); } };
+}  // namespace
+
+// A peer reading slower than a busy page writes keeps the client: a dozen patches wait behind the send, and all arrive once it moves.
+TEST_CASE("patches that pile up behind a slow socket keep the client, and all arrive once it moves") {
+    Unstall unstall;
+    SubscribedToB b;
+    sendStalled(b.sv, 12);   // about 14 KB behind the send
+    CHECK(lastWideValue(b.c) == "12");
+}
+
+// The backlog is bounded by RAM: past 32 KB behind a stalled send the client is closed, to reconnect to a fresh document.
+TEST_CASE("a backlog past its bound closes the client") {
+    Unstall unstall;
+    SubscribedToB b;
+    sendStalled(b.sv, 40);   // about 48 KB, past the 32 KB bound
+    CHECK(lastWideValue(b.c).empty());   // closed: no patch reaches it
+}
+
+// Where the backlog shares the send heap, it keeps the headroom the waiting send drains into: with that heap low, a second frame closes the client rather than stall the send.
+TEST_CASE("a backlog that would take the send heap's headroom closes the client") {
+    Unstall unstall;
+    SubscribedToB b;
+    mm::platform::setTestFreeSendHeap(mm::HttpServerModule::kSendFloor);   // the send waits, and the backlog would share its heap
+    sendWidePatches(b.sv, 4);
+    mm::platform::setTestFreeSendHeap(0);
+    CHECK(lastWideValue(b.c).empty());
 }
 
 TEST_CASE("a preview frame arrives whole as one binary message, and an offer while it leaves is refused") {

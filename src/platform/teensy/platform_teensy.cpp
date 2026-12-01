@@ -246,7 +246,7 @@ size_t taskSnapshot(TaskInfo* out, size_t maxTasks) {
 }
 void currentTaskOnCore(int, char* out, size_t cap) { if (out && cap) out[0] = '\0'; }
 const char* renderTaskName() { return ""; }
-bool spawnPinnedTask(WorkerTask&, const char*, WorkerFn, void*, size_t, uint8_t, int) { return false; }
+bool spawnPinnedTask(WorkerTask&, const char*, WorkerFn, void*, size_t, TaskPriority, int) { return false; }
 void notifyTask(WorkerTask&) {}
 bool waitNotify(WorkerTask&, uint32_t) { return false; }
 void sleepUs(WorkerTask&, uint32_t) {}
@@ -913,7 +913,7 @@ size_t i2cScan(uint8_t*, size_t) { return kI2cBusUnavailable; }
 bool irRead(uint16_t, uint32_t&) { return false; }
 void irStop() {}
 bool irChannelReady(uint16_t) { return false; }
-bool irBlockedByLedRefill() { return false; }   // no RMT refill here
+bool irBlockedByLedRefill() MM_NONBLOCKING { return false; }   // no RMT refill here
 void setTestIrBlockedByLedRefill(bool) {}
 size_t audioCaptureDevices(const char* const** optionsOut) { if (optionsOut) *optionsOut = nullptr; return 0; }
 const char* audioCaptureBackend() MM_NONBLOCKING { return "none"; }

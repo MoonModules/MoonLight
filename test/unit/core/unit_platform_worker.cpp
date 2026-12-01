@@ -36,7 +36,7 @@ void counterBody(void* arg) {
 
 TEST_CASE("worker seam: each notify wakes the task exactly once") {
     Counter c;
-    REQUIRE(mm::platform::spawnPinnedTask(c.task, "test", &counterBody, &c, 4096, 5, -1));
+    REQUIRE(mm::platform::spawnPinnedTask(c.task, "test", &counterBody, &c, 4096, mm::platform::TaskPriority::FrameEncoder, -1));
     // Wait for the fn to actually start before notifying.
     while (!c.running.load()) std::this_thread::sleep_for(1ms);
 
@@ -67,7 +67,7 @@ TEST_CASE("worker seam: waitNotify times out and returns false when not notified
             else break;
         }
     };
-    REQUIRE(mm::platform::spawnPinnedTask(p.task, "to", body, &p, 4096, 5, -1));
+    REQUIRE(mm::platform::spawnPinnedTask(p.task, "to", body, &p, 4096, mm::platform::TaskPriority::FrameEncoder, -1));
     std::this_thread::sleep_for(60ms);      // ≥ two timeout windows with no notify
     CHECK(p.sawTimeout.load());
     p.stop.store(true);
@@ -86,7 +86,7 @@ TEST_CASE("worker seam: stopPinnedTask joins: the fn has returned before it retu
         while (!jr->stop.load()) mm::platform::waitNotify(jr->task, 1000);
         jr->exited.store(true);   // last thing the fn does
     };
-    REQUIRE(mm::platform::spawnPinnedTask(j.task, "join", body, &j, 4096, 5, -1));
+    REQUIRE(mm::platform::spawnPinnedTask(j.task, "join", body, &j, 4096, mm::platform::TaskPriority::FrameEncoder, -1));
     j.stop.store(true);
     mm::platform::stopPinnedTask(j.task);
     CHECK(j.exited.load());       // fn finished before stopPinnedTask returned

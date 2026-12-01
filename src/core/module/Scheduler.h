@@ -134,8 +134,8 @@ public:
     /// The top-level module of this type, or null: how a container finds a peer main.cpp registers beside it.
     MoonModule* topOfType(const char* typeName) const;
 
-    /// What the tree's modules demand of the module of type `provider`, a bit per feature by its numbering: how a provider learns whether anything needs what it computes.
-    uint8_t demandsOf(const char* provider) const;
+    /// What the tree's modules demand of the providers of type `provider`, a bit per feature, of the one named `instance` when given (`isDefault`: it serves needs naming none).
+    uint8_t demandsOf(const char* provider, const char* instance = nullptr, bool isDefault = true) const;
     /// Mark that a demand on the modules of type `provider` changed; they count them again at the next frame boundary, so a release and a prepare in one frame settle once and nothing switches on the render path: Demand.h.
     void demandChanged(const char* provider);
     /// Tell every provider a demand changed on since the last frame boundary, which `preparePending` runs.

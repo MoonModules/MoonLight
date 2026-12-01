@@ -50,8 +50,8 @@ public:
     /// Start the render workers: one thread a core, the render loop among them.
     void setup() override {
         MoonModule::setup();
-        // The stack, priority and core a FreeRTOS worker would take, under the drivers, audio and network on the second core; no board starts one yet (renderThreads 1).
-        pool_.start(static_cast<uint8_t>(platform::cpuCores() - 1), 12288, 4, 1);
+        // The stack and core a FreeRTOS worker would take, on the second core; no board starts one yet (renderThreads 1).
+        pool_.start(static_cast<uint8_t>(platform::cpuCores() - 1), 12288, platform::TaskPriority::RenderWorker, 1);
     }
 
     /// How many render workers run beside the render loop: a computer's cores less one, none on a device.

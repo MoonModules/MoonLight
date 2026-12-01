@@ -4,6 +4,14 @@ What landed on [hpwit/I2SClocklessVirtualLedDriver](https://github.com/hpwit/I2S
 
 The library: Yves Bazin's (hpwit) "virtual pins" variant of the I2S clockless driver, drives far more strips than the chip has usable pins by fanning the I2S output through external shift registers. This multiplex technique is the one behind `pinExpander` on `MoonI80` (factoring the shift-register multiplex out of the I2S/LCD peripheral code). Summarized via the GitHub commits API, read across all branches (`main`, `integration`, `int2`, `variable`, `hpwit-patch-1`, `dev`, `optomize`), not just `main`.
 
+## November 2026
+
+No activity. The repository remains dormant: no commits on `main` or any other branch in November 2026, and `main` has not moved since November 2024.
+
+No issues were opened or closed. No release; the most recent is 2.1 from January 2024.
+
+_Checked: `main` and every other remote branch (after `git fetch --all --tags`) for 2026-11-01..2026-11-30 (0 commits on each); releases published (none); issue search `repo:hpwit/I2SClocklessVirtualLedDriver is:issue created:2026-11-01..2026-11-30` and the same with `closed:` (0 results each)._
+
 ## October 2026
 
 No activity. The repository remains dormant: no commits on `main` or any other branch in October 2026, and `main` has not moved since November 2024.

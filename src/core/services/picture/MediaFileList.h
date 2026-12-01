@@ -46,12 +46,12 @@ public:
     /// Return true when a scan left an entry out: a name or path of `kPathCap` bytes or more, or more folders and matching files in one folder than a scan level holds.
     bool skipped() const { return scanSkipped_; }
     /// Return the full path at `index`, or nullptr when out of range.
-    const char* path(uint8_t index) const;
+    const char* path(uint8_t index) const MM_NONBLOCKING;
     /// Return the array of display option labels matching `count()`.
     const char* const* options() const { return fileOpts_.data(); }
 
     /// Return the filename component after the last '/'.
-    static const char* baseName(const char* path);
+    static const char* baseName(const char* path) MM_NONBLOCKING;
     /// Case-insensitive extension check (e.g. `hasExtension(path, ".mp4")`).
     static bool hasExtension(const char* path, const char* ext);
     /// Return true when `controlName` is a live playback knob (speed, loop, or paused).
@@ -148,7 +148,7 @@ struct PlaybackKnobs {
     bool applyControlChange(const char* controlName);
     /// Format status text for the current state into `out` and return severity warning flag.
     bool formatStateStatus(const MediaFileList& files, uint16_t w, uint16_t h,
-                           const char* errPrefix, char* out, size_t outCap) const;
+                           const char* errPrefix, char* out, size_t outCap) const MM_NONBLOCKING;
 };
 
 /// Shared base for recorded file PictureSources (GIF, Video) owning the file scanner, clock, and playback knobs.
@@ -160,7 +160,7 @@ public:
     /// Runs on the pinned worker task rather than the nonblocking render loop.
     bool runsInTask() const override { return true; }
     /// Recorded file source rather than a live capture stream.
-    bool isLive() const override { return false; }
+    bool isLive() const MM_NONBLOCKING override { return false; }
     /// Worker stack size in bytes for streaming file reads and frame decoding.
     uint32_t workerStackBytes() const override { return 6144; }
 
