@@ -62,7 +62,18 @@ test("Enter in a popup's name field presses the button it submits to", () => {
 
 // A preset is a file, so its pad opens that file in the File Manager's editor, at the path ControlModule stores it.
 test("a filled pad's edit button opens its preset file in the shared editor", () => {
-    assert.ok(fnSource("openPadEditor").includes("openFileEditor(presetFilePath(item.name))"));
+    const editor = fnSource("openPadEditor");
+    assert.ok(editor.includes("openFileEditor(presetFilePath(acceptedName))"));   // the name the device accepted, after a rename in the same popup
+    assert.ok(/await renaming;[^\n]*\n\s*close\(\);/.test(editor));             // a rename still on its way lands first
     const path = new Function(`${fnSource("presetFilePath")}; return presetFilePath;`)();
     assert.equal(path("Rainbow"), "/.config/presets/Rainbow.json");
+});
+
+// A proposal leaves every preset in place: a name a pad holds takes the next free number.
+test("a proposed name a pad holds already becomes the next free numbered name", () => {
+    const unique = (taken) => new Function("presetNames", `${fnSource("uniquePresetName")}; return uniquePresetName;`)(() => taken);
+    assert.equal(unique([])("Planes"), "Planes");
+    assert.equal(unique(["Planes"])("Planes"), "Planes 2");
+    assert.equal(unique(["Planes", "Planes 2"])("Planes"), "Planes 3");
+    assert.equal(unique(["x".repeat(31)])("x".repeat(31)), "x".repeat(29) + " 2");   // within 31
 });

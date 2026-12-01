@@ -62,6 +62,7 @@ test("the cache-workaround build fits a classic board only when its facts name i
     assert.equal(firmwareFits("esp32-rev1-lite", measuredFirmware("ESP32", factsFromDevice({ revision: "v1.0", flashMB: 4, psramMB: 0 }))), false);
     assert.equal(firmwareFits("esp32-rev1-lite", measuredFirmware("ESP32", factsFromDevice({ revision: "v1.0", flashMB: 4, psramMB: 4, psramMode: "quad" }))), true);
     assert.equal(firmwareFits("esp32-rev1-lite", measuredFirmware("ESP32", factsFromDevice({ flashMB: 4, psramMB: 4 }))), true);   // no revision reported
+    assert.equal(firmwareFits("esp32-rev1-lite", measuredFirmware("ESP32", factsFromDevice({ flashMB: 4, psramMB: 0 }))), false);  // no PSRAM: the plain build
 });
 
 test("a chosen device's firmware that differs from the board in a fact does not fit", () => {

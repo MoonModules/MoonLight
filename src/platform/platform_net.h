@@ -30,7 +30,7 @@ enum class TestJoin : uint8_t { Network, Succeed, Fail };
 void setTestJoin(TestJoin mode);
 /// The group a socket left last, as a host test reads it, copied into `out`.
 void testLastLeftGroup(uint8_t out[4]);
-/// Make every TCP write report a full socket, as a slow peer's does, so a test holds a send in flight; false restores.
+/// Make `TcpConnection::writeSome` report a full socket, as a slow peer's does, so a test holds a send in flight; false restores.
 void setTestTcpWriteStalled(bool stalled);
 #endif
 /// A neighbor's MAC from the address table this device's IPv4 stack keeps (ARP, RFC 826); false when the table holds none for `ip`, as before any exchange with it.

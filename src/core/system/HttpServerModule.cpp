@@ -36,7 +36,7 @@
 #include "platform/platform_video.h"   // hlsSegment, hlsSegmentRelease
 #include "ui/ui_embedded.h"
 
-#include <algorithm>   // std::min: a stream's span within its budget
+#include <algorithm>   // std::min, std::max: a stream's span within its budget, a backlog's growth
 #include <climits>
 #include <cstdarg>
 #include <cstdio>
@@ -2507,10 +2507,21 @@ void HttpServerModule::queueFrame(int client, uint8_t opcode, const char* payloa
     const size_t hl = writeWsFrameHeader(hdr, opcode, len);
     // One frame always queues; more behind it while memory holds them, a bound on RAM alone: a client that stopped reading is the stall guard's to close, not one a patch or two behind.
     const size_t want = s.queuedLen + hl + len;
-    if ((s.queuedLen && !backlogFits(want)) || !growBacklog(s, want)) {
+    if (s.queuedLen && (!backlogFits(want) || !growBacklog(s, want))) {
         endSendSlot(s);
         ws.close();
         return;
+    }
+    if (!s.queuedLen && want > s.queuedCap) {   // the first frame always queues, at its own size
+        char* first = static_cast<char*>(platform::alloc(want));
+        if (!first) {
+            endSendSlot(s);
+            ws.close();
+            return;
+        }
+        platform::free(s.queued);
+        s.queued = first;
+        s.queuedCap = want;
     }
     std::memcpy(s.queued + s.queuedLen, hdr, hl);
     if (len) std::memcpy(s.queued + s.queuedLen + hl, payload, len);
@@ -2522,18 +2533,22 @@ void HttpServerModule::queueFrame(int client, uint8_t opcode, const char* payloa
 }
 
 bool HttpServerModule::backlogFits(size_t bytes) {
-    if (bytes > kFrameBacklogMax || !platform::fitsWithReserve(bytes)) return false;
-    // The send heap keeps its headroom, which the waiting send drains into: where the backlog shares it, as internal RAM does on a board with no PSRAM, a backlog eating it stalls that send.
-    const size_t sendFree = platform::freeSendHeap();
-    return sendFree == 0 || sendFree >= bytes + kSendHeadroom;
+    return bytes <= kFrameBacklogMax && platform::fitsWithReserve(bytes);
 }
 
 bool HttpServerModule::growBacklog(Send& s, size_t bytes) {
     if (bytes <= s.queuedCap) return true;
-    size_t cap = s.queuedCap ? s.queuedCap : 1024;
-    while (cap < bytes) cap *= 2;   // doubled, so a growing backlog is copied a few times, not once per frame
+    // Doubled, so a growing backlog is copied a few times rather than per frame, within its bound and the memory there is; else exactly what it needs.
+    size_t cap = std::max(bytes, std::min(s.queuedCap * 2, kFrameBacklogMax));
+    if (cap > bytes && !platform::fitsWithReserve(cap)) cap = bytes;
     char* grown = static_cast<char*>(platform::alloc(cap));
     if (!grown) return false;
+    // The send heap stays above the floor a send writes past: a block taken from it (internal RAM on a board with no PSRAM) that leaves less stalls the send it waits behind.
+    const size_t sendFree = platform::freeSendHeap();
+    if (platform::sendHeapHolds(grown) && sendFree != 0 && sendFree < kSendFloor) {
+        platform::free(grown);
+        return false;
+    }
     if (s.queued) {
         std::memcpy(grown, s.queued, s.queuedLen);
         platform::free(s.queued);

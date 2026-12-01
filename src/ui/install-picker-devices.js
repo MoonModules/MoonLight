@@ -168,7 +168,7 @@ export function firmwareFits(firmware, measured) {
     if (!measured || !measured.firmware || firmware === measured.firmware) return true;
     if (!/^esp32-/.test(measured.firmware) && measured.firmware !== "esp32") return false;
     // The facts name the workaround build for a revision 0 or 1 with PSRAM; a known revision 3, or a board whose PSRAM is 0 MB, runs the plain build.
-    if (firmware === "esp32-rev1-lite") return measured.facts?.revision == null;
+    if (firmware === "esp32-rev1-lite") return measured.facts?.revision == null && measured.facts?.psramMB !== 0;
     return ["esp32-lite", "esp32-ethonly"].includes(firmware);
 }
 

@@ -271,9 +271,11 @@ bool PictureService::prepareBuffers(uint16_t w, uint16_t h, bool writerTask) {
 bool PictureService::waitForLock() {
     // A sleep, not a yield: a yield reaches only equal priorities and above, and the reader holding the lock may run below the worker.
     while (!lock_.tryAcquire()) {
-        if (stop_.load(std::memory_order_acquire)) return false;   // a stop cancels the wait, so a held lock cannot outlast the teardown
+        lockWaiting_.store(true, std::memory_order_relaxed);
+        if (stop_.load(std::memory_order_acquire)) { lockWaiting_.store(false, std::memory_order_relaxed); return false; }   // a stop cancels the wait, so a held lock cannot outlast the teardown
         platform::delayMs(1);
     }
+    lockWaiting_.store(false, std::memory_order_relaxed);
     return true;
 }
 
@@ -372,8 +374,11 @@ void PictureService::dropStalePicture() MM_NONBLOCKING {
 }
 
 void PictureService::release() {
-    // A worker still in its step keeps the source and pictures it reads, its status saying so: the release finishes at the next prepare, or in the destructor, so a disable cannot hang the app or trip the watchdog.
-    if (!stopWorker()) return;
+    // The stop cancels the worker's lock wait, so it leaves within its step; a step past the grace keeps what it reads until the next prepare or the destructor, which no watchdog trips.
+    if (!stopWorker()) {
+        for (uint32_t waited = 0; !workerExited_.load(std::memory_order_acquire) && waited < kExitGraceMs; waited++) platform::delayMs(1);
+        if (!stopWorker()) return;
+    }
     if (activeSource_) {
         activeSource_->close(*this);
         activeSource_->releaseResources();

@@ -58,21 +58,23 @@ enum class TaskPriority : uint8_t {
     Audio = 6,          ///< mmAudio: a lost sample is lost for good, a late frame only late; under the encoder a busy core starved it to a third of its samples
     Hub75Refill = 6,    ///< mmHub75: refills the scan the LCD peripheral clocks out
     OneShotInit = 6,    ///< mmRmtInit: runs at once on the other core and returns
-    FrameEncoder = 5,   ///< mmEncode, mmH264: they feed the drivers, whose every layer is late when they are
+    FrameEncoder = 5,   ///< mmEncode, mmH264: they feed the outputs, which are late when they are
     Install = 5,        ///< urlOta, urlInstall, c6Link: above idle, below the system's critical drivers
     UsbVideoDriver = 5, ///< the UVC driver's task, which the capture task waits on
     Loopback = 5,       ///< the loopback self-test's receive task, which must catch the frame it sends
     RenderWorker = 4,   ///< mmRender: under the drivers, audio and network on the second core
-    UsbDevice = 4,      ///< usbpump, mmUsbMidi, improv: each blocks until its bus has work
+    UsbDevice = 4,      ///< usbpump, mmUsbMidi (its client task takes the same), improv: each blocks until its bus has work
     Picture = 3,        ///< mmPicCap: a picture a few ms late is invisible, while a held encoder or render worker stalls every layer
     StorageFormat = 2,  ///< sdFormat: one above the render loop, the textbook favoring of an I/O-bound task
     Hdmi = 2,           ///< mmHdmi: scales a frame handed over, away from the render loop
     Background = 1,     ///< receivers, jsonFetch: network lookups off every frame's path
+    RenderLoop = 1,     ///< the main task, ESP-IDF's app_main, which runs the render loop; started by the system, named here for the order
 };
 // The order the comments above rely on, checked where it is stated: a soft deadline under a harder one.
 static_assert(TaskPriority::Picture < TaskPriority::RenderWorker && TaskPriority::RenderWorker < TaskPriority::FrameEncoder
-              && TaskPriority::FrameEncoder < TaskPriority::Audio && TaskPriority::Audio < TaskPriority::NetworkIo,
-              "core 1's tasks run by deadline: picture, render worker, encoder, audio, network");
+              && TaskPriority::FrameEncoder < TaskPriority::Audio && TaskPriority::Audio < TaskPriority::NetworkIo
+              && TaskPriority::RenderLoop < TaskPriority::StorageFormat && TaskPriority::RenderLoop < TaskPriority::Picture,
+              "tasks run by deadline: render loop, picture, render worker, encoder, audio, network");
 
 /// An opaque handle to a spawned task, keeping FreeRTOS types out of the header.
 struct WorkerTask { void* impl = nullptr; };

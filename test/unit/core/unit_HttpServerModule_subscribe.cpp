@@ -635,7 +635,7 @@ TEST_CASE("a backlog past its bound closes the client") {
 TEST_CASE("a backlog that would take the send heap's headroom closes the client") {
     Unstall unstall;
     SubscribedToB b;
-    mm::platform::setTestFreeSendHeap(mm::HttpServerModule::kSendFloor);   // the send waits, and the backlog would share its heap
+    mm::platform::setTestFreeSendHeap(mm::HttpServerModule::kSendFloor - 1);   // below the floor: the send waits, and the backlog shares its heap
     sendWidePatches(b.sv, 4);
     mm::platform::setTestFreeSendHeap(0);
     CHECK(lastWideValue(b.c).empty());

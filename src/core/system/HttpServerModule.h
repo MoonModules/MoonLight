@@ -53,7 +53,7 @@ namespace ui { struct EmbeddedFile; }   // one served UI file, from the generate
 ///
 /// A binary frame drains in memory-adaptive chunks per client per 20 ms tick. A large frame so crosses several ticks without a loop waiting on a socket, and still arrives as one message.
 ///
-/// One preview frame is in flight and a new offer meanwhile is dropped. On `/ws` a client's frames queue behind the one leaving while memory holds them (backlogFits), past which the client is closed and reconnects to a fresh document. Besides that bound, a client is closed on a real error, a FIN or the stall guard, so a slow one stays.
+/// One preview frame is in flight and a new offer meanwhile is dropped. On `/ws` a client's frames queue behind the one leaving while memory holds them (backlogFits, growBacklog), past which the client is closed and reconnects to a fresh document. Besides that bound, a client is closed on a real error, a FIN or the stall guard, so a slow one stays.
 ///
 /// ## What a preview client may send back
 ///
@@ -526,9 +526,9 @@ private:
     int sendTurn_ = 0;   ///< where the next tick's drain starts
     /// The frames waiting behind one in flight that a control client may hold, a bound on RAM: a few seconds of a busy page's patches, whose lists go whole at 4 to 10 KB each.
     static constexpr size_t kFrameBacklogMax = 32768;
-    /// Whether a backlog of `bytes` fits: within kFrameBacklogMax, a block above the heap reserve, and the send heap's headroom left where the two share RAM.
+    /// Whether a backlog of `bytes` fits: within kFrameBacklogMax and a block above the heap reserve.
     static bool backlogFits(size_t bytes);
-    /// Grow client send `s`'s backlog block to hold `bytes`, doubling it; false when memory refuses.
+    /// Grow client send `s`'s backlog block to hold `bytes`, doubling it where memory allows; false when memory refuses, or when the block leaves the send heap under kSendFloor.
     static bool growBacklog(Send& s, size_t bytes);
     /// Answer with `header`, then `data`, a heap block of `len` bytes the send frees once it is out; freed here when no slot takes it.
     void answerBlock(platform::TcpConnection& conn, const char* header, char* data, size_t len);

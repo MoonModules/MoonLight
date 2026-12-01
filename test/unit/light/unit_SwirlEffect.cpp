@@ -375,7 +375,7 @@ TEST_CASE("SwirlEffect needs the audio analysis only while a slot reads it") {
     fx.add(e);
     const auto demands = [&e] {
         uint8_t bits = 0;
-        for (const mm::ModuleResource* r = e.resources(); r; r = r->nextResource()) bits |= r->demandsOf(mm::AudioDemand::kProvider);
+        for (const mm::ModuleResource* r = e.resources(); r; r = r->nextResource()) bits |= r->demandsOf(mm::AudioDemand::kProvider, nullptr, true);
         return bits;
     };
     const auto change = [&e](const char* name) {   // as the scheduler reacts: the change runs, then the prepare question

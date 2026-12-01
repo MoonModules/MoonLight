@@ -21,8 +21,10 @@ processes:
         when: { manual: "Click an empty pad, or right-click a full one; on a touchscreen, press and hold it." }
       - id: save
         say: Save the current state on the pad.
-        when: { manual: "Give it a name, pick its container and press save current state here." }
+        when: { manual: "Pick its container, keep or change the name it proposes, and press save current state here, or Enter." }
         detail: |
+          The proposed name is the container's first effect, modifier, layout or driver you added, with their count when there are more, as `Planes (3)`.
+
           Effects is a look, Layouts a geometry, Drivers a hardware setup, Services a service configuration. One container per save keeps a look portable: an Effects preset applies on any board, since it carries no pins.
 
           Any card saves itself too: its `{ }` button, a name and **save as preset** put that card alone on the first free pad.
@@ -37,6 +39,7 @@ processes:
         detail: |
           - **What it holds:** apply it, change the cards, then press **save current state over it**.
           - **Its name:** edit **name**; it applies on Enter.
+          - **Its file:** press **edit file**, which opens it in the File Manager's editor.
           - **Delete it:** press **delete preset**.
           - **Move it:** drag it onto another pad, which swaps the two.
       - id: list-api

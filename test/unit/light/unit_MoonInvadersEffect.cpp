@@ -66,7 +66,7 @@ TEST_CASE("MoonInvaders needs the audio analysis only while audioReactive is on"
     mm::EffectOnGrid<mm::MoonInvadersEffect> fx(32, 32);
     const auto demanded = [&fx] {
         uint8_t bits = 0;
-        for (const mm::ModuleResource* r = fx.e.resources(); r; r = r->nextResource()) bits |= r->demandsOf(mm::AudioDemand::kProvider);
+        for (const mm::ModuleResource* r = fx.e.resources(); r; r = r->nextResource()) bits |= r->demandsOf(mm::AudioDemand::kProvider, nullptr, true);
         return (bits & mm::AudioDemand::bitOf(mm::AudioFeature::Bands)) != 0;
     };
     fx.e.audioReactive = true;

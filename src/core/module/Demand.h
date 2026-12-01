@@ -6,7 +6,7 @@
 
 namespace mm {
 
-/// One module's need for a feature another module computes: the provider, named by its type, computes a feature only while some module needs it, @xref{a-feature-runs-while-something-needs-it}.
+/// One module's need for a feature another module computes: the provider, named by its type and, where several run, by its instance, computes a feature only while some module needs it, @xref{a-feature-runs-while-something-needs-it}.
 ///
 /// @technical
 ///
@@ -28,12 +28,12 @@ public:
 
     /// Need the feature, or not; a change marks the provider, which hears of it at the next frame boundary.
     void set(bool on);
-    /// Address the need to the provider instance named `name`, a buffer the owner keeps, or to the default instance when null or empty; a change tells the providers.
+    /// Address the need to the provider instance named `name`, a buffer the owner keeps, or to the default instance when null or empty; each call tells the providers, since the buffer's contents may change under one pointer.
     void setTarget(const char* name);
     /// Whether the need is on.
     bool on() const { return on_; }
     /// The feature's bit while the need is on and addressed to `provider`, and to `instance` when one is named (`isDefault` when it serves an unnamed need).
-    uint8_t demandsOf(const char* provider, const char* instance = nullptr, bool isDefault = true) const override;
+    uint8_t demandsOf(const char* provider, const char* instance, bool isDefault) const override;
 
 protected:
     /// The module's release: the need goes with it.

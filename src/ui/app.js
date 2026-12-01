@@ -3412,11 +3412,15 @@ function openPadEditor(anchorEl, moduleName, ctrlName, item, slot) {
     const filled = item != null;
     openSurfacePopup(anchorEl, filled ? `pad: ${item.name}` : `pad ${slot + 1} (empty)`, (body, close) => {
         if (filled) {
-            // The preset row's own name field, renamed once the name is committed.
+            // The preset row's own name field, renamed once the name is committed; the name the device accepted is what its file is called.
+            let acceptedName = item.name;
+            let renaming = Promise.resolve();
             body.appendChild(createControl(`${moduleName}/${ctrlName}/${item.id}`, null,
                 { name: "name", type: "text", value: item.name || "", commitOnChange: true },
                 async (field, value) => {
-                    const ok = await listSetField(moduleName, ctrlName, item.id, field, value);
+                    renaming = listSetField(moduleName, ctrlName, item.id, field, value);
+                    const ok = await renaming;
+                    if (ok) acceptedName = value;
                     refetchState();
                     return ok;
                 }));
@@ -3444,9 +3448,10 @@ function openPadEditor(anchorEl, moduleName, ctrlName, item, slot) {
             const edit = document.createElement("button");
             edit.className = "surface-popup-secondary";
             edit.textContent = "edit file";
-            edit.addEventListener("click", () => {
+            edit.addEventListener("click", async () => {
+                await renaming;   // a rename still on its way names the file to open
                 close();
-                openFileEditor(presetFilePath(item.name));
+                openFileEditor(presetFilePath(acceptedName));
             });
             body.appendChild(edit);
 
@@ -3475,6 +3480,7 @@ function openPadEditor(anchorEl, moduleName, ctrlName, item, slot) {
             saveBtn.textContent = "save current state here";
             saveBtn.addEventListener("click", async () => {
                 if (!nameIn.value.trim()) { nameIn.focus(); return; }
+                if (!confirmPresetName(nameIn.value.trim())) return;
                 if (!await savePresetFrom(container(), nameIn.value.trim(), slot)) { refusedName(nameIn); return; }
                 close();
                 refetchState();
@@ -3543,8 +3549,31 @@ function presetNameControl(placeholder) {
     return { row, input };
 }
 
+/// The names of the presets on the pads now.
+function presetNames() {
+    const mod = allModules().find(m => m.name === presetModuleName());
+    return ((mod?.controls || []).find(c => c.name === "presets")?.value || []).map(r => r.name);
+}
+
+/// `name`, or `name 2`, `name 3` and on when a pad holds it already, so a proposal leaves every preset in place; within the 31 bytes a name may hold.
+function uniquePresetName(name) {
+    const taken = new Set(presetNames());
+    if (!taken.has(name)) return name;
+    for (let n = 2; ; n++) {
+        const suffix = ` ${n}`;
+        const candidate = name.slice(0, 31 - suffix.length) + suffix;
+        if (!taken.has(candidate)) return candidate;
+    }
+}
+
+/// Whether saving under `name` may go ahead: a name another pad holds replaces that preset, so the user confirms it.
+function confirmPresetName(name) {
+    return !presetNames().includes(name) || window.confirm(`A preset named "${name}" is on another pad. Replace it?`);
+}
+
 /// Show `name` in the save form's name field and set the device's `name` control to it, which the field mirrors: a state push then keeps it.
 function proposeName(input, name) {
+    name = uniquePresetName(name);
     input.value = name;
     const control = presetModuleName();
     if (control) sendControl(control, "name", name);
@@ -3620,6 +3649,7 @@ async function openDocumentPopup(anchorEl, moduleName) {
             save.textContent = "save as preset";
             save.addEventListener("click", async () => {
                 if (!nameIn.value.trim()) { nameIn.focus(); return; }
+                if (!confirmPresetName(nameIn.value.trim())) return;
                 if (!await savePresetFrom(moduleName, nameIn.value.trim())) { refusedName(nameIn); return; }
                 close();
                 refetchState();
@@ -6853,7 +6883,6 @@ function renderGallery(host, mod) {
     host.appendChild(box);
 
     const presetsCtrl = () => (findModule(mod.name)?.controls || []).find(c => c.name === "presets");
-    const presetNames = () => (presetsCtrl()?.value || []).map(r => r.name);
     const freePads = () => {
         const c = presetsCtrl();
         return (c?.gridCols || 8) * (c?.gridRows || 8) - (c?.value || []).length;

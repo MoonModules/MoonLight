@@ -133,6 +133,8 @@ size_t freeSendHeap() {
 
 size_t internalFreeFloor() { return networkInPsram() ? kInternalFreeFloorPsramNet : kInternalFreeFloor; }
 
+bool sendHeapHolds(const void* p) { return ptrIsPsram(p) == networkInPsram(); }
+
 // One memory type from one heap walk: free, the largest block and the block headers (used but allocated to no one) all come from the same info.
 static HeapType readType(uint32_t caps) {
     multi_heap_info_t info = {};

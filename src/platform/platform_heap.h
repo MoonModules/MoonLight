@@ -85,6 +85,8 @@ size_t freeHeap();
 size_t freeInternalHeap();
 /// Free bytes of the pool lwIP queues unacknowledged TCP segments into: PSRAM where the board has it and `CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP` routes lwIP there, internal RAM otherwise; 0 where unreported.
 size_t freeSendHeap();
+/// Whether block `p` came from the pool freeSendHeap reports, so holding it shrinks what a send can queue.
+bool sendHeapHolds(const void* p);
 /// Largest contiguous block of any memory type, PSRAM included.
 size_t maxAllocBlock();
 /// Largest contiguous block of internal RAM, the scarce one, so this is the memory-pressure KPI.

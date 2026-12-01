@@ -303,11 +303,12 @@ TEST_CASE("a release while a reader holds the one picture ends the worker withou
     {
         const mm::PictureService::Reader held;   // the effect's read, held while the worker wants to write
         REQUIRE(held);
-        std::this_thread::sleep_for(std::chrono::milliseconds(100));   // the worker reaches its wait for the lock
+        for (int i = 0; i < 200 && !svc.waitingForLockForTest(); i++) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        REQUIRE(svc.waitingForLockForTest());   // the worker is in its wait for the lock
         svc.release();
         bool ended = false;
         for (int i = 0; i < 200 && !ended; i++) {
-            ended = !svc.workerRunningForTest();
+            ended = svc.workerExitedForTest();
             if (!ended) std::this_thread::sleep_for(std::chrono::milliseconds(10));
         }
         CHECK(ended);   // the lock is still held here

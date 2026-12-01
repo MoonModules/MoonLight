@@ -9,9 +9,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <iterator>   // std::begin, std::end over the fixed argument lists
 #include <mutex>
 #include <string>
-#include <iterator>   // std::begin, std::end over the fixed argument lists
 #include <vector>
 
 #ifdef _WIN32
@@ -48,7 +48,7 @@ struct HostVideoImpl {
     pid_t pid = -1;
     int stdoutFd = -1;
 #endif
-    char scaleArg[64] = {};   // ffmpeg's filter and rate arguments, held here rather than on the opening call's stack
+    char scaleArg[64] = {};   // ffmpeg's filter and rate arguments, held here so the opening call's frame stays under 512 bytes
     char fpsArg[16] = {};
 };
 
@@ -146,7 +146,7 @@ bool spawnFfmpegPosix(HostVideoImpl& impl, const std::string& osPath,
     static constexpr const char* kTail[] = {"-an", "-sn", "-dn", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"};
     std::vector<const char*> argv(std::begin(kHead), std::end(kHead));
     if (loop) { argv.push_back("-stream_loop"); argv.push_back("-1"); }
-    for (const char* a : {"-i", osPath.c_str(), "-r", static_cast<const char*>(impl.fpsArg), "-vf", static_cast<const char*>(impl.scaleArg)}) argv.push_back(a);
+    argv.insert(argv.end(), {"-i", osPath.c_str(), "-r", impl.fpsArg, "-vf", impl.scaleArg});
     argv.insert(argv.end(), std::begin(kTail), std::end(kTail));
     argv.push_back(nullptr);
     return spawnPosixChild("ffmpeg", argv.data(), impl.stdoutFd, impl.pid);

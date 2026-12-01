@@ -117,7 +117,7 @@ public:
     void onDemandChanged() override;
     /// Drop stale live frames and run once-a-second source housekeeping.
     void tick1s() MM_NONBLOCKING override;
-    /// Stop the worker, close the active source, and free all dynamic resources.
+    /// Stop the worker, close the active source, and free its resources; a worker still in its step after kExitGraceMs keeps them until the next prepare or the destructor.
     void release() override;
 
     /// True when a reader demands pictures (or test override is active).
@@ -126,8 +126,10 @@ public:
     void setShownForTest(bool on) { shownForTest_ = on; }
     /// Return the active constructed PictureSource for unit tests.
     PictureSource* activeSourceForTest() { return activeSource_; }
-    /// Whether the worker task still runs its loop, for a test.
-    bool workerRunningForTest() const { return !workerExited_.load(std::memory_order_acquire); }
+    /// Whether a writer waits for the frame lock now, for a test that must reach that wait.
+    bool waitingForLockForTest() const { return lockWaiting_.load(std::memory_order_relaxed); }
+    /// Whether the worker task has left its loop, for a test.
+    bool workerExitedForTest() const { return workerExited_.load(std::memory_order_acquire); }
     /// Select a registered source by its label (e.g. "gif", "test pattern", "usb capture", "video"); returns true if found.
     bool selectSourceByName(const char* name);
 
@@ -178,6 +180,7 @@ public:
 
 private:
     static constexpr uint32_t kFrameWaitMs = 50;
+    static constexpr uint32_t kExitGraceMs = 2000;   ///< how long a release waits for the worker's step to end, well inside the watchdog
 
     MoonModule& owner() override { return *this; }
     uint16_t targetWidth() const override { return width; }
@@ -233,6 +236,7 @@ private:
     platform::WorkerTask task_{};
     std::atomic<bool> stop_{false};
     std::atomic<bool> workerExited_{true};   // the worker's last act, so a stop that detached frees a source or buffer only once the worker is gone
+    std::atomic<bool> lockWaiting_{false};   // a writer waits for the frame lock, which a test reaches before it stops the worker
     bool stopPending_ = false;
     std::atomic<uint32_t> lastFrameMs_{0};
     bool shownForTest_ = false;

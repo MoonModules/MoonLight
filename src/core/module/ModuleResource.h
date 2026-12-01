@@ -21,7 +21,7 @@ public:
     ModuleResource& operator=(ModuleResource&&) = delete;
 
     /// The features this resource asks of the module of type `provider`, a bit each by the provider's numbering; none for a buffer. With `instance` named, only what is addressed to that instance, `isDefault` when it serves an unnamed need.
-    virtual uint8_t demandsOf(const char* /*provider*/, const char* /*instance*/ = nullptr, bool /*isDefault*/ = true) const { return 0; }
+    virtual uint8_t demandsOf(const char* /*provider*/, const char* /*instance*/, bool /*isDefault*/) const { return 0; }
     /// The next resource of the same module, null at the end.
     const ModuleResource* nextResource() const { return next_; }
 

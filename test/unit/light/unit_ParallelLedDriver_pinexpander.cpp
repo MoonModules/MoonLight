@@ -383,13 +383,15 @@ TEST_CASE("a give-up retry leaves alone a buffer whose transfer the peripheral s
     const uint8_t* live = peripheral.busBuffer(0);
     REQUIRE(live != nullptr);
     const std::vector<uint8_t> snapshot(live, live + peripheral.busCapacity());
+    std::memset(src.data(), 0x55, src.bytes());   // a new picture, so an encode over the live buffer would change it
     for (int i = 0; i < 200; i++) d.tick();   // past the give-up and several of its retries
     CHECK(peripheral.transmitCount() == 1u);
     CHECK(std::vector<uint8_t>(live, live + peripheral.busCapacity()) == snapshot);
 
-    peripheral.abandonRefused = false;   // the peripheral lets go: the next retry sends again
+    peripheral.abandonRefused = false;   // the peripheral lets go: the next retry encodes the new picture and sends it
     for (int i = 0; i < 60; i++) d.tick();
     CHECK(peripheral.transmitCount() > 1u);
+    CHECK(std::vector<uint8_t>(live, live + peripheral.busCapacity()) != snapshot);
 }
 
 // Giving up must not be permanent: the user fixes the setting that broke the bus, the driver rebuilds, and the LEDs come back, no reboot (the live-reconfiguration rule).
