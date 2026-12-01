@@ -62,6 +62,8 @@ public:
     virtual bool busTransmit(uint8_t i, size_t bytes) = 0;
     /// Block up to `ms` for buffer `i`'s in-flight transfer to complete.
     virtual bool busWait(uint8_t i, uint32_t ms) = 0;
+    /// Give up on buffer `i`'s transfer, true when the buffer may be written again; by default a transfer that missed its wait is taken as wedged and its buffer as free.
+    virtual bool busAbandon(uint8_t /*i*/) { return true; }
     /// The most recent DMA transfer's wire time (µs): the WS2812 output floor.
     virtual uint32_t busLastTransmitUs() const = 0;
     /// Whether this backend has a loopback self-test; false makes the driver say so rather than run one.

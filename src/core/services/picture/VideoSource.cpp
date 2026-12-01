@@ -67,7 +67,7 @@ void VideoSource::releaseResources() {
     files_.release();
 }
 
-void VideoSource::publishStatus(PictureSourceHost& host) {
+void VideoSource::publishStatus(PictureSourceHost& host) MM_NONBLOCKING {
     const bool warn = knobs_.formatStateStatus(files_, dstW_, dstH_, "video error: ", status_, sizeof(status_));
     host.setSourceStatus(status_, warn ? MoonModule::Severity::Warning : MoonModule::Severity::Status);
 }
@@ -168,11 +168,14 @@ bool VideoSource::decodeDemuxFrame(PictureSourceHost& host, uint8_t* buf, bool& 
     return true;
 }
 
+// The reason a frame's write was canceled by a stop, told apart from a decode failure by its address.
+static constexpr const char* kWriteCanceled = "write canceled";
+
 bool VideoSource::decodeOneFrame(PictureSourceHost& host, bool& outEof, const char*& outErr) {
     outEof = false;
     outErr = nullptr;
     uint8_t* buf = host.beginWrite();
-    if (!buf) return false;
+    if (!buf) { outErr = kWriteCanceled; return false; }
 
     const Backend b = backend_.load(std::memory_order_relaxed);
     if (b == Backend::External) {
@@ -244,10 +247,11 @@ void VideoSource::stepTask(PictureSourceHost& host, uint32_t waitMs) {
         return;
     }
     if (eof) { handleEndOfFile(posMs, now); return; }
+    if (err == kWriteCanceled) return;   // a stop canceled the write: the worker ends, no decode failed
     failWorker(err);
 }
 
-void VideoSource::tick1s(PictureSourceHost& host) {
+void VideoSource::tick1s(PictureSourceHost& host) MM_NONBLOCKING {
     if (active_) publishStatus(host);
 }
 

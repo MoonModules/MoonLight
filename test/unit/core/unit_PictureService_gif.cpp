@@ -286,6 +286,56 @@ TEST_CASE("a GIF that asks to loop forever plays once with loop off") {
     svc.release();
 }
 
+// A stop cancels the worker's wait for the frame lock: with one picture and a reader holding it, a release returns and the worker ends while the lock is still held.
+TEST_CASE("a release while a reader holds the one picture ends the worker without waiting on the reader") {
+    TempFs fs;
+    const uint8_t red[3] = {220, 10, 20};
+    const uint8_t green[3] = {10, 230, 30};
+    fs.writeGif("/gifs/anim.gif", makeSolidGif(8, 8, red, green, /*delayCs=*/2));
+    mm::PictureService svc;
+    REQUIRE(svc.selectSourceByName("gif"));
+    svc.defineControls();
+    svc.setShownForTest(true);
+    mm::platform::setTestMaxAllocBlock(8u * 8u * 3u - 1u);   // no block for the second picture: the writer takes the lock
+    svc.prepare();
+    mm::platform::setTestMaxAllocBlock(0);
+    REQUIRE_FALSE(svc.twoBuffers());
+    {
+        const mm::PictureService::Reader held;   // the effect's read, held while the worker wants to write
+        REQUIRE(held);
+        for (int i = 0; i < 200 && !svc.waitingForLockForTest(); i++) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        REQUIRE(svc.waitingForLockForTest());   // the worker is in its wait for the lock
+        svc.release();
+        bool ended = false;
+        for (int i = 0; i < 200 && !ended; i++) {
+            ended = svc.workerExitedForTest();
+            if (!ended) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        CHECK(ended);   // the lock is still held here
+    }
+    svc.release();   // the deferred release, if the first one deferred, completes now the worker is gone
+}
+
+// A GIF's canvas is its own logical screen: one larger than the free memory, as a 320x320 file is on a classic ESP32, says so instead of staying dark (found on the bench, 2026-11-30).
+TEST_CASE("a GIF too large for the free memory says so in the status") {
+    TempFs fs;
+    const uint8_t red[3] = {220, 10, 20};
+    fs.writeGif("/gifs/big.gif", makeSolidGif(300, 300, red, nullptr));   // a 270000-byte canvas
+
+    mm::PictureService svc;
+    REQUIRE(svc.selectSourceByName("gif"));
+    svc.defineControls();
+    svc.setShownForTest(true);
+    mm::platform::setTestAllocRefusedFrom(100000);   // room for the decoder and the file list, none for the canvas
+    svc.prepare();
+    mm::platform::setTestAllocRefusedFrom(0);
+    CHECK(readNamed().w == 0);   // no picture
+    REQUIRE(svc.status() != nullptr);
+    CHECK(std::string(svc.status()) == "not enough memory for a 300x300 GIF");
+    CHECK(svc.severity() == mm::MoonModule::Severity::Error);
+    svc.release();
+}
+
 // A playing file replaced by one of another size, as a copy over it from the computer's file manager does: the next loop finds the new size and asks for a prepare, which sizes the pictures for it.
 TEST_CASE("a playing GIF replaced by one of another size is opened again at its new size" * doctest::skip(kOpenFilesLocked)) {
     TempFs fs;

@@ -80,7 +80,7 @@ void workerTrampoline(void* arg) {
 }  // namespace
 
 bool spawnPinnedTask(WorkerTask& t, const char* name, WorkerFn fn, void* user,
-                     size_t stackBytes, uint8_t priority, int core) {
+                     size_t stackBytes, TaskPriority priority, int core) {
     auto* w = new (std::nothrow) EspWorker();
     if (!w) return false;
     w->fn = fn;

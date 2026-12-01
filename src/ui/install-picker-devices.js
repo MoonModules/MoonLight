@@ -154,7 +154,7 @@ export function measuredFirmware(family, facts) {
     const said = factsNote(facts);
     const rule = FIRMWARE_BY_FAMILY[family];
     const firmware = rule ? rule(facts) : null;
-    if (firmware) return { firmware, note: `${said}: ${firmware}` };
+    if (firmware) return { firmware, facts, note: `${said}: ${firmware}` };
     const why = !rule ? `no firmware rule for ${family}`
               : !facts.flashMB ? "pick the device, which names its firmware"
               : "PSRAM outside the package has an interface this cannot read, so pick the device";
@@ -162,13 +162,14 @@ export function measuredFirmware(family, facts) {
 }
 
 // Whether `firmware`, a chosen device's, runs on the board whose facts named `measured` (measuredFirmware): the firmware the facts
-// name, or one that runs on every board of its chip: the classic's 4 MB tier, Ethernet-only and cache-workaround builds.
-// Anything else differs from the board in a fact the note names.
+// name, or one that runs on every board of its chip: the classic's 4 MB tier and Ethernet-only builds, and the cache-workaround
+// build while the revision is unknown. Anything else differs from the board in a fact the note names.
 export function firmwareFits(firmware, measured) {
     if (!measured || !measured.firmware || firmware === measured.firmware) return true;
-    return /^esp32-/.test(measured.firmware) || measured.firmware === "esp32"
-        ? ["esp32-lite", "esp32-ethonly", "esp32-rev1-lite"].includes(firmware)
-        : false;
+    if (!/^esp32-/.test(measured.firmware) && measured.firmware !== "esp32") return false;
+    // The facts name the workaround build for a revision 0 or 1 with PSRAM; a known revision 3, or a board whose PSRAM is 0 MB, runs the plain build.
+    if (firmware === "esp32-rev1-lite") return measured.facts?.revision == null && measured.facts?.psramMB !== 0;
+    return ["esp32-lite", "esp32-ethonly"].includes(firmware);
 }
 
 // The devices a detected board can be: its chip's, narrowed by what it measured to those with a firmware that runs on it (firmwareFits);

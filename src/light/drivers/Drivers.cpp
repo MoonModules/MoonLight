@@ -508,7 +508,7 @@ void Drivers::startEncodeTask() {
     encodeDone_.store(true, std::memory_order_release);
     platform::signalCreate(encodeDoneSignal_);   // kept until Drivers goes, as a worker detached on a stop timeout may still give it; refused, the render loop yields
     // 5 KB: drivers own their DMA buffers and a network driver sends from its own task, so the encode loops stay light, measured at 1 to 1.4 KB.
-    if (!platform::spawnPinnedTask(encodeTask_, "mmEncode", &encodeTrampoline, this, 5120, 5, 1))
+    if (!platform::spawnPinnedTask(encodeTask_, "mmEncode", &encodeTrampoline, this, 5120, platform::TaskPriority::FrameEncoder, 1))
         renderSplitActive_ = false;   // couldn't create the task → inline path
 }
 

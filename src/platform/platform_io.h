@@ -119,7 +119,7 @@ void irStop();
 bool irChannelReady(uint16_t pin);
 
 /// Whether RMT LEDs' high-priority refill owns the RMT interrupt, which an IR receiver on RMT shares: the classic ESP32 and the C3.
-bool irBlockedByLedRefill();
+bool irBlockedByLedRefill() MM_NONBLOCKING;
 /// Make irBlockedByLedRefill answer `blocked` on the host, so the IR service's status is testable.
 void setTestIrBlockedByLedRefill(bool blocked);
 

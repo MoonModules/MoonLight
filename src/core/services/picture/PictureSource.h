@@ -28,11 +28,11 @@ public:
     /// Direct pointer to the front buffer right after a synchronous `prepareBuffers(w, h, false)` call.
     virtual uint8_t* frontBuffer() = 0;
     /// True when double-buffering succeeded.
-    virtual bool twoBuffers() const = 0;
+    virtual bool twoBuffers() const MM_NONBLOCKING = 0;
     /// Buffer width allocated by the last `prepareBuffers`.
-    virtual uint16_t bufWidth() const = 0;
+    virtual uint16_t bufWidth() const MM_NONBLOCKING = 0;
     /// Buffer height allocated by the last `prepareBuffers`.
-    virtual uint16_t bufHeight() const = 0;
+    virtual uint16_t bufHeight() const MM_NONBLOCKING = 0;
 
     /// Acquire the write buffer (back buffer, or locked single buffer).
     virtual uint8_t* beginWrite() = 0;
@@ -44,14 +44,14 @@ public:
     /// Record the clock time of the latest live frame arrival for stale-picture dropping.
     virtual void markFrameArrived() = 0;
     /// True while the worker task is active.
-    virtual bool workerRunning() const = 0;
+    virtual bool workerRunning() const MM_NONBLOCKING = 0;
 
     /// Surface status text and severity on the owning service card.
-    virtual void setSourceStatus(const char* text, MoonModule::Severity sev) = 0;
+    virtual void setSourceStatus(const char* text, MoonModule::Severity sev) MM_NONBLOCKING = 0;
     /// Clear the status message on the owning service card.
-    virtual void clearSourceStatus() = 0;
+    virtual void clearSourceStatus() MM_NONBLOCKING = 0;
     /// Schedule a re-prepare of the owning service on the next frame boundary.
-    virtual void requestServicePrepare() = 0;
+    virtual void requestServicePrepare() MM_NONBLOCKING = 0;
     /// Rebuild the owning service's controls (e.g. after a file list rescan).
     virtual void rebuildServiceControls() = 0;
 };
@@ -70,7 +70,7 @@ public:
     /// True when the source blocks on I/O or decode and runs on the pinned worker task.
     virtual bool runsInTask() const = 0;
     /// True for live push sources (USB capture, network streams) whose picture drops after `staleMs` of silence.
-    virtual bool isLive() const = 0;
+    virtual bool isLive() const MM_NONBLOCKING = 0;
     /// True when the source sets picture dimensions from its media rather than the service's width and height controls.
     virtual bool ownsCanvasSize() const { return false; }
     /// Stack size in bytes for the pinned worker task when `runsInTask()` is true.
@@ -95,7 +95,7 @@ public:
     /// Worker-task body for `runsInTask() == true` sources: await up to `waitMs`, decode into `beginWrite()`, publish.
     virtual void stepTask(PictureSourceHost& /*host*/, uint32_t /*waitMs*/) {}
     /// Once-a-second housekeeping on the main thread (status updates, hotplug detection).
-    virtual void tick1s(PictureSourceHost& /*host*/) {}
+    virtual void tick1s(PictureSourceHost& /*host*/) MM_NONBLOCKING {}
 };
 
 }  // namespace mm

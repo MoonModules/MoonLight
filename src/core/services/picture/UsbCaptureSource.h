@@ -19,7 +19,7 @@ public:
     /// Blocks on USB/V4L2 frame capture on PictureService's pinned worker task.
     bool runsInTask() const override { return true; }
     /// Live capture source whose picture drops after `staleMs` of silence.
-    bool isLive() const override { return true; }
+    bool isLive() const MM_NONBLOCKING override { return true; }
 
     /// Frames a second asked of a capture device, which streams the nearest rate it offers.
     uint8_t fps = 30;
@@ -41,7 +41,7 @@ public:
     /// Wait up to `waitMs` for a captured MJPEG frame, decode it, and publish.
     void stepTask(PictureSourceHost& host, uint32_t waitMs) override;
     /// Refresh capture FPS/drop status and react to grabber hotplug events.
-    void tick1s(PictureSourceHost& host) override;
+    void tick1s(PictureSourceHost& host) MM_NONBLOCKING override;
 
 private:
     platform::VideoCaptureHandle capture_{};

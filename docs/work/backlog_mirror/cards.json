@@ -20,6 +20,26 @@
   "number": null
  },
  {
+  "title": "The File Manager uploads any size the destination holds: FSEQ show files over 256 KB (Macho_roller, 2026-11-30)",
+  "area": "",
+  "module": "",
+  "kind": "",
+  "status": "Backlog",
+  "process": "",
+  "card": "https://github.com/users/MoonModules/projects/5?pane=issue&itemId=324351136",
+  "number": null
+ },
+ {
+  "title": "The P4's parallel transpose in the BitScrambler: measure its share of a frame first (troyhacks, 2026-11-30)",
+  "area": "",
+  "module": "",
+  "kind": "",
+  "status": "Backlog",
+  "process": "",
+  "card": "https://github.com/users/MoonModules/projects/5?pane=issue&itemId=323768247",
+  "number": null
+ },
+ {
   "title": "`applyControlValue` should say whether the value changed (2026-10-03)",
   "area": "Core",
   "module": "",
@@ -1874,7 +1894,7 @@
   "area": "Process and docs",
   "module": "",
   "kind": "",
-  "status": "Backlog",
+  "status": "In progress",
   "process": "",
   "card": "https://github.com/users/MoonModules/projects/5?pane=issue&itemId=323259104",
   "number": null

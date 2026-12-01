@@ -200,6 +200,7 @@ extern char** environ;   // posix_spawnp wants the environment explicitly
 #include "platform/select_wait.h"   // the select() wait the ESP32 shares
 #include "host_mdns.h"   // the responder a host lends the mDNS calls
 #include "platform/host/host_address.h"   // which held address is the LAN's
+#include "platform/host/host_fs.h"        // hostFsPath, defined here
 
 namespace mm::platform {
 
@@ -502,6 +503,7 @@ void setTestFreeSendHeap(size_t bytes) { testFreeSend.store(bytes, std::memory_o
 size_t freeSendHeap() {
     return testFreeSend.load(std::memory_order_relaxed);   // 0 = not meaningful on host (unlimited), unless a test sets it
 }
+bool sendHeapHolds(const void* /*p*/) { return true; }   // one heap, which a test's send-heap figure stands for
 
 size_t internalFreeFloor() { return kInternalFreeFloor; }   // the floor of a board whose network shares internal RAM, which the tests size against
 
@@ -567,7 +569,7 @@ static std::atomic<bool> testSpawnFails{false};
 void setTestSpawnFails(bool fail) { testSpawnFails.store(fail, std::memory_order_relaxed); }
 
 bool spawnPinnedTask(WorkerTask& t, const char* name, WorkerFn fn, void* user,
-                     size_t /*stackBytes*/, uint8_t /*priority*/, int /*core*/) {
+                     size_t /*stackBytes*/, TaskPriority /*priority*/, int /*core*/) {
     if (testSpawnFails.load(std::memory_order_relaxed)) return false;
     auto* w = new (std::nothrow) HostWorker();
     if (!w) return false;
@@ -1187,9 +1189,10 @@ bool sdCardReadableForTest_ = true;
 bool sdFormatHeldForTest_ = false;
 SdMountError sdMountError_ = SdMountError::None;
 SdFormatState sdFormatState_ = SdFormatState::Idle;
+}
 
 // Map an API path onto the root, normalize it, and reject one that escapes; an empty result reads as failure, which callers already handle.
-std::filesystem::path toFsPath(const char* path) {
+std::filesystem::path hostFsPath(const char* path) {
     if (!path) return {};
     while (*path == '/') path++;  // strip any number of leading slashes
     if (!sdMounted_ && isSdPath(path)) return {};   // mirrors a real card not inserted
@@ -1201,11 +1204,10 @@ std::filesystem::path toFsPath(const char* path) {
     if (r != rootNormal.end()) return {};  // candidate diverges before consuming all of rootNormal
     return candidate;
 }
-}
 
 void fsSetRoot(const char* path) {
     fsRoot_ = (path && *path) ? std::filesystem::path(path) : defaultRoot();
-    // A trailing separator leaves an empty last element, which the prefix check in toFsPath matches against no file: stored bare, as a root of "/" already is.
+    // A trailing separator leaves an empty last element, which the prefix check in hostFsPath matches against no file: stored bare, as a root of "/" already is.
     if (!fsRoot_.has_filename() && fsRoot_.has_relative_path()) fsRoot_ = fsRoot_.parent_path();
 }
 
@@ -1250,24 +1252,24 @@ void fsUnmount() {}
 
 bool fsMkdir(const char* path) {
     std::error_code ec;
-    std::filesystem::create_directories(toFsPath(path), ec);
+    std::filesystem::create_directories(hostFsPath(path), ec);
     return !ec;
 }
 
 bool fsExists(const char* path) {
     std::error_code ec;
-    return std::filesystem::exists(toFsPath(path), ec);
+    return std::filesystem::exists(hostFsPath(path), ec);
 }
 
 bool fsRemove(const char* path) {
     std::error_code ec;
-    return std::filesystem::remove(toFsPath(path), ec);
+    return std::filesystem::remove(hostFsPath(path), ec);
 }
 
 int fsRead(const char* path, char* buf, size_t maxLen) {
     if (!buf || maxLen == 0) return -1;
     // The path's native character type differs per platform, so go via a string: one allocation per read, which these rare small reads can afford.
-    FILE* f = std::fopen(toFsPath(path).string().c_str(), "rb");
+    FILE* f = std::fopen(hostFsPath(path).string().c_str(), "rb");
     if (!f) return -1;
     size_t n = std::fread(buf, 1, maxLen - 1, f);
     std::fclose(f);
@@ -1293,7 +1295,7 @@ static void makeParent(const std::filesystem::path& target) {
 }
 
 bool fsWriteAtomic(const char* path, const char* data, size_t len) {
-    auto target = toFsPath(path);
+    auto target = hostFsPath(path);
     makeParent(target);
     auto tmp = target;
     tmp += ".tmp";
@@ -1329,7 +1331,7 @@ bool fsWriteAtomic(const char* path, const char* data, size_t len) {
 
 int64_t fsSize(const char* path) {
     std::error_code ec;
-    auto p = toFsPath(path);
+    auto p = hostFsPath(path);
     if (!std::filesystem::is_regular_file(p, ec)) return -1;
     const auto sz = std::filesystem::file_size(p, ec);
     return ec ? -1 : static_cast<int64_t>(sz);
@@ -1341,12 +1343,12 @@ struct HostReadHandle { FILE* f = nullptr; bool isSd = false; std::filesystem::p
 }
 
 bool fsReadStreamOpen(FsReadStream& h, const char* path) {
-    FILE* f = std::fopen(toFsPath(path).string().c_str(), "rb");
+    FILE* f = std::fopen(hostFsPath(path).string().c_str(), "rb");
     if (!f) return false;
     auto* rh = new HostReadHandle();
     rh->f = f;
     rh->isSd = isSdPath(path);
-    rh->path = toFsPath(path);
+    rh->path = hostFsPath(path);
     {
         std::lock_guard<std::mutex> lk(openReadsMu_);
         openReads_.push_back(rh->path);
@@ -1384,7 +1386,7 @@ struct HostWriteHandle { FILE* f = nullptr; std::filesystem::path target, tmp; b
 }
 
 bool fsWriteStreamOpen(FsWriteStream& h, const char* path) {
-    auto target = toFsPath(path);
+    auto target = hostFsPath(path);
     if (target.empty()) return false;
     makeParent(target);
     auto* wh = new HostWriteHandle();
@@ -1446,7 +1448,7 @@ void fsList(const char* dir, FsListCb cb, void* user) {
     const bool sdHere = isFsRoot(dir) && hasSdCard;
     if (sdHere && sdCardMounted()) cb("sd", true, 0, user);
     std::error_code ec;
-    auto p = toFsPath(dir);
+    auto p = hostFsPath(dir);
     if (!std::filesystem::exists(p, ec)) return;
     for (auto& entry : std::filesystem::directory_iterator(p, ec)) {
         if (ec) break;
@@ -1458,7 +1460,7 @@ void fsList(const char* dir, FsListCb cb, void* user) {
 size_t filesystemUsed() {
     // Sum of file sizes under ./.config/
     std::error_code ec;
-    auto root = toFsPath("/.config");
+    auto root = hostFsPath("/.config");
     if (!std::filesystem::exists(root, ec)) return 0;
     size_t total = 0;
     for (auto& entry : std::filesystem::recursive_directory_iterator(root, ec)) {
@@ -2727,9 +2729,12 @@ bool TcpConnection::write(const uint8_t* data, size_t len) {
     return true;
 }
 
+static std::atomic<bool> testTcpWriteStalled{false};
+void setTestTcpWriteStalled(bool stalled) { testTcpWriteStalled.store(stalled, std::memory_order_relaxed); }
+
 int TcpConnection::writeSome(const uint8_t* data, size_t len) {
     if (fd_ < 0) return -1;
-    if (len == 0) return 0;
+    if (len == 0 || testTcpWriteStalled.load(std::memory_order_relaxed)) return 0;   // a stalled test socket reports itself full
     // The accepted socket is permanently non-blocking, so a full send buffer surfaces as would-block and is reported as nothing sent; the caller advances its own offset.
     auto n = ::send(sock(fd_), reinterpret_cast<const char*>(data), static_cast<int>(len), kSendFlags);
     if (n > 0) return static_cast<int>(n);
@@ -3306,7 +3311,7 @@ bool irRead(uint16_t /*pin*/, uint32_t& /*codeOut*/) { return false; }
 void irStop() {}   // no IR hardware on host
 bool irChannelReady(uint16_t /*pin*/) { return true; }   // no channel to fail on host
 bool g_irBlockedForTest = false;
-bool irBlockedByLedRefill() { return g_irBlockedForTest; }   // no RMT refill on the host: a test sets it
+bool irBlockedByLedRefill() MM_NONBLOCKING { return g_irBlockedForTest; }   // no RMT refill on the host: a test sets it
 void setTestIrBlockedByLedRefill(bool blocked) { g_irBlockedForTest = blocked; }
 
 // A desk on the computer reaches the MIDI service through the browser, so the USB host here is a test desk only.

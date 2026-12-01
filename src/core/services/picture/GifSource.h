@@ -47,7 +47,7 @@ public:
     /// Advance animated GIF playback on the worker task using MediaClock arithmetic.
     void stepTask(PictureSourceHost& host, uint32_t waitMs) override;
     /// Refresh main-thread status text from worker state atomics.
-    void tick1s(PictureSourceHost& host) override;
+    void tick1s(PictureSourceHost& host) MM_NONBLOCKING override;
 
     /// Return true when playback settled on a single static frame or finished non-looping.
     bool isStatic() const { return isStatic_.load(std::memory_order_acquire); }
@@ -67,7 +67,7 @@ private:
     void publishCanvas(PictureSourceHost& host, uint16_t w, uint16_t h);
     void handleEndOfFile(PictureSourceHost& host, uint64_t posMs, uint32_t now);
     void failWorker(const char* err);
-    void publishStatus(PictureSourceHost& host);
+    void publishStatus(PictureSourceHost& host) MM_NONBLOCKING;
 
     GifDecoder decoder_;
     ScratchBuffer<uint8_t> canvas_;

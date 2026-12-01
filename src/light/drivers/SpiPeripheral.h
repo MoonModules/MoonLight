@@ -46,6 +46,8 @@ public:
     bool  busTransmit(uint8_t i, size_t bytes) override { return platform::spiWs2812Transmit(spi_, i, bytes); }
     /// Block up to `ms` for buffer `i`'s in-flight transfer to complete.
     bool  busWait(uint8_t i, uint32_t ms) override      { return platform::spiWs2812Wait(spi_, i, ms); }
+    /// A queued SPI transfer cannot be canceled and may only be slow: its buffer is free once the transfer is collected done.
+    bool  busAbandon(uint8_t i) override                { return platform::spiWs2812Wait(spi_, i, 0); }
     /// The most recent transfer's wire time (us): the WS2812 output floor.
     uint32_t busLastTransmitUs() const override         { return platform::spiWs2812LastTransmitUs(spi_); }
     /// Release the SPI host and its DMA buffers.

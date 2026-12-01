@@ -62,7 +62,7 @@ void collectScanEntry(const char* name, bool isDir, uint32_t, void* user) {
 MediaFileList::MediaFileList(MoonModule& owner)
     : fileNames_(owner), fileOpts_(owner) {}
 
-const char* MediaFileList::baseName(const char* path) {
+const char* MediaFileList::baseName(const char* path) MM_NONBLOCKING {
     if (!path) return "";
     const char* slash = std::strrchr(path, '/');
     return slash ? slash + 1 : path;
@@ -80,7 +80,7 @@ bool MediaFileList::hasExtension(const char* path, const char* ext) {
     return true;
 }
 
-const char* MediaFileList::path(uint8_t index) const {
+const char* MediaFileList::path(uint8_t index) const MM_NONBLOCKING {
     if (!fileNames_ || index >= fileCount_) return nullptr;
     return fileNames_.data() + static_cast<size_t>(index) * kPathCap;
 }
@@ -197,7 +197,7 @@ bool PlaybackKnobs::applyControlChange(const char* controlName) {
 }
 
 bool PlaybackKnobs::formatStateStatus(const MediaFileList& files, uint16_t w, uint16_t h,
-                                      const char* errPrefix, char* out, size_t outCap) const {
+                                      const char* errPrefix, char* out, size_t outCap) const MM_NONBLOCKING {
     const uint8_t st = stateAtom.load(std::memory_order_relaxed);
     if (st == kError) {
         const char* err = errorAtom.load(std::memory_order_acquire);

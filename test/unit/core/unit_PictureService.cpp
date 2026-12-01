@@ -564,6 +564,54 @@ TEST_CASE("the picture is held only while a reader shows it") {
     scheduler.release();
 }
 
+// A reader's demand reaches the service it names, and the first service when it names none: a second service no effect shows stays idle.
+TEST_CASE("only the Picture service a reader names holds a picture") {
+    const auto held = [](const char* name) { const mm::PictureService::Reader r(name); return r && r.frame().rgb != nullptr; };
+    mm::Scheduler scheduler;
+    auto* services = new mm::MoonModule();   // the Services container a removal reaches into
+    services->setName("Services");
+    scheduler.addModule(services);
+    auto addService = [&](const char* name) {
+        auto* s = new mm::PictureService();
+        s->setTypeName("PictureService");
+        s->setName(name);
+        s->defineControls();
+        s->width = 8;
+        s->height = 4;
+        services->addChild(s);
+        return s;
+    };
+    mm::PictureService* first = addService("Stage");
+    addService("Side");
+    struct Viewer : mm::MoonModule {
+        mm::PictureDemand picture{*this};
+        char target[16] = "";
+        Viewer() { setTypeName("TestPictureViewer"); setName("Viewer"); }
+        void prepare() override { picture.setTarget(target); picture.set(true); }
+    };
+    auto* viewer = new Viewer();
+    std::strcpy(viewer->target, "Side");
+    scheduler.addModule(viewer);
+    scheduler.setup();
+    viewer->applyState();
+    scheduler.preparePending();
+    CHECK(held("Side"));
+    CHECK_FALSE(held("Stage"));   // named by no reader: idle
+
+    viewer->target[0] = '\0';     // naming none: the first service serves it
+    viewer->applyState();
+    scheduler.preparePending();
+    CHECK(held("Stage"));
+    CHECK_FALSE(held("Side"));
+
+    services->removeChild(first);   // the second is the first now, and serves the reader naming none
+    first->release();
+    delete first;
+    scheduler.preparePending();
+    CHECK(held("Side"));
+    scheduler.release();
+}
+
 TEST_CASE("registered picture sources stay ordered with test pattern first") {
     REQUIRE(mm::PictureService::registeredSourceCount() >= 4);
     const auto* first = mm::PictureService::registeredSource(0);

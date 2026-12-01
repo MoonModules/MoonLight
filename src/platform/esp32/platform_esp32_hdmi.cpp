@@ -412,7 +412,7 @@ bool hdmiOpen(uint8_t index, bool /*ownScreen*/) {   // the port carries no desk
     g.run.store(true);
     g.exited.store(false);
     // On core 1 with the output stage, away from the render loop, HTTP and the network on core 0.
-    if (xTaskCreatePinnedToCore(hdmiTask, "mmHdmi", 4096, nullptr, 2, &g.task, portNUM_PROCESSORS > 1 ? 1 : tskNO_AFFINITY) != pdPASS) {
+    if (xTaskCreatePinnedToCore(hdmiTask, "mmHdmi", 4096, nullptr, static_cast<UBaseType_t>(TaskPriority::Hdmi), &g.task, portNUM_PROCESSORS > 1 ? 1 : tskNO_AFFINITY) != pdPASS) {
         g.run.store(false);
         g.exited.store(true);
         return false;

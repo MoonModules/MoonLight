@@ -64,7 +64,7 @@ public:
         Self& s = self();
         if (s.slots) return;
         s.slots = new (std::nothrow) Slot[kSlots];
-        if (s.slots && !s.testMode) s.inlineSteps = !platform::spawnPinnedTask(s.task, "receivers", &run, &s, 5120, 1, -1);
+        if (s.slots && !s.testMode) s.inlineSteps = !platform::spawnPinnedTask(s.task, "receivers", &run, &s, 5120, platform::TaskPriority::Background, -1);
     }
 
     /// The name's address into `ip` when it is Resolved or Stale; the first ask queues a lookup, and nothing here allocates.

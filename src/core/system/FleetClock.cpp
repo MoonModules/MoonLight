@@ -32,8 +32,7 @@ bool FleetClock::ensureOpen() {
 void FleetClock::start() {
     if (task_.impl) return;
     stop_.store(false, std::memory_order_release);
-    // Priority 7, as the receive tasks: the stamps are only as good as the wake, and the task blocks between its rare datagrams.
-    platform::spawnPinnedTask(task_, "mmClock", &trampoline, this, 3072, 7, -1);
+    platform::spawnPinnedTask(task_, "mmClock", &trampoline, this, 3072, platform::TaskPriority::FleetClock, -1);
 }
 
 void FleetClock::close() {

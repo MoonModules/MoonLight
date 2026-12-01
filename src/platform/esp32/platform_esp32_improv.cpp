@@ -6,38 +6,23 @@
 ///
 /// ## It runs on every target, wireless or not
 ///
-/// The serial transport and the vendor commands need no radio, so the installer can push a device model's config over serial to a wired device too.
-/// Only the provisioning commands and their radio calls are guarded out.
-/// A wired build does not offer those, having no station to provision, and the state query reports on the wired link instead.
+/// The serial transport and vendor commands need no radio, so the installer can push a model config to a wired device; only provisioning and its radio calls are guarded out, and the state query reports the wired link.
 ///
 /// ## Two transports, because the port may be either
 ///
-/// Several chips have a built-in USB peripheral exposing a serial endpoint with no bridge chip, and many cheap boards wire the socket to it rather than to the hardware port.
-/// So the bytes arrive on one or the other, and both are listened on, which makes one firmware work on either kind of board.
-/// Installing the USB driver takes the peripheral from the console's direct writes, so the console is switched to the driver too, as IDF's own console setup does.
-/// Log text and Improv frames then share the port, each frame carrying its own header; a failed install leaves the hardware port carrying on alone.
+/// Bytes arrive on the built-in USB serial or the hardware port, so both are listened on and one firmware fits either board; the console moves to the USB driver once installed, and a failed install leaves the hardware port alone.
 ///
-/// One parser per transport, each keeping its own framing state and buffer.
-/// A shared one would let a partial frame on one side be corrupted by bytes arriving on the other, its state machine not knowing they came from different sources.
-/// Both are polled symmetrically, draining whichever has data and yielding only when both come up empty: an earlier shape blocked on one and starved the other.
+/// One parser per transport keeps framing state separate, so a partial frame on one side stays intact when the other receives bytes; both are polled symmetrically, yielding only when both are empty.
 ///
 /// ## Replies go back the way the request came
 ///
-/// The task is single-threaded and handles one frame at a time, so one stored source is enough, set before dispatch and read by every send within it.
-/// Broadcasting to both stays available for status messages during startup, which reply to no particular request.
-/// A send on the USB path never blocks: a host that opened the endpoint without draining it would otherwise stall the task.
-/// And a reply dropped there is retried by the installer.
+/// One stored source, set before dispatch, suffices as the task handles one frame at a time; startup status broadcasts to both, and a USB send returns at once when the host does not drain (the installer retries a drop).
 ///
 /// ## The two vendor operations
 ///
-/// One carries a transmit-power cap, the escape hatch for a board whose supply browns out at full power.
-/// Its cap normally arrives over the network once the device is online, which such a board can never reach.
-/// It fails to associate before any of that exists, proven on the bench.
-/// This carries the cap over the same serial channel as the credentials, so it persists before the first association attempt.
+/// One carries a transmit-power cap for a board that browns out at full power; it must persist before the first association, which leaves no chance for the cap to arrive over the network.
 ///
-/// The other carries one operation as a document, the same shape the network interface takes, so the installer can apply device-model defaults while it owns the port.
-/// Most fit one frame and a long value is chunked, with reassembly and the duplicate guard living in a core helper that is tested without hardware.
-/// Each frame is acknowledged so the installer can pace and retry, and the reassembled operation is applied on the main loop rather than this task.
+/// The other carries one operation as a document in the network interface's shape, so the installer applies device-model defaults while it owns the port; long values are chunked, each frame is acknowledged, and the main loop applies it.
 
 #include "platform/platform.h"
 
@@ -138,7 +123,7 @@ static void serveUsbRelease() {
 enum class ImprovSource : uint8_t { Both, Uart, Jtag };
 static ImprovSource g_replySource = ImprovSource::Both;
 
-// Send a framed message, routed to the transport that received the request being replied to, or broadcast when no particular source is set. The frame-type values match the upstream protocol numerically; the host test path keeps its own enumeration rather than including that header.
+// Send a framed message to the transport that received the request, or broadcast when no source is set. The frame-type values match the upstream protocol numerically; the host test path keeps its own enumeration.
 static void improvSend(ImprovFrameType type, const std::vector<uint8_t>& payload) {
     uint8_t frame[6 + 1 + 1 + 1 + kImprovMaxPayload + 1];
     size_t n = buildImprovFrame(type, payload.data(), payload.size(),
@@ -186,8 +171,7 @@ static void improvSendDeviceInfo() {
 // these aren't offered (no STA to provision) and the esp_wifi_* calls aren't linked. ---
 
 static void improvSendWifiNetworks() {
-    // One network per frame as the protocol specifies, then an empty payload, the platform's scan waited for here since this is Improv's own task.
-    // A scan before the radio starts, which on a companion-radio chip follows its own prelude, fails cleanly rather than scanning a cold link.
+    // One network per frame, then an empty payload; the scan is awaited here as this is Improv's own task, and one before the radio starts fails cleanly.
     if (!wifiScanStart()) {
         improvSendError(improv::ERROR_UNKNOWN);
         return;
@@ -228,11 +212,11 @@ static void improvHandleProvision(const improv::ImprovCommand& cmd) {
     g_improv.ssidOut[g_improv.ssidOutLen - 1] = 0;
     std::strncpy(g_improv.passwordOut, cmd.password.c_str(), g_improv.passwordOutLen - 1);
     g_improv.passwordOut[g_improv.passwordOutLen - 1] = 0;
-    // release-store: pairs with the module's acquire-load in tick1s() so the SSID/password buffer writes above are visible before the consumer sees ready=true (matters on the dual-core ESP32-S3; single-core ESP32 is a no-op but the explicit ordering documents intent).
+    // release-store pairs with the acquire-load in tick1s(): the SSID/password writes above are visible before ready=true (dual-core S3; a no-op on single-core ESP32).
     g_improv.ready->store(true, std::memory_order_release);
     improvSendCurrentState(improv::STATE_PROVISIONING);
 
-    // Wait for a usable address over the station's own window, so a wrong password or a missing network is answered when the cascade gives up, inside the installer's 30 s. The module starts the join on its next one-second tick and checks once a second, which the 2 s covers.
+    // Wait for an address over the station window so a wrong password or missing network is answered inside the installer's 30 s; the module joins on its next 1 s tick, which the 2 s margin covers.
     uint8_t ip[4] = {};
     bool associated = false;
     for (uint32_t waited = 0; waited < mm::staWindowMs(associated) + 2000; waited += 100) {
@@ -262,7 +246,7 @@ static void improvHandleProvision(const improv::ImprovCommand& cmd) {
 
 #endif // MM_NO_WIFI: end of the WiFi-provisioning RPCs
 
-// The transmit-power operation, the escape hatch for a board that browns out at full power: @xref{the-two-vendor-operations|why it must arrive before association}. The payload is one byte of whole decibels, zero lifting any cap; the module's tick persists and applies it.
+// The transmit-power operation, the escape hatch for a board that browns out at full power: @xref{the-two-vendor-operations|why it must arrive before association}. The payload is one byte of whole dB, zero lifting the cap.
 static constexpr uint8_t IMPROV_CMD_SET_TX_POWER = 0xFD;
 static constexpr uint8_t IMPROV_ERROR_INVALID_TX_POWER = 0x81;
 
@@ -285,9 +269,7 @@ static void improvHandleSetTxPower(const uint8_t* payload, uint8_t len) {
     improvSend(ImprovFrameType::RpcResponse, rpc);
 }
 
-// The apply operation, carrying one request as a document in the same shape the network interface takes: @xref{the-two-vendor-operations|why over serial}.
-// The payload is a chunk index, a last flag and a slice.
-// The first index resets the buffer and the last one marks it ready for the main loop to apply.
+// The apply operation carries one request as a document in the network interface's shape (@xref{the-two-vendor-operations|why over serial}): a chunk index, a last flag and a slice; the first index resets the buffer, the last marks it ready.
 static void improvHandleApplyOp(const uint8_t* payload, uint8_t len) {
     if (!g_improv.opOut || !g_improv.opReady) {
         improvSendError(improv::ERROR_UNKNOWN_RPC);
@@ -325,7 +307,7 @@ static void improvDispatchFrame(const ImprovFrameParser& parser) {
         parser.lastPayload(), parser.lastPayloadLen(), false);
     switch (cmd.command) {
         case improv::GET_CURRENT_STATE: {
-            // "Connected" means: on WiFi, the STA has an IP; on Ethernet-only, the eth link is up with a DHCP lease. Either way report PROVISIONED + the device URL (the way ESPHome does, makes the protocol self-describing on every reconnect; observable via improv_probe.py). Not connected → AUTHORIZED.
+            // Connected means the STA has an IP (WiFi) or the eth link has a DHCP lease (Ethernet-only): report PROVISIONED + the device URL, as ESPHome does, so every reconnect is self-describing. Otherwise AUTHORIZED.
             uint8_t ip[4] = {};
             bool connected = false;
 #ifndef MM_NO_WIFI
@@ -525,12 +507,12 @@ bool improvProvisioningInit(const ImprovDeviceInfo& info,
     g_improv.opOutLen = opOutLen;
     g_improv.opReady = opReady;
 
-    // 4 KB stack: the deepest path, a scan answered network by network, measured at 1.5 KB on the classic, the strings and vectors being on the heap. Priority 4, below OTA (5), above idle.
+    // 4 KB stack: the deepest path, a scan answered network by network, measured at 1.5 KB on the classic, the strings and vectors being on the heap.
 #if SOC_USB_SERIAL_JTAG_SUPPORTED
     if (!g_jtagReleased) g_jtagReleased = xSemaphoreCreateBinary();
 #endif
     // Pinned: the USB driver must be uninstalled on the core it was installed on (usb_serial_jtag.h), which a light driver taking its pads asks for.
-    BaseType_t ok = xTaskCreatePinnedToCore(&improvTask, "improv", 4096, nullptr, 4, nullptr, 0);
+    BaseType_t ok = xTaskCreatePinnedToCore(&improvTask, "improv", 4096, nullptr, static_cast<UBaseType_t>(TaskPriority::UsbDevice), nullptr, 0);
     if (ok != pdPASS) {
         improvSetStatus("error: task create failed");
         return false;

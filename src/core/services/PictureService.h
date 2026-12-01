@@ -117,7 +117,7 @@ public:
     void onDemandChanged() override;
     /// Drop stale live frames and run once-a-second source housekeeping.
     void tick1s() MM_NONBLOCKING override;
-    /// Stop the worker, close the active source, and free all dynamic resources.
+    /// Stop the worker, close the active source, and free its resources; a worker still in its step after kExitGraceMs keeps them until the next prepare or the destructor.
     void release() override;
 
     /// True when a reader demands pictures (or test override is active).
@@ -126,6 +126,10 @@ public:
     void setShownForTest(bool on) { shownForTest_ = on; }
     /// Return the active constructed PictureSource for unit tests.
     PictureSource* activeSourceForTest() { return activeSource_; }
+    /// Whether a writer waits for the frame lock now, for a test that must reach that wait.
+    bool waitingForLockForTest() const { return lockWaiting_.load(std::memory_order_relaxed); }
+    /// Whether the worker task has left its loop, for a test.
+    bool workerExitedForTest() const { return workerExited_.load(std::memory_order_acquire); }
     /// Select a registered source by its label (e.g. "gif", "test pattern", "usb capture", "video"); returns true if found.
     bool selectSourceByName(const char* name);
 
@@ -136,7 +140,7 @@ public:
     /// Convenience overload using the service's `width` and `height`.
     bool prepareBuffers(bool writerTask) { return prepareBuffers(width, height, writerTask); }
     /// True when a second picture buffer is held (reads b_, which only changes while the worker is stopped).
-    bool twoBuffers() const override { return b_.data() != nullptr; }
+    bool twoBuffers() const MM_NONBLOCKING override { return b_.data() != nullptr; }
 
     /// Picture buffer a source fills: the back one, or the only one, locked until endWrite.
     uint8_t* beginWrite() override;
@@ -176,19 +180,19 @@ public:
 
 private:
     static constexpr uint32_t kFrameWaitMs = 50;
-    static constexpr uint32_t kExitGraceMs = 2000;
+    static constexpr uint32_t kExitGraceMs = 2000;   ///< how long a release waits for the worker's step to end, well inside the watchdog
 
     MoonModule& owner() override { return *this; }
     uint16_t targetWidth() const override { return width; }
     uint16_t targetHeight() const override { return height; }
     uint8_t* frontBuffer() override { return front_; }
-    uint16_t bufWidth() const override { return bufW_; }
-    uint16_t bufHeight() const override { return bufH_; }
+    uint16_t bufWidth() const MM_NONBLOCKING override { return bufW_; }
+    uint16_t bufHeight() const MM_NONBLOCKING override { return bufH_; }
     void markFrameArrived() override;
-    bool workerRunning() const override { return task_.impl != nullptr; }
-    void setSourceStatus(const char* text, Severity sev) override { setStatus(text, sev); }
-    void clearSourceStatus() override { clearStatus(); }
-    void requestServicePrepare() override;
+    bool workerRunning() const MM_NONBLOCKING override { return task_.impl != nullptr; }
+    void setSourceStatus(const char* text, Severity sev) MM_NONBLOCKING override { setStatus(text, sev); }
+    void clearSourceStatus() MM_NONBLOCKING override { clearStatus(); }
+    void requestServicePrepare() MM_NONBLOCKING override;
     void rebuildServiceControls() override { rebuildControls(); }
 
     void linkInstance();
@@ -203,9 +207,10 @@ private:
     bool startWorker();
     /// Stop the worker, true once its loop is gone; false leaves the source and buffers untouched, for tick1s to retry.
     bool stopWorker();
-    /// Stop for teardown: the worker's exit awaited for up to kExitGraceMs.
+    /// Stop for the destructor: the worker's exit awaited, since what it reads is freed next.
     void stopWorkerAndWait();
-    void waitForLock();
+    /// Take the frame lock, sleeping between tries; false when a stop cancels the wait.
+    bool waitForLock();
     static void workerTrampoline(void* self);
     void runWorker();
 
@@ -231,6 +236,7 @@ private:
     platform::WorkerTask task_{};
     std::atomic<bool> stop_{false};
     std::atomic<bool> workerExited_{true};   // the worker's last act, so a stop that detached frees a source or buffer only once the worker is gone
+    std::atomic<bool> lockWaiting_{false};   // a writer waits for the frame lock, which a test reaches before it stops the worker
     bool stopPending_ = false;
     std::atomic<uint32_t> lastFrameMs_{0};
     bool shownForTest_ = false;

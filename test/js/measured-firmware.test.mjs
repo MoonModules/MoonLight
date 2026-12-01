@@ -54,7 +54,15 @@ test("a chosen device's firmware fits when the board names it, or when it runs o
     const classic4 = board("ESP32", "ESP32-D0WD-V3 (revision v3.1)", [], "4MB");   // names esp32-lite
     assert.equal(firmwareFits("esp32-lite", classic4), true);
     assert.equal(firmwareFits("esp32-ethonly", classic4), true);
-    assert.equal(firmwareFits("esp32-rev1-lite", classic4), true);
+});
+
+// The cache-workaround build is for a revision 0 or 1 with PSRAM: a board that says it is revision 3, or has no PSRAM, is not offered it (a 3.1 board listed it beside esp32-lite).
+test("the cache-workaround build fits a classic board only when its facts name it or its revision is unknown", () => {
+    assert.equal(firmwareFits("esp32-rev1-lite", board("ESP32", "ESP32-D0WD-V3 (revision v3.1)", [], "4MB")), false);
+    assert.equal(firmwareFits("esp32-rev1-lite", measuredFirmware("ESP32", factsFromDevice({ revision: "v1.0", flashMB: 4, psramMB: 0 }))), false);
+    assert.equal(firmwareFits("esp32-rev1-lite", measuredFirmware("ESP32", factsFromDevice({ revision: "v1.0", flashMB: 4, psramMB: 4, psramMode: "quad" }))), true);
+    assert.equal(firmwareFits("esp32-rev1-lite", measuredFirmware("ESP32", factsFromDevice({ flashMB: 4, psramMB: 4 }))), true);   // no revision reported
+    assert.equal(firmwareFits("esp32-rev1-lite", measuredFirmware("ESP32", factsFromDevice({ flashMB: 4, psramMB: 0 }))), false);  // no PSRAM: the plain build
 });
 
 test("a chosen device's firmware that differs from the board in a fact does not fit", () => {

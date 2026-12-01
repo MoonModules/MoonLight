@@ -28,7 +28,7 @@ struct Tally {
 
 TEST_CASE("a pool runs every item of a batch once, and returns only when all have run") {
     WorkerPool pool;
-    const uint8_t started = pool.start(3, 8192, 5, -1);
+    const uint8_t started = pool.start(3, 8192, mm::platform::TaskPriority::RenderWorker, -1);
     CHECK(started == (WorkerPool::kMaxWorkers < 3 ? WorkerPool::kMaxWorkers : 3));
     for (int batch = 0; batch < 200; batch++) {   // many batches back to back: a worker leaving one takes items of its own batch alone
         Tally t;
@@ -43,7 +43,7 @@ TEST_CASE("a pool runs every item of a batch once, and returns only when all hav
 TEST_CASE("a pool whose workers cannot be created runs the batch in order on the caller") {
     platform::setTestSpawnFails(true);
     WorkerPool pool;
-    CHECK(pool.start(3, 8192, 5, -1) == 0);
+    CHECK(pool.start(3, 8192, mm::platform::TaskPriority::RenderWorker, -1) == 0);
     platform::setTestSpawnFails(false);
     struct Order { uint8_t seen[8] = {}; uint8_t n = 0; static void item(void* c, uint8_t i, bool) { auto* o = static_cast<Order*>(c); o->seen[o->n++] = i; } } o;
     pool.run(5, &Order::item, &o);
@@ -53,7 +53,7 @@ TEST_CASE("a pool whose workers cannot be created runs the batch in order on the
 
 TEST_CASE("a batch of none or one runs on the caller") {
     WorkerPool pool;
-    pool.start(2, 8192, 5, -1);
+    pool.start(2, 8192, mm::platform::TaskPriority::RenderWorker, -1);
     struct Where { std::thread::id thread; int runs = 0; static void item(void* c, uint8_t, bool) { auto* w = static_cast<Where*>(c); w->thread = std::this_thread::get_id(); w->runs++; } } where;
     pool.run(0, &Where::item, &where);
     CHECK(where.runs == 0);
@@ -72,7 +72,7 @@ void busyItem(void*, uint8_t, bool) {
 
 TEST_CASE("a pool's load splits the items' time by who ran them, and a take starts it again") {
     WorkerPool pool;
-    pool.start(3, 8192, 5, -1);
+    pool.start(3, 8192, mm::platform::TaskPriority::RenderWorker, -1);
     pool.run(8, &busyItem, nullptr);
     const WorkerPool::Load l = pool.takeLoad();
     CHECK(l.callerUs + l.workersUs >= 8 * 2000);   // every item counted, on whichever thread ran it
@@ -109,7 +109,7 @@ struct Where {
 
 TEST_CASE("an item knows whether a worker runs it, and the caller never counts as one") {
     WorkerPool pool;
-    pool.start(3, 8192, 5, -1);
+    pool.start(3, 8192, mm::platform::TaskPriority::RenderWorker, -1);
     Where w;
     pool.run(32, &Where::item, &w);
     CHECK(w.wrong.load() == 0);

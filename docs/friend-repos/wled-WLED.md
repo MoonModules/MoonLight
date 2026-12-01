@@ -4,6 +4,50 @@ What landed on [wled/WLED](https://github.com/wled/WLED)'s `main` branch, month 
 
 Months are **not** split at release dates: upstream WLED cuts releases from separate release branches (`0_15`, `16_x`), so the version tags aren't on `main`, `main` is the development trunk that feeds future releases. Each month notes which release shipped, as context.
 
+## November 2026
+
+The month `main` changed engines: a new LED driver written from scratch replaces NeoPixelBus, the default builds move to ESP-IDF 5, and gamma correction moves down to each output.
+
+No versioned release in November: v16.0.1 (2026-07-07, from a release branch) is still the latest, so the month is not split. A "16.1 Release Prep" issue was opened (#5962), and nightly builds stay off (#5880).
+
+**New**
+
+- **WLED Pixel Bus** replaces NeoPixelBus as the LED driver: less memory, a per-output timing adjustment from -30% to +30% in 10% steps to tune out flicker, outputs and timings changeable without a reboot, and up to 30% more FPS in some setups (#5704).
+- With it: glitch-free parallel SPI output on the C3, parallel bit-banging on every platform including ESP8266, ping-pong DMA buffers whose size no longer depends on the LED count, output inversion on any pin, and a "Custom digital bus" type with your own timing, channel count and channel order (#5704, #5987).
+- **UCS7604** LEDs are supported (16 bits per channel, run at 800 kHz with full current), and the frame prefix and suffix bytes move to the heap, up to 256 each (#5973). UCS8903 and UCS8904 timing is updated.
+- The default build environments now use ESP-IDF 5 (V5); the V4 references are commented out.
+- **Gamma correction moves to the output** (bus) level: each output type applies its own correction, PWM outputs apply gamma at their full 10 to 14 bit resolution, and dimming no longer applies gamma first and scales after, which caused color artifacts (#5975).
+- The power limiter (ABL) estimates CCT LEDs (WS2805, FW1906, SM16825) correctly: warm and cold white are counted separately and the estimate follows the CCT blend setting (#5895).
+- Meteor gets up to eight meteors and a slow option (#5758, closing a 2023 request); Morse Code is rewritten into core at half the code size, with a flash mode and color by word (#5898, closing the SOS request #5876); PS Hourglass gets a Fill Mode that fills the strip from one side (#5890).
+- New boards: wESP32 rev7 Ethernet with the RTL8201 PHY (#5667), the Domraem Ethernet board (#5610) and a Seeed Studio XIAO ESP32-C6 build (#5943); the C5 and C6 builds use the chip's USB-CDC (#5944), and PWM outputs work on the newer chips under V5 (#5862).
+- The in-tree audio-reactive usermod is renamed `audioreactive_v1` and carries a deprecation warning ahead of the out-of-tree Audioreactive V2; a usermod folder with a `usermods.ignore` file is skipped by `custom_usermods = *`.
+- A new Akemi favicon and smaller embedded images (#5971); loading the LED settings page uses less heap (#5982).
+
+**Fixed**
+
+- I2S LED output stopped early and glitched on the S2 (and probably the classic ESP32) (#5969).
+- RMT flickered on the C3 when an SPI bus was also running, and the C3 lost time in the interrupt with RMT plus several parallel SPI outputs (04917ae4, #5987).
+- The C3 deadlocked when the web UI loaded while a network (DDP) output was running; single-core chips now wait for the outputs before file access (#5983).
+- Presets are loaded from the file when the app or a browser has not cached them in time (#5986).
+- A wrong OTA password now returns an error (401) instead of "Security settings saved." (#5222).
+- Gravimeter bars at full volume look as they did before 16.0 again (#5893, closing #5891), and effects started from Solid while off no longer pick up a stale timebase (#5906).
+
+**Fixed (reported by users)**
+
+- The 600 kHz WS281x LED curtain requests are closed: the existing APA106 type already drives them (#5989, #4569).
+- Animated Staircase segments switching instead of fading on 16.0.x is closed as covered by October's reworked transitions on `main`; the fix is not backported (#5731).
+
+**Watching**
+
+- Spontaneous reboots on ESP32 16.x when the network floods with mDNS (Fire TV sticks, Echo devices), traced to an ESP-IDF 4.4 mDNS NULL pointer and labeled fixed in source (#6005).
+- UDP sync on ESP32 sends a second packet of random data when more than 39 segments are allowed, as on PSRAM builds (#5951, confirmed), and a design issue proposes a v2 sync protocol (#5952). October's sync heap leak (#5924) and self-blocking master (#5929) had no update.
+- FW1906 RGBCCT lights go dark when brightness or color changes after the upgrade to 16.0.1 (#6007).
+- A config is corrupted (garbage pin, 0 LEDs) when a digital output's pin is already taken (#6000), and the ESP32-C5 crashes when moving from 2.4 GHz to 5 GHz on the same network name (#5945).
+- The "Version 17 - key features" issue (#5867) moved on 2026-11-30: realtime review, a new audio-reactive model, the LED bus and a new settings UI.
+- Feature requests include SM18124P (#6009) and SM16825 Govee (#5993) chips, an output GPIO whitelist with friendly port names (#5961) and folders for presets used by a playlist (#5959).
+
+_Checked: 55 commits on `main` with author-date 2026-11-01..2026-11-30 via `git log --first-parent origin/main` (55 by committer date too; newest 59e46f91, oldest 723ec76f). Issues via `search/issues` for `repo:wled/WLED+is:issue+created:2026-11-01..2026-11-30` (22 opened) and `repo:wled/WLED+is:issue+closed:2026-11-01..2026-11-30` (18 closed); only user-facing ones surfaced. No versioned release published in November 2026 (`repos/wled/WLED/releases`; the latest, `v16.0.1`, is not an ancestor of `main`), so no month split. The PR template (AI assistance section, checklist guidance), `AGENTS.md` and `.coderabbit.yaml` edits (debug builds, docs placement, writing style and link checks) are omitted._
+
 ## October 2026
 
 A fuller month on `main` than September: three new 2D effects, a palette, reworked segment transitions and the audio usermod on the V5 framework.

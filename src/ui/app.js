@@ -3281,6 +3281,8 @@ function createControl(moduleName, moduleType, ctrl, writeTo = (name, value) => 
 
     // The key the edit cooldown stamps, so a list rebuild puts back a value still being typed; a list's own row fields keep theirs.
     for (const el of row.querySelectorAll("input, select, textarea")) if (!el.dataset.dragkey) el.dataset.dragkey = key;
+    // A control holds a device setting, not a form value the browser offers back (HTML autofill): off for text, and a password manager kept from filling in the user's own logins.
+    for (const el of row.querySelectorAll('input[type="text"], input[type="password"]')) el.autocomplete = el.type === "password" ? "new-password" : "off";
     const help = helpFor(moduleType);
     controlHelp(row, help && help.controls ? help.controls[ctrl.name] : null, walkLinks(walkIndex, moduleType, ctrl.name, WALK_PAGE));
     return row;
@@ -3360,7 +3362,14 @@ function openSurfacePopup(anchorEl, title, build) {
     // Defer so the click that opened it does not immediately close it.
     setTimeout(() => {
         away = (e) => { if (!pop.contains(e.target)) close(); };
-        esc = (e) => { if (e.key === "Escape") close(); };
+        esc = (e) => {
+            if (e.key === "Escape") close();
+            // Enter in a field presses the button the field submits to, as a form's submit does.
+            else if (e.key === "Enter" && !e.isComposing && pop.contains(e.target) && e.target.submitButton) {   // Enter that confirms an IME composition stays the IME's
+                e.preventDefault();
+                e.target.submitButton.click();
+            }
+        };
         document.addEventListener("mousedown", away);
         document.addEventListener("keydown", esc);
     }, 0);
@@ -3370,7 +3379,7 @@ function openSurfacePopup(anchorEl, title, build) {
 // The edit form behind a right-click on a pad: rename, choose what it saves, save over it, or delete, on the thing they act on.
 // A pad saves one of the containers the device names, whole; any other card saves itself through its own `{ }` button.
 // Returns the chosen container, which the save sends itself, so a card saved earlier never decides what a pad saves.
-function buildCaptureToggles(body, moduleName, ctrlName, item) {
+function buildCaptureToggles(body, moduleName, ctrlName, item, onChoose) {
     const mod = findModule(moduleName);
     const list = mod && (mod.controls || []).find(c => c.name === ctrlName);
     const names = (list && list.optionSets && list.optionSets.containers) || [];
@@ -3385,7 +3394,7 @@ function buildCaptureToggles(body, moduleName, ctrlName, item) {
         rb.type = "radio";
         rb.name = `capture-${moduleName}`;
         rb.checked = n === chosen;
-        rb.addEventListener("change", () => { if (rb.checked) chosen = n; });
+        rb.addEventListener("change", () => { if (rb.checked) { chosen = n; onChoose?.(n); } });
         lab.append(rb, document.createTextNode(n));
         wrap.appendChild(lab);
     }
@@ -3403,11 +3412,15 @@ function openPadEditor(anchorEl, moduleName, ctrlName, item, slot) {
     const filled = item != null;
     openSurfacePopup(anchorEl, filled ? `pad: ${item.name}` : `pad ${slot + 1} (empty)`, (body, close) => {
         if (filled) {
-            // The preset row's own name field, renamed once the name is committed.
+            // The preset row's own name field, renamed once the name is committed; the name the device accepted is what its file is called.
+            let acceptedName = item.name;
+            let renaming = Promise.resolve();
             body.appendChild(createControl(`${moduleName}/${ctrlName}/${item.id}`, null,
                 { name: "name", type: "text", value: item.name || "", commitOnChange: true },
                 async (field, value) => {
-                    const ok = await listSetField(moduleName, ctrlName, item.id, field, value);
+                    renaming = listSetField(moduleName, ctrlName, item.id, field, value);
+                    const ok = await renaming;
+                    if (ok) acceptedName = value;
                     refetchState();
                     return ok;
                 }));
@@ -3431,6 +3444,17 @@ function openPadEditor(anchorEl, moduleName, ctrlName, item, slot) {
             });
             body.appendChild(over);
 
+            // The preset is a file: open it in the File Manager's editor; a save refreshes this pad's row.
+            const edit = document.createElement("button");
+            edit.className = "surface-popup-secondary";
+            edit.textContent = "edit file";
+            edit.addEventListener("click", async () => {
+                await renaming;   // a rename still on its way names the file to open
+                close();
+                openFileEditor(presetFilePath(acceptedName));
+            });
+            body.appendChild(edit);
+
             const del = document.createElement("button");
             del.className = "surface-popup-danger";
             del.textContent = "delete preset";
@@ -3444,19 +3468,26 @@ function openPadEditor(anchorEl, moduleName, ctrlName, item, slot) {
             // An empty pad's action is to fill it: name it and save the current state here.
             const { row: nameRow, input: nameIn } = presetNameControl("new preset");
             body.appendChild(nameRow);
-            const container = buildCaptureToggles(body, moduleName, ctrlName, null);
+            // The name follows the chosen container until the user types one of their own.
+            let typed = false;
+            nameIn.addEventListener("input", () => { typed = true; }, { once: true });
+            const propose = (name) => { if (!typed) proposeName(nameIn, proposedPresetName(name)); };
+            const container = buildCaptureToggles(body, moduleName, ctrlName, null, propose);
+            propose(container());
 
             const saveBtn = document.createElement("button");
             saveBtn.className = "surface-popup-primary";
             saveBtn.textContent = "save current state here";
             saveBtn.addEventListener("click", async () => {
                 if (!nameIn.value.trim()) { nameIn.focus(); return; }
+                if (!confirmPresetName(nameIn.value.trim())) return;
                 if (!await savePresetFrom(container(), nameIn.value.trim(), slot)) { refusedName(nameIn); return; }
                 close();
                 refetchState();
             });
             body.appendChild(saveBtn);
-            setTimeout(() => nameIn.focus(), 0);
+            nameIn.submitButton = saveBtn;
+            setTimeout(() => { nameIn.focus(); nameIn.select(); }, 0);
         }
     });
 }
@@ -3485,6 +3516,11 @@ function formatJson(text) {
     return out;
 }
 
+/// A preset's file, as ControlModule stores it under its kPresetDir.
+function presetFilePath(name) {
+    return `/.config/presets/${name}.json`;
+}
+
 /// The control surface's module name, which holds the presets, or null on a build without one.
 function presetModuleName() {
     const m = (state && state.modules || []).find(x => x.type === "ControlModule");
@@ -3511,6 +3547,52 @@ function presetNameControl(placeholder) {
     const input = row.querySelector("input");
     input.placeholder = placeholder;
     return { row, input };
+}
+
+/// The names of the presets on the pads now.
+function presetNames() {
+    const mod = allModules().find(m => m.name === presetModuleName());
+    return ((mod?.controls || []).find(c => c.name === "presets")?.value || []).map(r => r.name);
+}
+
+/// `name`, or `name 2`, `name 3` and on when a pad holds it already, so a proposal leaves every preset in place; within the 31 bytes a name may hold.
+function uniquePresetName(name) {
+    const taken = new Set(presetNames());
+    if (!taken.has(name)) return name;
+    for (let n = 2; ; n++) {
+        const suffix = ` ${n}`;
+        const candidate = name.slice(0, 31 - suffix.length) + suffix;
+        if (!taken.has(candidate)) return candidate;
+    }
+}
+
+/// Whether saving under `name` may go ahead: a name another pad holds replaces that preset, so the user confirms it.
+function confirmPresetName(name) {
+    return !presetNames().includes(name) || window.confirm(`A preset named "${name}" is on another pad. Replace it?`);
+}
+
+/// Show `name` in the save form's name field and set the device's `name` control to it, which the field mirrors: a state push then keeps it.
+function proposeName(input, name) {
+    name = uniquePresetName(name);
+    input.value = name;
+    const control = presetModuleName();
+    if (control) sendControl(control, "name", name);
+}
+
+// The roles a preset is named after: what draws or drives, not the layers and containers holding them.
+const NAMED_ROLES = new Set(["effect", "modifier", "layout", "driver"]);
+
+/// A preset name for `containerName`'s state: its first effect, modifier, layout or driver the user added, with the count of them when there is more than one, as "Planes (3)"; the container's own name when it holds none.
+function proposedPresetName(containerName) {
+    const root = findModule(containerName);
+    const found = [];
+    // A prewired module (userEditable false, as the Preview driver) is in every container, so it names none.
+    const walk = (m) => { if (NAMED_ROLES.has(m.role) && m.userEditable !== false) found.push(m.name); (m.children || []).forEach(walk); };
+    if (root) walk(root);
+    const suffix = found.length > 1 ? ` (${found.length})` : "";
+    // validPresetName's rule: printable ASCII, . / and backslash excluded, at most 31 bytes.
+    const base = (found[0] || containerName || "").replace(/[^\x20-\x7E]|[./\\]/g, "-");
+    return base.slice(0, 31 - suffix.length) + suffix;
 }
 
 /// Mark a name input the device refused, with the rule it applies.
@@ -3561,15 +3643,18 @@ async function openDocumentPopup(anchorEl, moduleName) {
             const saveRow = document.createElement("div");
             saveRow.className = "surface-popup-row";
             const { row: nameRow, input: nameIn } = presetNameControl("preset name");
+            proposeName(nameIn, proposedPresetName(moduleName));
             const save = document.createElement("button");
             save.className = "surface-popup-primary";
             save.textContent = "save as preset";
             save.addEventListener("click", async () => {
                 if (!nameIn.value.trim()) { nameIn.focus(); return; }
+                if (!confirmPresetName(nameIn.value.trim())) return;
                 if (!await savePresetFrom(moduleName, nameIn.value.trim())) { refusedName(nameIn); return; }
                 close();
                 refetchState();
             });
+            nameIn.submitButton = save;
             saveRow.append(nameRow, save);
             body.appendChild(saveRow);
         }
@@ -6798,7 +6883,6 @@ function renderGallery(host, mod) {
     host.appendChild(box);
 
     const presetsCtrl = () => (findModule(mod.name)?.controls || []).find(c => c.name === "presets");
-    const presetNames = () => (presetsCtrl()?.value || []).map(r => r.name);
     const freePads = () => {
         const c = presetsCtrl();
         return (c?.gridCols || 8) * (c?.gridRows || 8) - (c?.value || []).length;

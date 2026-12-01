@@ -221,7 +221,7 @@ bool JsonFetch::send(int index, const char* method, const char* url, char* body)
     Slot& s = slots_[index];
     if (!started_) {
         // One worker for every request, started by the first.
-        started_ = platform::spawnPinnedTask(task_, "jsonFetch", &JsonFetch::worker, this, kWorkerStack, 1, -1);
+        started_ = platform::spawnPinnedTask(task_, "jsonFetch", &JsonFetch::worker, this, kWorkerStack, platform::TaskPriority::Background, -1);
         if (!started_) return false;
     }
     char* u = copyText(url);

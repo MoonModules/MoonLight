@@ -323,8 +323,8 @@ bool http_fetch_to_ota(const char* url,
     p->bytesReadOut = bytesReadOut;
     p->bytesTotalOut = bytesTotalOut;
 
-    // 12 KB stack matches v1's working number (TLS handshake + HTTPS body buffering inside esp_https_ota). Priority 5 = above idle, below FreeRTOS critical drivers.
-    BaseType_t ok = xTaskCreate(&otaTask, "urlOta", 12288, p, 5, nullptr);
+    // 12 KB stack matches v1's working number (TLS handshake + HTTPS body buffering inside esp_https_ota).
+    BaseType_t ok = xTaskCreate(&otaTask, "urlOta", 12288, p, static_cast<UBaseType_t>(TaskPriority::Install), nullptr);
     if (ok != pdPASS) {
         otaSetStatus(p, "error: task create failed");
         delete p;
@@ -684,8 +684,8 @@ bool otaFetchUrl(OtaTarget target, const char* url, char* statusBuf, size_t stat
     *bytesReadOut = 0;
     *bytesTotalOut = 0;
     std::snprintf(statusBuf, statusBufLen, "starting");
-    // 8 KB against the app OTA's 12: no esp_https_ota state machine here, just an http client feeding a writer. Priority 5 and the same core assignment as urlOta.
-    if (xTaskCreate(&urlInstallTask, "urlInstall", 8192, p, 5, nullptr) != pdPASS) {
+    // 8 KB against the app OTA's 12: no esp_https_ota state machine here, an http client feeding a writer; the same core assignment as urlOta.
+    if (xTaskCreate(&urlInstallTask, "urlInstall", 8192, p, static_cast<UBaseType_t>(TaskPriority::Install), nullptr) != pdPASS) {
         std::snprintf(statusBuf, statusBufLen, "error: task create failed");
         delete p;
         return false;

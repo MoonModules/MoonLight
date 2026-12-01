@@ -11,7 +11,7 @@
 #include <cstring>
 #include <vector>
 
-// The DRIVER half of the 74HCT595 shift-register expander (unit_ParallelSlots pins the encoded bits). What matters here is the arithmetic the user's memory budget depends on, and the config guards that stop a mis-wired board from emitting a waveform the hardware can't sustain:
+// The DRIVER half of the 74HCT595 shift-register expander (unit_ParallelSlots pins the encoded bits): the arithmetic the memory budget depends on, and the config guards that stop a mis-wired board from emitting an unsustainable waveform.
 //
 //   - lanes = pins x 8 (each data pin fans out to 8 strands through its '595)
 //   - the DMA frame grows x8 (a '595 is serial-in: presenting a slot costs 8 shift cycles)
@@ -23,7 +23,7 @@ namespace {
 
 using mm::nrOfLightsType;
 
-// A mock peripheral backend whose "bus" is plain memory (same shape as the double-buffer mock's MockPeripheral in unit_ParallelLedDriver_doublebuffer.cpp), so the lane/frame arithmetic is provable on the host with no real i80/Parlio/MoonI80 peripheral. Models the i80 SHAPE (powerOfTwoBus true, the expander only ever runs on an i80-shaped bus).
+// A mock peripheral whose "bus" is plain memory (the shape of MockPeripheral in unit_ParallelLedDriver_doublebuffer.cpp), so the lane/frame arithmetic is provable on the host; it models an i80-shaped bus (powerOfTwoBus true).
 class MockPeripheral : public mm::LedPeripheral {
 public:
     uint8_t lanesAvailable() const MM_NONBLOCKING override { return 8; }   // 8 data lines, like an 8-bit bus
@@ -48,11 +48,14 @@ public:
     }
     uint8_t* busBuffer(uint8_t i) override { return (i == 0 && !buf_.empty()) ? buf_.data() : nullptr; }
     size_t busCapacity() const override { return cap_; }
-    // busTransmit models the real enqueue/completion split: it reports success for the ENQUEUE (like esp_lcd's tx_color returning ESP_OK the moment the transfer is queued), which does NOT mean the frame reached the wire, completion is a separate signal via busWait below. So a true here is "queued", not "done".
+    // busTransmit models the enqueue/completion split: true means the transfer is queued (like esp_lcd's tx_color returning ESP_OK), not that the frame reached the wire; completion is the separate signal busWait gives.
     bool busTransmit(uint8_t, size_t) override { transmits_++; return true; }
-    // busWait is the completion half: `waitTimesOut` models a transfer whose done-signal never fires (a stuck/failed DMA). The driver must degrade, not wedge, and must not reuse the buffer while a transfer may still be reading it.
+    // busWait is the completion half: `waitTimesOut` models a done-signal that stays silent (a stuck DMA); the driver degrades instead of wedging and holds a buffer a transfer may still read untouched.
     bool busWait(uint8_t, uint32_t) override { return !waitTimesOut; }
     bool waitTimesOut = false;
+    // `abandonRefused` models a transfer the peripheral cannot cancel and which still runs, as a slow queued SPI transfer is.
+    bool busAbandon(uint8_t) override { return !abandonRefused; }
+    bool abandonRefused = false;
     uint32_t busLastTransmitUs() const override { return 0; }
     void busDeinit() override { cap_ = 0; buf_.clear(); }
     mm::platform::RmtLoopbackResult busLoopback(const uint8_t*, size_t, size_t, uint8_t) override {
@@ -67,10 +70,10 @@ private:
     size_t transmits_ = 0;
 };
 
-// A tiny ParallelLedDriver subclass that exposes the protected lane-math internals a test needs (physPins_, encodeRows) without widening the production class's public surface, same pattern as unit_MultiPinLedDriver.cpp's `Expose : mm::ParallelLedDriver` for frameFitsDmaBudget. Everything else the tests use (laneCount, maxLaneLights, frameBytes, busPinList/busPinCount, pins, ledsPerPin, pinExpander, latchPin, defineControls, setSourceBuffer, correctionForTest, applyState, severity, status) is already public on ParallelLedDriver itself.
+// A ParallelLedDriver subclass that exposes the protected lane-math internals a test needs (physPins_, encodeRows), keeping the production class's public surface narrow, as unit_MultiPinLedDriver.cpp's `Expose` does.
 class MockShiftDriver : public mm::ParallelLedDriver {
 public:
-    // The streaming ring encodes the frame one SLICE at a time, straight into the small internal buffer the DMA is about to read. That is only sound if a sliced encode produces byte-identical output to the whole-frame encode, so expose the encoder for the test that pins it.
+    // The streaming ring encodes one SLICE at a time into the small buffer the DMA reads next, which is sound only if a sliced encode is byte-identical to the whole-frame encode; this exposes the encoder to pin that.
     template <class Slot>
     void encodeSliceForTest(uint8_t outCh, uint8_t* dst, mm::nrOfLightsType first,
                             mm::nrOfLightsType count, bool closeFrame) {
@@ -92,7 +95,7 @@ void wire(MockShiftDriver& d, MockPeripheral& peripheral, mm::Buffer& src, mm::C
     std::strcpy(d.ledsPerPin, ledsPerPin);
     d.pinExpander = shiftOn;
     d.latchPin = latch;
-    // These tests exercise the SINGLE-buffer expander/ring path. MockPeripheral::busInit ignores the double-buffer request (busBuffer(1) is always null), so run the driver in single-buffer mode EXPLICITLY rather than relying on a silent fallback, the coverage is honest about which path runs.
+    // These tests exercise the SINGLE-buffer expander/ring path: MockPeripheral::busInit ignores the double-buffer request, so the driver runs in single-buffer mode explicitly.
     d.doubleBuffer = false;
     REQUIRE(src.allocate(lights, 3) == (lights > 0));
     mm::rebuildFromPreset(corr, 255, mm::PresetOrder::GRB);
@@ -104,7 +107,7 @@ void wire(MockShiftDriver& d, MockPeripheral& peripheral, mm::Buffer& src, mm::C
 
 } // namespace
 
-// Each data pin fans out to 8 strands through its '595, so the driver drives pins x 8 lanes, the whole point of the expander (pins are the scarce resource, not strands).
+// Each data pin fans out to 8 strands through its '595, so the driver drives pins x 8 lanes: pins are the scarce resource, not strands.
 TEST_CASE("shift register: lanes = pins x 8") {
     MockShiftDriver d;
     MockPeripheral peripheral;
@@ -118,7 +121,7 @@ TEST_CASE("shift register: lanes = pins x 8") {
     CHECK(d.maxLaneLights() == 256);     // 12288 lights spread over 48 strands
 }
 
-// ROBUSTNESS INVARIANT: a driver consumes only what IT drives (pins x ledsPerPin) and ignores any EXCESS the layout declares. A layout can legitimately publish more lights than one driver covers (a 2D panel grid the driver only partly maps, or several drivers splitting one big source), so the driver must clamp to its own lane capacity and keep every source read in-bounds, never encode past its share into unmapped source (which shows as frozen/garbage LEDs on the uncovered region). This pins the clamp: source = 1920, but 2 pins x 8 x 60 = 960, so the driver drives EXACTLY 960 and its furthest read is < 1920.
+// ROBUSTNESS INVARIANT: a driver consumes only what it drives (pins x ledsPerPin) and clamps any excess lights the layout declares, so every source read stays in-bounds; source = 1920, capacity 2 x 8 x 60 = 960, furthest read < 1920.
 TEST_CASE("shift register: driver clamps to pins x ledsPerPin, ignoring a larger layout") {
     MockShiftDriver d;
     MockPeripheral peripheral;
@@ -138,7 +141,7 @@ TEST_CASE("shift register: driver clamps to pins x ledsPerPin, ignoring a larger
     }
     CHECK(total == 960);
 
-    // The furthest source light the encode can address is laneStart_[last] + (maxLaneLights - 1). With 16 lanes of 60 packed from 0, that is 960*... capped at 959, strictly inside the 1920 source, so no read runs past the buffer into unmapped lights.
+    // The furthest source light the encode addresses is laneStart_[last] + (maxLaneLights - 1) = 959, strictly inside the 1920 source, so no read runs past the buffer.
     CHECK(total <= src.count());
 }
 
@@ -155,7 +158,7 @@ TEST_CASE("shift register: direct mode still drives one strand per pin") {
     CHECK(d.maxLaneLights() == 256);
 }
 
-// THE COUNTER-INTUITIVE RESULT, and the one the memory budget rests on: the x8 fan-out multiplies the frame (a '595 is serial-in, each slot costs 8 shift cycles), but extra STRANDS are free (they ride the bus width). So the PO's two panels, 15x256 = 3,840 lights and 48x256 = 12,288 lights, cost the SAME DMA frame. If this ever regresses, the memory model is wrong and the bigger panel will silently fail to allocate.
+// The x8 fan-out multiplies the frame, but extra STRANDS are free (they ride the bus width): 15x256 and 48x256 lights cost the SAME DMA frame, the fact the memory model rests on.
 TEST_CASE("shift register: frame is set by strand LENGTH and the fan-out, not by strand COUNT") {
     mm::Correction corr;
 
@@ -199,14 +202,14 @@ TEST_CASE("shift register: the fan-out costs 8x the DMA frame") {
     CHECK(shifted.laneCount() == 8);
     CHECK(shifted.maxLaneLights() == 256);
 
-    // Identical strands, but the serial shift-out costs 8 bus words per slot instead of 1. (Not exactly 8x the BYTES: both frames carry the same 64-byte-aligned latch pad, which is itself scaled, so assert the ratio is the real, substantial growth rather than a fixed constant that would bake the pad arithmetic into the test.)
+    // Identical strands, but the serial shift-out costs 8 bus words per slot instead of 1; the ratio is asserted as substantial growth, not exactly 8x, because both frames carry a scaled 64-byte-aligned latch pad.
     CHECK(shifted.frameBytes() > direct.frameBytes() * 7);
 }
 
 
 
 
-// The bus width follows the PHYSICAL pins (+ the latch lane), not the strand count. 48 strands on 6 pins is still an 8-bit bus, if this regressed to keying on the strand count, the driver would encode 16-bit slots into an 8-bit bus and emit a frame of pure garbage.
+// The bus width follows the PHYSICAL pins (+ the latch lane), not the strand count: 48 strands on 6 pins is still an 8-bit bus, else 16-bit slots on an 8-bit bus would emit garbage.
 TEST_CASE("shift register: 48 strands on 6 pins is still an 8-bit bus") {
     MockShiftDriver d;
     MockPeripheral peripheral;
@@ -245,7 +248,7 @@ TEST_CASE("shift register: the expander needs a latchPin") {
     CHECK(d.laneCount() == 0);
 }
 
-// The latch must not land on the peripheral's own WR/DC pins either, bench-found, because WR defaults to GPIO 10 and that is the first free-looking pin a user reaches for. The i80 bus builds fine, so the failure is silent garbage on the strands rather than an init error; that is what makes it worth an explicit guard. (The check itself lives in I80Peripheral::validateBusFatal, which the mock does not have, this pins the base's half: a data-pin collision is caught, so the mechanism is live. The WR/DC half is a compile-time-visible guard in the i80 backend.)
+// The latch must not land on the peripheral's WR/DC pins (bench-found: WR defaults to GPIO 10), a silent-garbage failure; I80Peripheral::validateBusFatal guards that, this pins the base's data-pin collision half.
 TEST_CASE("shift register: driver refuses a latch that collides with a data lane") {
     MockShiftDriver d;
     MockPeripheral peripheral;
@@ -257,7 +260,7 @@ TEST_CASE("shift register: driver refuses a latch that collides with a data lane
     CHECK(d.laneCount() == 0);
 }
 
-// The loopback test frame must carry the expander's ×8 factor. The rig transmits the REAL frame through the real DMA path, so a frame sized without the ×8 would clock out a truncated waveform and fail every bit, a false failure that looks like broken hardware. (The mock's busLoopback is a stub, so this pins the SIZE arithmetic, which is the part that was wrong; the captured-bits half is hardware and is proven on the bench.)
+// The loopback test frame carries the expander's x8 factor, else the real DMA path clocks out a truncated waveform and every bit fails like broken hardware; the mock's busLoopback is a stub, so this pins the SIZE arithmetic.
 TEST_CASE("shift register: the loopback test frame is 8x the direct-mode frame") {
     mm::Correction corr;
 
@@ -271,7 +274,7 @@ TEST_CASE("shift register: the loopback test frame is 8x the direct-mode frame")
     mm::Buffer srcShifted;
     wire(shifted, peripheralShifted, srcShifted, corr, 8 * 64, "1", /*shiftOn=*/true, /*latch=*/2);
 
-    // Same strands, same length; the shift frame pays 8 bus words per slot instead of 1. frameBytes() is the operational frame, which the loopback's per-light sizing mirrors (both scale by the expander's ×8), so the ratio is the invariant worth pinning.
+    // Same strands, same length; the shift frame pays 8 bus words per slot instead of 1, and frameBytes() mirrors the loopback's per-light sizing, so the ratio is the invariant worth pinning.
     CHECK(shifted.frameBytes() > direct.frameBytes() * 7);
 }
 
@@ -300,16 +303,9 @@ TEST_CASE("shift register: toggling the expander live reconfigures cleanly") {
     CHECK(d.severity() != mm::MoonModule::Severity::Error);
 }
 
-// =========================================================================== REGRESSION GUARDS for the 2026-07-14 bench failure. Every bug that day was invisible to the tests, which is precisely why it took two days to find: the suite asserted the encoder's INTERNAL LAYOUT (bus-word indices) rather than OBSERVABLE BEHAVIOR. These pin the behavior.
-//
-// The bug: with the ×8 expander the DMA frame is 8× bigger (154 KB), so a transfer takes ~4.6 ms on the wire instead of ~0.6 ms. esp_lcd's GDMA link list is mounted from index 0 and only counts descriptors the PREVIOUS transfer has released, so the next frame's mount landed mid-transfer and failed (`lli full`). Critically the failure was SILENT: tx_color returns ESP_OK (the enqueue succeeded; the mount fails later in the ISR), so the driver believed the transfer had started, waited for a done-callback that never came, and burned a 1 s timeout every frame.
-//
-// The observable symptoms, and what each test below pins:
-//   1. a transfer that never completes must not wedge the driver (it must keep ticking, degraded);
-//   2. it must never re-encode into a buffer the DMA may still be reading (frame corruption);
-//   3. the driver must not silently treat "enqueued" as "delivered".
+// REGRESSION GUARDS for the 2026-07-14 bench failure: the x8 frame (154 KB) takes ~4.6 ms, esp_lcd's mount failed silently mid-transfer, and the driver waited out a 1 s timeout per frame; these pin the observable behavior, not the encoder layout.
 
-// A transfer that NEVER completes (the done-callback never fires) must not wedge the driver. On the bench this manifested as a 42 ms driver tick for a 4.6 ms transfer, the driver spent every frame inside a timing-out wait. It must stay responsive, and it must not corrupt the in-flight buffer.
+// A transfer that stays pending forever must not wedge the driver (the bench saw a 42 ms tick for a 4.6 ms transfer): it stays responsive and leaves the in-flight buffer intact.
 TEST_CASE("shift register: a transfer that never completes does not wedge the driver") {
     MockShiftDriver d;
     MockPeripheral peripheral;
@@ -318,7 +314,7 @@ TEST_CASE("shift register: a transfer that never completes does not wedge the dr
     wire(d, peripheral, src, corr, 16 * 256, "1,2", /*shiftOn=*/true, /*latch=*/3);
     REQUIRE(d.laneCount() == 16);
 
-    peripheral.waitTimesOut = true;      // the DMA never signals done — exactly the bench failure
+    peripheral.waitTimesOut = true;      // the DMA's done signal stays silent: exactly the bench failure
 
     // Tick repeatedly. The driver must keep running (no hang, no crash) and must NOT report success.
     for (int i = 0; i < 5; i++) d.tick();
@@ -328,7 +324,7 @@ TEST_CASE("shift register: a transfer that never completes does not wedge the dr
     CHECK(d.severity() != mm::MoonModule::Severity::Error);
 }
 
-// The buffer-safety invariant the timeout exists to protect: while a transfer may still be reading a buffer, the driver must NOT encode into it again. A re-encode mid-transfer is what puts half of one frame and half of the next on the wire, the "scattered random pixels" seen on the bench.
+// While a transfer may still read a buffer, the driver must NOT encode into it again, or half of one frame and half of the next reach the wire (the bench's scattered random pixels).
 TEST_CASE("shift register: a timed-out transfer never gets its buffer re-encoded") {
     MockShiftDriver d;
     MockPeripheral peripheral;
@@ -340,7 +336,7 @@ TEST_CASE("shift register: a timed-out transfer never gets its buffer re-encoded
     d.tick();                       // starts a transfer that will never complete
     const size_t transmitsAfterFirst = peripheral.transmitCount();
 
-    // Snapshot the buffer the stuck transfer is (conceptually) still reading. The immutability contract is not just "no new transmit" but "no re-encode": the bytes must be byte-for-byte unchanged while the transfer is in flight, or half of one frame + half of the next reach the wire (the bench's "scattered random pixels"). Read through busBuffer(0), the same memory the encoder writes.
+    // Snapshot the buffer the stuck transfer still reads (via busBuffer(0), the memory the encoder writes): no new transmit and no re-encode, so the bytes stay unchanged while the transfer is in flight.
     const uint8_t* live = peripheral.busBuffer(0);
     REQUIRE(live != nullptr);
     const std::vector<uint8_t> snapshot(live, live + peripheral.busCapacity());
@@ -355,10 +351,7 @@ TEST_CASE("shift register: a timed-out transfer never gets its buffer re-encoded
     CHECK(std::vector<uint8_t>(after, after + peripheral.busCapacity()) == snapshot);
 }
 
-// **The robustness rule: a broken bus must not cost the user the DEVICE.** Every dead transfer is a
-// wait on the render thread, so a bus that never delivers doesn't just fail to light LEDs, it eats the CPU that WiFi/HTTP need and the device drops off the network entirely, with no way back in except a cable. That is exactly what a misconfigured shift-register frame did to a bench board (2026-07-14): unreachable and unrecoverable remotely, from nothing but an LED setting.
-//
-// So a persistently-dead bus must be GIVEN UP ON: the driver reports the failure and stops paying for it. Output idle, device alive, never the other way round.
+// A broken bus must not cost the user the DEVICE: a persistently dead bus is GIVEN UP ON, the driver reports the failure and stops spending the render thread, so output idles while WiFi/HTTP stay reachable.
 TEST_CASE("a persistently dead bus is given up on, so it cannot starve the device") {
     MockShiftDriver d;
     MockPeripheral peripheral;
@@ -372,8 +365,33 @@ TEST_CASE("a persistently dead bus is given up on, so it cannot starve the devic
 
     // It gave up: the failure is REPORTED (the user can see why the LEDs are dark)...
     CHECK(d.severity() == mm::MoonModule::Severity::Error);
-    // ...and it stopped spending the render thread on a bus that will never deliver. The exact count doesn't matter; what matters is that it is BOUNDED, it did not keep trying for all 40 ticks.
+    // ...and it stopped spending the render thread on a bus that stays dead: the exact count is free, but it is BOUNDED, not all 40 ticks.
     CHECK(peripheral.transmitCount() < 40u);
+}
+
+// The give-up retry abandons a missed transfer only where the peripheral lets go of it: a slow SPI transfer cannot be canceled and still reads its buffer, so the retry leaves its bytes as they are.
+TEST_CASE("a give-up retry leaves alone a buffer whose transfer the peripheral still runs") {
+    MockShiftDriver d;
+    MockPeripheral peripheral;
+    mm::Buffer src;
+    mm::Correction corr;
+    wire(d, peripheral, src, corr, 16 * 256, "1,2", /*shiftOn=*/true, /*latch=*/3);
+
+    peripheral.waitTimesOut = true;
+    peripheral.abandonRefused = true;
+    d.tick();   // the transfer that keeps running
+    const uint8_t* live = peripheral.busBuffer(0);
+    REQUIRE(live != nullptr);
+    const std::vector<uint8_t> snapshot(live, live + peripheral.busCapacity());
+    std::memset(src.data(), 0x55, src.bytes());   // a new picture, so an encode over the live buffer would change it
+    for (int i = 0; i < 200; i++) d.tick();   // past the give-up and several of its retries
+    CHECK(peripheral.transmitCount() == 1u);
+    CHECK(std::vector<uint8_t>(live, live + peripheral.busCapacity()) == snapshot);
+
+    peripheral.abandonRefused = false;   // the peripheral lets go: the next retry encodes the new picture and sends it
+    for (int i = 0; i < 60; i++) d.tick();
+    CHECK(peripheral.transmitCount() > 1u);
+    CHECK(std::vector<uint8_t>(live, live + peripheral.busCapacity()) != snapshot);
 }
 
 // Giving up must not be permanent: the user fixes the setting that broke the bus, the driver rebuilds, and the LEDs come back, no reboot (the live-reconfiguration rule).
@@ -399,10 +417,7 @@ TEST_CASE("a given-up driver recovers when the bus is fixed") {
     CHECK(d.severity() != mm::MoonModule::Severity::Error);     // and the error is cleared
 }
 
-// **THE INVARIANT THE STREAMING RING RESTS ON.** The ring never materializes the big encoded frame:
-// the DMA loops a few small INTERNAL buffers, and the CPU encodes each slice straight into the buffer the DMA is about to read. That is only sound if encoding in slices produces EXACTLY the bytes the whole-frame encode would have produced, otherwise the wire sees a different frame depending on how it happened to be chunked, which is the class of bug that is invisible on a sparse effect and catastrophic on a dense one.
-//
-// Note the latch pad: only the LAST slice closes the frame (closeFrame), because the pad is what makes every strand idle LOW into the WS2812 reset. A pad emitted mid-frame would reset the strand halfway.
+// THE INVARIANT THE STREAMING RING RESTS ON: encoding in slices yields EXACTLY the bytes of the whole-frame encode, and only the LAST slice closes the frame (the latch pad), else a mid-frame pad resets the strand halfway.
 TEST_CASE("streaming ring: a sliced encode is byte-identical to the whole-frame encode") {
     mm::Correction corr;
     MockShiftDriver whole;
@@ -440,11 +455,7 @@ TEST_CASE("streaming ring: a sliced encode is byte-identical to the whole-frame 
     CHECK(std::memcmp(refBuf.data(), sliceBuf.data(), bytes) == 0);
 }
 
-// **The pin list handed to the peripheral must be exactly as long as the count that goes with it.**
-// The BUS is 8 or 16 bits wide whatever the board drives, so a 3-pin board still hands the peripheral an 8-entry list: 3 data lanes, then the spares parked on the clock pin (a real GPIO the peripheral already drives, so the lane is inert). This is what lets a board name only the pins it uses.
-//
-// The bug this pins: busPinList() used to shortcut `if (!pinExpanderMode()) return laneList_`, the RAW, unpadded list, while busPinCount() reported the rounded width. With fewer pins than the bus is wide, the platform would then read past the end of laneList_. Direct mode never hit it only because the validation rejected any count but 8 or 16; allowing any count is what exposes it.
-// A backend that routes its own GPIOs does not need a pad for a spare lane, and must not get one: the pad is a REAL claim on a REAL pin. On an ESP32-S31 the default clock pin (10) is an RGMII transmit line, so a one-strand board silently drove an Ethernet data pad and corrupted every frame the MAC sent, while the driver reported a healthy link and zero drops. The peripheral says whether it needs the pad; only the lanes a strand actually reads are handed over.
+// The pin list handed to the peripheral is exactly as long as its count: busPinList() pads to the bus width with spares parked on the clock pin, unless the backend routes its own GPIOs and says it needs no pad (a pad claims a REAL pin).
 TEST_CASE("a peripheral that routes its own pins is handed only the lanes it drives") {
     mm::Buffer src;
     mm::Correction corr;
@@ -512,11 +523,7 @@ TEST_CASE("bus pin list is padded to the full bus width, in both modes") {
     // (The 16-bit bus is exercised in unit_I80LedDriver, on a driver whose chip actually HAS 16 lanes; this mock declares 8, so a 9th pin is correctly clamped away rather than widening the bus.)
 }
 
-// **The shift-mode loopback frame must reserve the trailing latch word it unconditionally writes.**
-//
-// encodeLoopbackFrameShift emits `lights` rows and then ALWAYS calls encodeWs2812ShiftLatchPad to close the frame, one extra Slot past the last row. The buffer was sized for the rows only, so that final word landed one-to-two bytes past the end of the heap block: a real overrun on every shift-mode loopback, silent on a forgiving allocator and a crash on an unlucky one. (Direct mode writes no pad, so it is unaffected, and that asymmetry is why sizing them the same was wrong.)
-//
-// The bug is a heap write, so the assertion that really catches it is the sanitizer, not a CHECK: run this suite under ASan and the pre-fix code trips heap-buffer-overflow here. What the CHECKs below can pin on their own is that the loopback ran to completion and left the driver healthy rather than tripping the out-of-memory path.
+// The shift-mode loopback frame reserves the trailing latch word encodeLoopbackFrameShift always writes (a heap overrun otherwise); ASan catches the pre-fix code, the CHECKs pin that the loopback completes and leaves the driver healthy.
 TEST_CASE("shift register: the loopback frame has room for its closing latch word") {
     MockShiftDriver d;
     MockPeripheral peripheral;
@@ -535,14 +542,14 @@ TEST_CASE("shift register: the loopback frame has room for its closing latch wor
     CHECK(d.laneCount() == 16);
 }
 
-// A peripheral that CANNOT host the '595 (Parlio's transfer cap, or the classic i80 = I2S). Its pinExpander control is hidden, so a user can't turn a stray `pinExpander=true` back off, the driver must therefore degrade to direct mode, not wedge in an unfixable error status.
+// A peripheral that CANNOT host the '595 (Parlio's transfer cap, classic i80 = I2S) hides its pinExpander control, so the driver degrades to direct mode rather than wedge in an error status the user cannot fix.
 struct NoExpanderPeripheral : MockPeripheral {
     bool supportsPinExpander() const override { return false; }
 };
 
-// Switching to (or loading a saved config on) a peripheral that can't host the expander must degrade to direct mode, because the pinExpander toggle is hidden there, an error status would be unfixable from the UI. The degrade is in the EFFECTIVE mode (pinExpanderMode()), NOT a mutation of the stored value: the saved `pinExpander=true` is preserved so A/B'ing back to a supporting peripheral restores shift mode. Pins: the driver KEEPS pinExpander, drives DIRECT (effective mode off), and reports no error.
+// Switching to a peripheral that cannot host the expander degrades the EFFECTIVE mode (pinExpanderMode()) to direct, leaving the stored pinExpander=true intact, so switching back restores shift mode, with no error status.
 TEST_CASE("pinExpander degrades to direct on a peripheral that can't host it, keeping the saved value") {
-    NoExpanderPeripheral peripheral;   // declared before the driver — borrowed, must outlive it
+    NoExpanderPeripheral peripheral;   // declared before the driver: borrowed, must outlive it
     MockShiftDriver d;
     mm::Buffer src;
     mm::Correction corr;
@@ -555,7 +562,7 @@ TEST_CASE("pinExpander degrades to direct on a peripheral that can't host it, ke
     CHECK(d.laneCount() == 3);                                  // 3 pins → 3 direct lanes (not ×8)
 }
 
-// Regression: the i80 clock/DC defaults were 10/11, free GPIOs on the ESP32-S3 they were chosen on and the FLASH bus (6-11) on a classic ESP32. On an ESP32-PICO-V3-02 (QuinLED Dig-Next-2) every pin list wedged the board the moment it was applied: a TG1WDT_SYS_RESET with both CPUs stuck at the same PC, no panic and no coredump, so nothing named the pin. The defaults are now chosen per chip off the same `i2sLanes > 0` discriminator dmaBudgetBytes() uses, and reinit() refuses any reserved bus pin outright rather than routing I/O onto flash.
+// Regression: the i80 clock/DC defaults 10/11 are the FLASH bus on a classic ESP32 (a silent TG1WDT reset on the QuinLED Dig-Next-2); defaults are now chosen per chip off `i2sLanes > 0` and reinit() refuses any reserved bus pin.
 TEST_CASE("the i80 clock and DC defaults never land on a chip's flash pins") {
     mm::ParallelLedDriver p;   // the wiring is the driver's, whichever peripheral drives it
     // Classic ESP32 reserves 6-11 for flash; every other supported chip has 10/11 free. Whichever build this is, the defaults must sit outside that range on the classic path.
@@ -571,7 +578,7 @@ TEST_CASE("the i80 clock and DC defaults never land on a chip's flash pins") {
     CHECK(p.clockPin != p.dcPin);
 }
 
-// The guard itself, on the host: routing a bus pin onto a chip's flash/PSRAM lines corrupts the device, and on the classic ESP32 the failing path busy-waits to a watchdog reset rather than returning an error, so the driver must refuse BEFORE it touches the bus. setTestGpioCapability is what makes that testable here, where every real pin is otherwise "safe".
+// The guard on the host: routing a bus pin onto flash/PSRAM lines busy-waits to a watchdog reset on the classic ESP32, so the driver refuses BEFORE touching the bus; setTestGpioCapability makes that testable here.
 TEST_CASE("a bus pin wired to flash is refused, not routed") {
     mm::platform::clearTestGpioCapability();
     mm::platform::GpioCapability flash;      // what a flash pin reports
@@ -591,9 +598,7 @@ TEST_CASE("a bus pin wired to flash is refused, not routed") {
     mm::platform::clearTestGpioCapability();
 }
 
-// The WR/DC half of the reserved-pin refusal, and the case the lane sweep alone cannot see: at exactly the bus width there are no spare lanes for WR to be parked on, and DC never rides the lane list at all (it goes straight to busInit). Both must still be refused.
-//
-// Through wire()/applyState() with a REAL I80Peripheral, not a bare instance: validateBusFatal() reaches owner_->pinExpanderMode() on its no-hit path, and owner_ is only ever set by attach() (setPeripheralForTest calls it), so a peripheral built and queried standalone is a null-owner crash that no production caller can hit, since ParallelLedDriver always attaches before use.
+// The WR/DC half of the reserved-pin refusal, through wire()/applyState() with a REAL I80Peripheral (validateBusFatal needs the owner_ that attach() sets): at full bus width WR has no spare lane and DC bypasses the lane list.
 TEST_CASE("a full-width bus still refuses a WR or DC pin wired to flash") {
     mm::platform::clearTestGpioCapability();
     mm::platform::GpioCapability flash;

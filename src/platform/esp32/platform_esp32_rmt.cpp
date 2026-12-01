@@ -214,7 +214,7 @@ static bool rmtHiRouteOnThisCore() {
 
 namespace mm::platform {
 
-bool irBlockedByLedRefill() {
+bool irBlockedByLedRefill() MM_NONBLOCKING {
 #if MM_RMT_HI
     return s_hiRouted;
 #else
@@ -350,8 +350,8 @@ bool rmtWs2812Init(RmtWs2812Handle& h, uint8_t gpio, uint32_t resolutionHz, bool
 
     RmtInitJob job{st, gpio, resolutionHz, invert, memBlocks, false};
     WorkerTask hop;
-    // Priority above the render loop so the one-shot runs at once; 8 KB matches the encode task. If the spawn fails (single core, no memory) the init runs inline on this core, which is the pre-fix behavior rather than no channel at all.
-    if (spawnPinnedTask(hop, "mmRmtInit", &rmtInitOnThisCore, &job, 8192, 6, 1)) {
+    // 8 KB matches the encode task. If the spawn fails (single core, no memory) the init runs inline on this core, which is the pre-fix behavior rather than no channel at all.
+    if (spawnPinnedTask(hop, "mmRmtInit", &rmtInitOnThisCore, &job, 8192, TaskPriority::OneShotInit, 1)) {
         stopPinnedTask(hop);          // joins: the fn already returned, this only reaps the task
     } else {
         rmtInitOnThisCore(&job);
@@ -405,11 +405,14 @@ bool rmtWs2812Transmit(RmtWs2812Handle& h, const uint8_t* wire, size_t byteCount
         rmt_ll_clear_interrupt_status(&RMT, RMT_LL_EVENT_TX_THRES(ch) | RMT_LL_EVENT_TX_DONE(ch));
         rmtHiFill(ch);                     // both halves primed before the start
         rmtHiFill(ch);
-        // The mark at the start, set before the interrupt is on, so the first refill counts too: it lands one half-block after the start, the gap every later refill keeps.
+        // The mark, then the start, in one critical section: the first refill's gap holds the half-block alone, no task switch; the level-5 refill sits above the section's mask.
+        static portMUX_TYPE startMux = portMUX_INITIALIZER_UNLOCKED;
+        portENTER_CRITICAL(&startMux);
         c.lastCycles = esp_cpu_get_cycle_count();
         c.timing = true;
         rmt_ll_enable_interrupt(&RMT, RMT_LL_EVENT_TX_THRES(ch) | RMT_LL_EVENT_TX_DONE(ch), true);
         rmt_ll_tx_start(&RMT, ch);
+        portEXIT_CRITICAL(&startMux);
         return true;
     }
 #endif
@@ -626,7 +629,7 @@ void captureAndVerifyFrame(uint16_t rxGpio, size_t frameBytes, size_t dataBytes,
         c->done = true;
         vTaskDelete(nullptr);
     };
-    const bool taskStarted = xTaskCreate(rxTask, "lblb", 4096, cap, 5, nullptr) == pdPASS;
+    const bool taskStarted = xTaskCreate(rxTask, "lblb", 4096, cap, static_cast<UBaseType_t>(TaskPriority::Loopback), nullptr) == pdPASS;
     if (taskStarted) {
         vTaskDelay(pdMS_TO_TICKS(50));
         // First transmit timed, the wall time of a known byte count confirms the granted pixel clock matches the configured slot rate (the bus driver doesn't expose the granted clock directly).
@@ -726,7 +729,7 @@ RmtLoopbackResult rmtWs2812Loopback(uint8_t txGpio, uint8_t rxGpio) {
         c->done = true;
         vTaskDelete(nullptr);
     };
-    if (xTaskCreate(rxTask, "rmtlb", 4096, &cap, 5, nullptr) == pdPASS) {
+    if (xTaskCreate(rxTask, "rmtlb", 4096, &cap, static_cast<UBaseType_t>(TaskPriority::Loopback), nullptr) == pdPASS) {
         vTaskDelay(pdMS_TO_TICKS(50));
         for (int i = 0; i < 50 && !cap.done; i++) {
             rmtWs2812Transmit(tx, txWire, sizeof(txWire));
@@ -809,7 +812,7 @@ RmtLoopbackResult rmtWs2812LoopbackFrame(uint8_t txGpio, uint8_t rxGpio,
         c->done = true;
         vTaskDelete(nullptr);
     };
-    if (xTaskCreate(rxTask, "rmtlbf", 4096, &cap, 5, nullptr) == pdPASS) {
+    if (xTaskCreate(rxTask, "rmtlbf", 4096, &cap, static_cast<UBaseType_t>(TaskPriority::Loopback), nullptr) == pdPASS) {
         vTaskDelay(pdMS_TO_TICKS(50));
         // Back-to-back frames, the render loop's cadence. The capture latches one whole frame; we keep resending so it can't miss the window.
         for (int i = 0; i < 100 && !cap.done; i++) {

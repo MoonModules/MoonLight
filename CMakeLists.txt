@@ -7,6 +7,14 @@ if(CCACHE_PROGRAM)
 endif()
 project(MoonLight LANGUAGES CXX)
 
+# `uv` is the project's Python launcher (see CLAUDE.md / moondeck/MoonDeck.md).
+# The build invokes Python helpers for build_id.h generation and UI embedding;
+# resolving them through `uv run python …` keeps Windows (where `python3` isn't
+# on PATH) on the same path as macOS / Linux without a `find_package(Python3)`
+# detour and without per-host scaffolding.
+find_program(UV_EXECUTABLE NAMES uv REQUIRED
+             HINTS "$ENV{USERPROFILE}/.local/bin" "$ENV{HOME}/.local/bin")
+
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -68,11 +76,9 @@ else()
         # Here rather than for every compiler: the code check reads this build's saved findings, and the frame a Release build lays out is the one a task pays for.
         add_compile_options(-Wframe-larger-than=512 -Wno-error=frame-larger-than)
         # Each file's findings are kept beside its object, so the code check reads the whole tree after an incremental build instead of a clean one.
-        find_package(Python3 COMPONENTS Interpreter QUIET)
         # Chained in front of ccache when it is there: a cached compile replays the compiler's output, so its findings are kept too.
-        if(Python3_Interpreter_FOUND)
-            list(PREPEND CMAKE_CXX_COMPILER_LAUNCHER "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/moondeck/build/diag_launcher.py")
-        endif()
+        # Through uv like every build helper: a configure run under `uv run --script` would otherwise cache that run's temporary Python.
+        list(PREPEND CMAKE_CXX_COMPILER_LAUNCHER "${UV_EXECUTABLE}" run --no-project python "${CMAKE_SOURCE_DIR}/moondeck/build/diag_launcher.py")
     endif()
 endif()
 
@@ -86,14 +92,6 @@ option(MM_MOONLIVE_NO_HOST_JIT "Build as a host with no MoonLive backend" OFF)
 if(MM_MOONLIVE_NO_HOST_JIT)
     add_compile_definitions(MM_MOONLIVE_FORCE_NO_HOST_JIT=1)
 endif()
-
-# `uv` is the project's Python launcher (see CLAUDE.md / moondeck/MoonDeck.md).
-# The build invokes Python helpers for build_id.h generation and UI embedding;
-# resolving them through `uv run python …` keeps Windows (where `python3` isn't
-# on PATH) on the same path as macOS / Linux without a `find_package(Python3)`
-# detour and without per-host scaffolding.
-find_program(UV_EXECUTABLE NAMES uv REQUIRED
-             HINTS "$ENV{USERPROFILE}/.local/bin" "$ENV{HOME}/.local/bin")
 
 # Core library. Most modules ship header-only; the ones that bridge to the platform (HTTP server,
 # filesystem, …) ship as .h + .cpp, listed once in src/core/sources.cmake for every build.

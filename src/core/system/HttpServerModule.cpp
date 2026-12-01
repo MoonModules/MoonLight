@@ -36,7 +36,7 @@
 #include "platform/platform_video.h"   // hlsSegment, hlsSegmentRelease
 #include "ui/ui_embedded.h"
 
-#include <algorithm>   // std::min: a stream's span within its budget
+#include <algorithm>   // std::min, std::max: a stream's span within its budget, a backlog's growth
 #include <climits>
 #include <cstdarg>
 #include <cstdio>
@@ -2505,26 +2505,57 @@ void HttpServerModule::queueFrame(int client, uint8_t opcode, const char* payloa
     if (!ws.valid()) return;
     uint8_t hdr[10];
     const size_t hl = writeWsFrameHeader(hdr, opcode, len);
-    // One frame always queues; more behind it only within the backlog, past which the client has stopped reading and is closed, to reconnect to a fresh document.
-    const bool over = s.queuedLen && s.queuedLen + hl + len > kFrameBacklogMax;
-    char* grown = over ? nullptr : static_cast<char*>(platform::alloc(s.queuedLen + hl + len));
-    if (!grown) {
+    // One frame always queues; more behind it while memory holds them, a bound on RAM alone: a client that stopped reading is the stall guard's to close, not one a patch or two behind.
+    const size_t want = s.queuedLen + hl + len;
+    if (s.queuedLen && (!backlogFits(want) || !growBacklog(s, want))) {
         endSendSlot(s);
         ws.close();
         return;
     }
-    if (s.queued) {
-        std::memcpy(grown, s.queued, s.queuedLen);
+    if (!s.queuedLen && want > s.queuedCap) {   // the first frame always queues, at its own size
+        char* first = static_cast<char*>(platform::alloc(want));
+        if (!first) {
+            endSendSlot(s);
+            ws.close();
+            return;
+        }
         platform::free(s.queued);
+        s.queued = first;
+        s.queuedCap = want;
     }
-    std::memcpy(grown + s.queuedLen, hdr, hl);
-    if (len) std::memcpy(grown + s.queuedLen + hl, payload, len);
-    s.queued = grown;
+    std::memcpy(s.queued + s.queuedLen, hdr, hl);
+    if (len) std::memcpy(s.queued + s.queuedLen + hl, payload, len);
     s.queuedLen += hl + len;
     if (!s.busy) {
         s.busy = true;
         s.lastActivityMs = platform::millis();
     }
+}
+
+bool HttpServerModule::backlogFits(size_t bytes) {
+    return bytes <= kFrameBacklogMax && platform::fitsWithReserve(bytes);
+}
+
+bool HttpServerModule::growBacklog(Send& s, size_t bytes) {
+    if (bytes <= s.queuedCap) return true;
+    // Doubled, so a growing backlog is copied a few times rather than per frame, within its bound and the memory there is; else exactly what it needs.
+    size_t cap = std::max(bytes, std::min(s.queuedCap * 2, kFrameBacklogMax));
+    if (cap > bytes && !platform::fitsWithReserve(cap)) cap = bytes;
+    char* grown = static_cast<char*>(platform::alloc(cap));
+    if (!grown) return false;
+    // The send heap stays above the floor a send writes past: a block taken from it (internal RAM on a board with no PSRAM) that leaves less stalls the send it waits behind.
+    const size_t sendFree = platform::freeSendHeap();
+    if (platform::sendHeapHolds(grown) && sendFree != 0 && sendFree < kSendFloor) {
+        platform::free(grown);
+        return false;
+    }
+    if (s.queued) {
+        std::memcpy(grown, s.queued, s.queuedLen);
+        platform::free(s.queued);
+    }
+    s.queued = grown;
+    s.queuedCap = cap;
+    return true;
 }
 
 void HttpServerModule::endSendSlot(Send& s) {
@@ -2541,7 +2572,7 @@ void HttpServerModule::endSendSlot(Send& s) {
     s.headLeft = s.bodyLeft = 0;
     s.owned = s.queued = nullptr;
     s.block = nullptr;
-    s.queuedLen = 0;
+    s.queuedLen = s.queuedCap = 0;
 }
 
 HttpServerModule::Refill HttpServerModule::refill(Send& s) {
@@ -2552,7 +2583,7 @@ HttpServerModule::Refill HttpServerModule::refill(Send& s) {
         s.body = reinterpret_cast<const uint8_t*>(s.queued);
         s.bodyLeft = s.queuedLen;
         s.queued = nullptr;
-        s.queuedLen = 0;
+        s.queuedLen = s.queuedCap = 0;
         return Refill::More;
     }
     if (s.closing) return Refill::End;

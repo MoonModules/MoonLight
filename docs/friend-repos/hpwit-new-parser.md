@@ -2,9 +2,112 @@
 
 What landed on [hpwit/new-parser](https://github.com/hpwit/new-parser), month by month. External-context reference, a factual log of a friend repo's activity, not MoonLight's own history or roadmap. Newest month on top. The reusable prompt that generates these lives in [index.md](index.md).
 
-The library: **ESPLiveScript2**, Yves Bazin's (hpwit) from-scratch C++ rewrite of [ESPLiveScript](https://github.com/hpwit/ESPLiveScript), the same idea (a small C-like language compiled on-device to real Xtensa machine code, no interpreter, so a script runs at near-native speed) reimplemented independently rather than refactored. The library ships inside the repo as `asmparser2/` (PlatformIO name `ESPLiveScript2`, at v1.3.0). Summarized from the local clone (`git log --first-parent origin/main`).
+The library: **ESPLiveScript2**, Yves Bazin's (hpwit) from-scratch C++ rewrite of [ESPLiveScript](https://github.com/hpwit/ESPLiveScript), the same idea (a small C-like language compiled on-device to real Xtensa machine code, no interpreter, so a script runs at near-native speed) reimplemented independently rather than refactored. The library sits at the repository root (Arduino and PlatformIO name `ESPLiveScript2`), with tagged releases since v2.0.0 in November 2026. Summarized from the local clone (`git log --first-parent origin/main`).
 
 **Repo note:** the repository name is `new-parser`, but the library and its README call it **ESPLiveScript2**, the name to search for. Sibling digest for v1: [hpwit-ESPLiveScript.md](hpwit-ESPLiveScript.md).
+
+## November 2026 (up to v2.0.0)
+
+The first tagged release of the rewrite, 2.0.0 (2026-11-07), after 22 commits; until then the library said 1.3.0, a number it inherited.
+
+**New**
+
+- A script scheduler on the ESP32: `add()` compiles a script under a name, `run()` starts one of its functions on its own task, `pause()`, `restart()`, `kill()` and `remove()` control it, and `list()` prints each script's state, CPU use and free stack and each core's load. It is v2's version of v1's `scriptRuntime`, with a `SchedulerDemo` example.
+- `showCompileError()` prints the last compile error with its script line and a caret under the position, and `lastCompileError()` hands the same to the sketch.
+- Structures: `bindStruct()` makes a host struct known to every script, `BIND_STRUCT()` binds one from a library's header and checks each field's offset against the C type, script structs follow C's layout, and structures pass to functions by value or by pointer with `->`, `&` and `*p`.
+- `%f`, `%e` and `%g` print in a script's `printf`, and "Function not found" names what the call asked for and the functions of that name that exist.
+- A constant index is part of the load or store instruction, so `arr[3]` or `p[2].x` is one instruction.
+- A `KeyboardTest` example: a USB keyboard on an ESP32-S3 drives a script. The README gains an API reference.
+- The library moved from `asmparser2/` to the repository root, its `library.properties` following the Arduino Library Manager rules.
+
+**Faster**
+
+- Short-circuit `&&`, float register liveness and loop-invariant code motion: on an ESP32, Mandelbrot float 61.7 to 41.9 ms and `ffloat` 49.3 to 31.5 ms (native 33.5 and 30.0).
+
+**Fixed**
+
+- About 300 bytes leaked per compile; 20 compiles in a row now keep the free heap flat.
+- Globals past 64 KB wrapped, so an 800x480 byte array wrote past its memory, and `p[i]` through a pointer variable indexed the pointer's own storage.
+- Two miscompiles found by the fuzzer.
+- The tests stop QEMU when the program is done: the effects check takes 14 s instead of about 5 minutes.
+
+## November 2026 (v2.0.0 to v2.1.0)
+
+95 commits, released as 2.1.0 on 2026-11-28 (2.0.0's GitHub release was published the same day). Faster code and a faster compiler, new language features, and a run of games written as scripts, which found most of the month's fixes.
+
+**What script authors gain**
+
+- `for (x in array)` and C++'s `for (int x : a)`, compiled to the same code as the counted loop; over structures the variable is the element itself.
+- `int a[] = {...}` sizes an array from its values (it made a one-element array that wrote over the next globals), arrays of structures take one `{...}` per element, `char *colors[] = {...}` is an array of strings, and too many values for a declared size is an error.
+- Pointer arithmetic counts elements, as in C (`p + n`, `p += n`, `p - q`), and a global or bound pointer read as a value gives the address it holds instead of its own.
+- `?:`, comparisons and `&&`/`||` work as values in assignments, initializers, `return` and call arguments, as in v1, without extra parentheses.
+- v1's `json` declarations work again: `execute(name, json)` fills script variables from JSON, each at its own size, and `updateJson()` hands new settings to a script running as a task (example `JsonLiveSettings`).
+- `executeAsTask()` takes up to six parameters: ints and floats, or strings, arrays and structures by address.
+- `bindFunction()` takes structures bound with `bindStruct()`, by value or by pointer.
+- `__ASM__` functions in Xtensa assembly are documented, with two examples; the assembler learned more instructions and, on the ESP32-S3, 55 vector (PIE) instructions, 440 encodings checked against GNU as.
+
+**Loading and memory**
+
+- `setScriptCodeMemory()` puts a script's code in PSRAM on the ESP32-S3, and `SCRIPT_CODE_AUTO` in internal RAM when a block that big is free, else PSRAM; Ironforge runs about as fast from PSRAM.
+- `createExecutableFromStream()` loads a saved binary from its file straight into its code block, 256 bytes at a time, instead of holding it three times while loading.
+- `setExecutableAllocator()` lets the firmware hand out a block it set aside at start, for a busy firmware where no free block is big enough; a load error says which allocation failed and by how much.
+- Load errors list every missing binding, and `lastLoadError()` returns that text.
+- `setCompileProgress()` reports a compile's percentage and stage, from `reading` to `done`, for a progress bar on long compiles.
+- Scripts past 64 KB of code compile.
+
+**Faster**
+
+- The compiler: 2.2 to 3.2 times faster on a computer, and on an ESP32-S3 with PSRAM large scripts compile in half the time again (Wickwire 332 s to 131 s, GT 32 185 s to 82 s); `MultiEffectController` compiles on an ESP32 without PSRAM in 6.9 s instead of 10.6 s.
+- The code: 16-bit instruction forms (9 to 17% smaller), Xtensa's zero-overhead `loop` for counted loops without a call, one `addx` per array index, shifts for division by a power of two, fewer load-use stalls, constants read once before a loop. On an ESP32, `fib(40)` 21.72 to 20.37 s and Mandelbrot `ffloat` 31.5 to 27.1 ms, faster than fixed point written in C.
+- Byte-array loops are vectorized on the ESP32-S3, 16 elements a pass: a 400x240 game-of-life generation takes 7.2 ms instead of 34.5 ms.
+- On the ESP32-S3, a script's globals stay out of the internal RAM block its code runs from, which cost up to two cycles an iteration.
+
+**Fixed**
+
+- Decimal numbers above 65535 were read as 16 bits: `uint16_t cache[378880]` reserved 6784 elements, and `x == 65537` compared with 1.
+- `>>` on an `int` shifted in zeros, so a negative value became a huge positive one; it keeps the sign now.
+- A cast as the left operand dropped the operator after it (`((int)(x * 64.0)) & 63` lost the `&`).
+- The optimizer moved a call's result out of its loop (found by the fuzzer).
+- A parse error deep in nested blocks freed part of the parse tree twice, and a failed compile kept what it had generated, so the corrected script failed with "already declared" until a reboot.
+- Hex numbers in initializers and `case` labels were stored as 0, and unsized arrays (`external CRGB leds[];`) were taken for pointers and crashed at the first write.
+- `printfln` lost its 7th value onward, and a string as its 4th or 5th value crashed the board.
+- Negative values in array initializers, a single `&` as bitwise and, `==` and `!=` on unsigned values, and `%` between ints in a float expression, each pinned by a fuzz regression against gcc.
+- The compiler gives its memory back after each compile: it left about 21 KB in some 600 blocks after Tetris, so the next game could not find a block to load into.
+
+**Examples**
+
+- Games written as scripts (the README says AI wrote them) for the ESP32-S3-Touch-LCD-7 (800x480, with a USB keyboard) and the Guition ESP32-4848S040 (by touch): Tetris, MazeChase, NeonRacer, PrismBreak, XenoWing, ChromaQuest, Vault13H, SporeHop, Moss Hollow, Ironforge (a 2.5D shooter with a WAD), Valmora, Lumenfall, Wickwire (3D), Driftwing (a voxel world) and GT 32 (a city to drive and walk through), with a GameLauncher running compiled games from the FFat partition.
+- A Game Boy emulator as one 1342-line script: it plays cartridges at the real machine's speed on the ESP32-S3 (59.7 frames a second) and passes Blargg's CPU tests.
+- Also `CyclicSpirals` on the S3's vector code, `DisplayIcon` (v1's display-icon script, which v1 itself rejected), `ForInArrays`, `CompileProgress`, `TaskParameters` and `TaskPointerParameters`.
+
+## November 2026 (v2.1.0 to v2.2.0)
+
+Seven commits on 2026-11-28 and 2026-11-29: a packaging release, 2.1.1, then 2.2.0.
+
+**New**
+
+- Six vector functions built in, like `printf`: `vfill16`, `vcopy16`, `vadd16`, `vsub16` (saturated), `vmax16` and `vmin16` on arrays of 16-bit values. On the ESP32-S3 they handle 8 values per instruction at any alignment (16384 values in internal RAM: `vadd16` 96 µs against 1499 µs for the same loop in C); elsewhere they are plain loops.
+- More loops vectorized on the ESP32-S3: byte loops with variable bounds or without braces, 16-bit array copies such as a sprite drawn into a picture, and 16-bit fills and copies through pointers such as a frame buffer. Blur and threshold loops went from 58.0 to 13.3 ms on the board.
+- `checkScript()` checks a script's language without generating code, for an editor's check key: about 160 KB of heap at its peak where compiling `MultiEffectController` needs 260 KB.
+- `bindFunction()` accepts named parameters (`"int x,int y"`), so a binding can carry names for an editor's hints; a name used to break the binding.
+
+**Fixed**
+
+- A failed parse no longer leaves 16 to 25 KB of the parser's node pool allocated.
+- 2.1.1: an example's 24 MB build folder had been committed and would have been installed with the library; it is gone, and the library is under the MIT license.
+
+## November 2026 (post-v2.2.0)
+
+Five commits on 2026-11-29: 2.2.1 (documentation only) and 2.2.2.
+
+- `safe_mode` scripts compile without vector code: on the ESP32-S3 a vectorized loop did not check its writes, so a fill past an array's end wrote past it instead of stopping with an error.
+- A README section on when and how to write loops for the vector unit: loops over arrays in internal RAM pay off, a PSRAM frame buffer or pixel-by-pixel drawing does not, with the rewrites that bring a loop to a vectorized shape (masks instead of `if`, `uint8_t` temporaries, one store per loop, `vadd16` for 16-bit sums).
+- A correction: 2.2.0's notes measured GT 32 and Lumenfall on SolarOS (a firmware with a terminal and an editor that runs scripts), which was running an older copy of the compiler, so the 2.2.0 loops' effect on the games is not measured yet.
+- A `matouch/Resolutions` example steps through the six pixel sizes of the 800x480 panel.
+
+No issues were opened or closed.
+
+_Checked: `git log --first-parent origin/main` (after `git fetch --all --tags`) for 2026-11-01..2026-11-30 = 129 commits (`060947a` on 2026-11-01 through `327970b` on 2026-11-29; 122 by Yves Bazin and 7 by `hpwit`, 128 with a Claude co-author trailer); `main` is the only remote branch. Split at the minor and major releases, every tag an ancestor of `main`: 22 up to `v2.0.0` (`b04ad7c`, tagged 2026-11-07), 95 to `v2.1.0` (`78f2921`, 2026-11-28), 7 to `v2.2.0` (`d5320de`, 2026-11-29, `v2.1.1` inside), 5 after it (`v2.2.1` and `v2.2.2` inside); patch releases are noted rather than split; all six GitHub releases published 2026-11-28 and 2026-11-29. Issue search `repo:hpwit/new-parser is:issue created:2026-11-01..2026-11-30` and the same with `closed:` (0 results each). What each release brings is read from the repository's `changes.md`._
 
 ## October 2026
 

@@ -471,8 +471,8 @@ public:
         if (++giveUpRetry_ >= kGiveUpRetryTicks) {
             giveUpRetry_ = 0;
             deadFrames_ = kDeadFramesBeforeGiveUp - 1;   // one strike below the threshold: let this frame try
-            // Abandon the wedged transfer so the retry arms a fresh one instead of re-waiting it.
-            inFlight_[0] = inFlight_[1] = false;
+            // Abandon each wedged transfer the peripheral lets go of, so the retry arms a fresh one; a buffer still read keeps its flag, and the retry waits on it.
+            for (uint8_t i = 0; i < 2; i++) if (inFlight_[i] && peripheral_->busAbandon(i)) inFlight_[i] = false;
             // The retry has not succeeded yet, so the status stays honest until a frame completes.
             return false;
         }

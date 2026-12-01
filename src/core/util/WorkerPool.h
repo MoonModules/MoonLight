@@ -35,7 +35,7 @@ public:
     ~WorkerPool() { stop(); }
 
     /// Start up to `want` workers, each a task of `stackBytes` at `priority` pinned to `core` (-1 for any); answers how many started, since a task that cannot be created leaves the pool smaller, down to none.
-    uint8_t start(uint8_t want, size_t stackBytes, uint8_t priority, int core) {
+    uint8_t start(uint8_t want, size_t stackBytes, platform::TaskPriority priority, int core) {
         stop();
         stop_.store(false, std::memory_order_relaxed);
         for (uint8_t i = 0; i < want && i < kMaxWorkers; i++) {

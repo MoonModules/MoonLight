@@ -286,8 +286,7 @@ private:
     /// Start the receive task, since lwIP holds a frame's burst in a small mailbox that a task on core 1 drains as it arrives. A board without tasks drains in the tick.
     void startReceiveTask() {
         receiveStop_.store(false, std::memory_order_release);
-        // Priority 7, the send task's: a packet arrives every few hundred microseconds, the shortest period on core 1, and the task blocks between them (rate-monotonic priority).
-        platform::spawnPinnedTask(receiveTask_, "mmReceive", &receiveTrampoline, this, 4096, 7, 1);
+        platform::spawnPinnedTask(receiveTask_, "mmReceive", &receiveTrampoline, this, 4096, platform::TaskPriority::NetworkIo, 1);
     }
 
     void stopReceiveTask() {
