@@ -111,6 +111,14 @@ void Layer::recordWireGap(nrOfLightsType idx) {
     if (wireGapsComplete_) wireGaps_[wireGapCount_++] = {idx, end};
 }
 
+bool Layer::dropWireGapCache() {
+    if (!wireGaps_) return false;
+    wireGaps_.resize(0);
+    wireGapCount_ = 0;
+    wireGapsComplete_ = false;
+    return true;
+}
+
 void Layer::clearWireGaps(Buffer& output) const MM_NONBLOCKING {
     const auto count = output.count();
     const size_t channels = output.channelsPerLight();
@@ -311,11 +319,8 @@ void Layer::rebuildLUT() {
 
     // Each physical light contributes at most one destination, so driverCount is the ceiling.
     bool mapped = buildFoldedLUT(logical, logicalCount, driverCount);
-    if (!mapped && wireGapCount_ > 0) {
+    if (!mapped && dropWireGapCache()) {
         // The regular mapping takes priority over the one-copy path when memory is tight.
-        wireGaps_.resize(0);
-        wireGapCount_ = 0;
-        wireGapsComplete_ = false;
         mapped = buildFoldedLUT(logical, logicalCount, driverCount);
     }
     if (!mapped) {
@@ -442,10 +447,9 @@ void Layer::allocateBuffer(nrOfLightsType count) {
 
     // Try to allocate buffer, halve dimensions if needed
     bool reduced = false;
-    const auto wireGapHeap = heapOf(wireGaps_.data(), wireGaps_.bytes());
     while (count > 0) {
-        if (tryAllocate(count)) {
-            setDynamicBytes(buffer_.heap() + lut_.heap() + wireGapHeap);
+        if (tryAllocate(count) || (dropWireGapCache() && tryAllocate(count))) {
+            setDynamicBytes(buffer_.heap() + lut_.heap() + heapOf(wireGaps_.data(), wireGaps_.bytes()));
             if (reduced) setStatus("buffer reduced: not enough memory", Severity::Warning);
             return;
         }
@@ -460,7 +464,7 @@ void Layer::allocateBuffer(nrOfLightsType count) {
     } else if (reduced) {
         setStatus("buffer reduced: not enough memory", Severity::Warning);
     }
-    setDynamicBytes(buffer_.heap() + lut_.heap() + wireGapHeap);
+    setDynamicBytes(buffer_.heap() + lut_.heap() + heapOf(wireGaps_.data(), wireGaps_.bytes()));
 }
 
 }  // namespace mm

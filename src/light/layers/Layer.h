@@ -278,6 +278,8 @@ public:
 
     /// Clear the layout's gap slots in an already wire-ordered frame.
     void clearWireGaps(Buffer& output) const MM_NONBLOCKING;
+    /// Release the optional wiring-order cache and use the LUT to keep gaps dark.
+    bool dropWireGapCache();
 
     /// Each of the first `cells` cells of `box` gets the light the layout puts there, the first where several share it, `kNoDriver` where none: a layer's logical box, or a screen's face.
     void placeByLayout(nrOfLightsType* out, size_t cells, Coord3D box) const;

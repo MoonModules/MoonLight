@@ -177,6 +177,16 @@ public:
              + static_cast<size_t>(maxDest) * sizeof(nrOfLightsType);
     }
 
+    /// The first physical destination of a logical light, or `missing` for an unmapped cell.
+    nrOfLightsType firstDestination(nrOfLightsType logicalIdx, nrOfLightsType missing) const {
+        if (logicalIdx >= logicalCount_) return missing;
+        if (identity_) return logicalIdx;
+        if (!offsets_) return missing;
+        const nrOfLightsType slot = offsets_[logicalIdx];
+        if (slot >= offsets_[logicalIdx + 1]) return missing;
+        return paged_ ? pages_[slot >> kPageShift][slot & kPageMask] : destinations_[slot];
+    }
+
     /// Walk the physical destinations of one logical light, on the hot path. @xref{compressed-sparse-row}
     template<typename F>
     void forEachDestination(nrOfLightsType logicalIdx, F&& callback) const {

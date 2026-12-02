@@ -415,10 +415,18 @@ void Drivers::allocateOutput(const SourceShape& shape, bool want) {
     if (!want) {
         outputBuffer_.free();
     } else if (!outputBuffer_.allocate(shape.lights, shape.channels)) {
-        // A failed allocation leaves data_ null, which tick() checks before blending.
-        std::printf("  DEGRADE  Drivers::outputBuffer_ allocate failed for %u lights\n",
-                    static_cast<unsigned>(shape.lights));
-        outputBuffer_.free();   // leaves data_=nullptr, bytes()=0
+        bool droppedCache = false;
+        if (effects_) {
+            effects_->forEachEnabledLayer([&](Layer* layer, bool) { droppedCache |= layer->dropWireGapCache(); });
+        } else if (layer_) {
+            droppedCache = layer_->dropWireGapCache();
+        }
+        if (!droppedCache || !outputBuffer_.allocate(shape.lights, shape.channels)) {
+            // A failed allocation leaves data_ null, which tick() checks before blending.
+            std::printf("  DEGRADE  Drivers::outputBuffer_ allocate failed for %u lights\n",
+                        static_cast<unsigned>(shape.lights));
+            outputBuffer_.free();
+        }
     }
     setDynamicBytes(outputBuffer_.heap());
     wiredLast_ = false;   // a reallocated output holds no frame yet

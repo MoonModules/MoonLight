@@ -6,6 +6,7 @@
 #include "light/layouts/Layouts.h"
 #include "light/util/ArtNetPacket.h"
 #include "light/effects/NetworkReceiveEffect.h"
+#include "platform/platform_heap.h"
 #include "light/layouts/GridLayout.h"
 #include "light/modifiers/MirrorModifier.h"
 #include "light/modifiers/TransposeModifier.h"
@@ -397,6 +398,11 @@ struct OrderRig {
     }
 };
 
+struct OutputProbe : mm::DriverBase {
+    void setSourceBuffer(mm::Buffer* buffer) override { source = buffer; }
+    mm::Buffer* source = nullptr;
+};
+
 }  // namespace
 
 // A sender sending row by row leaves the wiring to this board, so the layer applies the serpentine once and cell (x, y) shows what was sent for it.
@@ -421,10 +427,7 @@ TEST_CASE("A sender-mapped frame keeps wall gaps black and keeps other slots in 
     rig.layer.applyState();
     REQUIRE(rig.layer.wiringSource() == &rig.fx);
 
-    struct OutputProbe : mm::DriverBase {
-        void setSourceBuffer(mm::Buffer* buffer) override { source = buffer; }
-        mm::Buffer* source = nullptr;
-    } probe;
+    OutputProbe probe;
     mm::Drivers drivers;
     drivers.multicore = false;
     drivers.setLayer(&rig.layer);
@@ -453,6 +456,59 @@ TEST_CASE("A sender-mapped frame keeps wall gaps black and keeps other slots in 
     REQUIRE(probe.source);
     CHECK(probe.source->data()[0] == 1);
     CHECK(probe.source->data()[63 * 3] == 64);
+    drivers.removeChild(&probe);
+}
+
+TEST_CASE("A masked sender-mapped frame drops the wire-gap cache to retry a required frame allocation") {
+    struct ResetAllocationFailure {
+        ~ResetAllocationFailure() { mm::platform::setTestAllocRefusedOnce(0); }
+    } reset;
+    constexpr size_t side = 8;
+    constexpr size_t lights = side * side;
+    constexpr size_t frameBytes = lights * 3;
+    OrderRig rig(4, 4, 1, mm::NetworkReceiveEffect::kMappedBySender);
+    rig.grid.width = rig.grid.height = side;
+    rig.layouts.shape = mm::kShapeCircle;
+
+    bool failSharedOutput = false;
+    SUBCASE("the layer retries at full resolution") {
+        mm::platform::setTestAllocRefusedOnce(frameBytes);
+    }
+    SUBCASE("the driver retries and maps the already received frame") {
+        failSharedOutput = true;
+    }
+    rig.layer.applyState();
+    REQUIRE(rig.layer.buffer().count() == lights);
+    REQUIRE(rig.layer.lut().hasLUT());
+    REQUIRE_FALSE(rig.layer.lutSkipped());
+    const auto frame = numberedFrame(lights);
+    rig.fx.applyBytes(0, frame.data(), static_cast<uint16_t>(frame.size()));
+    if (failSharedOutput) {
+        REQUIRE(rig.layer.wiringSource() == &rig.fx);
+        // Consume the staging buffer's dirty flag via the one-copy path before falling back.
+        const auto previous = redPerDriverLight(rig.layer);
+        CHECK(previous.back() == lights);
+        mm::platform::setTestAllocRefusedOnce(frameBytes);
+    }
+
+    OutputProbe probe;
+    mm::Drivers drivers;
+    drivers.multicore = false;
+    drivers.setLayer(&rig.layer);
+    drivers.addChild(&probe);
+    drivers.applyState();
+    REQUIRE(rig.layer.wiringSource() == nullptr);
+    REQUIRE(probe.source != nullptr);
+    REQUIRE(probe.source != &rig.layer.buffer());
+    REQUIRE(probe.source->count() == lights);
+
+    rig.layer.tick();
+    drivers.tick();
+    for (size_t i = 0; i < lights; ++i) {
+        const int dx = 2 * static_cast<int>(i % side) - 7;
+        const int dy = 2 * static_cast<int>(i / side) - 7;
+        CHECK(probe.source->data()[i * 3] == (dx * dx + dy * dy <= 64 ? i + 1 : 0));
+    }
     drivers.removeChild(&probe);
 }
 

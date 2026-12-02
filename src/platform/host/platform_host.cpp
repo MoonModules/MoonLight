@@ -378,11 +378,16 @@ void* trackedAlloc(size_t bytes) {
 }  // namespace
 
 static std::atomic<size_t> testAllocRefusedFrom{0};
+static std::atomic<size_t> testAllocRefusedOnce{0};
 void setTestAllocRefusedFrom(size_t bytes) { testAllocRefusedFrom.store(bytes, std::memory_order_relaxed); }
+void setTestAllocRefusedOnce(size_t bytes) { testAllocRefusedOnce.store(bytes, std::memory_order_relaxed); }
 
 void* alloc(size_t bytes) {
     const size_t refused = testAllocRefusedFrom.load(std::memory_order_relaxed);
     if (refused && bytes >= refused) return nullptr;
+    size_t once = testAllocRefusedOnce.load(std::memory_order_relaxed);
+    if (once && once == bytes && testAllocRefusedOnce.compare_exchange_strong(once, 0, std::memory_order_relaxed))
+        return nullptr;
     return trackedAlloc(bytes);
 }
 
