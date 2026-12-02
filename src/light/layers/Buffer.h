@@ -6,6 +6,7 @@
 
 #include <cstdint>
 #include <cstring>
+#include <limits>
 #include <span>
 
 namespace mm {
@@ -56,6 +57,10 @@ public:
 
     /// Size the buffer for `nrOfLights` at `cpl` channels each, cleared, returning false when memory refuses.
     bool allocate(nrOfLightsType nrOfLights, uint8_t cpl) {
+        if (cpl == 0 || static_cast<size_t>(nrOfLights) > std::numeric_limits<size_t>::max() / cpl) {
+            free();
+            return false;
+        }
         size_t totalBytes = static_cast<size_t>(nrOfLights) * cpl;
         // The same size keeps the block, so a layer rebuilt every frame at its size takes nothing from the heap.
         if (!holds(nrOfLights, cpl)) {

@@ -5,6 +5,7 @@
 #include "platform/platform_heap.h"   // free, alloc, maxAllocBlock
 
 #include <cstring>
+#include <limits>
 
 namespace mm {
 
@@ -70,6 +71,11 @@ public:
         logicalCount_ = logicalCount;
         destinationCount_ = 0;
         destinationCapacity_ = 0;
+        // Guard byte-size multiplication on 32-bit size_t (e.g. ESP32-S3 with PSRAM).
+        if (static_cast<size_t>(logicalCount) >= std::numeric_limits<size_t>::max() / sizeof(nrOfLightsType)) {
+            free();
+            return false;
+        }
         // Only the destinations array can hit the fragmentation cliff; offsets is small.
         const size_t offsetBytes = (static_cast<size_t>(logicalCount) + 1) * sizeof(nrOfLightsType);
         if (!(offsets_ && offsetsBytes_ == offsetBytes)) {
@@ -221,6 +227,10 @@ private:
 
     /// Size the destinations at `total`, false when memory refuses, which returns the table to identity.
     bool sizeDestinations(nrOfLightsType total) {
+        if (static_cast<size_t>(total) > std::numeric_limits<size_t>::max() / sizeof(nrOfLightsType)) {
+            free();
+            return false;
+        }
         destinationCapacity_ = total;
         destinationCount_ = 0;
         if (allocateDestinations(static_cast<size_t>(total) * sizeof(nrOfLightsType), total)) return true;

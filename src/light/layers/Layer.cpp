@@ -428,6 +428,7 @@ uint8_t Layer::requiredChannels() const {
 }
 
 bool Layer::tryAllocate(nrOfLightsType count) {
+    if (channelsPerLight_ == 0 || static_cast<size_t>(count) > std::numeric_limits<size_t>::max() / channelsPerLight_) return false;
     if (!buffer_.holds(count, channelsPerLight_) && !canAllocate(static_cast<size_t>(count) * channelsPerLight_)) return false;
     if (buffer_.allocate(count, channelsPerLight_)) return true;
     // allocate refused despite the canAllocate check, so degrade
