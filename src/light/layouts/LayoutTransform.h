@@ -43,6 +43,8 @@ struct LayoutBox {
     int32_t width() const { return any ? maxX - minX + 1 : 0; }
     /// Box height in lights, 0 when empty.
     int32_t height() const { return any ? maxY - minY + 1 : 0; }
+    /// Whether `(x, y)` lies within this box's inclusive bounds.
+    bool contains(lengthType x, lengthType y) const { return x >= minX && x <= maxX && y >= minY && y <= maxY; }
 
     /// Return the box after rotating by `rot` quarter-turns clockwise while keeping `(minX, minY)` anchored.
     LayoutBox rotated(uint8_t rot) const {
@@ -80,6 +82,7 @@ inline lengthType placedLayoutCoord(int32_t v) {
         ? kInvalidLayoutCoord : static_cast<lengthType>(v);
 }
 
+/// Whether all three coordinates of a slot are within the representable grid range.
 inline bool validLayoutSlot(lengthType x, lengthType y, lengthType z) {
     return x != kInvalidLayoutCoord && y != kInvalidLayoutCoord && z != kInvalidLayoutCoord;
 }
@@ -102,10 +105,20 @@ inline void mapPartCoord(const LayoutBox& box, const BoxTransform& t, bool rotat
     else { x = placedLayoutCoord(x + t.ox); y = placedLayoutCoord(y + t.oy); }
 }
 
+/// Whether doubled offset `(dx, dy)` lies inside an unequal `w × h` ellipse without 64-bit sum overflow.
+inline bool ellipseContains(int64_t w, int64_t h, int64_t dx, int64_t dy) {
+    // Unequal axes of up to 65,536 coordinates fit in uint64_t. Subtraction avoids overflow when checking the sum.
+    const uint64_t w2 = static_cast<uint64_t>(w * w);
+    const uint64_t h2 = static_cast<uint64_t>(h * h);
+    const uint64_t limit = w2 * h2;
+    const uint64_t xTerm = static_cast<uint64_t>(dx * dx) * h2;
+    return xTerm <= limit && static_cast<uint64_t>(dy * dy) * w2 <= limit - xTerm;
+}
+
 /// Whether pixel `(x, y)` lies inside `shape` inscribed in `box`, using exact integer pixel-center arithmetic.
 inline bool wallShapeContains(uint8_t shape, const LayoutBox& box, lengthType x, lengthType y) {
     if (!box.any || (shape != kShapeCircle && shape != kShapeEllipse)) return true;
-    if (x < box.minX || x > box.maxX || y < box.minY || y > box.maxY) return false;
+    if (!box.contains(x, y)) return false;
     const int64_t w = box.width();
     const int64_t h = box.height();
     const int64_t dx = 2 * (x - box.minX) + 1 - w;
@@ -114,12 +127,7 @@ inline bool wallShapeContains(uint8_t shape, const LayoutBox& box, lengthType x,
         const int64_t d = w < h ? w : h;
         return dx * dx + dy * dy <= d * d;
     }
-    // Unequal axes of up to 65,536 coordinates fit in uint64_t. Subtraction avoids overflow when checking the sum.
-    const uint64_t w2 = static_cast<uint64_t>(w * w);
-    const uint64_t h2 = static_cast<uint64_t>(h * h);
-    const uint64_t limit = w2 * h2;
-    const uint64_t xTerm = static_cast<uint64_t>(dx * dx) * h2;
-    return xTerm <= limit && static_cast<uint64_t>(dy * dy) * w2 <= limit - xTerm;
+    return ellipseContains(w, h, dx, dy);
 }
 
 } // namespace mm
