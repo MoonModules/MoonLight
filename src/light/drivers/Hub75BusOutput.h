@@ -194,11 +194,11 @@ private:
         return g;
     }
 
-    /// Refuse any HUB75 line mapped onto a reserved or input-only GPIO; null when all lines are usable.
+    /// Refuse any active HUB75 line mapped onto a reserved or input-only GPIO; null when all driven lines are usable.
     const char* checkPins() {
         const char* role = nullptr;
         const char* why = nullptr;
-        const int8_t bad = unusableLine(role, why);
+        const int8_t bad = unusableLine(role, why, hub75AddressBits(geo_.scanRate));
         if (bad < 0) return nullptr;
         std::snprintf(status_, sizeof(status_), "%s on GPIO %d %s", role, static_cast<int>(bad), why);
         return status_;
@@ -313,8 +313,8 @@ private:
     struct Line { int8_t gpio; const char* role; };
     static constexpr uint8_t kLineCount = 14;
 
-    /// The set lines in ribbon order: the one home for which GPIOs this output holds.
-    uint8_t lines(Line* out) const {
+    /// The set lines in ribbon order: the one home for which GPIOs this output holds, bounded to `addrBits` address lines.
+    uint8_t lines(Line* out, uint8_t addrBits = 5) const {
         const Hub75Settings& settings = *owner_;
         const Line all[kLineCount] = {
             {settings.r1, "r1"}, {settings.g1, "g1"}, {settings.b1, "b1"},
@@ -323,7 +323,11 @@ private:
             {settings.addrE, "e"},
             {settings.clk, "clk"}, {settings.lat, "lat"}, {settings.oe, "oe"}};
         uint8_t n = 0;
-        for (const Line& l : all) if (l.gpio >= 0) out[n++] = l;
+        for (uint8_t i = 0; i < kLineCount; i++) {
+            const bool isAddr = (i >= 6 && i <= 10);
+            if (isAddr && (i - 6) >= addrBits) continue;
+            if (all[i].gpio >= 0) out[n++] = all[i];
+        }
         return n;
     }
 
@@ -334,10 +338,10 @@ private:
         return kBoards[boardIndex_[boardSel]].editable;
     }
 
-    /// The first line on a pin the chip refuses, with its role and why, or -1 when all are usable.
-    int8_t unusableLine(const char*& role, const char*& why) const {
+    /// The first driven line on a pin the chip refuses, with its role and why, or -1 when all are usable.
+    int8_t unusableLine(const char*& role, const char*& why, uint8_t addrBits) const {
         Line wired[kLineCount];
-        for (uint8_t i = 0, count = lines(wired); i < count; i++) {
+        for (uint8_t i = 0, count = lines(wired, addrBits); i < count; i++) {
             const uint8_t gpio = static_cast<uint8_t>(wired[i].gpio);
             const char* refusal = platform::gpioRefusal(gpio);
             // Every line is driven, so an input-only pad is as unusable as a reserved one.

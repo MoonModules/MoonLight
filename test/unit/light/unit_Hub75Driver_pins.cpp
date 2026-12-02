@@ -192,3 +192,71 @@ TEST_CASE("Hub75Driver refuses a line on a flash/PSRAM pin and names it, rather 
     CHECK(std::strstr(d.status(), "b on GPIO 36") != nullptr);
     CHECK(std::strstr(d.status(), "PSRAM") != nullptr);
 }
+
+TEST_CASE("Hub75Driver ignores unused address lines for narrower scans and still refuses active ones") {
+    const PortGuard port;
+    auto prepareWithPin = [](lengthType rows, uint8_t badGpio, bool inputOnly, Hub75Driver& d,
+                             const char* scanLabel = nullptr) {
+        platform::GpioCapability cap;
+        if (inputOnly) cap.outputCapable = false;
+        else cap.reserved = true;
+        const ScopedGpioCapability held(badGpio, cap);
+        Layouts layouts; GridLayout grid; Layer layer;
+        grid.width = 64; grid.height = rows; grid.depth = 1;
+        layouts.addChild(&grid);
+        layer.setLayouts(&layouts);
+        layer.setChannelsPerLight(3);
+        layer.applyState();
+        d.setLayer(&layer);
+        d.defineControls();
+        selectBoard(d, "MatrixPortal S3");   // a=45, b=36, c=48, d=35, e=21
+        if (scanLabel) {
+            const int k = optionIndex(d, "scan", scanLabel);
+            REQUIRE(k >= 0);
+            d.scanSel = static_cast<uint8_t>(k);
+        }
+        layouts.prepare();
+        d.prepare();
+    };
+
+    SUBCASE("1/4 scan uses A-B and ignores an unusable C pin") {
+        Hub75Driver ok;
+        prepareWithPin(8, 48, true, ok);
+        REQUIRE(ok.status() != nullptr);
+        CHECK(ok.severity() != MoonModule::Severity::Error);
+        CHECK(std::strstr(ok.status(), "1/4 scan") != nullptr);
+    }
+    SUBCASE("1/8 scan uses A-C, ignores an unusable D pin, and refuses an unusable C pin") {
+        Hub75Driver ok;
+        prepareWithPin(16, 35, false, ok);
+        REQUIRE(ok.status() != nullptr);
+        CHECK(ok.severity() != MoonModule::Severity::Error);
+        CHECK(std::strstr(ok.status(), "1/8 scan") != nullptr);
+
+        Hub75Driver bad;
+        prepareWithPin(16, 48, false, bad);
+        REQUIRE(bad.status() != nullptr);
+        CHECK(bad.severity() == MoonModule::Severity::Error);
+        CHECK(std::strstr(bad.status(), "c on GPIO 48") != nullptr);
+    }
+    SUBCASE("1/16 scan uses A-D, ignores an unusable E pin, and refuses an unusable D pin") {
+        Hub75Driver ok;
+        prepareWithPin(32, 21, true, ok);
+        REQUIRE(ok.status() != nullptr);
+        CHECK(ok.severity() != MoonModule::Severity::Error);
+        CHECK(std::strstr(ok.status(), "1/16 scan") != nullptr);
+
+        Hub75Driver bad;
+        prepareWithPin(32, 35, false, bad);
+        REQUIRE(bad.status() != nullptr);
+        CHECK(bad.severity() == MoonModule::Severity::Error);
+        CHECK(std::strstr(bad.status(), "d on GPIO 35") != nullptr);
+    }
+    SUBCASE("explicit folded 1/4 scan on a 16-row panel ignores an unusable C pin") {
+        Hub75Driver ok;
+        prepareWithPin(16, 48, false, ok, "1/4");
+        REQUIRE(ok.status() != nullptr);
+        CHECK(ok.severity() != MoonModule::Severity::Error);
+        CHECK(std::strstr(ok.status(), "1/4 scan") != nullptr);
+    }
+}
