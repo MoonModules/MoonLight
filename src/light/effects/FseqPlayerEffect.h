@@ -300,7 +300,7 @@ public:
     void handleEndOfFileForTest() { handleEndOfFile(); }
     /// Whether a full shuffle+loopOff pass has visited every playlist row.
     bool allTracksVisitedForTest() const { return allTracksVisited(); }
-    /// Mark a row visited directly, as if its track had just loaded for real.
+    /// Mark a row visited directly, as if its track had loaded for real.
     void markVisitedForTest(uint8_t idx) { markVisited(idx); }
     /// Force the loop mode directly, one of kLoopOff/kLoopOne/kLoopAll below.
     void setLoopModeForTest(uint8_t m) { loopMode_ = m; }
@@ -540,7 +540,7 @@ private:
             return;
         }
         if (loopMode_ == kLoopOff && allTracksVisited()) {
-            fadeHeld_ = false;   // the pass ends dark: nothing blends into the next play
+            fadeHeld_ = false;   // the pass ends dark; the next play starts from black
             closeTrackStream();
             state_ = PlayState::Stopped;
             frameIndex_ = 0;
@@ -553,7 +553,7 @@ private:
         loadTrack(cursor_, /*continuing=*/true);   // loopAll wraps forever; loopOff stops on the NEXT end-of-file once every row has played
     }
 
-    /// Close the open stream, if any; safe to call when nothing is open.
+    /// Close the open stream, if any; safe to call with no stream open.
     void closeTrackStream() {
         if (streamOpen_) platform::fsReadStreamClose(stream_);
         streamOpen_ = false;
@@ -713,7 +713,7 @@ private:
         return true;
     }
 
-    /// Place the just-decoded frame into `sink_`, sparse or dense, blended with the last track's while a crossfade runs.
+    /// Place the decoded frame into `sink_`, sparse or dense, blended with the last track's while a crossfade runs.
     void writeFrameToSink() {
         uint8_t* frame = frameBuf_.data();
         size_t bytes = header_.channelCount;
@@ -729,7 +729,7 @@ private:
         sink_.write(0, frame, bytes);
     }
 
-    /// Hold the frame just written, the one the next track blends from, over the channels the layout shows; a cut holds none and frees the buffer.
+    /// Hold the last frame written, the one the next track blends from, over the channels the layout shows; a cut holds none and frees the buffer.
     void holdFadeFrame() {
         fadeHeld_ = false;
         if (crossfadeMs_ == 0) { fadeFrom_.resize(0); return; }
