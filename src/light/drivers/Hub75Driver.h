@@ -147,7 +147,7 @@ public:
             setConfigErr(kBlockInUse);
             return;
         }
-        if (Layouts* ls = layer_->layouts(); ls && ls->panelCount() == 0 && ls->totalLightCount() > 0) ls->prepare();
+        if (Layouts* ls = layer_->layouts(); ls && ls->panelRecordComplete() && ls->panelCount() == 0 && ls->totalLightCount() > 0) ls->prepare();
         if (const char* why = output_->open(static_cast<uint16_t>(layer_->physicalWidth()),
                                             static_cast<uint16_t>(layer_->physicalHeight()))) {
             setStatus(why, Severity::Error);

@@ -133,7 +133,7 @@ private:
     }
 
     struct Counter { nrOfLightsType n; bool gaps; };
-    struct Emitter { const CoordSink* sink; nrOfLightsType idx; };
+    struct Emitter { const CoordSink* sink; nrOfLightsType idx; nrOfLightsType panelStart = 0; };
 
     static void addToCounter(void* ctx, uint16_t, uint16_t, uint16_t) {
         static_cast<Counter*>(ctx)->n++;
@@ -154,7 +154,10 @@ private:
                             static_cast<lengthType>(y), static_cast<lengthType>(z));
     }
     static void panelToSink(void* ctx) {
-        static_cast<Emitter*>(ctx)->sink->nextPanel();
+        auto* e = static_cast<Emitter*>(ctx);
+        if (e->idx == e->panelStart) return;
+        e->panelStart = e->idx;
+        e->sink->nextPanel();
     }
 
     /// Point addLight, addGap, and nextPanel at callbacks and run the script once, given a single scratch light, which satisfies run()'s precondition without staging anything.

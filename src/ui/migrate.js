@@ -81,6 +81,7 @@ export const CONTROL_RENAMES = {
     // HUB75 scanRate became scan with auto (rows/2) as index 0 and 1/4..1/32 overrides.
     "scanRate": {
         name: "scan", date: "2026-12-02", onTypes: HUB75_DRIVER,
+        values: new Map([[0, "1/8"], [1, "1/16"], [2, "1/32"], ["0", "1/8"], ["1", "1/16"], ["2", "1/32"]]),
         review: "scan now defaults to auto (rows / 2) with 1/4, 1/8, 1/16 and 1/32 overrides: review on folded-scan panels",
     },
     // The MIDI desk's USB switch names both places a desk can be: a `source` select, browser or USB.
@@ -383,7 +384,7 @@ function renameKeys(obj, file, report) {
         const cr0 = CONTROL_RENAMES[name];
         const cr = cr0 && typeInScope(cr0.onTypes, nodeType) ? cr0 : null;
         const newName = cr ? cr.name : name;
-        let newValue = value;
+        let newValue = cr?.values?.get(value) ?? value;
         const vmap = CONTROL_VALUE_RENAMES[newName];
         const vr = vmap && typeInScope(vmap.onTypes, nodeType) ? vmap.values[value] : null;
         if (vr) {
@@ -428,9 +429,10 @@ function migrateDocument(doc, type, file, report) {
                 delete node[key];
                 report.push({ kind: "retired", where: `${file} ${where}.${key}`, detail: `${retired.detail} (${retired.date})` });
             } else if (cr && typeInScope(cr.onTypes, nodeType) && !(cr.name in node)) {
-                node[cr.name] = value;
+                node[cr.name] = cr.values?.get(value) ?? value;
                 delete node[key];
                 report.push({ kind: "renamed", where: `${file} ${where}.${key}`, detail: `${key} → ${cr.name} (${cr.date})` });
+                if (cr.review) report.push({ kind: "review", where: `${file} ${where}.${cr.name}`, detail: cr.review });
             } else continue;
             changed = true;
         }

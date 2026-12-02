@@ -46,6 +46,7 @@ public:
     /// Add the shared `scan` select, then the seam's own controls.
     void addControls(ControlList& controls) override {
         controls.addSelect("scan", owner_->scanSel, Hub75Settings::kScanOptions, Hub75Settings::kScanCount);
+        controls.setPersistLabel(controls.count() - 1);
         addSeamControls(controls);
     }
 

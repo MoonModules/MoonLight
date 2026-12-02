@@ -79,13 +79,12 @@ inline void encodePanelRow(const uint8_t* upRow, const uint8_t* loRow, uint16_t 
 struct ScanPlan {
     uint16_t pairs;       ///< color passes per address step
     uint16_t pairSpan;    ///< vertical offset between paired upper and lower rows
-    uint16_t panelCols;   ///< columns per panel in panel-by-panel RGB order
+    uint16_t panelCols;   ///< columns per panel on the wire
     uint16_t panels;      ///< chained panels on this lane
-    uint16_t width;       ///< total wire columns
     uint8_t scanRate;     ///< panel scan rate
     size_t holdWords;     ///< leading hold words per pass
-    size_t rowBytes;      ///< bytes per panel row
-    size_t panelBytes;    ///< bytes per panel
+    size_t rowBytes;      ///< byte stride between the input rows of one panel
+    size_t panelStride;   ///< byte stride between the starts of consecutive panels
 };
 
 /// Emit all shift words for scan row `r`, keeping each chained panel's row pairs contiguous on the wire.
@@ -93,7 +92,7 @@ inline void encodeScanStep(const uint8_t* rgb, uint16_t r, const ScanPlan& plan,
                            uint8_t* out, size_t& w) {
     const size_t panelWords = static_cast<size_t>(plan.pairs) * plan.panelCols;
     for (uint16_t p = 0; p < plan.panels; p++) {
-        const uint8_t* panelRgb = rgb + static_cast<size_t>(p) * plan.panelBytes;
+        const uint8_t* panelRgb = rgb + static_cast<size_t>(p) * plan.panelStride;
         const size_t panelBase = plan.holdWords + static_cast<size_t>(p) * panelWords;
         for (uint16_t pair = 0; pair < plan.pairs; pair++) {
             // Pair `pair` of step `r` is row `r + pair * scanRate`, paired half a panel below.
@@ -133,16 +132,20 @@ inline size_t hub75EncodeFrame(const uint8_t* rgb, uint8_t* out, const Hub75Geom
     // The default layout, a compile-time constant: every bit position below folds into an immediate.
     constexpr Hub75Layout lay{};
     const uint16_t rows = geo.scanRows();
-    const uint16_t panelCols = (geo.panelCols != 0 && geo.panelCols < geo.width) ? geo.panelCols : geo.width;
+    const uint16_t pairs = geo.rowsPerScan() / 2;
+    // For one pair, a lane-wide raster already has the desired shift order.
+    const uint16_t panelCols = geo.panelCols && !(geo.laneRaster && pairs == 1) ? geo.panelCols : geo.width;
     const size_t holdWords = kHold ? geo.holdWords() : 0;
-    const size_t rowBytes = static_cast<size_t>(panelCols) * 3;
+    const size_t panelRowBytes = static_cast<size_t>(panelCols) * 3;
+    const size_t rowBytes = geo.laneRaster ? static_cast<size_t>(geo.width) * 3 : panelRowBytes;
+    const size_t panelStride = geo.laneRaster ? panelRowBytes : rowBytes * geo.height;
     const ScanPlan plan{
-        static_cast<uint16_t>(geo.rowsPerScan() / 2), static_cast<uint16_t>(geo.height / 2),
-        panelCols, static_cast<uint16_t>(geo.width / panelCols), geo.width, geo.scanRate,
-        holdWords, rowBytes, static_cast<size_t>(geo.height) * rowBytes,
+        pairs, static_cast<uint16_t>(geo.height / 2),
+        panelCols, static_cast<uint16_t>(geo.width / panelCols), geo.scanRate,
+        holdWords, rowBytes, panelStride,
     };
     // Only the first `addrBits` are read, so a 1/4 panel uses A-B and a 1/8 panel leaves D and E unread.
-    const uint8_t addrBits = geo.scanRate > 16 ? 5 : (geo.scanRate > 8 ? 4 : (geo.scanRate > 4 ? 3 : 2));
+    const uint8_t addrBits = hub75AddressBits(geo.scanRate);
     const size_t passWords = geo.rowWords() + holdWords;
     // Lit words in plane p's window: one division per plane, and one more for row 0's group, which lights the plane before. The numerator is 64-bit: 32 bits overflow above ~131,000 row words at 8 bits.
     const uint32_t span = 255u << (geo.bitDepth - 1);

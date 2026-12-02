@@ -5,6 +5,7 @@
 #include "light/layouts/GridLayout.h"
 #include "light/layouts/PanelLayout.h"
 #include "light/layouts/PanelsLayout.h"
+#include "platform/platform_heap.h"
 #include "platform/platform_system.h"   // setTestBootRecord
 
 #include <string>
@@ -211,4 +212,27 @@ TEST_CASE("nextPanel() ignores empty runs and real-coordinate addGap() preserves
         CHECK(layouts.panel(i).plainRows);
     }
     layouts.removeChild(&masked);
+}
+
+TEST_CASE("Layouts hides partial panel records after allocation failure and retries on prepare") {
+    struct RestoreAlloc { ~RestoreAlloc() { mm::platform::setTestMaxAllocBlock(0); } } restore;
+    mm::Layouts layouts;
+    mm::PanelsLayout wall;
+    wall.horizontalPanels = 3;
+    wall.verticalPanels = 2;
+    layouts.addChild(&wall);
+    mm::platform::setTestMaxAllocBlock(4 * sizeof(mm::LayoutPanel));
+    layouts.prepare();
+    CHECK_FALSE(layouts.panelRecordComplete());
+    CHECK(layouts.panelCount() == 0);
+    CHECK(std::string(layouts.status()).find("not enough memory") != std::string::npos);
+
+    mm::platform::setTestMaxAllocBlock(0);
+    layouts.prepare();
+    CHECK(layouts.panelRecordComplete());
+    REQUIRE(layouts.panelCount() == 6);
+    CHECK(layouts.panel(4).start == 4 * wall.panelWidth * wall.panelHeight);
+    layouts.release();
+    CHECK(layouts.panelCount() == 0);
+    layouts.removeChild(&wall);
 }

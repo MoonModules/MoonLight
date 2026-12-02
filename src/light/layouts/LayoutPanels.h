@@ -59,7 +59,9 @@ public:
         return Coord3D{static_cast<lengthType>(maxX_ + 1), static_cast<lengthType>(maxY_ + 1), static_cast<lengthType>(maxZ_ + 1)};
     }
     /// How many non-empty panels were recorded.
-    size_t panelCount() const { return panelCount_; }
+    size_t panelCount() const { return complete_ ? panelCount_ : 0; }
+    /// Whether every panel record fit in the buffer.
+    bool complete() const { return complete_; }
     /// Whether at least one non-empty `nextPanel()` marker was seen.
     bool hasMarkers() const { return hasMarkers_; }
 
@@ -119,7 +121,10 @@ private:
         p.start = curStart_;
         p.count = static_cast<nrOfLightsType>(curCount_);
         if (alongOk_) finishGrid(p);
-        if (out_.ensure(panelCount_ + 1)) out_[panelCount_++] = p;
+        if (complete_) {
+            if (out_.ensure(panelCount_ + 1)) out_[panelCount_++] = p;
+            else complete_ = false;
+        }
         curCount_ = 0;
     }
 
@@ -140,11 +145,12 @@ private:
 
     /// One unit step along x or y, in either direction.
     static bool unitStep(int32_t dx, int32_t dy) {
-        return (dx == 0) != (dy == 0) && dx * dx + dy * dy == 1;
+        return (dx == 0 && (dy == 1 || dy == -1)) || (dy == 0 && (dx == 1 || dx == -1));
     }
 
     ScratchBuffer<LayoutPanel>& out_;
     size_t panelCount_ = 0;
+    bool complete_ = true;
     bool hasMarkers_ = false;
     bool anySlot_ = false;
     lengthType maxX_ = 0, maxY_ = 0, maxZ_ = 0;

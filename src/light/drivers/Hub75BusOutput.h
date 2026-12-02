@@ -48,6 +48,7 @@ public:
     /// The scan rate, bit depth, clock edge and measured refresh, below the peripheral select.
     void addControls(ControlList& controls) override {
         controls.addSelect("scan", owner_->scanSel, Hub75Settings::kScanOptions, Hub75Settings::kScanCount);
+        controls.setPersistLabel(controls.count() - 1);
         controls.addControl("bitDepth", owner_->bitDepth, depthRange().min, depthRange().max);
         // The one knob a chip family changes. WLED exposes the same flag as its bus "reversed" box.
         controls.addSelect("clockEdge", owner_->clockEdgeSel, Hub75Settings::kEdgeOptions, Hub75Settings::kEdgeCount);

@@ -491,11 +491,21 @@ test("Hub75Driver retires rows/cols/panelsPerLane and renames scanRate to scan w
     const doc = { Drivers: { "$patch": "replace", H: { type: "Hub75Driver", rows: 64, cols: 128, panelsPerLane: 2, scanRate: 1, bitDepth: 6 } } };
     const { files, report } = applyMigrations({ "/.config/Drivers.json": JSON.stringify(doc) }, []);
     const H = JSON.parse(files["/.config/Drivers.json"]).Drivers.H;
-    assert.equal(H.scan, 1);
+    assert.equal(H.scan, "1/16");
     assert.equal(H.bitDepth, 6);
     for (const gone of ["rows", "cols", "panelsPerLane", "scanRate"]) assert.ok(!(gone in H));
     assert.equal(report.filter(r => r.kind === "retired").length, 3);
     assert.ok(report.some(r => r.kind === "renamed" && r.detail.includes("scanRate → scan")));
-    const flat = applyMigrations({ "/.config/Drivers.json": JSON.stringify({ enabled: true, "0.type": "Hub75Driver", "0.scanRate": 1, "0.rows": 64 }) });
-    assert.ok(flat.report.some(r => r.kind === "review" && r.detail.includes("folded-scan")));
+    assert.ok(report.some(r => r.kind === "review" && r.detail.includes("folded-scan")));
+    const path = "/.config/Drivers.json";
+    for (const [oldValue, label] of [[0, "1/8"], [1, "1/16"], [2, "1/32"], ["1", "1/16"], ["1/32", "1/32"]]) {
+        const oldFlat = { enabled: true, "0.type": "Hub75Driver", "0.scanRate": oldValue };
+        const flat = applyMigrations({ [path]: JSON.stringify(oldFlat) });
+        const restored = Object.values(JSON.parse(flat.files[path]).Drivers).find(node => node?.type === "Hub75Driver");
+        assert.equal(restored.scan, label);
+        const oldDoc = { Drivers: { H: { type: "Hub75Driver", scanRate: oldValue }, N: { type: "Hub75Driver", scan: 1 } } };
+        const migrated = JSON.parse(applyMigrations({ [path]: JSON.stringify(oldDoc) }).files[path]).Drivers;
+        assert.equal(migrated.H.scan, label);
+        assert.equal(migrated.N.scan, 1);
+    }
 });

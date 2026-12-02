@@ -140,6 +140,8 @@ public:
 
     /// How many physical panels the last prepare() recorded.
     size_t panelCount() const MM_NONBLOCKING { return panelCount_; }
+    /// Whether the latest prepare recorded the entire panel chain.
+    bool panelRecordComplete() const MM_NONBLOCKING { return panelRecordComplete_; }
     /// Panel `i`'s recorded span and inferred geometry (`0 <= i < panelCount()`).
     const LayoutPanel& panel(size_t i) const MM_NONBLOCKING { return panels_[i]; }
     /// Whether any child emitted an explicit `nextPanel()` marker during the last prepare().
@@ -162,19 +164,22 @@ public:
             }});
         rec.finish();
         panelCount_ = rec.panelCount();
+        panelRecordComplete_ = rec.complete();
         hasPanelMarkers_ = rec.hasMarkers();
         own_ = rec.extent();   // this device's size in a wall
         std::snprintf(statusBuf_, sizeof(statusBuf_), "%u lights · %u×%u×%u%s",
                       static_cast<unsigned>(lights),
                       static_cast<unsigned>(own_.x), static_cast<unsigned>(own_.y), static_cast<unsigned>(own_.z),
                       MoonModule::safeMode() ? " · safe mode" : "");
-        setStatus(statusBuf_, lights == 0 ? Severity::Warning : Severity::Status);
+        if (!panelRecordComplete_) setStatus("not enough memory to record the layout's panels", Severity::Warning);
+        else setStatus(statusBuf_, lights == 0 ? Severity::Warning : Severity::Status);
     }
 
     /// Free recorded panels and reset panel metadata on release.
     void release() override {
         panelCount_ = 0;
         hasPanelMarkers_ = false;
+        panelRecordComplete_ = true;
         MoonModule::release();
     }
 
@@ -192,6 +197,7 @@ private:
     WallPlace wall_;                   ///< the wall as last derived, unplaced outside one
     ScratchBuffer<LayoutPanel> panels_{*this};   ///< recorded panels from the last prepare, freed on release
     size_t panelCount_ = 0;            ///< valid entries in panels_
+    bool panelRecordComplete_ = true; ///< whether all panels fit in the buffer
     bool hasPanelMarkers_ = false;     ///< whether any child emitted nextPanel() in the last prepare
 };
 

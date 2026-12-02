@@ -775,3 +775,27 @@ TEST_CASE("Hub75Driver on ESP32 refuses unequal panels, unmarked oversized walls
         rig->layouts.removeChild(&snakePanel);
     }
 }
+
+TEST_CASE("Hub75Driver refuses incomplete panel geometry until the layout records the whole chain") {
+    mm::PortGuard guard;
+    struct RestoreAlloc { ~RestoreAlloc() { mm::platform::setTestMaxAllocBlock(0); } } restore;
+    mm::PanelsLayout wall;
+    wall.horizontalPanels = 3;
+    wall.verticalPanels = 2;
+    wall.snake = false;
+    auto rig = makeBusRig([&](mm::Layouts& l) { l.addChild(&wall); });
+    REQUIRE(rig->driver.severity() == mm::MoonModule::Severity::Status);
+
+    rig->layouts.release();
+    mm::platform::setTestMaxAllocBlock(4 * sizeof(mm::LayoutPanel));
+    rig->layouts.prepare();
+    mm::platform::setTestMaxAllocBlock(0);
+    rig->driver.prepare();
+    CHECK(rig->driver.severity() == mm::MoonModule::Severity::Error);
+    CHECK(std::string(rig->driver.status()).find("not enough memory to record") != std::string::npos);
+
+    rig->layouts.prepare();
+    rig->driver.prepare();
+    CHECK(rig->driver.severity() == mm::MoonModule::Severity::Status);
+    rig->layouts.removeChild(&wall);
+}

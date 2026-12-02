@@ -70,6 +70,8 @@ Hub75Geometry hub75LaneGeometry(const Options& o, int width, int height, uint8_t
     geo.scanRate = o.scanRate;
     geo.bitDepth = o.bitDepth;
     geo.brightness = brightness;
+    geo.laneRaster = true;
+    if (o.panelsPerLane > 1) geo.panelCols = static_cast<uint16_t>(width / o.panelsPerLane);
     return geo;
 }
 

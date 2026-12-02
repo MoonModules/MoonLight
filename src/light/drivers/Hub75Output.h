@@ -243,6 +243,10 @@ protected:
         out = {};
         if (message && cap) message[0] = '\0';
         const Layouts* layouts = layer() ? layer()->layouts() : nullptr;
+        if (layouts && !layouts->panelRecordComplete()) {
+            std::snprintf(message, cap, "not enough memory to record the layout's panels");
+            return false;
+        }
         if (!layouts || layouts->panelCount() == 0) {
             std::snprintf(message, cap, "The layout has no lights.");
             return false;

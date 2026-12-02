@@ -173,6 +173,14 @@ TEST_CASE("MoonLive nextPanel() records panel boundaries, ignores empty runs, an
     group.addChild(&layout);
     group.prepare();
     checkTwoPanels(group, 6, 4);
+    struct Walk { size_t slots = 0; std::vector<size_t> boundaries; } walk;
+    layout.placeLights(CoordSink{
+        [](void* ctx, nrOfLightsType, lengthType, lengthType, lengthType) { static_cast<Walk*>(ctx)->slots++; },
+        nullptr, &walk, [](void* ctx) {
+            auto& w = *static_cast<Walk*>(ctx);
+            w.boundaries.push_back(w.slots);
+        }});
+    CHECK(walk.boundaries == std::vector<size_t>{24, 48});
     group.removeChild(&layout);
 }
 
