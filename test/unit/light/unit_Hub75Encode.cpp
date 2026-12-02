@@ -15,6 +15,8 @@
 
 #include "doctest.h"
 #include "platform/Hub75Encode.h"
+#include "platform/Hub75Gpio.h"
+#include "platform/rpi/hub75_pio_options.h"
 
 #include <algorithm>
 #include <span>
@@ -669,10 +671,19 @@ TEST_CASE("HUB75 encode: chained panels with multiple pairs keep each panel's pa
             std::copy_n(from, panelRowBytes, lane.begin() + (row * 2 + panel) * panelRowBytes);
         }
     }
-    geo.laneRaster = true;
-    std::vector<uint8_t> piOut(out.size());
-    REQUIRE(mm::hub75Encode(lane.data(), piOut.data(), geo) == geo.frameBytes());
-    CHECK(piOut == out);
+    auto checkLane = [&](auto options) {
+        options.cols = geo.panelCols;
+        options.rows = static_cast<uint8_t>(geo.height);
+        options.panelsPerLane = 2;
+        options.scanRate = geo.scanRate;
+        options.bitDepth = geo.bitDepth;
+        const auto piGeo = mm::platform::hub75LaneGeometry(options, geo.width, geo.height, geo.brightness);
+        std::vector<uint8_t> piOut(out.size());
+        REQUIRE(mm::hub75Encode(lane.data(), piOut.data(), piGeo) == geo.frameBytes());
+        CHECK(piOut == out);
+    };
+    checkLane(mm::platform::Hub75PioOptions{});
+    checkLane(mm::platform::Hub75GpioOptions{});
 }
 
 TEST_CASE("HUB75 encode: 1/4 scan drives only A and B address lines") {

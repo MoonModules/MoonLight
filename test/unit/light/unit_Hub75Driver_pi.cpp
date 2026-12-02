@@ -130,7 +130,7 @@ TEST_CASE("Hub75Driver reloads a saved Pi PIO card unchanged") {
     CHECK(first->driver->selectedBackend() == mm::platform::Hub75Backend::Pio);
 
     const std::string doc = first->saved();
-    for (const char* kept : {"\"lanes\":2", "\"scan\":0", "\"pixelClock\":20000", "\"latchBlank\":2", "\"bitDepth\":8"}) {
+    for (const char* kept : {"\"lanes\":2", "\"scan\":\"auto\"", "\"pixelClock\":20000", "\"latchBlank\":2", "\"bitDepth\":8"}) {
         CAPTURE(kept);
         CHECK(has(doc, kept));
     }
@@ -196,7 +196,7 @@ TEST_CASE("Hub75Driver on an earlier Pi keeps the GPIO output when the engine re
     CHECK(mm::isHidden(*booted->driver, "latchBlank"));
     CHECK(booted->driver->bitDepth == 8);
     const std::string saved = booted->saved();
-    for (const char* kept : {"\"lanes\":2", "\"scan\":0", "\"pixelClock\":20000", "\"latchBlank\":2", "\"bitDepth\":8"}) {
+    for (const char* kept : {"\"lanes\":2", "\"scan\":\"auto\"", "\"pixelClock\":20000", "\"latchBlank\":2", "\"bitDepth\":8"}) {
         CAPTURE(kept);
         CHECK(has(saved, kept));
     }
