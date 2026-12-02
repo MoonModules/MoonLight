@@ -263,9 +263,8 @@ void Layer::rebuildLUT() {
     const nrOfLightsType logicalCount = cellCount(logical);
     const nrOfLightsType driverCount = physicalLightCount();   // == Layouts::totalLightCount()
     const bool dense = (driverCount == boxCount);
-    // A gap fills a cell but must not receive its color, so the identity map is wrong here.
 
-    // The frame-rate floor for the common case: box cell i is driver light i. Keep it first.
+    // Dense wire-order layouts can copy directly. A gap must stay dark through a mapping.
     if (staticCount_ == 0 && dense && !masksSlots_ && isNaturalOrder()) {
         lut_.setIdentity(boxCount);
         allocateBuffer(boxCount);

@@ -143,7 +143,7 @@ public:
         overwrites_ = true;
     }
 
-    /// Whether a table is allocated, rather than the identity fast path. @xref{four-mapping-kinds}
+    /// Whether output uses a mapping instead of the identity fast path. @xref{four-mapping-kinds}
     bool hasLUT() const { return !identity_; }
     /// Whether the destinations are split into pages.
     bool isPaged() const { return paged_; }

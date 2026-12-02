@@ -14,7 +14,7 @@ namespace mm {
 ///
 /// Its pins are the active 3-channel board's (hub75_board_pins.h). The defaults are a 256x192 wall: 128x64 panels, 2 to a lane, 3 lanes in parallel, stacked to 256x192 at 1/32 scan and 6-bit, lit at a 130 ns LSB (@xref{the-refresh|the refresh}); the card offers 2 to 8 planes (@xref{8-bit-color|8-bit color}).
 ///
-/// **The scan** follows the rows, so no scan control exists (@xref{scan}).
+/// **The scan** defaults to auto from the layout’s panel rows (@xref{scan}).
 ///
 /// **Multiplexing.** An outdoor panel whose rows are wired through an internal multiplexer takes `multiplexing` Stripe, which reshapes the frame before the encoder: a 32x64 panel is driven as 16 rows x 128 columns at 1/8 scan (@xref{multiplexing}).
 ///
@@ -26,7 +26,7 @@ namespace mm {
 ///
 /// The scan follows the rows, rows/2: a 64-row panel is 1/32, a 32-row one 1/16. Under Stripe the scan is the driven panel's, rows/4: a 32-row Stripe panel is 1/8.
 ///
-/// No scan control exists, so the wall cannot come up striped from a stale default: the Pi 5 wall came up with black stripes from a 1/16 default on 1/32 panels. A rows value whose scan is not 8, 16 or 32 is refused with the status naming the rows that work.
+/// The scan control offers auto and 1/4, 1/8, 1/16 and 1/32. In Normal mode an explicit rate must divide the panel into whole row pairs. Stripe requires four panel rows per address step.
 ///
 /// ## Multiplexing
 ///

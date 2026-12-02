@@ -479,19 +479,19 @@
     "script": {
      "line": "Which `.mll` script runs, picked from the library and edited here."
     },
-    "positionX": {
+    "layoutPlacementPositionX": {
      "line": "Placement offset along x, in lights."
     },
-    "positionY": {
+    "layoutPlacementPositionY": {
      "line": "Placement offset along y, in lights."
     },
-    "positionZ": {
+    "layoutPlacementPositionZ": {
      "line": "Placement offset along z, in lights."
     },
-    "rotate": {
+    "layoutPlacementRotation90": {
      "line": "Quarter-turn clockwise rotation around this layout's own box."
     },
-    "mirror": {
+    "layoutPlacementMirrorAxes": {
      "line": "Reflection across this layout's own box after rotation."
     }
    },
