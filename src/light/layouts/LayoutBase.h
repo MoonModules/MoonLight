@@ -84,7 +84,7 @@ private:
 /// A layout says where the lights physically are: it maps each light's index to an (x, y, z) position, the shape an [effect](https://moonmodules.org/MoonLight/moonmodules/light/effects.html) draws onto and a [driver](https://moonmodules.org/MoonLight/moonmodules/light/drivers.html) sends out.
 /// @video 05-layouts.webm Layouts: a grid, a ring, a spiral, a cube, tubes, and two written in MoonLive.
 ///
-/// The @ref Layouts container holds one or more layouts and composes them into one coordinate space, which a @ref Layer renders over. Each layout carries expert-mode placement controls so separate layouts combine in space without overlapping.
+/// The @ref Layouts container holds one or more layouts and composes them into one coordinate space, which a @ref Layer renders over. Each layout carries expert-mode placement controls so separate layouts sit side by side in the same coordinate space.
 ///
 /// Each card's emoji are its tags, as the [tag emoji legend](https://moonmodules.org/MoonLight/explanation/architecture/index.html#tag-emoji-legend) explains.
 ///

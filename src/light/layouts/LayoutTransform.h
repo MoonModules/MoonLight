@@ -105,7 +105,7 @@ inline void mapPartCoord(const LayoutBox& box, const BoxTransform& t, bool rotat
     else { x = placedLayoutCoord(x + t.ox); y = placedLayoutCoord(y + t.oy); }
 }
 
-/// Whether doubled offset `(dx, dy)` lies inside an unequal `w × h` ellipse without 64-bit sum overflow.
+/// Whether doubled offset `(dx, dy)` lies inside an unequal `w × h` ellipse, keeping the 64-bit arithmetic overflow-safe.
 inline bool ellipseContains(int64_t w, int64_t h, int64_t dx, int64_t dy) {
     // Unequal axes of up to 65,536 coordinates fit in uint64_t. Subtraction avoids overflow when checking the sum.
     const uint64_t w2 = static_cast<uint64_t>(w * w);

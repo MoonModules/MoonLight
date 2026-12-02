@@ -75,7 +75,8 @@ That is also why this needs none of the physical detail you may have filled in e
 | `horizontalPanels` / `verticalPanels` | How many panels across and down (1-32 each) |
 | `panelWidth` / `panelHeight` | One panel's pixels (default 16x16) |
 | `wiringOrder`, `X++`, `Y++`, `snake` | How pixels run *within* a panel |
-| `wiringOrderP`, `X++P`, `Y++P`, `snakeP` | How the panels themselves are ordered |
+| `chain` | Named panel chain pattern (serpentine or rows from any corner), or `custom` to use the per-axis controls |
+| `wiringOrderP`, `X++P`, `Y++P`, `snakeP` | How the panels themselves are ordered when `chain` is `custom` |
 | `rotateP` | Every second pass of panels turned 180°, for a stack U-looped on short ribbons |
 
 **Do HUB75 panels snake?** Not in the sense these controls mean. A HUB75 panel is addressed by row and column over the ribbon, so its internal pixel order is fixed by the panel's own driver ICs and is not something a layout re-maps. A *chain* of panels can be arranged in any order, including a serpentine one, but that is configured on the card, not here. So if you are driving panels through a receiving card and every other row looks reversed, the setting to revisit is in LEDVision.
