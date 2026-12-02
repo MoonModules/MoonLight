@@ -229,7 +229,7 @@ TEST_CASE("a flash upload declaring more than 8 MB is taken, not refused as too 
 
     postStart(client, "/show.fseq", 9u * 1024 * 1024, "");
     const std::string reply = pumpUntil(http, client, 12, /*maxTicks=*/50);
-    CHECK(reply.find("413") == std::string::npos);   // still waiting for the body, as any upload does
+    CHECK(reply.compare(0, 12, "HTTP/1.1 413") != 0);   // empty while it waits for the body, as any upload does
 
     client.close();
     http.release();

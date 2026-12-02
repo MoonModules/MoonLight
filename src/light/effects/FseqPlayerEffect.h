@@ -119,7 +119,8 @@ public:
         if (state_ != PlayState::Playing) return;
         const uint32_t now = elapsed();
         const uint32_t stepMs = effectiveStepMs();
-        if (now - lastFrameMs_ < stepMs) return;
+        // Signed: after a seam to a slower track the deadline can lie ahead of now.
+        if (static_cast<int32_t>(now - lastFrameMs_) < static_cast<int32_t>(stepMs)) return;
         lastFrameMs_ += stepMs;   // advance by one step, not to `now`: a stall catches up one frame at a time
         const bool wrote = aheadFrameReady_;
         if (aheadFrameReady_) { writeFrameToSink(); aheadFrameReady_ = false; }
@@ -313,6 +314,8 @@ public:
     void setFpsSourceForTest(uint8_t source) { fpsSource_ = source; }
     /// The milliseconds-per-frame decode is actually pacing on right now.
     uint32_t effectiveStepMsForTest() const { return effectiveStepMs(); }
+    /// When the next frame is due, on the effect's clock.
+    uint32_t nextDueForTest() const { return lastFrameMs_ + effectiveStepMs(); }
     /// Run one tick20ms decode step without waiting out the real frame cadence.
     void decodeOneFrameForTest() { lastFrameMs_ = elapsed() - effectiveStepMs(); tick20ms(); }
     /// Test seam for the scan's directory-join, the one piece of the scan host can exercise directly.
@@ -638,6 +641,7 @@ private:
             errMsg = "zlib plays on ESP32 only";
         }
         if (errMsg) return failLoad(errMsg);
+        const uint32_t stepBefore = effectiveStepMs();   // the outgoing frame's own step, which its deadline keeps
         header_ = hdr;
         frameBuf_.resize(header_.channelCount);
         if (!frameBuf_ || !sizeBlockBuffers() || !sizeExpandBuf()) return failLoad("out of memory for this track, or its block table is invalid");
@@ -651,8 +655,8 @@ private:
         currentBlockFrameCount_ = 0;
         aheadFrameReady_ = false;
         frameIndex_ = 0;
-        // A track that starts playback takes the clock from now and starts dark; one that follows the last (`continuing`) keeps the clock, so the step after the seam lands on time, and blends from the held frame.
-        if (continuing) armCrossfade();
+        // A new play takes the clock from now and starts dark; a track that follows the last keeps the frame on show to its own deadline, then blends from it.
+        if (continuing) { lastFrameMs_ += stepBefore - effectiveStepMs(); armCrossfade(); }
         else { lastFrameMs_ = elapsed(); fadeSteps_ = 0; fadeHeld_ = false; }
         markVisited(cursor_);
         if (totalChanged) rebuildControls();   // the "position" progress total: a loop to a track of the same length keeps the card as it is

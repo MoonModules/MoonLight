@@ -354,6 +354,31 @@ TEST_CASE("a looping track shows its first frame on the step after its last, hol
     CHECK(showFrames(s, 7) == std::vector<int>{0, 60, 120, 0, 60, 120, 0});
 }
 
+// The frame a track ends on keeps its own track's step though the next track runs at another rate: its first frame lands when the old step ends.
+TEST_CASE("a track that follows one of another frame rate shows the old track's last frame for the old step") {
+    platform::setTestNowMs(1000);   // a frozen clock, so a deadline compares exactly
+    struct Thaw { ~Thaw() { platform::setTestNowMs(0); } } thaw;
+    SdFixture sd;
+    sd.writeFseq("/sd/a.fseq", makeFseqV1Bytes(/*channelCount=*/48, /*frameCount=*/2, /*stepTimeMs=*/50));
+    sd.writeFseq("/sd/b.fseq", makeFseqV1Bytes(/*channelCount=*/48, /*frameCount=*/2, /*stepTimeMs=*/25));
+    Scene s;
+    auto& e = s.effect;
+    e.setup();
+    e.prepare();
+    uint32_t ids[2] = {};
+    for (uint32_t& id : ids) REQUIRE(e.addListRow(id));
+    REQUIRE(e.setListRowField(ids[0], "file", "{\"value\":0}"));
+    REQUIRE(e.setListRowField(ids[1], "file", "{\"value\":1}"));
+    e.onControlChanged("play");
+    REQUIRE(e.effectiveStepMsForTest() == 50);
+    e.decodeOneFrameForTest();   // primes frame 0
+    e.decodeOneFrameForTest();   // shows frame 0
+    const uint32_t oldStepEnds = e.nextDueForTest();   // a's step from now: 50 ms
+    e.decodeOneFrameForTest();   // shows frame 1, the last, and loads b in the same step
+    REQUIRE(e.effectiveStepMsForTest() == 25);
+    CHECK(e.nextDueForTest() == oldStepEnds);   // b's first frame waits out a's 50 ms, not b's 25
+}
+
 // A crossfade blends a track's last frame into the frames that follow, its share falling a third each step over a three-step fade: 120 into 0 shows 80, then 120 into 60 shows 80.
 TEST_CASE("a crossfade blends the end of a track into its start when it loops, a third a step") {
     SdFixture sd;
