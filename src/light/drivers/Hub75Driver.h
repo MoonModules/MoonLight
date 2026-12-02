@@ -2,7 +2,6 @@
 
 #include "light/drivers/DriverBase.h"
 #include "light/drivers/Hub75BusOutput.h"   // the output that drives the LCD_CAM and Parlio backends
-#include "light/drivers/Hub75Fit.h"         // kGeometryMessageMax: the longest status the Pi output writes
 #include "light/drivers/Hub75GpioOutput.h"  // the output that drives the Pi 3/4's GPIO backend
 #include "light/drivers/Hub75Output.h"      // the strategy that takes the corrected frame to the panel
 #include "light/drivers/Hub75PioOutput.h"   // the output that drives the Pi 5's PIO backend
@@ -147,7 +146,6 @@ public:
             setConfigErr(kBlockInUse);
             return;
         }
-        ensureLayoutsPrepared();
         if (const char* why = output_->open(static_cast<uint16_t>(layer_->physicalWidth()),
                                             static_cast<uint16_t>(layer_->physicalHeight()))) {
             setStatus(why, Severity::Error);
@@ -265,12 +263,6 @@ private:
         controls_.setHidden(controls_.count() - 1, !clockShown);
         controls_.addControl("latchBlank", latchBlankWords, 0, 8);   // extra dark words before each latch, for a panel that ghosts
         controls_.setHidden(controls_.count() - 1, !clockShown);
-    }
-
-    /// Lazily prepare Layouts when a caller prepared the Layer directly ahead of Layouts.
-    void ensureLayoutsPrepared() {
-        Layouts* ls = layer_->layouts();
-        if (ls && ls->panelRecordComplete() && ls->panelCount() == 0 && ls->totalLightCount() > 0) ls->prepare();
     }
 
     /// Offer the backends the machine has, one case per machine: re-pointing by label, so a dropped backend cannot select another.

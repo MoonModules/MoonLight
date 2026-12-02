@@ -1,6 +1,7 @@
 #pragma once
 
 #include "platform/Hub75Bus.h"   // Hub75Layout, Hub75Geometry: the bus contract the encode builds
+#include "platform/noinline.h"   // MM_NOINLINE: one scan step stays a call
 
 #include <cstddef>   // size_t
 #include <cstdint>
@@ -52,10 +53,11 @@ struct RowWords {
     uint8_t shift;      ///< bit shift for the current plane
 };
 
-/// Pack one panel's `cols` upper/lower pixels into little-endian 16-bit bus words starting at pass index `base`.
-inline void encodePanelRow(const uint8_t* upRow, const uint8_t* loRow, uint16_t cols, size_t base,
-                           const RowWords& rw, uint8_t* out, size_t& w) {
+/// Pack one panel's `cols` upper/lower pixels into little-endian 16-bit bus words starting at pass index `base`; the output past them.
+inline uint8_t* encodePanelRow(const uint8_t* upRow, const uint8_t* loRow, uint16_t cols, size_t base,
+                               const RowWords rw, uint8_t* out) {
     constexpr Hub75Layout lay{};
+    // `rw` by value and the position as the return: no store through `out` can alias them, so the per-pixel loop keeps both in registers.
     for (uint16_t cx = 0; cx < cols; cx++) {
         const uint8_t* up = upRow + static_cast<size_t>(cx) * 3;
         const uint8_t* lo = loRow + static_cast<size_t>(cx) * 3;
@@ -70,9 +72,10 @@ inline void encodePanelRow(const uint8_t* upRow, const uint8_t* loRow, uint16_t 
         const size_t i = base + cx;
         word |= (i == rw.pass - 1) ? rw.latch : (i < rw.litCount ? rw.lit : rw.dark);
         // Little-endian, matching how the peripheral latches a 16-bit bus word.
-        out[w++] = static_cast<uint8_t>(word & 0xFF);
-        out[w++] = static_cast<uint8_t>((word >> 8) & 0xFF);
+        *out++ = static_cast<uint8_t>(word & 0xFF);
+        *out++ = static_cast<uint8_t>((word >> 8) & 0xFF);
     }
+    return out;
 }
 
 /// Pack one scan step `r` across all color pairs and chained panels.
@@ -87,9 +90,9 @@ struct ScanPlan {
     size_t panelStride;   ///< byte stride between the starts of consecutive panels
 };
 
-/// Emit all shift words for scan row `r`, keeping each chained panel's row pairs contiguous on the wire.
-inline void encodeScanStep(const uint8_t* rgb, uint16_t r, const ScanPlan& plan, const RowWords& rw,
-                           uint8_t* out, size_t& w) {
+/// Emit all shift words for scan row `r`, keeping each chained panel's row pairs contiguous on the wire; the output past them.
+MM_NOINLINE inline uint8_t* encodeScanStep(const uint8_t* rgb, uint16_t r, const ScanPlan& plan, const RowWords rw, uint8_t* out) {
+    // Out of line: inlined into the frame loop, its vector temporaries spill a frame over 512 bytes into the encode task's stack; a call per scan row costs nothing beside a row's pixels.
     const size_t panelWords = static_cast<size_t>(plan.pairs) * plan.panelCols;
     for (uint16_t p = 0; p < plan.panels; p++) {
         const uint8_t* panelRgb = rgb + static_cast<size_t>(p) * plan.panelStride;
@@ -100,20 +103,21 @@ inline void encodeScanStep(const uint8_t* rgb, uint16_t r, const ScanPlan& plan,
             const size_t upOff = static_cast<size_t>(upRow) * plan.rowBytes;
             const size_t loOff = static_cast<size_t>(upRow + plan.pairSpan) * plan.rowBytes;
             const size_t base = panelBase + static_cast<size_t>(pair) * plan.panelCols;
-            encodePanelRow(panelRgb + upOff, panelRgb + loOff, plan.panelCols, base, rw, out, w);
+            out = encodePanelRow(panelRgb + upOff, panelRgb + loOff, plan.panelCols, base, rw, out);
         }
     }
+    return out;
 }
 
-/// Emit `holdWords` dark/lit leading words addressed to the latched row.
-inline void emitHoldWords(size_t holdWords, uint32_t litWords, uint16_t litWord, uint16_t darkWord,
-                          uint8_t* out, size_t& w) {
+/// Emit `holdWords` dark/lit leading words addressed to the latched row; the output past them.
+inline uint8_t* emitHoldWords(size_t holdWords, uint32_t litWords, uint16_t litWord, uint16_t darkWord, uint8_t* out) {
     for (size_t i = 0; i < holdWords; i++) {
         const uint16_t word = i < litWords ? litWord : darkWord;
         // Little-endian, matching how the peripheral latches a 16-bit bus word.
-        out[w++] = static_cast<uint8_t>(word & 0xFF);
-        out[w++] = static_cast<uint8_t>((word >> 8) & 0xFF);
+        *out++ = static_cast<uint8_t>(word & 0xFF);
+        *out++ = static_cast<uint8_t>((word >> 8) & 0xFF);
     }
+    return out;
 }
 
 /// Build the row address bitmask for scan row `row` across `addrBits` address lines.
@@ -158,7 +162,7 @@ inline size_t hub75EncodeFrame(const uint8_t* rgb, uint8_t* out, const Hub75Geom
         return static_cast<uint32_t>((static_cast<uint64_t>(passWords - 1) * geo.brightness * (static_cast<uint64_t>(1) << p) + span / 2) / span);
     };
 
-    size_t w = 0;
+    uint8_t* o = out;
     for (uint8_t plane = 0; plane < geo.bitDepth; plane++) {
         // Depth < 8 keeps the HIGH bits: dropping those would dim every bright pixel.
         const uint8_t shift = static_cast<uint8_t>(8 - geo.bitDepth + plane);
@@ -173,13 +177,13 @@ inline size_t hub75EncodeFrame(const uint8_t* rgb, uint8_t* out, const Hub75Geom
             // The plane whose data the latch holds while these words clock in, the previous one for row 0: its window is the one these words light.
             const uint32_t litWords = r == 0 ? windowWords(static_cast<uint8_t>((plane + geo.bitDepth - 1) % geo.bitDepth)) : planeWindow;
             // The hold words lead the pass: no data shifts in yet (color 0), the address names the latched row, and OE follows the window like any other word.
-            if constexpr (kHold) emitHoldWords(holdWords, litWords, litWord, darkWord, out, w);
+            if constexpr (kHold) o = emitHoldWords(holdWords, litWords, litWord, darkWord, o);
             const RowWords rw{litWord, darkWord, latchWord, passWords, litWords, shift};
-            encodeScanStep(rgb, r, plan, rw, out, w);
+            o = encodeScanStep(rgb, r, plan, rw, o);
         }
     }
     // The frame ends on the last row's latch word, dark, and row 0's data words name that last row: the loop closes with every row lit once.
-    return w;
+    return static_cast<size_t>(o - out);
 }
 
 }  // namespace detail

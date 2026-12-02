@@ -53,8 +53,6 @@ struct LightEmitter {
     uint32_t limit = std::numeric_limits<uint32_t>::max();
     /// The next physical index, and so the count so far.
     uint32_t idx = 0;
-    /// The physical index where the current panel started, so nextPanel() on an empty run is a no-op.
-    uint32_t panelStart = 0;
     /// Emit the next light, false once the bound is reached.
     bool addLight(lengthType x, lengthType y, lengthType z) {
         if (idx >= limit) return false;
@@ -69,10 +67,8 @@ struct LightEmitter {
         idx++;
         return true;
     }
-    /// Mark that the lights emitted since the last marker form one physical panel; an empty run is a no-op.
+    /// Mark that the lights emitted since the last marker form one physical panel; the recorder ignores an empty run.
     void nextPanel() {
-        if (idx <= panelStart) return;
-        panelStart = idx;
         if (sink) sink->nextPanel();
     }
     /// Place a whole layout as the next part, shifted by (dx, dy, dz), its numbering continuing this one's and its gaps and panel markers forwarded.

@@ -325,7 +325,6 @@ add_executable(mm_tests
     unit/light/unit_Hub75Driver_pins.cpp
     unit/light/unit_Hub75Encode.cpp
     unit/light/unit_Hub75Canvas.cpp
-    unit/light/unit_Hub75Fit.cpp
     unit/light/unit_Hub75PiOutput.cpp
     unit/light/unit_Hub75PioOutput.cpp
     unit/light/unit_Hub75GpioOutput.cpp

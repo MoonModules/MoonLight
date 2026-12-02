@@ -2,6 +2,7 @@
 
 /// The HUB75 driver's two seams: the settings an output reads from its driver, and the output that takes the corrected frame to the panel.
 
+#include <cstdarg>
 #include <cstring>
 #include <optional>   // headroom: a measured share, or none
 #include <cstddef>
@@ -9,7 +10,7 @@
 #include <cstdio>
 #include "core/module/Control.h"          // ControlList: an output appends its own controls into the driver's list
 #include "core/module/MoonModule.h"       // MoonModule::FixedPin: the lines an output reports to the pin map
-#include "light/drivers/Hub75Fit.h"       // kGeometryMessageMax, PanelWalk, detail::Text
+#include "light/drivers/Hub75Canvas.h"    // kPanelsPerLaneMax: the most panels a lane takes
 #include "light/drivers/LedPeripheral.h"  // LedHwBlock: the sibling claim guard's vocabulary
 #include "light/layers/Layer.h"           // Layer: the layout's lights and panel record
 #include "light/layouts/Layouts.h"        // Layouts: recorded per-panel geometry from prepare()
@@ -18,6 +19,33 @@
 #include "platform/platform_leds.h"       // Hub75Backend
 
 namespace mm {
+
+/// A status buffer this size holds a refusal and every running warning whole.
+constexpr size_t kHub75MessageMax = 512;
+
+namespace detail {
+
+/// Text appended into a caller's buffer. It counts what it needed past the end, as snprintf does, so a cut shows in the count.
+struct Text {
+    char* out;      ///< the caller's buffer
+    size_t cap;     ///< its size
+    size_t n = 0;   ///< the length written so far, or needed once past the end
+
+    /// Append `fmt` with its arguments, as printf formats them.
+    void add(const char* fmt, ...) {
+        va_list ap;
+        va_start(ap, fmt);
+        const bool room = out && n < cap;
+        const int w = std::vsnprintf(room ? out + n : nullptr, room ? cap - n : 0, fmt, ap);
+        va_end(ap);
+        if (w > 0) n += static_cast<size_t>(w);
+    }
+};
+
+/// `one` for a count of 1, `many` otherwise.
+inline const char* plural(uint32_t n, const char* one, const char* many) { return n == 1 ? one : many; }
+
+} // namespace detail
 
 /// The color depths an output drives, in bit planes.
 struct DepthRange {
@@ -149,12 +177,13 @@ public:
 protected:
     /// The physical panel chain derived from the Layouts container's recorded panels.
     struct DerivedWall {
+        static constexpr uint32_t kNoPanel = 0xFFFFFFFFu;   ///< every panel runs in plain rows
         uint16_t rows = 0;            ///< one panel's rows
         uint16_t cols = 0;            ///< one panel's columns (rowLen)
         uint8_t  lanes = 1;           ///< parallel ribbons
         uint8_t  panelsPerLane = 1;   ///< chained panels per ribbon
         uint32_t panels = 0;          ///< total panels across all lanes
-        uint32_t offPanel = PanelWalk::kNone;   ///< first 0-based panel not running in plain rows, or kNone
+        uint32_t offPanel = kNoPanel;   ///< first 0-based panel not running in plain rows, or kNoPanel
         bool     hasMarkers = false;  ///< whether the layout emitted nextPanel() markers
     };
 
@@ -184,7 +213,7 @@ protected:
                           static_cast<unsigned>(p0.rowLen), static_cast<unsigned>(p0.rows));
             return false;
         }
-        if (!p.plainRows && offPanel == PanelWalk::kNone) offPanel = static_cast<uint32_t>(k);
+        if (!p.plainRows && offPanel == DerivedWall::kNoPanel) offPanel = static_cast<uint32_t>(k);
         return true;
     }
 
@@ -273,7 +302,7 @@ protected:
 
     /// Append a plain-rows warning onto `t` when `wall.offPanel` is set, hinting `nextPanel()` when unmarked.
     static void appendWalkWarning(detail::Text& t, const DerivedWall& wall) {
-        if (wall.offPanel == PanelWalk::kNone) return;
+        if (wall.offPanel == DerivedWall::kNoPanel) return;
         const char* hint = wall.hasMarkers
             ? "lay the panels out in cabling order, each in plain rows with snake off"
             : "lay each panel out in plain rows with snake off, or call nextPanel() between chained panels";

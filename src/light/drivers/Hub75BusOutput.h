@@ -79,8 +79,8 @@ public:
     /// The bytes the bit planes take for this layout at the selected scan and depth; 0 for an unusable layout.
     size_t frameBytes(uint16_t width, uint16_t height) const override {
         DerivedWall wall;
-        char err[64];
-        if (resolveWall(wall, 1, 1, "ESP32 HUB75", err, sizeof(err))) {
+        // A probe needs the verdict only, so the refusal text goes nowhere (snprintf's length query).
+        if (resolveWall(wall, 1, 1, "ESP32 HUB75", nullptr, 0)) {
             const Hub75Geometry probe = geometry(wall);
             return isSupportedScan(probe.scanRate) && probe.valid() ? probe.frameBytes() : 0;
         }
@@ -97,8 +97,11 @@ public:
         DerivedWall wall;
         if (!resolveWall(wall, 1, 1, "ESP32 HUB75", status_, sizeof(status_))) return status_;
         geo_ = geometry(wall);
-        if (!validateScan(wall, geo_.scanRate, status_, sizeof(status_)) || !geo_.valid()) {
-            if (!status_[0]) formatScanError(status_, sizeof(status_), wall, geo_.scanRate);
+        if (!validateScan(wall, geo_.scanRate, status_, sizeof(status_))) return status_;
+        // The scan fits, so what is left is the depth or the frame's size.
+        if (!geo_.valid()) {
+            std::snprintf(status_, sizeof(status_), "%ux%u at %u-bit exceeds what one HUB75 frame holds",
+                          static_cast<unsigned>(geo_.width), static_cast<unsigned>(geo_.height), static_cast<unsigned>(geo_.bitDepth));
             return status_;
         }
         if (const char* why = checkPins()) return why;

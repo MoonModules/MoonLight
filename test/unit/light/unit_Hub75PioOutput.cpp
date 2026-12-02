@@ -1,7 +1,7 @@
 /// @module Hub75PioOutput
-/// @also Hub75PiOutput, Correction
+/// @also Hub75Driver, Correction
 
-/// The HUB75 driver on a Raspberry Pi 5's header, through the RP1's PIO, pinned on a desktop, no panels attached. The PIO seam records what the output opened and handed over (the `hub75Pio*` seam in platform/Hub75Pio.h); the bench Pi then only has to show it.
+/// Hub75Driver on a Raspberry Pi 5's header, through the RP1's PIO, pinned on a desktop, no panels attached. The PIO seam records what the output opened and handed over (the `hub75Pio*` seam in platform/Hub75Pio.h); the bench Pi then only has to show it.
 
 #include "doctest.h"
 #include "light/drivers/Hub75PioOutput.h"
@@ -26,7 +26,7 @@ using Rig = mm::PiRig<mm::PioSeam>;
 
 }  // namespace
 
-TEST_CASE("HUB75 on a Pi 5 offers Pi PIO and drives it through the PIO output") {
+TEST_CASE("Hub75Driver on a Pi 5 offers Pi PIO and drives it through the PIO output") {
     mm::PioPortGuard guard;
     auto r = Rig::raster(16, 32);
     mm::checkPiBackendOpens(*r, mm::platform::Hub75Backend::Pio, "Pi PIO");
@@ -68,7 +68,7 @@ TEST_CASE("Hub75PioOutput derives auto scan from the layout's panel rows and hon
     }
 }
 
-TEST_CASE("HUB75 on Pi PIO opens at 8-bit when set, and the status names it") {
+TEST_CASE("Hub75Driver on Pi PIO opens at 8-bit when set, and the status names it") {
     mm::PioPortGuard guard;
     auto r = Rig::raster(16, 32);
     r->driver.bitDepth = 8;

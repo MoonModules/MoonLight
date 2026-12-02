@@ -81,6 +81,7 @@ export const CONTROL_RENAMES = {
     // HUB75 scanRate became scan with auto (rows/2) as index 0 and 1/4..1/32 overrides.
     "scanRate": {
         name: "scan", date: "2026-12-02", onTypes: HUB75_DRIVER,
+        // The old index maps here rather than in CONTROL_VALUE_RENAMES, which keys on the new name: only a saved `scanRate` carries an index, while a saved `scan` already holds its label.
         values: new Map([[0, "1/8"], [1, "1/16"], [2, "1/32"], ["0", "1/8"], ["1", "1/16"], ["2", "1/32"]]),
         review: "scan now defaults to auto (rows / 2) with 1/4, 1/8, 1/16 and 1/32 overrides: review on folded-scan panels",
     },

@@ -184,6 +184,7 @@ TEST_CASE("Hub75Driver refuses a line on a flash/PSRAM pin and names it, rather 
     d.setLayer(&layer);
     d.defineControls();
     selectBoard(d, "MatrixPortal S3");
+    layouts.prepare();   // the Layouts container records the panels before any driver reads them, as the tree prepares it first
     d.prepare();
 
     REQUIRE(d.status() != nullptr);

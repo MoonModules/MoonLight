@@ -22,7 +22,7 @@ struct LayoutPanel {
 /// Both `addLight` and `addGap` feed `onSlot`, so a masked corner pixel carrying its real grid position still sets the origin and row step. `onNextPanel` is a no-op on zero lights since the previous marker.
 class PanelRecorder {
 public:
-    /// Bind the recorder to the container's ScratchBuffer; resets existing entries.
+    /// Bind the recorder to the container's ScratchBuffer, which it fills from entry 0.
     explicit PanelRecorder(ScratchBuffer<LayoutPanel>& out) : out_(out) {}
 
     /// Record one emitted slot (light or gap) at physical index `idx` and grid position `(x, y, z)`.

@@ -3,11 +3,11 @@
 
 #include "core/util/format.h"   // formatTo: nonblocking formatting into a fixed buffer
 #include "core/util/ScratchBuffer.h"   // the lane canvas, accounted to the driver and freed with it
-#include "light/drivers/Hub75Canvas.h"   // where a light of a panel-by-panel layout sits on the lane canvas, and the plain-rows walk
-#include "light/drivers/Hub75Fit.h"      // whether the layout's panels cable into the lanes, and the way out when they do not
+#include "light/drivers/Hub75Canvas.h"   // where a light of a panel-by-panel layout sits on the lane canvas
 #include "light/drivers/Hub75Output.h"
 #include "light/layers/Layer.h"          // the layout's lights, which the fit and the plain-rows walk read
 #include "light/layouts/Layouts.h"       // where each light sits, which the plain-rows walk reads
+#include "platform/Hub75Bus.h"          // kHub75EncodeMaxBitDepth: the deepest frame the encoder builds
 
 #include <cstdint>
 #include <cstdio>
@@ -72,9 +72,14 @@ public:
         std::snprintf(board, sizeof(board), "Pi %s", label_);
         DerivedWall wall;
         if (!resolveWall(wall, owner_->lanes, kParallelMax, board, message_, sizeof(message_))) return message_;
+        // The seam opens on the derived wall, so it is placed first and withdrawn on a refusal: a refused wall leaves no geometry behind.
         placed_ = {wall.rows, wall.cols, wall.panelsPerLane, wall.lanes};
-        if (const char* why = optionsRefusal(wall, message_, sizeof(message_))) return why;
+        if (const char* why = optionsRefusal(wall, message_, sizeof(message_))) {
+            placed_ = {};
+            return why;
+        }
         if (!openSeam(canvasW_, canvasH_)) {
+            placed_ = {};
             // Copied: the seam's text lives in a string its next open rewrites, and the status keeps the pointer.
             const char* why = seamError();
             std::snprintf(message_, sizeof(message_), "%s", why ? why : "the panels would not open");
@@ -256,7 +261,7 @@ private:
     bool     closeStuck_ = false;   ///< the seam's last close did not finish, and message_ says why
     bool     failing_ = false;   ///< whether submits failed in the last second, and the warning says so
     bool     stalled_ = false;   ///< whether a submit is stalled, and the warning says so
-    char     message_[kGeometryMessageMax] = "";   ///< the refusal or the running panels' warnings, whole
+    char     message_[kHub75MessageMax] = "";   ///< the refusal or the running panels' warnings, whole
     size_t   baseLen_ = 0;   ///< the length of the warning's fixed parts, which the failing-submit part follows
     uint16_t canvasW_ = 0;
     uint16_t canvasH_ = 0;

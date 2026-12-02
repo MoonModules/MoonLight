@@ -33,7 +33,7 @@ The driver speaks to plain shift-register driver chips, such as the MBI5124, whe
 
 Steps: [Set up a driver or service for the hardware](../../moonwalk.md#driver-setup), its HUB75 choice.
 
-- **`scan`** defaults to `auto`, half the panel rows on ESP32. Use the panel’s documented rate for folded-scan panels. A 1/4-scan panel uses A and B, and a 1/32-scan panel uses A through E.
+- **`scan`** defaults to `auto`, half the panel rows on ESP32. Use the panel's documented rate for folded-scan panels. A 1/4-scan panel uses A and B, and a 1/32-scan panel uses A through E.
 - **`peripheral`** matters on a P4, which has one LCD_CAM and one Parlio: a board already driving LED strips from one needs the panel on the other.
 - **`clockEdge`**: every pixel one column over means the other edge.
 - **`fixture`** names the panel's color order: a panel showing red as blue takes the BGR profile. A new driver starts on RGB, and a wider profile gives its red, green and blue.

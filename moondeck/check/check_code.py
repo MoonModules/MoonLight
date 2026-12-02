@@ -314,10 +314,13 @@ def ui_type_rows(types: set) -> list:
     return rows
 
 
+_NO_ONES_FILES = {"src/module_types.cpp", "src/ui/migrate.js", "test/js/migrate.test.mjs"}
+
+
 def spread_rows(types: set) -> list:
     """Each type named in more than MAX_SPREAD files beyond its own, as a row on the header that declares it.
 
-    A type's own files are the ones named for it (its header, its implementation, its tests), and the registry that lists every type is no one's.
+    A type's own files are the ones named for it (its header, its implementation, its tests). The registry that lists every type, and the migration table that names a type to scope each rename, are no one's.
     """
     named = defaultdict(set)
     home = {}
@@ -333,7 +336,7 @@ def spread_rows(types: set) -> list:
     rows = []
     for t in sorted(named):
         own = {f for f in named[t] if Path(f).stem == t or Path(f).stem.startswith(f"unit_{t}")}
-        others = named[t] - own - {"src/module_types.cpp"}
+        others = named[t] - own - _NO_ONES_FILES
         if len(others) > MAX_SPREAD:
             rows.append((home.get(t, "src/module_types.cpp"), SPREAD, f"{t} in {len(others)} files", len(others)))
     return rows

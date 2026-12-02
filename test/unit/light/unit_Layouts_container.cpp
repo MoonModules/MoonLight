@@ -236,3 +236,48 @@ TEST_CASE("Layouts hides partial panel records after allocation failure and retr
     CHECK(layouts.panelCount() == 0);
     layouts.removeChild(&wall);
 }
+
+namespace {
+
+// One 16 by 8 panel emitted through a placement function, so a test can mount it any way round.
+struct MountedPanelLayout : mm::LayoutBase {
+    mm::lengthType (*x)(uint32_t);
+    mm::lengthType (*y)(uint32_t);
+    mm::nrOfLightsType lightCount() const override { return 128; }
+    void placeLights(const mm::CoordSink& sink) const override {
+        mm::LightEmitter e{&sink};
+        for (uint32_t j = 0; j < 128; j++) e.addLight(x(j), y(j), 0);
+        e.nextPanel();
+    }
+};
+
+// Record one mounted panel and return it.
+mm::LayoutPanel recordMounted(mm::lengthType (*x)(uint32_t), mm::lengthType (*y)(uint32_t)) {
+    mm::Layouts layouts;
+    MountedPanelLayout mounted;
+    mounted.x = x;
+    mounted.y = y;
+    layouts.addChild(&mounted);
+    layouts.prepare();
+    REQUIRE(layouts.panelCount() == 1);
+    const mm::LayoutPanel p = layouts.panel(0);
+    layouts.removeChild(&mounted);
+    return p;
+}
+
+} // namespace
+
+TEST_CASE("a panel mounted mirrored or turned a quarter still records plain rows in its own orientation") {
+    // Rows run right to left.
+    const mm::LayoutPanel mirrored = recordMounted([](uint32_t j) { return static_cast<mm::lengthType>(15 - j % 16); },
+                                                   [](uint32_t j) { return static_cast<mm::lengthType>(j / 16); });
+    CHECK(mirrored.rowLen == 16);
+    CHECK(mirrored.rows == 8);
+    CHECK(mirrored.plainRows);
+    // Portrait: a panel row runs down the picture.
+    const mm::LayoutPanel portrait = recordMounted([](uint32_t j) { return static_cast<mm::lengthType>(7 - j / 16); },
+                                                   [](uint32_t j) { return static_cast<mm::lengthType>(j % 16); });
+    CHECK(portrait.rowLen == 16);
+    CHECK(portrait.rows == 8);
+    CHECK(portrait.plainRows);
+}
