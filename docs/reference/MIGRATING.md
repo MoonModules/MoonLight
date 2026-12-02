@@ -47,7 +47,7 @@ The byte fields carry their unit in their names, as `tickTimeUs` already did: `f
 
 **Action: *re-set a control* you had changed among these, or bring the config back through Backup and Restore, which moves each value to its new name.**
 
-Nine controls carried their unit in their name and now carry it as the control's `unit`, which the UI draws after the field: `debounceMs` is `debounce` (Button), `staleMs` is `stale` (Picture), `t0hNs`, `t1hNs` and `periodNs` are `t0h`, `t1h` and `period` (RMT LEDs), `pwmLsbNs` is `pwmLsb` (HUB75 on a Pi 3/4), `ringPadUs` is `ringPad` (Parallel LEDs), and `lowHz` and `highHz` are `low` and `high` (Freq Matrix). A script or an OSC address setting one by its old name takes the new one. The read-only `tickTimeUs` (System) is `tickTime` and `peakHz` (Audio) is `peakFrequency`, each showing its unit in its value; a reader of `/api/state` takes the new names.
+Nine controls carried their unit in their name and now carry it as the control's `unit`, which the UI draws after the field: `debounceMs` is `debounce` (Button), `staleMs` is `stale` (Picture), `t0hNs`, `t1hNs` and `periodNs` are `t0h`, `t1h` and `period` (RMT LEDs), `pwmLsbNs` is `pwmLsb` (HUB75 on a Pi 3/4), `ringPadUs` is `ringPad` (Parallel LEDs), and `lowHz` and `highHz` are `low` and `high` (Freq Matrix). A script, the REST API or an OSC address setting one by its old name is refused as an unknown control: use the new name. The read-only `tickTimeUs` (System) is `tickTime` and `peakHz` (Audio) is `peakFrequency`, each showing its unit in its value; a reader of `/api/state` takes the new names.
 
 ### HUB75 derives panel size and chain length from the layout
 

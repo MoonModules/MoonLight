@@ -456,6 +456,8 @@ private:
     std::array<FileTransfer, kTransferSlots> transfers_{};
     /// A free slot with its buffer, `buf` when the caller brings one or a chunk with room for an upload's path, or null once it has answered. That answer is 503 when both slots are busy, 507 when the buffer does not fit.
     FileTransfer* claimTransfer(platform::TcpConnection& conn, char* buf = nullptr);
+    /// Start a claimed transfer with `remaining` bytes still to come, taking over the connection and opening its stall window.
+    static void startTransfer(FileTransfer& t, platform::TcpConnection& conn, size_t remaining);
     /// Advance every active slot by one bounded chunk; called once per tick, drainSends' sibling for what comes in.
     void driveTransfers();
     /// One upload slot's bounded chunk: socket to storage or to the firmware writer, then the rate guard. Returns whether real bytes moved.

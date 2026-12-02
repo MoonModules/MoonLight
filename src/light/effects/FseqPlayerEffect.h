@@ -10,6 +10,7 @@
 #include "core/util/JsonSink.h"      // the playlist's own ListSource serialization
 #include "core/util/JsonUtil.h"      // restoreList: recursive reader for the persisted playlist
 
+#include <algorithm>   // std::min, std::max: the crossfade's span
 #include <cstdio>
 #include <cstdlib>   // qsort: the picker's file order
 #include <cstring>
@@ -67,6 +68,11 @@ public:
         controls_.addControl("shuffle", shuffle_);
         /// At a track's end: stop, repeat it, or repeat the playlist.
         controls_.addSelect("loopMode", loopMode_, kLoopModeOptions, 3);
+        /// How long a track's end blends into the next track's start; 0 cuts.
+        /// @guide A loop fades into its own beginning, while the previous and next buttons jump at once.
+        controls_.addControl("crossfade", crossfadeMs_, 0, kMaxCrossfadeMs);
+        controls_.setUnit(controls_.count() - 1, "ms");
+        /// Where the frame rate comes from: the file's own, or `fps` set by hand.
         controls_.addSelect("fpsSource", fpsSource_, kFpsSourceOptions, 2);
         controls_.addControl("fps", fps_, 1, kMaxFps);
         controls_.setHidden(controls_.count() - 1, fpsSource_ != kFpsManual);
@@ -115,8 +121,15 @@ public:
         const uint32_t stepMs = effectiveStepMs();
         if (now - lastFrameMs_ < stepMs) return;
         lastFrameMs_ += stepMs;   // advance by one step, not to `now`: a stall catches up one frame at a time
+        const bool wrote = aheadFrameReady_;
         if (aheadFrameReady_) { writeFrameToSink(); aheadFrameReady_ = false; }
-        if (frameIndex_ >= header_.frameCount) { handleEndOfFile(); return; }   // last frame already rendered above
+        if (frameIndex_ >= header_.frameCount) {
+            // A pass's last frame keeps its step: the black that ends the pass waits for the next one.
+            if (wrote && loopMode_ == kLoopOff && allTracksVisited()) return;
+            // The last frame rendered above; the next track, or this one again, reads its first frame in this same step, so the seam holds no frame twice.
+            handleEndOfFile();
+            if (state_ != PlayState::Playing) return;   // a finished pass or a failed load
+        }
         if (!decodeCurrentFrame()) return;   // a read failure above already stopped playback
         frameIndex_++;
     }
@@ -271,7 +284,8 @@ public:
     }
     /// The scratch bytes held right now across every runtime buffer: zero once released.
     size_t scratchBytesForTest() const {
-        return fileNames_.bytes() + headBuf_.bytes() + frameBuf_.bytes() + expandBuf_.bytes() + compBuf_.bytes() + blockBuf_.bytes() + zlibWork_.bytes();
+        return fileNames_.bytes() + headBuf_.bytes() + frameBuf_.bytes() + expandBuf_.bytes() + compBuf_.bytes() + blockBuf_.bytes() + zlibWork_.bytes()
+             + fadeFrom_.bytes();
     }
     /// Force the transport state directly.
     void setStateForTest(PlayState s) { state_ = s; }
@@ -289,6 +303,8 @@ public:
     void markVisitedForTest(uint8_t idx) { markVisited(idx); }
     /// Force the loop mode directly, one of kLoopOff/kLoopOne/kLoopAll below.
     void setLoopModeForTest(uint8_t m) { loopMode_ = m; }
+    /// Set the crossfade directly, in milliseconds.
+    void setCrossfadeForTest(uint16_t ms) { crossfadeMs_ = ms; }
     /// Force the shuffle flag directly.
     void setShuffleForTest(bool s) { shuffle_ = s; }
     /// Force the playback rate directly.
@@ -330,6 +346,12 @@ private:
 
     bool     shuffle_ = false;
     uint8_t  loopMode_ = kLoopAll;
+    uint16_t crossfadeMs_ = 0;   // the blend at a track's end, 0 for a cut
+    bool fadeHeld_ = false;      // the outgoing frame is held for the load that follows
+    static constexpr uint16_t kMaxCrossfadeMs = 5000;
+    ScratchBuffer<uint8_t> fadeFrom_{*this};   ///< the frame a track change blends from, held only while a crossfade is set
+    uint16_t fadeStep_ = 0;    ///< frames written since the change
+    uint16_t fadeSteps_ = 0;   ///< the frames the blend takes, 0 while none runs
     uint8_t  fpsSource_ = kFpsFromFile;   ///< where the rate comes from: the file's step time, or fps_
     uint8_t  fps_ = 30;   ///< the manual playback rate; 1000/fps milliseconds per frame
 
@@ -475,6 +497,7 @@ private:
         frameIndex_ = 0;
         visited_ = 0;
         aheadFrameReady_ = false;   // about to black out anyway: no point rendering it first
+        fadeSteps_ = 0;             // the next play starts from black, not from this frame
         writeBlackFrame();
         refreshStatus();
     }
@@ -508,11 +531,13 @@ private:
     void handleEndOfFile() {
         // tick20ms() already rendered any pending frame before calling here; this only guards a direct call (handleEndOfFileForTest).
         if (aheadFrameReady_) { writeFrameToSink(); aheadFrameReady_ = false; }
+        holdFadeFrame();
         if (loopMode_ == kLoopOne) {
-            loadTrack(cursor_);   // re-opens from frame 0: a forward-only stream cannot rewind in place
+            loadTrack(cursor_, /*continuing=*/true);   // re-opens from frame 0: a forward-only stream cannot rewind in place
             return;
         }
         if (loopMode_ == kLoopOff && allTracksVisited()) {
+            fadeHeld_ = false;   // the pass ends dark: nothing blends into the next play
             closeTrackStream();
             state_ = PlayState::Stopped;
             frameIndex_ = 0;
@@ -522,7 +547,7 @@ private:
             return;
         }
         advanceCursor(+1);
-        loadTrack(cursor_);   // loopAll wraps forever; loopOff stops on the NEXT end-of-file once every row has played
+        loadTrack(cursor_, /*continuing=*/true);   // loopAll wraps forever; loopOff stops on the NEXT end-of-file once every row has played
     }
 
     /// Close the open stream, if any; safe to call when nothing is open.
@@ -585,11 +610,13 @@ private:
         setStatus(message, Severity::Error);
         state_ = PlayState::Stopped;
         frameIndex_ = 0;
+        fadeSteps_ = 0;
+        fadeHeld_ = false;
         return false;
     }
 
     /// Open and parse one playlist row's header; forces Stopped and reports the reason on failure.
-    bool loadTrack(uint8_t idx) {
+    bool loadTrack(uint8_t idx, bool continuing = false) {
         if (idx >= playlistCount_) { state_ = PlayState::Stopped; return false; }
         cursor_ = idx;
         if (!openTrackStream(trackFile(cursor_))) return failLoad("file read failed");
@@ -612,19 +639,23 @@ private:
         }
         if (errMsg) return failLoad(errMsg);
         header_ = hdr;
-        frameCount_ = header_.frameCount;
         frameBuf_.resize(header_.channelCount);
         if (!frameBuf_ || !sizeBlockBuffers() || !sizeExpandBuf()) return failLoad("out of memory for this track, or its block table is invalid");
         headPos_ = header_.channelDataOffset;   // skip the header, land exactly where frame 0 starts
         if (headPos_ > headLen_ && !skipHeaderGap(headPos_ - headLen_)) return failLoad("FSEQ header truncated or unreadable");
+        // Taken once the track has loaded: a failed load leaves the total the card shows, which the next load then compares against.
+        const bool totalChanged = frameCount_ != header_.frameCount;
+        frameCount_ = header_.frameCount;
         currentBlockIndex_ = 0;
         currentBlockFirstFrame_ = 0;
         currentBlockFrameCount_ = 0;
         aheadFrameReady_ = false;
         frameIndex_ = 0;
-        lastFrameMs_ = elapsed();
+        // A track that starts playback takes the clock from now and starts dark; one that follows the last (`continuing`) keeps the clock, so the step after the seam lands on time, and blends from the held frame.
+        if (continuing) armCrossfade();
+        else { lastFrameMs_ = elapsed(); fadeSteps_ = 0; fadeHeld_ = false; }
         markVisited(cursor_);
-        rebuildControls();   // the "position" progress total (frameCount_) just changed
+        if (totalChanged) rebuildControls();   // the "position" progress total: a loop to a track of the same length keeps the card as it is
         if (!warnIfFileRateExceedsCap()) {
             if (err == fseq::ParseError::TooManySparseRanges) setStatus("FSEQ sparse range table clipped", Severity::Warning);
             else refreshStatus();
@@ -678,17 +709,53 @@ private:
         return true;
     }
 
-    /// Place the just-decoded frame into `sink_`, sparse or dense.
+    /// Place the just-decoded frame into `sink_`, sparse or dense, blended with the last track's while a crossfade runs.
     void writeFrameToSink() {
-        if (header_.sparseRangeCount == 0) {
-            sink_.write(0, frameBuf_.data(), header_.channelCount);
-            return;
+        uint8_t* frame = frameBuf_.data();
+        size_t bytes = header_.channelCount;
+        if (header_.sparseRangeCount != 0) {
+            // Unmapped channels go dark: the sparse table only addresses the fixtures a show touches.
+            if (expandBuf_.bytes() != sink_.bytes()) return;   // sized by sizeExpandBuf(), off the render path
+            std::memset(expandBuf_.data(), 0, expandBuf_.bytes());
+            fseq::expandSparseFrame(header_, frameBuf_.data(), header_.channelCount, expandBuf_.data(), expandBuf_.bytes());
+            frame = expandBuf_.data();
+            bytes = expandBuf_.bytes();
         }
-        // Unmapped channels go dark: the sparse table only addresses the fixtures a show touches.
-        if (expandBuf_.bytes() != sink_.bytes()) return;   // sized by sizeExpandBuf(), never here on the render path
-        std::memset(expandBuf_.data(), 0, expandBuf_.bytes());
-        fseq::expandSparseFrame(header_, frameBuf_.data(), header_.channelCount, expandBuf_.data(), expandBuf_.bytes());
-        sink_.write(0, expandBuf_.data(), expandBuf_.bytes());
+        blendFromLastTrack(frame, bytes);
+        sink_.write(0, frame, bytes);
+    }
+
+    /// Hold the frame just written, the one the next track blends from, over the channels the layout shows; a cut holds none and frees the buffer.
+    void holdFadeFrame() {
+        fadeHeld_ = false;
+        if (crossfadeMs_ == 0) { fadeFrom_.resize(0); return; }
+        const uint8_t* last = header_.sparseRangeCount != 0 ? expandBuf_.data() : frameBuf_.data();
+        const size_t written = header_.sparseRangeCount != 0 ? expandBuf_.bytes() : header_.channelCount;
+        const size_t bytes = std::min(written, sink_.bytes());
+        if (!last || bytes == 0 || !fadeFrom_.resize(bytes)) return;   // out of memory: the change cuts
+        std::memcpy(fadeFrom_.data(), last, bytes);
+        fadeHeld_ = true;
+    }
+
+    /// Start the blend from the held frame over the crossfade, counted in the loaded track's own steps; one step or less is a cut.
+    void armCrossfade() {
+        fadeSteps_ = 0;
+        if (!fadeHeld_) return;
+        fadeHeld_ = false;
+        const uint32_t step = effectiveStepMs();
+        fadeSteps_ = static_cast<uint16_t>(std::max<uint32_t>(1, (crossfadeMs_ + step - 1) / (step ? step : 1)));
+        fadeStep_ = 0;
+    }
+
+    /// Blend the held frame into this one in place, its share falling by a step each frame, over the channels the two tracks share.
+    void blendFromLastTrack(uint8_t* frame, size_t bytes) {
+        if (fadeSteps_ == 0) return;
+        fadeStep_++;
+        if (fadeStep_ >= fadeSteps_) { fadeSteps_ = 0; return; }   // the blend's last frame is this track's own
+        const uint32_t in = static_cast<uint32_t>(fadeStep_) * 256u / fadeSteps_;   // this track's share, out of 256
+        const size_t n = std::min(bytes, fadeFrom_.bytes());
+        const uint8_t* from = fadeFrom_.data();
+        for (size_t i = 0; i < n; i++) frame[i] = static_cast<uint8_t>((from[i] * (256u - in) + frame[i] * in) >> 8);
     }
 
     /// Write one all-zero frame into the sink, through a small static chunk: the stop transition's one-time black-out.

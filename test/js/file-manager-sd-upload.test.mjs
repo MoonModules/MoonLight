@@ -1,6 +1,6 @@
-// A regression guard for two bugs caught live on the bench:
-// 1. The File Manager's upload applied FM_UPLOAD_CAP (256 KiB, sized for flash) to a drop destined
-//    for /sd, where the server has no cap of its own beyond the card's free space.
+// A regression guard for the File Manager's upload, to flash and to the SD card alike:
+// 1. A file of any size is sent: the destination's free space is the one bound, which the server
+//    enforces with "not enough space", so a show file of megabytes reaches flash or the card.
 // 2. A large /sd upload crashed the board (a stack-local buffer in the per-tick drive loop), which
 //    a browser's fetch() reports as the opaque "NetworkError when attempting to fetch resource.".
 //    The fix moved uploads onto uploadWithProgress (XMLHttpRequest), the same helper the firmware
@@ -73,15 +73,13 @@ function buildFmDropUpload({ onXhr }) {
         return xhr;
     };
     const build = new Function("document", "XMLHttpRequest", `
-        const FM_UPLOAD_CAP = 256 * 1024;
         ${fnSource("joinFsPath")}
         ${fnSource("fmSize")}
-        ${fnSource("fmIsSdPath")}
         ${fnSource("uploadWithProgress")}
         ${fnSource("fmUploadPanel")}
         ${fnSource("fmUploadPanelRow")}
         ${fnSource("fmDropUpload")}
-        return { fmDropUpload, fmIsSdPath };`);
+        return { fmDropUpload };`);
     return build(doc, XHRCtor);
 }
 
@@ -89,29 +87,32 @@ function fakeFile(name, sizeBytes) {
     return { name, size: sizeBytes };
 }
 
-const BIG = 9 * 1024 * 1024;   // bigger than FM_UPLOAD_CAP either way
+const BIG = 9 * 1024 * 1024;   // a show file of megabytes
 
-test("fmIsSdPath matches /sd and anything under it, nothing else", () => {
-    const { fmIsSdPath } = buildFmDropUpload({ onXhr: () => {} });
-    assert.equal(fmIsSdPath("/sd"), true);
-    assert.equal(fmIsSdPath("/sd/clips"), true);
-    assert.equal(fmIsSdPath("/"), false);
-    assert.equal(fmIsSdPath("/sdx"), false);          // a real folder named "sdx", not the card
-    assert.equal(fmIsSdPath("/moonlive"), false);
-});
-
-test("a file over the flash cap bound for flash is skipped client-side, never opening a connection", async () => {
-    let opened = false;
-    const { fmDropUpload } = buildFmDropUpload({ onXhr: () => { opened = true; } });
+test("a show file of megabytes bound for flash is sent, the free space its one bound", async () => {
+    let sawUrl = null;
+    const { fmDropUpload } = buildFmDropUpload({
+        onXhr: (xhr) => { setTimeout(() => { sawUrl = xhr.url; xhr.emitLoad(200, "{\"ok\":true}"); }, 0); },
+    });
 
     const skipped = await fmDropUpload("/", [fakeFile("huge.fseq", BIG)]);
 
-    assert.equal(opened, false);
-    assert.equal(skipped.length, 1);
-    assert.match(skipped[0], /huge\.fseq/);
+    assert.match(decodeURIComponent(sawUrl), /\/huge\.fseq$/);
+    assert.deepEqual(skipped, []);
 });
 
-test("the same file bound for /sd is sent, not skipped by the flash cap, and reports progress", async () => {
+test("a file the flash has no room for comes back with the device's reason", async () => {
+    const { fmDropUpload } = buildFmDropUpload({
+        onXhr: (xhr) => { setTimeout(() => xhr.emitLoad(507, "{\"error\":\"not enough space (102400 free)\"}"), 0); },
+    });
+
+    const skipped = await fmDropUpload("/", [fakeFile("huge.fseq", BIG)]);
+
+    assert.equal(skipped.length, 1);
+    assert.match(skipped[0], /huge\.fseq.*not enough space/);
+});
+
+test("the same file bound for /sd is sent and reports progress", async () => {
     let sawUrl = null;
     const progressReads = [];
     const { fmDropUpload } = buildFmDropUpload({

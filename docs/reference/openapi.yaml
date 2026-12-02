@@ -418,7 +418,7 @@ paths:
     post:
       tags: [Files]
       operationId: writeFile
-      summary: Writes a file atomically, at most 256 KB on flash; a written `/.config` file applies live.
+      summary: Writes a file atomically, as large as the destination has room for; a written `/.config` file applies live.
       requestBody:
         required: true
         content:

@@ -23,11 +23,3 @@ The code check's "blocking call on the render path" counts call sites the compil
 What: the P4's parallel LED drivers (LCD/I80 and PARLIO) transpose each lane group's bits on the CPU, an 8x8 bit-matrix transpose written with the pulse slots straight into the DMA buffer; `ParallelSlots.h` names it the render loop's measured hot spot. The P4's BitScrambler (`esp_driver_bitscrambler`, also on the C5 and S31) shuffles bits on the DMA path and could do that transpose in hardware.
 Why: the CPU time the transpose takes goes back to effects, most at large lane counts. Asked by troyhacks on Discord.
 What it takes: first time the transpose on a P4 at a large lane count; a small share of the frame ends the card, since the S3 and the classic keep the CPU path and the P4 would carry a second path in the platform layer. Then whether a BitScrambler program produces the pulse slots as well as the bit planes, or a cheaper CPU pass remains.
-
-### The File Manager uploads any size the destination holds: FSEQ show files over 256 KB (Macho_roller, 2026-11-30)
-
-[Card](https://github.com/users/MoonModules/projects/5?pane=issue&itemId=324351136)
-
-What: the File Manager refuses every upload over 256 KB in the browser (`FM_UPLOAD_CAP` in `src/ui/app.js`), whatever the destination and on every platform, a computer included. The device itself caps only an upload to flash (`kUploadMax` in `HttpServerModule::handleWriteFile`) and checks free space for flash and the SD card alike, so an SD card or a computer's disk takes a file the page never sends.
-Why: FSEQ show files, videos and GIFs are megabytes; Macho_roller's FSEQ files over 250 KB would not load, not even on a PC. The comment beside `FM_UPLOAD_CAP` says the device streams any size, so the two disagree.
-What it takes: the page leaves the size to the device, which answers 413 or "not enough space (N free)" and the page shows that answer. Then decide whether flash keeps its 256 KB bound beside the free-space check, or the free-space check alone decides. A test per destination: flash, SD card and a computer's disk.

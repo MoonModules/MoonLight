@@ -1547,6 +1547,10 @@
     "loopMode": {
      "line": "At a track's end: stop, repeat it, or repeat the playlist."
     },
+    "crossfade": {
+     "line": "How long a track's end blends into the next track's start; 0 cuts.",
+     "more": "A loop fades into its own beginning, while the previous and next buttons jump at once."
+    },
     "fpsSource": {
      "line": "where the rate comes from: the file's step time, or fps_"
     },

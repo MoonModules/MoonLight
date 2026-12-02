@@ -1802,8 +1802,9 @@ function moduleTitle(mod) {
     if (mod.role !== "layer") return mod.name;
     const parts = (mod.children || []).filter(k => k.role === "effect" || k.role === "modifier");
     const first = parts.find(k => k.role === "effect") || parts[0];
-    const type = String(mod.type || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const isDefault = new RegExp(`^${type}(-\\d+)?$`).test(mod.name);
+    const type = String(mod.type || "");
+    const suffix = mod.name.startsWith(type + "-") ? mod.name.slice(type.length + 1) : null;
+    const isDefault = mod.name === type || (suffix !== null && /^\d+$/.test(suffix));
     const base = isDefault && first ? first.name : mod.name;
     return parts.length > 1 ? `${base} (${parts.length})` : base;
 }
@@ -7631,11 +7632,8 @@ function joinFsPath(dir, name) {
     return dir.endsWith("/") ? dir + name : dir + "/" + name;
 }
 
-// Drag-drop upload (desktop → device). The device streams the body straight to the file (any size,
-// binary-safe), so the only client-side bound is a sanity cap matching the device's kUploadMax; a
-// file over it is skipped with a visible note (no silent drop). A too-big-for-free-space file is
-// also rejected device-side with a "not enough space" message.
-const FM_UPLOAD_CAP = 256 * 1024;   // matches HttpServerModule::kUploadMax
+// Drag-drop upload (desktop → device). The device streams the body straight to the file, any size and binary-safe, so the destination's
+// free space is the one bound: a file that does not fit is refused device-side with "not enough space", which the note names.
 
 // Wire an element as a drop target that uploads dropped files into `destDir`, then re-renders.
 function fmMakeDropTarget(el, destDir, hidden, rerender, st) {
@@ -7657,13 +7655,8 @@ function fmMakeDropTarget(el, destDir, hidden, rerender, st) {
         const skipped = await fmDropUpload(destDir, files);
         if (destDir !== "/") st.expanded.add(destDir);   // reveal where they landed
         rerender();
-        if (skipped.length) {
-            // Report what wasn't uploaded rather than dropping it silently; the card has no size cap
-            // of its own (only its free space, which a failed upload's own message already names), so
-            // naming FM_UPLOAD_CAP here would be wrong for an /sd drop and right for everything else.
-            const capNote = fmIsSdPath(destDir) ? "" : ` (over ${fmSize(FM_UPLOAD_CAP)} or failed)`;
-            alert(`Not uploaded${capNote}:\n` + skipped.join("\n"));
-        }
+        // Report what wasn't uploaded rather than dropping it silently, each with the device's own reason.
+        if (skipped.length) alert("Not uploaded:\n" + skipped.join("\n"));
     });
 }
 
@@ -7798,12 +7791,6 @@ function fmShowRestoreReport(entries, refresh, offerRestart) {
 }
 
 
-// True for destDir "/sd" or anything under it: the card has no upload cap of its own (only its free
-// space, which the server's 507 already enforces), so the flash-sized FM_UPLOAD_CAP below skips it.
-function fmIsSdPath(destDir) {
-    return destDir === "/sd" || destDir.startsWith("/sd/");
-}
-
 // A small floating panel, not a modal: a multi-minute /sd upload must not trap the rest of the UI
 // behind a backdrop the way showUpdateOverlay's firmware-flash overlay does. One row per file in
 // flight; a row closes when that file finishes, and the panel removes itself once every row has.
@@ -7834,15 +7821,13 @@ function fmUploadPanelRow(panel, name) {
     };
 }
 
-// Upload each dropped file into destDir via /api/file. Returns the names skipped (too big / failed)
+// Upload each dropped file into destDir via /api/file. Returns the names refused or failed, with why,
 // so the caller can report them. XMLHttpRequest (uploadWithProgress), not fetch: only xhr.upload's
 // progress event reports how far a multi-minute /sd transfer has got, and its own error event names
 // a dropped connection instead of the generic "NetworkError" fetch throws for the same failure.
 async function fmDropUpload(destDir, files) {
     const skipped = [];
-    const onSd = fmIsSdPath(destDir);
     for (const file of files) {
-        if (!onSd && file.size > FM_UPLOAD_CAP) { skipped.push(file.name + " (" + fmSize(file.size) + ")"); continue; }
         // Per file: the previous file's last row removed an emptied panel.
         const row = fmUploadPanelRow(fmUploadPanel(), file.name);
         const route = "/api/file?path=" + encodeURIComponent(joinFsPath(destDir, file.name));

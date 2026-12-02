@@ -296,13 +296,83 @@ TEST_CASE("playing a real file decodes and blits its frames in order") {
     e.copyWiringFrame(buf.data(), buf.size(), /*force=*/true);
     for (size_t i = 0; i < bytes; i++) CHECK(buf[i] == 2);
 
-    // Frame 3 does not exist: the call above rendered frame 2 then ran handleEndOfFile (loopAll default: reloads frame 0).
-    CHECK(e.frameIndexForTest() == 0);
+    // Frame 3 does not exist: the call above rendered frame 2, ran handleEndOfFile (loopAll default: reloads the track) and read frame 0 in the same step.
+    CHECK(e.frameIndexForTest() == 1);
 
     // Pause updates the status line too, not just the state.
     e.onControlChanged("pause");
     REQUIRE(e.status() != nullptr);
     CHECK(std::string(e.status()).rfind("paused", 0) == 0);
+}
+
+namespace {
+
+// A three-frame show whose frame f fills every byte with 60 f (0, 60, 120), wide enough for a blend's ramp to show in each value.
+std::vector<uint8_t> makeRampFseq() {
+    std::vector<uint8_t> b = makeFseqV1Bytes(/*channelCount=*/48, /*frameCount=*/3);
+    for (size_t i = 32; i < b.size(); i++) b[i] = static_cast<uint8_t>(b[i] * 60);
+    return b;
+}
+
+// Play the ramp show with a crossfade of `fadeSteps` frames and `loopMode`.
+void playRamp(Scene& s, uint16_t fadeSteps, uint8_t loopMode) {
+    auto& e = s.effect;
+    e.setup();
+    e.prepare();
+    uint32_t id = 0;
+    REQUIRE(e.addListRow(id));
+    e.setCrossfadeForTest(static_cast<uint16_t>(fadeSteps * e.effectiveStepMsForTest()));
+    e.setLoopModeForTest(loopMode);
+    e.onControlChanged("play");
+    REQUIRE(e.stateForTest() == FseqPlayerEffect::PlayState::Playing);
+}
+
+// The first byte of each of `steps` frames the player shows, after priming its one-step-ahead read.
+std::vector<int> showFrames(Scene& s, int steps) {
+    auto& e = s.effect;
+    const size_t bytes = static_cast<size_t>(s.layer.physicalLightCount()) * 3;
+    std::vector<uint8_t> buf(bytes);
+    std::vector<int> shown;
+    e.decodeOneFrameForTest();
+    for (int step = 0; step < steps; step++) {
+        e.decodeOneFrameForTest();
+        e.tick();
+        e.copyWiringFrame(buf.data(), buf.size(), /*force=*/true);
+        shown.push_back(buf[0]);
+    }
+    return shown;
+}
+
+}  // namespace
+
+// A loop shows each frame for one step, the seam too: the step after the last frame shows the first, or the last holds for two and the loop jerks (Macho_roller, 2026-12-02).
+TEST_CASE("a looping track shows its first frame on the step after its last, holding none twice") {
+    SdFixture sd;
+    sd.writeFseq("/sd/ramp.fseq", makeRampFseq());
+    Scene s;
+    playRamp(s, /*fadeSteps=*/0, FseqPlayerEffect::kLoopAll);
+    CHECK(showFrames(s, 7) == std::vector<int>{0, 60, 120, 0, 60, 120, 0});
+}
+
+// A crossfade blends a track's last frame into the frames that follow, its share falling a third each step over a three-step fade: 120 into 0 shows 80, then 120 into 60 shows 80.
+TEST_CASE("a crossfade blends the end of a track into its start when it loops, a third a step") {
+    SdFixture sd;
+    sd.writeFseq("/sd/ramp.fseq", makeRampFseq());
+    Scene s;
+    playRamp(s, /*fadeSteps=*/3, FseqPlayerEffect::kLoopAll);
+    CHECK(showFrames(s, 7) == std::vector<int>{0, 60, 120, 80, 80, 120, 80});
+}
+
+// A pass that ends dark starts the next play from its first frame, with nothing of the last pass blended in.
+TEST_CASE("a crossfade at the end of a pass leaves the next play starting clean") {
+    SdFixture sd;
+    sd.writeFseq("/sd/ramp.fseq", makeRampFseq());
+    Scene s;
+    playRamp(s, /*fadeSteps=*/3, FseqPlayerEffect::kLoopOff);
+    CHECK(showFrames(s, 4) == std::vector<int>{0, 60, 120, 0});   // the last frame keeps its step, then the pass ends dark
+    REQUIRE(s.effect.stateForTest() == FseqPlayerEffect::PlayState::Stopped);
+    s.effect.onControlChanged("play");
+    CHECK(showFrames(s, 2) == std::vector<int>{0, 60});
 }
 
 // A real exporter already writes wiring order; alone on a serpentine layout the frame must reach the output unmapped, not mapped a second time.

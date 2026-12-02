@@ -108,6 +108,25 @@ TEST_CASE("a kick lights the bass drum, a snare the snare and a hi-hat the stars
     audio.release();
 }
 
+// `decay` counts milliseconds, up to 2,000: a long glow outlasts the default's 300 ms and still ends.
+TEST_CASE("a hit glows as many milliseconds as decay says, up to 2,000") {
+    golden::ScopedTestClock clock(1000);
+    AudioService& audio = seat();
+    Kit kit;
+    kit.e.idle = 0;
+    kit.e.decay = 2000;
+    AudioFrame f;
+    f.onsetLow = 200;
+    play(kit, audio, f, 1000);
+    platform::setTestNowMs(2500);         // past the default 300 ms, inside the 2,000 set
+    kit.layer.tick();
+    CHECK(kit.at(16, 23) > 0);
+    platform::setTestNowMs(3100);         // past 2,000 ms
+    kit.layer.tick();
+    CHECK(kit.brightest(0, 32) == 0);
+    audio.release();
+}
+
 // The render loop runs faster than the audio blocks, so two ticks often read one frame: that is one hit, its stars staying put.
 TEST_CASE("a frame two ticks read is one hit: the glow fades on and the stars stay where they fell") {
     golden::ScopedTestClock clock(1000);

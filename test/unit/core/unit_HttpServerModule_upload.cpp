@@ -194,7 +194,8 @@ TEST_CASE("a flash download whose client stops reading never holds a tick, and t
     http.release();
 }
 
-TEST_CASE("a flash upload over the flash size bound is refused with 413 before any byte lands") {
+// A show file of a megabyte uploads like a small one, on a computer too, whose room is its disk (Macho_roller's FSEQ files, 2026-12-02).
+TEST_CASE("a flash upload of a megabyte streams and lands whole, the free space its one bound") {
     FlashFixture fix;
     mm::HttpServerModule http;
     http.port = kTestPort;
@@ -202,10 +203,33 @@ TEST_CASE("a flash upload over the flash size bound is refused with 413 before a
     mm::platform::TcpConnection client;
     REQUIRE(connectAndAccept(http, client, kTestPort));
 
-    postStart(client, "/huge.bin", 300 * 1024, "");
-    const std::string reply = pumpUntil(http, client, 12);
-    CHECK(std::strncmp(reply.c_str(), "HTTP/1.1 413", 12) == 0);
-    CHECK(mm::platform::fsSize("/huge.bin") < 0);
+    const std::string payload = pattern(1024 * 1024);
+    postStart(client, "/huge.fseq", payload.size(), "");
+    // Fed a chunk at a time with the server ticking between, as a browser's upload arrives.
+    constexpr size_t kChunk = 16 * 1024;
+    for (size_t off = 0; off < payload.size(); off += kChunk) {
+        const size_t n = std::min(kChunk, payload.size() - off);
+        REQUIRE(client.write(reinterpret_cast<const uint8_t*>(payload.data() + off), n));
+        for (int t = 0; t < 4; t++) http.tick20ms();
+    }
+    checkLanded(http, client, "/huge.fseq", payload);
+
+    client.close();
+    http.release();
+}
+
+// A request names a body past 8 MB for a show file too: a file upload streams, so its size is no reason to refuse it before the free space is checked.
+TEST_CASE("a flash upload declaring more than 8 MB is taken, not refused as too large") {
+    FlashFixture fix;
+    mm::HttpServerModule http;
+    http.port = kTestPort;
+    http.setup();
+    mm::platform::TcpConnection client;
+    REQUIRE(connectAndAccept(http, client, kTestPort));
+
+    postStart(client, "/show.fseq", 9u * 1024 * 1024, "");
+    const std::string reply = pumpUntil(http, client, 12, /*maxTicks=*/50);
+    CHECK(reply.find("413") == std::string::npos);   // still waiting for the body, as any upload does
 
     client.close();
     http.release();
@@ -236,6 +260,7 @@ struct HeldDownload {
 };
 
 // The bug this pins: LittleFS cannot replace an open file, so a Restore writing a config file another client was downloading failed with 500 and lost its settings.
+
 TEST_CASE("a file being downloaded is replaced once its reader is done, and a new read meanwhile answers 503") {
     FlashFixture fix;
     struct Clock { ~Clock() { mm::platform::setTestNowMs(0); } } clock;
