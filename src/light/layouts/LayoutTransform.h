@@ -114,8 +114,7 @@ inline bool wallShapeContains(uint8_t shape, const LayoutBox& box, lengthType x,
         const int64_t d = w < h ? w : h;
         return dx * dx + dy * dy <= d * d;
     }
-    // Each axis spans at most 65,536 coordinates. An unequal pair fits in
-    // uint64_t, and testing the second term by subtraction avoids a sum overflow.
+    // Unequal axes of up to 65,536 coordinates fit in uint64_t. Subtraction avoids overflow when checking the sum.
     const uint64_t w2 = static_cast<uint64_t>(w * w);
     const uint64_t h2 = static_cast<uint64_t>(h * h);
     const uint64_t limit = w2 * h2;

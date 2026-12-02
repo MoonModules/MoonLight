@@ -103,9 +103,9 @@ public:
     lengthType positionY = 0;
     /// Placement offset along z, in lights.
     lengthType positionZ = 0;
-    /// Quarter-turn clockwise rotation around this layout's own box.
+    /// Clockwise quarter-turns around the layout box.
     uint8_t rotate = kRot0;
-    /// Reflection across this layout's own box after rotation.
+    /// Reflect the layout after rotation.
     uint8_t mirror = kMirrorNone;
 
     /// A layout, so the Layouts container accepts it as a child.
@@ -156,12 +156,13 @@ protected:
 inline void LightEmitter::emitPart(const LayoutBase& part, const LayoutBox& box,
                                    const BoxTransform& xform, lengthType oz, bool rotated) {
     struct Relay {
-        LightEmitter* out;
-        const LayoutBox& box;
-        const BoxTransform& xform;
-        lengthType oz;
-        bool rotated;
+        LightEmitter* out;           ///< downstream builder
+        const LayoutBox& box;        ///< the child's measured bounds
+        const BoxTransform& xform;   ///< placement to apply
+        lengthType oz;               ///< depth offset
+        bool rotated;                ///< whether the child needs a box transform
 
+        /// Forward a slot, keeping invalid coordinates dark.
         void emit(lengthType x, lengthType y, lengthType z, bool gap) const {
             if (validLayoutSlot(x, y, z)) {
                 mapPartCoord(box, xform, rotated, x, y);

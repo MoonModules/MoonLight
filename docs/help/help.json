@@ -353,10 +353,10 @@
      "line": "Placement offset along z, in lights."
     },
     "rotate": {
-     "line": "Quarter-turn clockwise rotation around this layout's own box."
+     "line": "Clockwise quarter-turns around the layout box."
     },
     "mirror": {
-     "line": "Reflection across this layout's own box after rotation."
+     "line": "Reflect the layout after rotation."
     }
    },
    "role": "layout",
@@ -411,10 +411,10 @@
      "line": "Placement offset along z, in lights."
     },
     "rotate": {
-     "line": "Quarter-turn clockwise rotation around this layout's own box."
+     "line": "Clockwise quarter-turns around the layout box."
     },
     "mirror": {
-     "line": "Reflection across this layout's own box after rotation."
+     "line": "Reflect the layout after rotation."
     }
    },
    "role": "layout",
@@ -449,10 +449,10 @@
      "line": "Placement offset along z, in lights."
     },
     "rotate": {
-     "line": "Quarter-turn clockwise rotation around this layout's own box."
+     "line": "Clockwise quarter-turns around the layout box."
     },
     "mirror": {
-     "line": "Reflection across this layout's own box after rotation."
+     "line": "Reflect the layout after rotation."
     }
    },
    "role": "layout",
@@ -489,10 +489,10 @@
      "line": "Placement offset along z, in lights."
     },
     "layoutPlacementRotation90": {
-     "line": "Quarter-turn clockwise rotation around this layout's own box."
+     "line": "Clockwise quarter-turns around the layout box."
     },
     "layoutPlacementMirrorAxes": {
-     "line": "Reflection across this layout's own box after rotation."
+     "line": "Reflect the layout after rotation."
     }
    },
    "role": "layout",
@@ -560,10 +560,10 @@
      "line": "Placement offset along z, in lights."
     },
     "rotate": {
-     "line": "Quarter-turn clockwise rotation around this layout's own box."
+     "line": "Clockwise quarter-turns around the layout box."
     },
     "mirror": {
-     "line": "Reflection across this layout's own box after rotation."
+     "line": "Reflect the layout after rotation."
     }
    },
    "role": "layout",
@@ -594,10 +594,10 @@
      "line": "Placement offset along z, in lights."
     },
     "rotate": {
-     "line": "Quarter-turn clockwise rotation around this layout's own box."
+     "line": "Clockwise quarter-turns around the layout box."
     },
     "mirror": {
-     "line": "Reflection across this layout's own box after rotation."
+     "line": "Reflect the layout after rotation."
     }
    },
    "role": "layout",
@@ -674,10 +674,10 @@
      "line": "Placement offset along z, in lights."
     },
     "rotate": {
-     "line": "Quarter-turn clockwise rotation around this layout's own box."
+     "line": "Clockwise quarter-turns around the layout box."
     },
     "mirror": {
-     "line": "Reflection across this layout's own box after rotation."
+     "line": "Reflect the layout after rotation."
     }
    },
    "role": "layout",
@@ -721,10 +721,10 @@
      "line": "Placement offset along z, in lights."
     },
     "rotate": {
-     "line": "Quarter-turn clockwise rotation around this layout's own box."
+     "line": "Clockwise quarter-turns around the layout box."
     },
     "mirror": {
-     "line": "Reflection across this layout's own box after rotation."
+     "line": "Reflect the layout after rotation."
     }
    },
    "role": "layout",
@@ -768,10 +768,10 @@
      "line": "Placement offset along z, in lights."
     },
     "rotate": {
-     "line": "Quarter-turn clockwise rotation around this layout's own box."
+     "line": "Clockwise quarter-turns around the layout box."
     },
     "mirror": {
-     "line": "Reflection across this layout's own box after rotation."
+     "line": "Reflect the layout after rotation."
     }
    },
    "role": "layout",
@@ -817,10 +817,10 @@
      "line": "Placement offset along z, in lights."
     },
     "rotate": {
-     "line": "Quarter-turn clockwise rotation around this layout's own box."
+     "line": "Clockwise quarter-turns around the layout box."
     },
     "mirror": {
-     "line": "Reflection across this layout's own box after rotation."
+     "line": "Reflect the layout after rotation."
     }
    },
    "role": "layout",
@@ -854,10 +854,10 @@
      "line": "Placement offset along z, in lights."
     },
     "rotate": {
-     "line": "Quarter-turn clockwise rotation around this layout's own box."
+     "line": "Clockwise quarter-turns around the layout box."
     },
     "mirror": {
-     "line": "Reflection across this layout's own box after rotation."
+     "line": "Reflect the layout after rotation."
     }
    },
    "role": "layout",
@@ -894,10 +894,10 @@
      "line": "Placement offset along z, in lights."
     },
     "rotate": {
-     "line": "Quarter-turn clockwise rotation around this layout's own box."
+     "line": "Clockwise quarter-turns around the layout box."
     },
     "mirror": {
-     "line": "Reflection across this layout's own box after rotation."
+     "line": "Reflect the layout after rotation."
     }
    },
    "role": "layout",
@@ -934,10 +934,10 @@
      "line": "Placement offset along z, in lights."
     },
     "rotate": {
-     "line": "Quarter-turn clockwise rotation around this layout's own box."
+     "line": "Clockwise quarter-turns around the layout box."
     },
     "mirror": {
-     "line": "Reflection across this layout's own box after rotation."
+     "line": "Reflect the layout after rotation."
     }
    },
    "role": "layout",
@@ -963,10 +963,10 @@
      "line": "Placement offset along z, in lights."
     },
     "rotate": {
-     "line": "Quarter-turn clockwise rotation around this layout's own box."
+     "line": "Clockwise quarter-turns around the layout box."
     },
     "mirror": {
-     "line": "Reflection across this layout's own box after rotation."
+     "line": "Reflect the layout after rotation."
     }
    },
    "role": "layout",
@@ -1000,10 +1000,10 @@
      "line": "Placement offset along z, in lights."
     },
     "rotate": {
-     "line": "Quarter-turn clockwise rotation around this layout's own box."
+     "line": "Clockwise quarter-turns around the layout box."
     },
     "mirror": {
-     "line": "Reflection across this layout's own box after rotation."
+     "line": "Reflect the layout after rotation."
     }
    },
    "role": "layout",
@@ -1038,10 +1038,10 @@
      "line": "Placement offset along z, in lights."
     },
     "rotate": {
-     "line": "Quarter-turn clockwise rotation around this layout's own box."
+     "line": "Clockwise quarter-turns around the layout box."
     },
     "mirror": {
-     "line": "Reflection across this layout's own box after rotation."
+     "line": "Reflect the layout after rotation."
     }
    },
    "role": "layout",
@@ -1077,10 +1077,10 @@
      "line": "Placement offset along z, in lights."
     },
     "rotate": {
-     "line": "Quarter-turn clockwise rotation around this layout's own box."
+     "line": "Clockwise quarter-turns around the layout box."
     },
     "mirror": {
-     "line": "Reflection across this layout's own box after rotation."
+     "line": "Reflect the layout after rotation."
     }
    },
    "role": "layout",
