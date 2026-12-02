@@ -2,6 +2,7 @@
 
 #include "light/layers/Layer.h"
 
+#include <algorithm>  // std::max
 #include <cstdint>  // INT32_MAX: the bound on the warp's 16.16 steps
 #include <cstdio>
 #include <cstring>  // std::memcpy, std::memset
@@ -29,10 +30,14 @@ void Layer::prepare() {
     // No layouts wired reads the same as every layout disabled: the layer ends up empty.
     const nrOfLightsType physicalCount = layouts_ ? layouts_->totalLightCount() : 0;
 
+    wireGapCount_ = 0;
+    wireGapsComplete_ = true;
+
     // Tear the old state down: a stale LUT beside a zero-byte buffer makes blendMap fault.
     if (physicalCount == 0) {
         physicalWidth_ = physicalHeight_ = physicalDepth_ = 0;
         width_ = height_ = depth_ = 0;
+        wireGaps_.resize(0);
         lut_.free();
         buffer_.free();
         setDynamicBytes({});
@@ -43,26 +48,30 @@ void Layer::prepare() {
         return;   // applyState() recurses to the effects next
     }
 
-    // A gap counts toward the box, occupying a real position, so one callback handles both.
+    // Both lights and gaps count toward the box. Only gaps enter the wire-order mask.
     struct DimCtx {
+        Layer& layer;
         lengthType maxX = 0, maxY = 0, maxZ = 0;
         bool hasGaps = false;
         void include(lengthType x, lengthType y, lengthType z) {
             if (!validLayoutSlot(x, y, z)) return;
-            if (x > maxX) maxX = x;
-            if (y > maxY) maxY = y;
-            if (z > maxZ) maxZ = z;
+            maxX = std::max(maxX, x);
+            maxY = std::max(maxY, y);
+            maxZ = std::max(maxZ, z);
         }
-    } dctx;
+    } dctx{*this};
     layouts_->placeLights(CoordSink{
         [](void* ctx, nrOfLightsType, lengthType x, lengthType y, lengthType z) {
             static_cast<DimCtx*>(ctx)->include(x, y, z);
         },
-        [](void* ctx, nrOfLightsType, lengthType x, lengthType y, lengthType z) {
+        [](void* ctx, nrOfLightsType idx, lengthType x, lengthType y, lengthType z) {
             auto* d = static_cast<DimCtx*>(ctx);
             d->hasGaps = true;
+            d->layer.recordWireGap(idx);
             d->include(x, y, z);
         }, &dctx});
+    if (!wireGapsComplete_) wireGapCount_ = 0;
+    if (wireGapCount_ == 0) wireGaps_.resize(0);
     masksSlots_ = dctx.hasGaps || layouts_->hasGaps();
     physicalWidth_ = dctx.maxX + 1;
     physicalHeight_ = dctx.maxY + 1;
@@ -83,6 +92,35 @@ void Layer::prepare() {
     }
 
     // applyState() recurses to the effects next, which allocate against the LUT built here.
+}
+
+void Layer::release() {
+    wireGapCount_ = 0;
+    wireGapsComplete_ = false;
+    MoonModule::release();
+}
+
+void Layer::recordWireGap(nrOfLightsType idx) {
+    if (!wireGapsComplete_) return;
+    const auto end = static_cast<nrOfLightsType>(idx + 1);   // the emitter stops before the count limit
+    if (wireGapCount_ > 0 && wireGaps_[wireGapCount_ - 1].end == idx) {
+        wireGaps_[wireGapCount_ - 1].end = end;
+        return;
+    }
+    wireGapsComplete_ = wireGaps_.ensure(wireGapCount_ + 1);
+    if (wireGapsComplete_) wireGaps_[wireGapCount_++] = {idx, end};
+}
+
+void Layer::clearWireGaps(Buffer& output) const MM_NONBLOCKING {
+    const auto count = output.count();
+    const size_t channels = output.channelsPerLight();
+    const auto* runs = wireGaps_.data();
+    for (size_t i = 0; i < wireGapCount_; ++i) {
+        const auto [first, end] = runs[i];
+        if (first >= count) break;
+        const auto limit = end < count ? end : count;
+        std::memset(output.data() + first * channels, 0, (limit - first) * channels);
+    }
 }
 
 // Out of line, one call per layer per frame at about 0.05 us on an S3, so an edit here rebuilds one object.
@@ -272,7 +310,15 @@ void Layer::rebuildLUT() {
     }
 
     // Each physical light contributes at most one destination, so driverCount is the ceiling.
-    if (!buildFoldedLUT(logical, logicalCount, driverCount)) {
+    bool mapped = buildFoldedLUT(logical, logicalCount, driverCount);
+    if (!mapped && wireGapCount_ > 0) {
+        // The regular mapping takes priority over the one-copy path when memory is tight.
+        wireGaps_.resize(0);
+        wireGapCount_ = 0;
+        wireGapsComplete_ = false;
+        mapped = buildFoldedLUT(logical, logicalCount, driverCount);
+    }
+    if (!mapped) {
         lutSkipped_ = true;
         if (masksSlots_) {
             // Keep a black frame in wire order and prevent effects drawing into it.
@@ -396,9 +442,10 @@ void Layer::allocateBuffer(nrOfLightsType count) {
 
     // Try to allocate buffer, halve dimensions if needed
     bool reduced = false;
+    const auto wireGapHeap = heapOf(wireGaps_.data(), wireGaps_.bytes());
     while (count > 0) {
         if (tryAllocate(count)) {
-            setDynamicBytes(buffer_.heap() + lut_.heap());
+            setDynamicBytes(buffer_.heap() + lut_.heap() + wireGapHeap);
             if (reduced) setStatus("buffer reduced: not enough memory", Severity::Warning);
             return;
         }
@@ -413,7 +460,7 @@ void Layer::allocateBuffer(nrOfLightsType count) {
     } else if (reduced) {
         setStatus("buffer reduced: not enough memory", Severity::Warning);
     }
-    setDynamicBytes(buffer_.heap() + lut_.heap());
+    setDynamicBytes(buffer_.heap() + lut_.heap() + wireGapHeap);
 }
 
 }  // namespace mm

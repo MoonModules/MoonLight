@@ -313,7 +313,7 @@ public:
         }
         // Resolved ONCE: both single-layer branches need it, and an if-init shadowed the outer one.
         Layer* srcLayer = effects_ ? effects_->firstEnabledLayer() : layer_;
-        // A frame already in wiring order, which goes to the output as it is: one copy, whatever the layout.
+        // A frame already in wiring order needs one copy and a clear of any gap slots.
         EffectBase* const wired = outputBuffer_.data() && srcLayer ? srcLayer->wiringSource() : nullptr;
         composite(srcLayer, wired);
         wiredLast_ = wired != nullptr;
@@ -337,7 +337,7 @@ public:
             copyChannelsFrom(L.buffer(), outputBuffer_, L.lut(), L.channelsPerLight(), FixtureChannels::kMotionBase);
     }
 
-    /// Fill the shared output from the layers: blended when several, a wiring-order frame as it is, else the one layer mapped. @xref{the-shared-output-buffer}
+    /// Fill the shared output from the layers: blended when several, a wiring-order frame with gaps cleared, else the one layer mapped. @xref{the-shared-output-buffer}
     void composite(Layer* srcLayer, EffectBase* wired) MM_NONBLOCKING {
         if (!outputBuffer_.data()) {
             // A direct copy would light masked slots if the shared frame allocation failed.
@@ -352,6 +352,7 @@ public:
         if (wired) {
             // Whole the first time, since the output held the mapped frame or a fresh allocation.
             wired->copyWiringFrame(outputBuffer_.data(), outputBuffer_.bytes(), !wiredLast_);
+            if (srcLayer->masksSlots()) srcLayer->clearWireGaps(outputBuffer_);
             return;
         }
         // The drivers read this buffer whenever it exists, so it is filled whenever it exists: through the LUT, or copied for the split and for a split a stalled worker dropped to inline.

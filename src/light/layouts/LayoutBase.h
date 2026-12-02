@@ -54,11 +54,14 @@ struct LightEmitter {
     uint32_t limit = std::numeric_limits<uint32_t>::max();
     /// The next physical index, and so the count so far.
     uint32_t idx = 0;
+    /// Whether this run emitted a light or gap.
+    bool hasPanelSlots = false;
     /// Emit the next light, false once the bound is reached.
     bool addLight(lengthType x, lengthType y, lengthType z) {
         if (idx >= limit) return false;
         if (sink) sink->addLight(static_cast<nrOfLightsType>(idx), x, y, z);
         idx++;
+        hasPanelSlots = true;
         return true;
     }
     /// Emit the next light as a gap that stays black, false once the bound is reached.
@@ -66,10 +69,13 @@ struct LightEmitter {
         if (idx >= limit) return false;
         if (sink) sink->addGap(static_cast<nrOfLightsType>(idx), x, y, z);
         idx++;
+        hasPanelSlots = true;
         return true;
     }
-    /// Mark that the lights emitted since the last marker form one physical panel; the recorder ignores an empty run.
+    /// Close a panel only after this emitter has added at least one slot.
     void nextPanel() {
+        if (!hasPanelSlots) return;
+        hasPanelSlots = false;
         if (sink) sink->nextPanel();
     }
     /// Place a whole layout as the next part, shifted by (dx, dy, dz), its numbering continuing this one's and its gaps and panel markers forwarded.
@@ -161,6 +167,7 @@ inline void LightEmitter::emitPart(const LayoutBase& part, const LayoutBox& box,
         const BoxTransform& xform;   ///< placement to apply
         lengthType oz;               ///< depth offset
         bool rotated;                ///< whether the child needs a box transform
+        uint32_t panelStart;         ///< downstream index at this child's start or latest marker
 
         /// Forward a slot, keeping invalid coordinates dark.
         void emit(lengthType x, lengthType y, lengthType z, bool gap) const {
@@ -172,7 +179,7 @@ inline void LightEmitter::emitPart(const LayoutBase& part, const LayoutBox& box,
             else out->addLight(x, y, z);
         }
     };
-    Relay relay{this, box, xform, oz, rotated};
+    Relay relay{this, box, xform, oz, rotated, idx};
     part.placeLights(CoordSink{
         [](void* c, nrOfLightsType, lengthType x, lengthType y, lengthType z) {
             static_cast<Relay*>(c)->emit(x, y, z, false);
@@ -182,7 +189,10 @@ inline void LightEmitter::emitPart(const LayoutBase& part, const LayoutBox& box,
         },
         &relay,
         [](void* c) {
-            static_cast<Relay*>(c)->out->nextPanel();
+            auto* r = static_cast<Relay*>(c);
+            if (r->panelStart == r->out->idx) return;
+            r->panelStart = r->out->idx;
+            r->out->nextPanel();
         }});
 }
 

@@ -99,7 +99,7 @@ public:
     void placeLights(const CoordSink& sink) const override {
         compile();
         if (!script_.ok()) return;
-        Emitter e{&sink, 0};
+        LightEmitter e{&sink, std::numeric_limits<nrOfLightsType>::max()};
         runScript(&addToSink, &gapToSink, &panelToSink, &e);
     }
 
@@ -146,29 +146,32 @@ private:
         self->script_.sync(moonlive::layoutSysVars(), *self, moonlive::lightBuiltins());
     }
 
-    struct Counter { nrOfLightsType n; bool gaps; };
-    struct Emitter { const CoordSink* sink; nrOfLightsType idx; };
+    struct Counter {
+        nrOfLightsType n;
+        bool gaps;
+        void addSlot() {
+            if (n < std::numeric_limits<nrOfLightsType>::max()) ++n;
+        }
+    };
 
     static void addToCounter(void* ctx, uint16_t, uint16_t, uint16_t) {
-        static_cast<Counter*>(ctx)->n++;
+        static_cast<Counter*>(ctx)->addSlot();
     }
     static void gapToCounter(void* ctx, uint16_t, uint16_t, uint16_t) {
         auto* c = static_cast<Counter*>(ctx);
-        c->n++;   // a gap is a slot the driver clocks, so it counts toward the lights
+        c->addSlot();
         c->gaps = true;
     }
     static void addToSink(void* ctx, uint16_t x, uint16_t y, uint16_t z) {
-        auto* e = static_cast<Emitter*>(ctx);
-        e->sink->addLight(e->idx++, static_cast<lengthType>(x),
-                       static_cast<lengthType>(y), static_cast<lengthType>(z));
+        static_cast<LightEmitter*>(ctx)->addLight(static_cast<lengthType>(x), static_cast<lengthType>(y),
+                                                 static_cast<lengthType>(z));
     }
     static void gapToSink(void* ctx, uint16_t x, uint16_t y, uint16_t z) {
-        auto* e = static_cast<Emitter*>(ctx);
-        e->sink->addGap(e->idx++, static_cast<lengthType>(x),
-                            static_cast<lengthType>(y), static_cast<lengthType>(z));
+        static_cast<LightEmitter*>(ctx)->addGap(static_cast<lengthType>(x), static_cast<lengthType>(y),
+                                               static_cast<lengthType>(z));
     }
     static void panelToSink(void* ctx) {
-        static_cast<Emitter*>(ctx)->sink->nextPanel();   // the recorder ignores an empty run
+        static_cast<LightEmitter*>(ctx)->nextPanel();
     }
 
     /// Point addLight, addGap, and nextPanel at callbacks and run the script once, given a single scratch light to satisfy run()'s precondition cleanly.

@@ -2,6 +2,7 @@
 /// @also NetworkSendDriver
 
 #include "doctest.h"
+#include "light/drivers/Drivers.h"
 #include "light/layouts/Layouts.h"
 #include "light/util/ArtNetPacket.h"
 #include "light/effects/NetworkReceiveEffect.h"
@@ -412,6 +413,47 @@ TEST_CASE("NetworkReceiveEffect mapped by the sender reaches each light as sent,
     CHECK(r.layer.wiringSource() == &r.fx);
     r.sendNumbered(16);
     r.checkLightsAsSent(16);
+}
+
+TEST_CASE("A sender-mapped frame keeps wall gaps black and keeps other slots in wire order") {
+    OrderRig rig(8, 8, 1, mm::NetworkReceiveEffect::kMappedBySender);
+    rig.layouts.shape = mm::kShapeCircle;
+    rig.layer.applyState();
+    REQUIRE(rig.layer.wiringSource() == &rig.fx);
+
+    struct OutputProbe : mm::DriverBase {
+        void setSourceBuffer(mm::Buffer* buffer) override { source = buffer; }
+        mm::Buffer* source = nullptr;
+    } probe;
+    mm::Drivers drivers;
+    drivers.multicore = false;
+    drivers.setLayer(&rig.layer);
+    drivers.addChild(&probe);
+    drivers.applyState();
+
+    rig.sendNumbered(64);
+    for (int frame = 0; frame < 2; ++frame) {
+        drivers.tick();
+        REQUIRE(probe.source);
+        REQUIRE(probe.source->count() == 64);
+        for (size_t i = 0; i < 64; ++i) {
+            const int dx = 2 * static_cast<int>(i % 8) - 7;
+            const int dy = 2 * static_cast<int>(i / 8) - 7;
+            const int red = dx * dx + dy * dy <= 64 ? static_cast<int>(i + 1) : 0;
+            CHECK(probe.source->data()[i * 3] == red);
+        }
+    }
+
+    // Rebuilding an unmasked wall must drop the previous gap ranges.
+    rig.layouts.shape = mm::kShapeRectangle;
+    rig.layer.applyState();
+    drivers.applyState();
+    rig.sendNumbered(64);
+    drivers.tick();
+    REQUIRE(probe.source);
+    CHECK(probe.source->data()[0] == 1);
+    CHECK(probe.source->data()[63 * 3] == 64);
+    drivers.removeChild(&probe);
 }
 
 // The same on a 3D layout, two slices of a serpentine grid, the shape of TouchMyLight's cube in small.

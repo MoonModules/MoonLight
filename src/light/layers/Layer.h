@@ -2,6 +2,7 @@
 
 #include "light/util/FixtureChannels.h"   // motion-channel offsets an effect writes through
 #include "light/layers/Buffer.h"
+#include "core/util/ScratchBuffer.h"
 #include "core/util/ClockSync.h"   // FleetTime: the fleet clock effects animate against
 #include "light/layouts/Layouts.h"
 #include "light/effects/EffectBase.h"
@@ -103,6 +104,8 @@ public:
 
     /// Cold path: size the box from the layouts, build the mapping, and clear the buffer.
     void prepare() override;
+    /// Drop the wire-gap mask with the layer's registered resources.
+    void release() override;
 
     /// Apply the frame's fade, then tick each enabled effect into the layer's buffer.
     void tick() MM_NONBLOCKING override {
@@ -246,7 +249,7 @@ public:
 
     /// The effect whose wiring-order frame goes to the output unmapped, or null: the sole enabled layer, mapped, no enabled modifier, one enabled effect that delivers wiring order.
     EffectBase* wiringSource() const MM_NONBLOCKING {
-        if (!lut_.hasLUT() || (lutSkipped_ && masksSlots_)) return nullptr;
+        if (!lut_.hasLUT() || (masksSlots_ && (lutSkipped_ || !wireGapsComplete_))) return nullptr;
         EffectBase* source = soleEffect();
         return source && source->deliversWiringOrder() && soleLayer() ? source : nullptr;
     }
@@ -272,6 +275,9 @@ public:
             if (p->child(i)->role() == ModuleRole::Layer && p->child(i)->enabled()) layers++;
         return layers == 1;
     }
+
+    /// Clear the layout's gap slots in an already wire-ordered frame.
+    void clearWireGaps(Buffer& output) const MM_NONBLOCKING;
 
     /// Each of the first `cells` cells of `box` gets the light the layout puts there, the first where several share it, `kNoDriver` where none: a layer's logical box, or a screen's face.
     void placeByLayout(nrOfLightsType* out, size_t cells, Coord3D box) const;
@@ -321,6 +327,13 @@ private:
     Layouts* layouts_ = nullptr;
     Buffer buffer_;
     MappingLUT lut_;
+    struct WireGapRun { nrOfLightsType first, end; };   ///< half-open range of wire indices
+    ScratchBuffer<WireGapRun> wireGaps_{*this};
+    size_t wireGapCount_ = 0;
+    bool wireGapsComplete_ = true;
+
+    /// Record one gap during the cold layout walk, coalescing adjacent wire indices.
+    void recordWireGap(nrOfLightsType idx);
     uint8_t channelsPerLight_ = 3;
     FixtureChannels fixture_;
     bool lutSkipped_ = false;

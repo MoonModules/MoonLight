@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -31,6 +32,21 @@ void collect(void* ctx, mm::nrOfLightsType idx, mm::lengthType x, mm::lengthType
 }
 
 } // namespace
+
+TEST_CASE("Layouts clamps the combined count before narrowing it to the light index type") {
+    struct MaximumLayout : mm::LayoutBase {
+        mm::nrOfLightsType lightCount() const override {
+            return std::numeric_limits<mm::nrOfLightsType>::max();
+        }
+        void placeLights(const mm::CoordSink&) const override {}
+    } largest;
+    mm::GridLayout one;
+    one.width = one.height = one.depth = 1;
+    mm::Layouts layouts;
+    layouts.addChild(&largest);
+    layouts.addChild(&one);
+    CHECK(layouts.totalLightCount() == mm::Layouts::maxLights());
+}
 
 // Disabled layouts contribute nothing; enabled siblings shift down to close the gap (no index holes).
 TEST_CASE("Layouts skips disabled children and shifts indices") {

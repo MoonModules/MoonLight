@@ -136,12 +136,13 @@ public:
     /// The lights across every enabled child, zero when the container is disabled, which sizes the layer and output buffers: @xref{disabling-and-reordering-shift-indices}.
     nrOfLightsType totalLightCount() const {
         if (!enabled()) return 0;
-        nrOfLightsType total = 0;
+        uint64_t total = 0;
         for (uint8_t i = 0; i < childCount(); i++) {
             if (!child(i)->enabled()) continue;
             total += static_cast<LayoutBase*>(child(i))->lightCount();
         }
-        return total < maxLights() ? total : maxLights();
+        const nrOfLightsType cap = maxLights();
+        return total < cap ? static_cast<nrOfLightsType>(total) : cap;
     }
 
     /// Emit every enabled child's positions into the sink, applying child placement and whole-wall orientation and shape: @xref{the-container-owns-coordinate-iteration}.
