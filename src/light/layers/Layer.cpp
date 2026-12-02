@@ -116,6 +116,7 @@ bool Layer::dropWireGapCache() {
     wireGaps_.resize(0);
     wireGapCount_ = 0;
     wireGapsComplete_ = false;
+    setDynamicBytes(buffer_.heap() + lut_.heap());
     return true;
 }
 
@@ -305,10 +306,13 @@ void Layer::rebuildLUT() {
     width_ = logical.x; height_ = logical.y; depth_ = logical.z;
 
     const Coord3D phys{physicalWidth_, physicalHeight_, physicalDepth_};
-    const nrOfLightsType boxCount    = cellCount(phys);
-    const nrOfLightsType logicalCount = cellCount(logical);
-    const nrOfLightsType driverCount = physicalLightCount();   // == Layouts::totalLightCount()
-    const bool dense = (driverCount == boxCount);
+    const uint64_t physCells    = exactCellCount(phys);
+    const uint64_t logicalCells = exactCellCount(logical);
+    constexpr uint64_t kMaxCells = std::numeric_limits<nrOfLightsType>::max();
+    const nrOfLightsType boxCount     = LayoutBase::clampedCount(physCells);
+    const nrOfLightsType logicalCount = LayoutBase::clampedCount(logicalCells);
+    const nrOfLightsType driverCount  = physicalLightCount();   // == Layouts::totalLightCount()
+    const bool dense = (physCells == driverCount);
 
     // Dense wire-order layouts can copy directly. A gap must stay dark through a mapping.
     if (staticCount_ == 0 && dense && !masksSlots_ && isNaturalOrder()) {
@@ -318,8 +322,8 @@ void Layer::rebuildLUT() {
     }
 
     // Each physical light contributes at most one destination, so driverCount is the ceiling.
-    bool mapped = buildFoldedLUT(logical, logicalCount, driverCount);
-    if (!mapped && dropWireGapCache()) {
+    bool mapped = logicalCells <= kMaxCells && buildFoldedLUT(logical, logicalCount, driverCount);
+    if (!mapped && logicalCells <= kMaxCells && dropWireGapCache()) {
         // The regular mapping takes priority over the one-copy path when memory is tight.
         mapped = buildFoldedLUT(logical, logicalCount, driverCount);
     }
@@ -438,7 +442,7 @@ nrOfLightsType Layer::halveBox() {
     depth_ = depth_ > 1 ? depth_ / 2 : 1;
     std::printf("  DEGRADE  buffer too large, reducing to %dx%dx%d\n",
                 static_cast<int>(width_), static_cast<int>(height_), static_cast<int>(depth_));
-    return static_cast<nrOfLightsType>(width_) * height_ * depth_;
+    return cellCount({width_, height_, depth_});
 }
 
 void Layer::allocateBuffer(nrOfLightsType count) {
@@ -447,6 +451,11 @@ void Layer::allocateBuffer(nrOfLightsType count) {
 
     // Try to allocate buffer, halve dimensions if needed
     bool reduced = false;
+    constexpr uint64_t kMaxCells = std::numeric_limits<nrOfLightsType>::max();
+    while (exactCellCount({width_, height_, depth_}) > kMaxCells) {
+        count = halveBox();
+        reduced = true;
+    }
     while (count > 0) {
         if (tryAllocate(count) || (dropWireGapCache() && tryAllocate(count))) {
             setDynamicBytes(buffer_.heap() + lut_.heap() + heapOf(wireGaps_.data(), wireGaps_.bytes()));
@@ -455,7 +464,7 @@ void Layer::allocateBuffer(nrOfLightsType count) {
         }
         count = halveBox();
         reduced = true;
-        if (width_ <= 8 && height_ <= 8) break; // minimum
+        if (width_ <= 8 && height_ <= 8 && depth_ <= 8) break; // minimum
     }
     if (!buffer_.allocate(count, channelsPerLight_)) {
         std::printf("  DEGRADE  buffer_.allocate failed at minimum size %u\n",

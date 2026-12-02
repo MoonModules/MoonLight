@@ -280,6 +280,8 @@ public:
     void clearWireGaps(Buffer& output) const MM_NONBLOCKING;
     /// Release the optional wiring-order cache and use the LUT to keep gaps dark.
     bool dropWireGapCache();
+    /// Clear the logical buffer and advance its write generation so held-frame effects repaint after recovery.
+    void clearBuffer() MM_NONBLOCKING { buffer_.clear(); bufferGen_++; }
 
     /// Each of the first `cells` cells of `box` gets the light the layout puts there, the first where several share it, `kNoDriver` where none: a layer's logical box, or a screen's face.
     void placeByLayout(nrOfLightsType* out, size_t cells, Coord3D box) const;
@@ -306,10 +308,15 @@ public:
     /// Build the folded mapping in place as a compressed sparse row: count each cell's lights, turn the counts into runs, then place each light in its cell's run.
     bool buildFoldedLUT(const Coord3D& logical, nrOfLightsType logicalCount, nrOfLightsType driverCount);
 
-    /// How many cells a box holds (the flat light count); 0 on any 0-extent axis.
+    /// Exact cell product in 64 bits; 0 on any non-positive axis.
+    static uint64_t exactCellCount(const Coord3D& box) {
+        if (box.x <= 0 || box.y <= 0 || box.z <= 0) return 0;
+        return static_cast<uint64_t>(box.x) * static_cast<uint64_t>(box.y) * static_cast<uint64_t>(box.z);
+    }
+
+    /// How many cells a box holds (the flat light count), clamped to the index type; 0 on any non-positive axis.
     static nrOfLightsType cellCount(const Coord3D& box) {
-        return static_cast<nrOfLightsType>(box.x) * static_cast<nrOfLightsType>(box.y) *
-               static_cast<nrOfLightsType>(box.z);
+        return LayoutBase::clampedCount(exactCellCount(box));
     }
 
     /// Hold a folded box inside its legal bounds, so a modifier cannot size it away: a zero-width box would blank the layer.

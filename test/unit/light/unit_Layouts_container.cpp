@@ -48,6 +48,33 @@ TEST_CASE("Layouts clamps the combined count before narrowing it to the light in
     CHECK(layouts.totalLightCount() == mm::Layouts::maxLights());
 }
 
+TEST_CASE("Layer::cellCount clamps oversized boxes and returns zero on non-positive axes") {
+    CHECK(mm::Layer::cellCount({0, 8, 1}) == 0);
+    CHECK(mm::Layer::cellCount({-1, 8, 1}) == 0);
+    CHECK(mm::Layer::cellCount({256, 256, 1}) == mm::LayoutBase::clampedCount(uint64_t{256} * 256));
+    CHECK(mm::Layer::cellCount({2000, 2000, 2000}) == std::numeric_limits<mm::nrOfLightsType>::max());
+}
+
+TEST_CASE("Layer shrinks an oversized sparse box so its dimensions never exceed the allocated buffer") {
+    struct ResetAlloc {
+        ~ResetAlloc() { mm::platform::setTestAllocRefusedFrom(0); }
+    } reset;
+    // Cap allocations so the host test exercises reduction without allocating gigabytes.
+    mm::platform::setTestAllocRefusedFrom(4096);
+    mm::GridLayout corner;
+    corner.width = corner.height = corner.depth = 1;
+    corner.positionX = 3840;
+    corner.positionY = 2160;
+    corner.positionZ = 2160;
+    mm::Layouts layouts;
+    layouts.addChild(&corner);
+    mm::Layer layer;
+    layer.setLayouts(&layouts);
+    layer.applyState();
+    CHECK(layer.lutSkipped());
+    CHECK(mm::Layer::exactCellCount({layer.width(), layer.height(), layer.depth()}) <= layer.buffer().count());
+}
+
 // Disabled layouts contribute nothing; enabled siblings shift down to close the gap (no index holes).
 TEST_CASE("Layouts skips disabled children and shifts indices") {
     mm::Layouts layouts;

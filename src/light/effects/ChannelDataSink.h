@@ -34,21 +34,20 @@ public:
 
     /// Size staging by logical cell, or by physical light for a sender-mapped frame. One the layer maps gets a placement by layout position, unless it goes straight to the output.
     void prepare(bool senderMapped) {
-        const Layer* layer = owner_.layer();
+        Layer* layer = owner_.layer();
         useLutPlacement_ = false;
         copiedToOutput_ = false;
         // A parentless effect, as a probe is, has no layer to stage for.
         if (!layer) { senderMapped_ = false; staging_.resize(0); placement_.resize(0); return; }
         senderMapped_ = senderMapped;
         const size_t lights = senderMapped_ ? layer->physicalLightCount() : owner_.nrOfLights();
-        staging_.resize(lights * owner_.channelsPerLight());
+        resizeOrEvict(staging_, lights * owner_.channelsPerLight(), *layer);
         const bool mapped = senderMapped_ && layer->lut().hasLUT();
-        // With no modifiers, the LUT already gives the placement. Use it if the gap cache is dropped,
-        // even when Drivers discovers the shortage after this effect has been prepared.
+        // Without modifiers the LUT already maps every cell, so fallback needs no placement table even after Drivers evicts wireGaps_.
         useLutPlacement_ = mapped && layer->masksSlots() && !layer->lutSkipped()
                            && layer->soleEffect() == &owner_ && layer->soleLayer();
         const bool placed = mapped && !useLutPlacement_ && layer->wiringSource() != &owner_;
-        placement_.resize(placed ? owner_.nrOfLights() : 0);
+        resizeOrEvict(placement_, placed ? owner_.nrOfLights() : 0, *layer);
         if (placement_) layer->placeByLayout(placement_.data(), placement_.count(), {layer->width(), layer->height(), layer->depth()});
         dirty_.store(true, std::memory_order_release);   // a resize, or a re-enable, paints the layer from staging once
     }
@@ -157,6 +156,12 @@ private:
             copy(at, total - at < kChunkBytes ? total - at : kChunkBytes);
             lock_.release();
         }
+    }
+
+    /// Size `buf` to `count`, evicting the layer's optional wire-gap cache once if allocation refuses.
+    template <typename T>
+    static void resizeOrEvict(ScratchBuffer<T>& buf, size_t count, Layer& layer) {
+        if (!buf.resize(count) && count > 0 && layer.dropWireGapCache()) buf.resize(count);
     }
 
     /// Cells `from` up to `to` take the light the layout places at their position; a cell with none keeps its value.

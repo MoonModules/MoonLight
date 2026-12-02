@@ -71,7 +71,7 @@ public:
         destinationCount_ = 0;
         destinationCapacity_ = 0;
         // Only the destinations array can hit the fragmentation cliff; offsets is small.
-        const size_t offsetBytes = static_cast<size_t>(logicalCount + 1) * sizeof(nrOfLightsType);
+        const size_t offsetBytes = (static_cast<size_t>(logicalCount) + 1) * sizeof(nrOfLightsType);
         if (!(offsets_ && offsetsBytes_ == offsetBytes)) {
             platform::free(offsets_);
             offsets_ = static_cast<nrOfLightsType*>(platform::alloc(offsetBytes));

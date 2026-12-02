@@ -496,12 +496,102 @@ TEST_CASE("A masked sender-mapped frame drops the wire-gap cache to retry a requ
     drivers.multicore = false;
     drivers.setLayer(&rig.layer);
     drivers.addChild(&probe);
+    const size_t layerHeapBefore = rig.layer.dynamicBytes();
     drivers.applyState();
     REQUIRE(rig.layer.wiringSource() == nullptr);
+    if (failSharedOutput) CHECK(rig.layer.dynamicBytes() < layerHeapBefore);
     REQUIRE(probe.source != nullptr);
     REQUIRE(probe.source != &rig.layer.buffer());
     REQUIRE(probe.source->count() == lights);
 
+    rig.layer.tick();
+    drivers.tick();
+    for (size_t i = 0; i < lights; ++i) {
+        const int dx = 2 * static_cast<int>(i % side) - 7;
+        const int dy = 2 * static_cast<int>(i / side) - 7;
+        CHECK(probe.source->data()[i * 3] == (dx * dx + dy * dy <= 64 ? i + 1 : 0));
+    }
+    drivers.removeChild(&probe);
+}
+
+TEST_CASE("ChannelDataSink drops the wire-gap cache to retry staging and placement allocations") {
+    struct ResetAllocationFailure {
+        ~ResetAllocationFailure() { mm::platform::setTestAllocRefusedOnce(0); }
+    } reset;
+    constexpr size_t side = 8;
+    constexpr size_t lights = side * side;
+    constexpr size_t frameBytes = lights * 3;
+    OrderRig rig(4, 4, 1, mm::NetworkReceiveEffect::kMappedBySender);
+    rig.grid.width = rig.grid.height = side;
+    rig.layouts.shape = mm::kShapeCircle;
+
+    SUBCASE("staging allocation retries after evicting the wire-gap cache") {
+        rig.layer.prepare();
+        REQUIRE(rig.layer.wiringSource() == &rig.fx);
+        mm::platform::setTestAllocRefusedOnce(frameBytes);
+        rig.fx.applyState();
+        CHECK(rig.layer.wiringSource() == nullptr);
+        rig.sendNumbered(lights);
+        const auto got = redPerDriverLight(rig.layer);
+        for (size_t i = 0; i < lights; ++i) {
+            const int dx = 2 * static_cast<int>(i % side) - 7;
+            const int dy = 2 * static_cast<int>(i / side) - 7;
+            CHECK(got[i] == (dx * dx + dy * dy <= 64 ? i + 1 : 0));
+        }
+    }
+    SUBCASE("placement allocation retries after evicting the wire-gap cache under a modifier") {
+        mm::MirrorModifier mirror;
+        mirror.mirrorX = true;
+        mirror.mirrorY = false;
+        rig.layer.addChild(&mirror);
+        rig.layer.prepare();
+        const size_t placementBytes = static_cast<size_t>(rig.layer.buffer().count()) * sizeof(mm::nrOfLightsType);
+        REQUIRE(placementBytes > 0);
+        REQUIRE(placementBytes != frameBytes);
+        mm::platform::setTestAllocRefusedOnce(placementBytes);
+        rig.fx.applyState();
+        rig.sendNumbered(lights);
+        const auto got = redPerDriverLight(rig.layer);
+        // Row 3 is serpentine right-to-left: x=0 is wire index 31 (value 32), mirrored onto x=7 (wire index 24).
+        CHECK(got[0] == 0);
+        CHECK(got[3 * side + 0] == 3 * side + 8);
+        CHECK(got[3 * side + 7] == 3 * side + 8);
+        rig.layer.removeChild(&mirror);
+    }
+}
+
+TEST_CASE("A masked layer repaints its held sender frame after recovering from a missing shared output buffer") {
+    struct ResetAllocationFailure {
+        ~ResetAllocationFailure() { mm::platform::setTestAllocRefusedFrom(0); }
+    } reset;
+    constexpr size_t side = 8;
+    constexpr size_t lights = side * side;
+    constexpr size_t frameBytes = lights * 3;
+    OrderRig rig(4, 4, 1, mm::NetworkReceiveEffect::kMappedBySender);
+    rig.grid.width = rig.grid.height = side;
+    rig.layouts.shape = mm::kShapeCircle;
+    rig.layer.applyState();
+    REQUIRE(rig.layer.dropWireGapCache());
+
+    const auto frame = numberedFrame(lights);
+    rig.fx.applyBytes(0, frame.data(), static_cast<uint16_t>(frame.size()));
+    rig.layer.tick();   // fills layer.buffer() and clears dirty_
+
+    OutputProbe probe;
+    mm::Drivers drivers;
+    drivers.multicore = false;
+    drivers.setLayer(&rig.layer);
+    drivers.addChild(&probe);
+    mm::platform::setTestAllocRefusedFrom(frameBytes);
+    drivers.applyState();
+    drivers.tick();     // missing outputBuffer_ clears masked layer buffer and bumps bufferGen_
+
+    mm::platform::setTestAllocRefusedFrom(0);
+    drivers.applyState();
+    REQUIRE(probe.source != nullptr);
+    REQUIRE(probe.source->count() == lights);
+
+    // No new packet arrives; the bumped generation triggers a repaint from staging.
     rig.layer.tick();
     drivers.tick();
     for (size_t i = 0; i < lights; ++i) {

@@ -341,7 +341,7 @@ public:
     void composite(Layer* srcLayer, EffectBase* wired) MM_NONBLOCKING {
         if (!outputBuffer_.data()) {
             // A direct copy would light masked slots if the shared frame allocation failed.
-            if (srcLayer && srcLayer->masksSlots()) srcLayer->buffer().clear();
+            if (srcLayer && srcLayer->masksSlots()) srcLayer->clearBuffer();
             return;
         }
         if (effects_ && effects_->enabledLayerCount() > 1) {
