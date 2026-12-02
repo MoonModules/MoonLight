@@ -31,6 +31,12 @@ For a device still on old firmware (no Backup button yet), the [installer page](
 
 ## v7.1.0
 
+### Custom C++ layouts override `defineLayoutControls()` instead of `defineControls()`
+
+**Action: *update a file*, for out-of-tree C++ layouts.**
+
+`LayoutBase::defineControls()` is now `final` so every layout automatically appends its shared placement controls (`positionX`, `positionY`, `positionZ`, `rotate`, `mirror`) after its own controls. Custom C++ subclasses rename their `defineControls()` override to `defineLayoutControls()`. Saved configs and MoonLive scripts carry over with no change.
+
 ### A note's and a hit's glow count milliseconds
 
 **Action: *re-set a control*: `decay` on a Keyboard, Strings, Sheet Music or Drum Kit you tuned.**

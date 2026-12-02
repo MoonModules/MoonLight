@@ -197,13 +197,18 @@ inline void LightEmitter::emitPart(const LayoutBase& part, const LayoutBox& box,
 }
 
 inline void LightEmitter::place(const LayoutBase& part, lengthType dx, lengthType dy, lengthType dz) {
-    const uint32_t end = idx + part.lightCount();
+    const uint64_t rawEnd = static_cast<uint64_t>(idx) + part.lightCount();
+    const uint32_t end = rawEnd < limit ? static_cast<uint32_t>(rawEnd) : limit;
     if (sink) emitPart(part, LayoutBox{}, {kRot0, kMirrorNone, dx, dy}, dz, false);
     if (idx < end) idx = end;
 }
 
 inline void LightEmitter::placePlaced(const LayoutBase& part) {
-    if (!sink) { idx += part.lightCount(); return; }
+    if (!sink) {
+        const uint64_t rawEnd = static_cast<uint64_t>(idx) + part.lightCount();
+        idx = rawEnd < limit ? static_cast<uint32_t>(rawEnd) : limit;
+        return;
+    }
     const BoxTransform transform{part.rotate, part.mirror, part.positionX, part.positionY};
     if (!part.hasPlacementTransform()) {
         emitPart(part, LayoutBox{}, transform, part.positionZ, false);

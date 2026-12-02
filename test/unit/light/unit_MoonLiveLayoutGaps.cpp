@@ -177,36 +177,6 @@ TEST_CASE("MoonLive nextPanel() records panel boundaries, ignores empty runs, an
     group.removeChild(&layout);
 }
 
-TEST_CASE("A leading MoonLive panel marker cannot close a previous layout card") {
-    GridLayout grid;
-    grid.width = grid.height = 8;
-    MoonLiveLayout script;
-    script.positionY = 8;
-    script.defineControls();
-    script.setScript(mmWriteScript(
-        "class BottomHalf { void placeLights() { nextPanel(); "
-        "for (int y = 0; y < 8; y = y + 1) { "
-        "for (int x = 0; x < 8; x = x + 1) { addLight(x, y, 0); } } "
-        "nextPanel(); nextPanel(); } }"));
-    script.prepare();
-
-    unsigned markers = 0;
-    script.placeLights(CoordSink{
-        [](void*, nrOfLightsType, lengthType, lengthType, lengthType) {},
-        nullptr, &markers, [](void* ctx) { ++*static_cast<unsigned*>(ctx); }});
-    CHECK(markers == 1);
-
-    Layouts group;
-    group.addChild(&grid);
-    group.addChild(&script);
-    group.prepare();
-    REQUIRE(group.panelCount() == 1);
-    CHECK(group.panel(0).count == 128);
-    CHECK(group.panel(0).rowLen == 8);
-    CHECK(group.panel(0).rows == 16);
-    CHECK(group.panel(0).plainRows);
-}
-
 TEST_CASE("the factory layouts stacked128.mll and stacked128_round.mll declare two 128x64 plain-row panels") {
     for (const char* path : {"moonlive/layouts/stacked128.mll", "moonlive/layouts/stacked128_round.mll"}) {
         CAPTURE(path);
@@ -304,6 +274,36 @@ TEST_CASE("MoonLiveLayout keeps script names and places its rotated slots beside
     CHECK(pts[3].x == 10); CHECK(pts[3].y == 5);   // (0,1) -> (0,0) + (10,5)
     group.removeChild(&grid);
     group.removeChild(&layout);
+}
+
+TEST_CASE("A leading MoonLive panel marker cannot close a previous layout card") {
+    GridLayout grid;
+    grid.width = grid.height = 8;
+    MoonLiveLayout script;
+    script.positionY = 8;
+    script.defineControls();
+    script.setScript(mmWriteScript(
+        "class BottomHalf { void placeLights() { nextPanel(); "
+        "for (int y = 0; y < 8; y = y + 1) { "
+        "for (int x = 0; x < 8; x = x + 1) { addLight(x, y, 0); } } "
+        "nextPanel(); nextPanel(); } }"));
+    script.prepare();
+
+    unsigned markers = 0;
+    script.placeLights(CoordSink{
+        [](void*, nrOfLightsType, lengthType, lengthType, lengthType) {},
+        nullptr, &markers, [](void* ctx) { ++*static_cast<unsigned*>(ctx); }});
+    CHECK(markers == 1);
+
+    Layouts group;
+    group.addChild(&grid);
+    group.addChild(&script);
+    group.prepare();
+    REQUIRE(group.panelCount() == 1);
+    CHECK(group.panel(0).count == 128);
+    CHECK(group.panel(0).rowLen == 8);
+    CHECK(group.panel(0).rows == 16);
+    CHECK(group.panel(0).plainRows);
 }
 
 #endif  // MM_MOONLIVE_HAS_HOST_JIT

@@ -274,18 +274,18 @@ public:
     lengthType width  = 16;
     lengthType height = 16;
 
-    void defineControls() override {
+    void defineLayoutControls() override {
         controls_.addControl("width",  width,  1, 512);
         controls_.addControl("height", height, 1, 512);
     }
 
     nrOfLightsType lightCount() const override { return width * height; }
 
-    void placeLights(CoordCallback cb, void* ctx) const override {
+    void placeLights(const CoordSink& sink) const override {
         nrOfLightsType idx = 0;
         for (lengthType y = 0; y < height; y++)
             for (lengthType x = 0; x < width; x++)
-                cb(ctx, idx++, x, y, 0);   // this light's index and its position
+                sink.addLight(idx++, x, y, 0);   // this light's index and its position
     }
 };
 ```
