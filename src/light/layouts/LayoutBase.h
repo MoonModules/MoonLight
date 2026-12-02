@@ -69,7 +69,7 @@ struct LightEmitter {
         idx++;
         return true;
     }
-    /// Mark that the lights emitted since the last marker form one physical panel; does nothing on an empty run.
+    /// Mark that the lights emitted since the last marker form one physical panel; an empty run is a no-op.
     void nextPanel() {
         if (idx <= panelStart) return;
         panelStart = idx;

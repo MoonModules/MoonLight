@@ -1,7 +1,7 @@
 /// @module Hub75PioOutput
-/// @also Hub75Driver, Correction
+/// @also Hub75PiOutput, Correction
 
-/// Hub75Driver on a Raspberry Pi 5's header, through the RP1's PIO, pinned on a desktop, no panels attached. The PIO seam records what the output opened and handed over (the `hub75Pio*` seam in platform/Hub75Pio.h); the bench Pi then only has to show it.
+/// The HUB75 driver on a Raspberry Pi 5's header, through the RP1's PIO, pinned on a desktop, no panels attached. The PIO seam records what the output opened and handed over (the `hub75Pio*` seam in platform/Hub75Pio.h); the bench Pi then only has to show it.
 
 #include "doctest.h"
 #include "light/drivers/Hub75PioOutput.h"
@@ -26,37 +26,16 @@ using Rig = mm::PiRig<mm::PioSeam>;
 
 }  // namespace
 
-TEST_CASE("Hub75Driver on a Pi 5 offers Pi PIO and drives it through the PIO output") {
+TEST_CASE("HUB75 on a Pi 5 offers Pi PIO and drives it through the PIO output") {
     mm::PioPortGuard guard;
     auto r = Rig::raster(16, 32);
-    CHECK(r->driver.selectedBackend() == mm::platform::Hub75Backend::Pio);
-    CHECK(std::string(mm::platform::hub75BackendLabel(mm::platform::Hub75Backend::Pio)) == "Pi PIO");
-    r->open();
-    CHECK(r->driver.severity() == mm::MoonModule::Severity::Status);
-    CHECK(r->driver.hwBlock() == mm::LedHwBlock::PiHeader);
+    mm::checkPiBackendOpens(*r, mm::platform::Hub75Backend::Pio, "Pi PIO");
 }
-
-namespace {
-
-// The driver on the PIO output with the PIO on offer, on the heap, past a test's frame limit.
-std::unique_ptr<mm::Hub75Driver> piDriver() {
-    auto driver = std::make_unique<mm::Hub75Driver>();
-    REQUIRE(pickBackend(*driver, "Pi PIO"));
-    return driver;
-}
-
-// The options the PIO output would open the seam with, from the driver's settings.
-mm::platform::Hub75PioOptions optionsOf(mm::Hub75Driver& driver) {
-    return static_cast<mm::Hub75PioOutput*>(driver.outputForTest())->options();
-}
-
-}  // namespace
 
 TEST_CASE("Hub75PioOutput starts from the seam's own defaults") {
     mm::PioPortGuard guard;
     const mm::platform::Hub75PioOptions defaults{};
-    auto driver = piDriver();
-    const auto o = optionsOf(*driver);
+    const auto o = mm::defaultPioOptions();
     mm::checkWallOptions(o, defaults.rows, defaults.cols, defaults.panelsPerLane, 1, 32, defaults.bitDepth);
     CHECK(o.pixelClockHz == defaults.pixelClockHz);
     CHECK(o.latchBlankWords == defaults.latchBlankWords);
@@ -75,21 +54,21 @@ TEST_CASE("Hub75PioOutput derives auto scan from the layout's panel rows and hon
     // Folded scan: 64-row panel at explicit 1/16 scan, and 16-row panel at explicit 1/4 scan.
     {
         auto r = Rig::raster(64, 64);
-        r->driver.scanSel = mm::Hub75Driver::kScan16;
+        r->driver.scanSel = mm::Hub75Settings::kScan16;
         r->open();
         CHECK(r->driver.severity() == mm::MoonModule::Severity::Status);
         CHECK(mm::platform::hub75PioTestPort().options.scanRate == 16);
     }
     {
         auto r = Rig::raster(32, 16);
-        r->driver.scanSel = mm::Hub75Driver::kScan4;
+        r->driver.scanSel = mm::Hub75Settings::kScan4;
         r->open();
         CHECK(r->driver.severity() == mm::MoonModule::Severity::Status);
         CHECK(mm::platform::hub75PioTestPort().options.scanRate == 4);
     }
 }
 
-TEST_CASE("Hub75Driver on Pi PIO opens at 8-bit when set, and the status names it") {
+TEST_CASE("HUB75 on Pi PIO opens at 8-bit when set, and the status names it") {
     mm::PioPortGuard guard;
     auto r = Rig::raster(16, 32);
     r->driver.bitDepth = 8;

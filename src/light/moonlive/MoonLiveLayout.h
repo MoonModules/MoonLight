@@ -160,7 +160,7 @@ private:
         e->sink->nextPanel();
     }
 
-    /// Point addLight, addGap, and nextPanel at callbacks and run the script once, given a single scratch light, which satisfies run()'s precondition without staging anything.
+    /// Point addLight, addGap, and nextPanel at callbacks and run the script once, given a single scratch light to satisfy run()'s precondition cleanly.
     void runScript(moonlive::AddLightFn fn, moonlive::AddLightFn gapFn, moonlive::NextPanelFn panelFn, void* ctx) const {
         uint8_t scratch[3] = {0, 0, 0};
         // Checked before the sink is installed, which would otherwise point at a dead frame.

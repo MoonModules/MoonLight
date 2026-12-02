@@ -1,5 +1,5 @@
 /// @module Hub75PiOutput
-/// @also Hub75Driver, Correction
+/// @also Correction
 
 /// What the Raspberry Pi outputs share, pinned on each, the Pi PIO output and the Pi GPIO output, on a desktop, no panels attached; a case only one output has lives in its own file.
 
@@ -19,12 +19,12 @@
 
 // The status of a 16x32 panel opened at the default 6 bits and healthy.
 template <class S>
-void checkPlainPanelStatus(mm::Hub75Driver& driver) {
+void checkPlainPanelStatus(const mm::MoonModule& driver) {
     CHECK(driver.severity() == mm::MoonModule::Severity::Status);
     CHECK(std::string(driver.status()) == std::string("16x32, 6-bit, ") + S::label);
 }
 
-TEST_CASE_TEMPLATE("Hub75Driver on a Pi output starts its one bitDepth at 6 and hands it over as the engine's depth", S, mm::PioSeam, mm::GpioSeam) {
+TEST_CASE_TEMPLATE("HUB75 on a Pi output starts its one bitDepth at 6 and hands it over as the engine's depth", S, mm::PioSeam, mm::GpioSeam) {
     using Rig = mm::PiRig<S>;
     typename S::RecordGuard guard;
     auto r = Rig::raster(16, 32);
@@ -264,7 +264,7 @@ TEST_CASE_TEMPLATE("Hub75PiOutput places lights by the panels as opened, whateve
 
 // Lights run panel by panel in cabling order, so a Pi output puts each where its panel sits on the lane canvas; the expected cells are the placement rule by hand.
 
-TEST_CASE_TEMPLATE("Hub75Driver on a Pi output puts the second panel of a lane to the right of the first", S, mm::PioSeam, mm::GpioSeam) {
+TEST_CASE_TEMPLATE("HUB75 on a Pi output puts the second panel of a lane to the right of the first", S, mm::PioSeam, mm::GpioSeam) {
     using Rig = mm::PiRig<S>;
     typename S::RecordGuard guard;
     auto r = Rig::cabled(2, 1, 16, 32);   // 1024 lights: two 16 by 32 panels
@@ -285,7 +285,7 @@ TEST_CASE_TEMPLATE("Hub75Driver on a Pi output puts the second panel of a lane t
     CHECK(S::pixel(31, 31)[1] == 200);
 }
 
-TEST_CASE_TEMPLATE("Hub75Driver on a Pi output stacks the lanes: six panels, two to a lane on three lanes, make a 32 by 96 canvas", S, mm::PioSeam, mm::GpioSeam) {
+TEST_CASE_TEMPLATE("HUB75 on a Pi output stacks the lanes: six panels, two to a lane on three lanes, make a 32 by 96 canvas", S, mm::PioSeam, mm::GpioSeam) {
     using Rig = mm::PiRig<S>;
     typename S::RecordGuard guard;
     auto r = Rig::cabled(2, 3, 16, 32);   // 3072 lights: six 16 by 32 panels
@@ -302,7 +302,7 @@ TEST_CASE_TEMPLATE("Hub75Driver on a Pi output stacks the lanes: six panels, two
     CHECK(S::pixel(31, 95)[2] == 200);
 }
 
-TEST_CASE_TEMPLATE("Hub75Driver on a Pi output leaves a lane of one panel as it was: light i is canvas pixel i", S, mm::PioSeam, mm::GpioSeam) {
+TEST_CASE_TEMPLATE("HUB75 on a Pi output leaves a lane of one panel as it was: light i is canvas pixel i", S, mm::PioSeam, mm::GpioSeam) {
     using Rig = mm::PiRig<S>;
     typename S::RecordGuard guard;
     auto r = Rig::cabled(1, 3, 16, 32);   // three 16 by 32 panels, one to a lane

@@ -154,7 +154,7 @@ using AddLightFn = void (*)(void* ctx, uint16_t x, uint16_t y, uint16_t z);
 /// Where nextPanel() signals the end of one physical panel.
 using NextPanelFn = void (*)(void* ctx);
 
-/// The addLight sink for one thread, installed by the binding around each run, and keyed on the task handle, since `thread_local` dies on an ESP32 task without TLS. `gapFn` takes addGap and `panelFn` takes nextPanel().
+/// The addLight sink for one thread, installed by the binding around each run and keyed on the task handle, since `thread_local` dies on an ESP32 task lacking TLS. `gapFn` takes addGap and `panelFn` takes nextPanel().
 struct AddLightSink { AddLightFn fn = nullptr; void* ctx = nullptr; AddLightFn gapFn = nullptr; NextPanelFn panelFn = nullptr; };
 
 /// Where fade(amt) sends its request, forwarded to the layer, which applies one amount per frame, so the longest trail wins.

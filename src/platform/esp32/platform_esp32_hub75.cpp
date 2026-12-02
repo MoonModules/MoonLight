@@ -185,7 +185,7 @@ bool buildPinOrder(const Hub75Pins& p, uint8_t scanRate, gpio_num_t* out) {
         p.a, p.b, p.c, p.d, p.e,
         p.lat, p.oe,
     };
-    // How many address lines this panel's scan rate actually uses: a 1/4 panel uses A-B, and a 1/8 panel leaves D and E unwired.
+    // Address lines this panel's scan rate uses: a 1/4 panel uses A-B, and a 1/8 panel leaves D and E unwired.
     const uint8_t addrBits = mm::hub75AddressBits(scanRate);
 
     for (size_t bit = 0; bit < kBusLanes; bit++) {

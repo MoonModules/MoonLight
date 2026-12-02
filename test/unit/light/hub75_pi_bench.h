@@ -84,6 +84,23 @@ inline void becomeMachine(mm::Hub75Driver& driver, mm::platform::Machine kind) {
     driver.rebuildControls();
 }
 
+/// Default PIO options from a freshly constructed driver with Pi PIO selected.
+inline mm::platform::Hub75PioOptions defaultPioOptions() {
+    auto driver = std::make_unique<mm::Hub75Driver>();
+    REQUIRE(pickBackend(*driver, "Pi PIO"));
+    return static_cast<mm::Hub75PioOutput*>(driver->outputForTest())->options();
+}
+
+/// Verify a Pi rig selects `backend` under `label`, opens healthy, and claims the Pi header.
+template <class Rig>
+inline void checkPiBackendOpens(Rig& r, mm::platform::Hub75Backend backend, const char* label) {
+    CHECK(r.driver.selectedBackend() == backend);
+    CHECK(std::string(mm::platform::hub75BackendLabel(backend)) == label);
+    r.open();
+    CHECK(r.driver.severity() == mm::MoonModule::Severity::Status);
+    CHECK(r.driver.hwBlock() == mm::LedHwBlock::PiHeader);
+}
+
 /// What the PIO output's tests read from its seam: the output's type and backend, the guard that records, the name the status gives it, and what the seam kept and holds.
 struct PioSeam {
     using Output = mm::Hub75PioOutput;                                                       ///< the output under test

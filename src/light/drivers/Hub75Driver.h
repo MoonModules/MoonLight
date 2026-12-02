@@ -267,7 +267,7 @@ private:
         controls_.setHidden(controls_.count() - 1, !clockShown);
     }
 
-    /// Lazily prepare Layouts when a caller prepared the Layer directly without preparing Layouts first.
+    /// Lazily prepare Layouts when a caller prepared the Layer directly ahead of Layouts.
     void ensureLayoutsPrepared() {
         Layouts* ls = layer_->layouts();
         if (ls && ls->panelRecordComplete() && ls->panelCount() == 0 && ls->totalLightCount() > 0) ls->prepare();
