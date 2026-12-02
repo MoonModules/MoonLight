@@ -10,6 +10,7 @@
 #include "light/layouts/Layouts.h"
 
 #include <cstring>
+#include <filesystem>
 #include <set>
 #include <vector>
 
@@ -136,9 +137,8 @@ const char* const kTwoPanelsWithMaskedOrigin =
     "}\n";
 
 std::string readGalleryScript(const char* relPath) {
-    const std::string srcFile = __FILE__;
-    const size_t pos = srcFile.find("test/");
-    const std::string full = (pos != std::string::npos ? srcFile.substr(0, pos) : std::string()) + relPath;
+    const std::filesystem::path root = std::filesystem::path(__FILE__).parent_path().parent_path().parent_path().parent_path();
+    const std::string full = (root / relPath).string();
     FILE* f = std::fopen(full.c_str(), "rb");
     REQUIRE(f != nullptr);
     std::string text;
