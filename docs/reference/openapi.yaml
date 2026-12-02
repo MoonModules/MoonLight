@@ -418,7 +418,7 @@ paths:
     post:
       tags: [Files]
       operationId: writeFile
-      summary: Writes a file atomically, at most 256 KB on flash; a written `/.config` file applies live.
+      summary: Writes a file atomically, as large as the destination has room for, up to 4 GiB; a written `/.config` file applies live.
       requestBody:
         required: true
         content:
@@ -807,6 +807,8 @@ components:
         value: { description: The current value; a password is obfuscated. }
         readonly: { type: boolean }
         hidden: { type: boolean }
+        unit: { type: string, description: "A numeric's unit, such as ms or Hz, which a UI draws after the field; a read-only integer's suffix." }
+        maxLength: { type: integer, description: "A text or password control's longest value, in bytes." }
       additionalProperties: true
     System:
       type: object
@@ -842,12 +844,12 @@ components:
           items: { type: string }
         fps: { type: integer }
         tickTimeUs: { type: integer }
-        freeHeap: { type: integer }
-        freeInternal: { type: integer }
-        maxBlock: { type: integer, description: The largest free internal block. }
-        maxExec: { type: integer, description: The largest free executable block. }
-        allocated: { type: integer }
-        allocPeak: { type: integer }
+        freeHeapBytes: { type: integer, description: "Free heap, PSRAM included; 0 on a computer." }
+        freeInternalBytes: { type: integer, description: "Free internal RAM; 0 on a computer." }
+        maxBlockBytes: { type: integer, description: The largest free internal block. }
+        maxExecBytes: { type: integer, description: The largest free executable block. }
+        allocatedBytes: { type: integer, description: What MoonLight's own allocations hold now. }
+        allocPeakBytes: { type: integer, description: The most they held. }
         allocBlocks: { type: integer }
         uptime: { type: integer, description: Seconds since boot. }
         modules:

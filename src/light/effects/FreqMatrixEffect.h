@@ -18,7 +18,7 @@ namespace mm {
 ///
 /// ## Pitch on a log scale
 ///
-/// Pitch is logarithmic, so the window from `lowHz` to `highHz` is spread over the palette octave by octave: from 50 Hz to 5 kHz the bass, the voice and the cymbals each take their own part of it. A peak outside the window takes the end color.
+/// Pitch is logarithmic, so the window from `low` to `high` is spread over the palette octave by octave: from 50 Hz to 5 kHz the bass, the voice and the cymbals each take their own part of it. A peak outside the window takes the end color.
 class FreqMatrixEffect : public AudioEffectBase {
 public:
     /// Catalog tags: WLED origin, audio-reactive.
@@ -41,8 +41,10 @@ public:
     void defineControls() override {
         controls_.addControl("speed", speed, 1, 255);
         controls_.addControl("fx", fx, 0, 255);
-        controls_.addControl("lowHz", lowHz, 20, 10000);   // the bands stop at 10 kHz at the default rate
-        controls_.addControl("highHz", highHz, 20, 10000);
+        controls_.addControl("low", lowHz, 20, 10000);   // the bands stop at 10 kHz at the default rate
+        controls_.setUnit(controls_.count() - 1, "Hz");
+        controls_.addControl("high", highHz, 20, 10000);
+        controls_.setUnit(controls_.count() - 1, "Hz");
         controls_.addControl("audioSpeed", audioSpeed);
     }
 

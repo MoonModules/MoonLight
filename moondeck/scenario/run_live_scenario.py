@@ -851,7 +851,7 @@ def run_scenario(client: Client, scenario_path: Path, settle_s: float = 1.5,
 
     # The starting reading, taken AFTER reset so it reflects the normalized state.
     start = collect_metrics(client, settle_s=settle_s)
-    print(f"\n  Start: tick={start.get('tickTimeUs', '?')}us (FPS={start.get('fps', '?')})  heap={start.get('freeHeap', '?')}")
+    print(f"\n  Start: tick={start.get('tickTimeUs', '?')}us (FPS={start.get('fps', '?')})  heap={start.get('freeHeapBytes', '?')}")
 
     # ids whose optional state document was skipped (a platform-gated module absent on this
     # target: e.g. the Parlio driver on a non-P4 board). A later optional measure or control
@@ -1374,10 +1374,10 @@ def run_scenario(client: Client, scenario_path: Path, settle_s: float = 1.5,
                 print("  READ     " + "  ".join(f"{k}={v}" for k, v in step_result["read"].items()))
             tick_us = metrics.get("tickTimeUs", 0)
             fps = 1000000 // tick_us if tick_us > 0 else metrics.get("fps", 0)
-            heap = metrics.get("freeHeap", 0)
-            max_block = metrics.get("maxBlock", 0)
+            heap = metrics.get("freeHeapBytes", 0)
+            max_block = metrics.get("maxBlockBytes", 0)
             model_bytes = metrics.get("dynamicBytesTotal")
-            print(f"  MEASURE  tick={tick_us}us (FPS={fps})  heap={heap}  internal={metrics.get('freeInternal')}  "
+            print(f"  MEASURE  tick={tick_us}us (FPS={fps})  heap={heap}  internal={metrics.get('freeInternalBytes')}  "
                   f"block={max_block}  stack={metrics.get('minStackFree')} ({metrics.get('minStackTask')})  model={model_bytes}")
 
             # Per-step contract: { "contract": { "<target>": { "tick_us": N,
@@ -1425,7 +1425,7 @@ def run_scenario(client: Client, scenario_path: Path, settle_s: float = 1.5,
                 # The block floor is what an allocator needing one contiguous chunk depends on, and free internal RAM is what WiFi and HTTP need on a board with PSRAM.
                 floors = (("free_heap", heap, exp_heap, heap_tol_pct),
                           ("max_alloc_block", max_block, contract_block.get("max_alloc_block"), heap_tol_pct),
-                          ("free_internal", metrics.get("freeInternal"), contract_block.get("free_internal"), heap_tol_pct),
+                          ("free_internal", metrics.get("freeInternalBytes"), contract_block.get("free_internal"), heap_tol_pct),
                           ("min_stack_free", metrics.get("minStackFree"), contract_block.get("min_stack_free"), 0))
                 for metric, value, floor, tol in floors:
                     if floor is None or floor <= 0:
@@ -1440,7 +1440,7 @@ def run_scenario(client: Client, scenario_path: Path, settle_s: float = 1.5,
                 "free_heap": int(heap),
                 "max_alloc_block": int(max_block),
             }
-            for metric, key in (("free_internal", "freeInternal"), ("min_stack_free", "minStackFree")):
+            for metric, key in (("free_internal", "freeInternalBytes"), ("min_stack_free", "minStackFree")):
                 if metrics.get(key) is not None:
                     sample[metric] = int(metrics[key])
             # The window is this machine's, kept in the local store; the scenario file takes the summary only when asked.

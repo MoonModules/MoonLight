@@ -558,7 +558,7 @@ function peerSummaryLines(sys) {
     if (board) lines.push(`Board: ${board}`);
     if (sys.mac) lines.push(`MAC: ${sys.mac}`);
     const health = [sys.uptime !== undefined ? `up ${fmtTime(sys.uptime)}` : "", sys.fps !== undefined ? `${sys.fps} fps` : "",
-                    sys.freeHeap ? `${fmtBytes(sys.freeHeap)} free` : "", sys.rssi ? `WiFi ${sys.rssi} dBm` : ""].filter(Boolean);   // 0 heap on a host, 0 signal off WiFi
+                    sys.freeHeapBytes ? `${fmtBytes(sys.freeHeapBytes)} free` : "", sys.rssi ? `WiFi ${sys.rssi} dBm` : ""].filter(Boolean);   // 0 heap on a host, 0 signal off WiFi
     if (health.length) lines.push(`Health: ${health.join(" · ")}`);
     const outputs = graphOutputs(sys);
     if (outputs) lines.push(`Lights: ${outputs}`);

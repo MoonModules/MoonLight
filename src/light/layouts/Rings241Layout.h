@@ -32,6 +32,7 @@ public:
         controls_.addControl("scale", scale, 1, 10);
         controls_.addControl("outside in", outside_in);
         controls_.addControl("angleFirst", angleFirst, 0, 359);
+        controls_.setUnit(controls_.count() - 1, "°");
     }
 
     /// How many lights the current settings place.

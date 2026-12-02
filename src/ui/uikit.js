@@ -148,3 +148,50 @@ export function uploadWithProgress(route, file, ui, signal) {
         xhr.send(file);
     });
 }
+
+// The words a label writes in capitals, keyed lowercase; `leds` keeps its plural's lowercase s.
+const kAcronyms = Object.fromEntries(("ip mac fps bpm mqtt osc dmx ddp rgb rgbw gpio spi psram midi cpu lsb pwm rx tx cs irq miso mosi sck "
+    + "mdc mdio rst clk cmd dc ha id url ssid usb udp tcp http api ntp dns ota ui ir sd ap rms fft i2c sda scl oe lat hdmi lfo phy ws json "
+    + "t0h t1h led rssi sdk mclk geq fx").split(" ").map(w => [w, w.toUpperCase()])
+    .concat([["leds", "LEDs"], ["ips", "IPs"], ["eth", "Ethernet"], ["ampm", "AM/PM"]]));
+
+// A control or field name as a label in sentence case: words split at case changes, digits and underscores, acronyms in capitals, and a
+// trailing P (a Panels control's per-panel twin) as "(panels)". The name stays the API key; this is the one place it is made readable,
+// as Rails' `humanize` does with its acronym table.
+export function humanize(name) {
+    const words = [];
+    const chunks = String(name).split(/[\s_]+/).filter(Boolean);
+    chunks.forEach((chunk, c) => {
+        const whole = kAcronyms[chunk.toLowerCase()];
+        if (whole && /^[a-z\d]+$/i.test(chunk)) { words.push({ text: whole, kind: "word", fixed: true }); return; }
+        // A capitals run keeps a plural s (LEDs), so the s is no word of its own.
+        const parts = chunk.match(/[A-Z]{2,}s?(?=[A-Z][a-z]|\d|[^A-Za-z\d]|$)|[A-Z]?[a-z]+|[A-Z]|\d+|[^A-Za-z\d]+/g) || [];
+        parts.forEach((p, i) => {
+            const prev = words[words.length - 1];
+            // A single letter and its number are one name, as a pin's D0: a longer word keeps its number apart (LFO 1).
+            if (/^\d+$/.test(p) && prev && prev.kind === "word" && prev.text.length === 1 && i > 0) { prev.text += p; return; }
+            // The last part of the whole name, a lone P after a word or a ++, is the per-panel twin.
+            if (p === "P" && c === chunks.length - 1 && i === parts.length - 1 && i > 0) { words.push({ text: "(panels)", kind: "word" }); return; }
+            words.push({ text: p, kind: /^[A-Za-z\d]/.test(p) ? "word" : "punct" });
+        });
+    });
+    let out = "";
+    let first = true;
+    words.forEach((w, i) => {
+        let t = w.text;
+        if (w.fixed) first = false;   // a whole-name acronym, AM/PM, as the table writes it
+        else if (w.kind === "word") {
+            const acr = kAcronyms[t.toLowerCase()];
+            if (acr) t = acr;
+            else if (t.length === 1 || /^[A-Z\d]{2,}$/.test(t)) t = t.toUpperCase();   // an axis, a pin, or capitals the name already wrote
+            else if (t !== "(panels)") t = first ? t[0].toUpperCase() + t.slice(1).toLowerCase() : t.toLowerCase();
+            if (first && /^[a-z]/.test(t)) t = t[0].toUpperCase() + t.slice(1);
+            first = false;
+        }
+        // Punctuation hugs its word: ++ and ) close onto the one before, ( opens onto the one after.
+        const prev = words[i - 1];
+        const glue = i === 0 || (w.kind === "punct" && !/^\(/.test(t)) || (prev && prev.kind === "punct" && /\($/.test(prev.text));
+        out += (glue ? "" : " ") + t;
+    });
+    return out;
+}

@@ -345,6 +345,10 @@ void rmtInitOnThisCore(void* arg) {
 }  // namespace
 
 bool rmtWs2812Init(RmtWs2812Handle& h, uint8_t gpio, uint32_t resolutionHz, bool invert, uint8_t memBlocks) {
+#if MM_RMT_HI
+    // LEDs outrank an IR receiver: its open channel holds the RMT interrupt every channel shares, and the transmit channel then fails to install its own, so it closes first and the IR service reports itself unavailable.
+    irStop();
+#endif
     auto* st = new (std::nothrow) RmtTxState();
     if (!st) return false;
 

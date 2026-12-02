@@ -227,6 +227,7 @@ public:
         controls_.setHexField(controls_.count() - 1);   // an address, written in hex as the datasheet and the bus scan give it
         controls_.setHidden(controls_.count() - 1, !localMode || pdm || codec == kCodecNone);
         controls_.addControl("codecGain", codecGain, 0, 30);
+        controls_.setUnit(controls_.count() - 1, "dB");
         controls_.setHidden(controls_.count() - 1, !localMode || pdm || codec == kCodecNone);
     }
 
@@ -292,7 +293,7 @@ public:
         /// The drum hits heard per second, and the spectral flux.
         controls_.addReadOnly("onsets", onsetStr_, sizeof(onsetStr_));
         /// The dominant frequency of the audio driving the effects.
-        controls_.addReadOnly("peakHz", peakStr_, sizeof(peakStr_));
+        controls_.addReadOnly("peakFrequency", peakStr_, sizeof(peakStr_));
         /// The share of one core the bands took last second, and the input's real rate.
         controls_.addReadOnly("cpu", cpuStr_, sizeof(cpuStr_));
         /// The level, the room's floor, the window's top in dBFS, and the gate.

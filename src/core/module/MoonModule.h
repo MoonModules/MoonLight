@@ -328,9 +328,9 @@ public:
         Error,    ///< ❌ something failed ("WiFi auth failed")
     };
     /// The short message this module wants the user to see, or null for none.
-    const char* status() const { return status_; }
+    const char* status() const MM_NONBLOCKING { return status_; }
     /// How much that message matters.
-    Severity severity() const { return severity_; }
+    Severity severity() const MM_NONBLOCKING { return severity_; }
     /// Set the message, whose storage the caller owns since the slot does not copy.
     void setStatus(const char* msg, Severity sev = Severity::Status) MM_NONBLOCKING {
         status_ = msg;

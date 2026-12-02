@@ -4,6 +4,9 @@
 #include "core/system/FilesystemModule.h"   // instance()->lastSavedStr() for the "last saved" readout
 #include "platform/platform_fs.h"   // filesystemTotal, filesystemUsed
 
+#include <algorithm>   // std::min: the 32-bit readout's clamp
+#include <cstdint>
+
 namespace mm {
 
 void FileManagerModule::defineControls() {
@@ -12,8 +15,9 @@ void FileManagerModule::defineControls() {
     controls_.setHidden(controls_.count() - 1, true);
     // The `flash` gauge: the total is read once and the usage on tick1s, since defineControls re-runs and a usage scan walks every block.
     if (totalBytes_ == 0) {
-        totalBytes_ = static_cast<uint32_t>(platform::filesystemTotal());
-        usedBytes_ = static_cast<uint32_t>(platform::filesystemUsed());
+        // Clamped where the 32-bit readout ends: a computer's disk can hold more.
+        totalBytes_ = static_cast<uint32_t>(std::min<size_t>(platform::filesystemTotal(), UINT32_MAX));
+        usedBytes_ = static_cast<uint32_t>(std::min<size_t>(platform::filesystemUsed(), UINT32_MAX));
     }
     if (totalBytes_ > 0) {
         controls_.addProgress("flash", usedBytes_, totalBytes_);

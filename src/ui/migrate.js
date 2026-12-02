@@ -78,6 +78,16 @@ const HUB75_DRIVER = ["Hub75Driver"];
 const CONTROL_MODULE = ["ControlModule"];
 
 export const CONTROL_RENAMES = {
+    // A unit moved out of the name into the control's `unit`, which the UI draws after the field.
+    "debounceMs": { name: "debounce", date: "2026-12-02", onTypes: ["ButtonService"] },
+    "staleMs": { name: "stale", date: "2026-12-02", onTypes: ["PictureService"] },
+    "t0hNs": { name: "t0h", date: "2026-12-02", onTypes: ["RmtLedDriver"] },
+    "t1hNs": { name: "t1h", date: "2026-12-02", onTypes: ["RmtLedDriver"] },
+    "periodNs": { name: "period", date: "2026-12-02", onTypes: ["RmtLedDriver"] },
+    "pwmLsbNs": { name: "pwmLsb", date: "2026-12-02", onTypes: HUB75_DRIVER },
+    "ringPadUs": { name: "ringPad", date: "2026-12-02", onTypes: ["ParallelLedDriver"] },
+    "lowHz": { name: "low", date: "2026-12-02", onTypes: ["FreqMatrixEffect"] },
+    "highHz": { name: "high", date: "2026-12-02", onTypes: ["FreqMatrixEffect"] },
     // HUB75 scanRate became scan with auto (rows/2) as index 0 and 1/4..1/32 overrides.
     "scanRate": {
         name: "scan", date: "2026-12-02", onTypes: HUB75_DRIVER,

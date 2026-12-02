@@ -260,6 +260,7 @@ private:
         controls_.addControl("lanes", lanes, 1, static_cast<uint8_t>(platform::kHub75Lanes));   // parallel HUB75 ribbons driven at once; hidden on ESP32 (one bus)
         controls_.setHidden(controls_.count() - 1, !shown);
         controls_.addControl("pixelClock", pixelClockKhz, 1000, 40000);   // 1 to 40 MHz: below 1 MHz the wall crawls, above 40 the divider bottoms out
+        controls_.setUnit(controls_.count() - 1, "kHz");
         controls_.setHidden(controls_.count() - 1, !clockShown);
         controls_.addControl("latchBlank", latchBlankWords, 0, 8);   // extra dark words before each latch, for a panel that ghosts
         controls_.setHidden(controls_.count() - 1, !clockShown);

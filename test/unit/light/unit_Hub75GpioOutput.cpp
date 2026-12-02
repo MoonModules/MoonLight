@@ -144,7 +144,7 @@ TEST_CASE("Hub75GpioOutput offers carry bits from 0 to the engine's maximum") {
 TEST_CASE("Hub75GpioOutput offers the LSB time between the engine's bounds") {
     mm::GpioPortGuard guard;
     auto r = Rig::raster(16, 32);
-    const int i = mm::controlIndex(r->driver, "pwmLsbNs");
+    const int i = mm::controlIndex(r->driver, "pwmLsb");
     REQUIRE(i >= 0);
     CHECK(r->driver.controls()[static_cast<uint8_t>(i)].min == mm::platform::kHub75GpioPwmLsbMinNs);
     CHECK(r->driver.controls()[static_cast<uint8_t>(i)].max == mm::platform::kHub75GpioPwmLsbMaxNs);
@@ -260,7 +260,7 @@ TEST_CASE("Hub75GpioOutput resolves auto slowdown by the host's model: 2 on a Pi
 TEST_CASE("Hub75GpioOutput reopens the panels on every GPIO option but carryBits, and on nothing else") {
     mm::GpioPortGuard guard;
     auto r = Rig::raster(16, 32);
-    for (const char* n : {"lanes", "scan", "multiplexing", "bitDepth", "clockEdge", "pwmLsbNs", "slowdown", "peripheral"}) {
+    for (const char* n : {"lanes", "scan", "multiplexing", "bitDepth", "clockEdge", "pwmLsb", "slowdown", "peripheral"}) {
         CAPTURE(n);
         CHECK(r->driver.affectsPrepare(n));
     }

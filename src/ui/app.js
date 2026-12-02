@@ -12,7 +12,7 @@ import { mountDeviceMap } from "./devicemap.js";
 import { mountFlow } from "./flow.js";
 import { openDevicePopup, attachCatalogField, catalogLink, setCatalogLink } from "./devicepopup.js";
 import { openGroupPopup } from "./devicegroup.js";
-import { fmtBytes, fmtTime, fwSleep, errorMessage, armPressTwice, uploadWithProgress } from "./uikit.js";
+import { fmtBytes, fmtTime, fwSleep, errorMessage, armPressTwice, uploadWithProgress, humanize } from "./uikit.js";
 import { channelUpdate, releaseTagOf, moonbaseAssetKeyFrom, INSTALLER_URL } from "./releases.js";
 import { installFirmware, INSTALL_KINDS, moonbaseStatus, firmwareImages, hasMoonBase, restartIntoMoonBase } from "./deviceinstall.js";
 import { isNewer } from "./semver.js";
@@ -1365,7 +1365,7 @@ function renderChildTabs(mod, childrenEl, depth) {
         // Name + the module's own status dot, so a driver erroring on a background tab is still
         // visible without opening it: a tab that can hide a fault is worse than no tab.
         tab.dataset.tabMid = child.name;   // so updateTabDot can find it on the WS patch path
-        tab.textContent = child.name;
+        tab.textContent = moduleTitle(child);
         applyTabDot(tab, child);
         attachTabDragHandlers(tab, child, mod);
         tab.addEventListener("click", () => {
@@ -1694,6 +1694,27 @@ function mlLiveEditors(name) {
     return [...set];
 }
 
+/// Size a field to the characters it holds, so its width says how much it expects (Nielsen Norman Group); the reset button keeps the row's end.
+function sizeField(el, chars) {
+    el.style.width = `calc(${chars}ch + 2.5em)`;   // the padding, the border and a number's spinner
+    el.classList.add("control-sized");
+}
+
+/// The characters a number between `min` and `max` takes, its sign included, up to 7: an index or a count up to the type's
+/// limit holds millions at most, and a longer one still types and scrolls.
+function numberChars(min, max) {
+    return Math.min(7, Math.max(String(min).length, String(max).length));
+}
+
+/// The unit a numeric declares, drawn right after its field. A slider row always takes the slot (`reserve`), empty or filled, so every slider in a card is as long as the next.
+function appendUnit(row, ctrl, reserve = false) {
+    if (!ctrl.unit && !reserve) return;
+    const unit = document.createElement("span");
+    unit.className = "control-unit";
+    unit.textContent = ctrl.unit || "";
+    row.appendChild(unit);
+}
+
 /// The number box beside a slider, as wide as the longest number its range holds, so 11647 is not cut to 1164.
 function valueBox(min, max, value) {
     const box = document.createElement("input");
@@ -1702,7 +1723,8 @@ function valueBox(min, max, value) {
     box.min = min;
     box.max = max;
     box.value = value;
-    box.style.width = `${Math.max(4, String(min).length, String(max).length)}ch`;
+    // Six characters at least, the CSS width, so the sliders in a card are one length; a wider range widens its own box rather than cut its value.
+    box.style.width = `${Math.max(6, String(min).length, String(max).length)}ch`;
     return box;
 }
 
@@ -1773,6 +1795,20 @@ function renameViewKeys(from, to) {
     safeLocalSet(LS_TA_SIZE, JSON.stringify(textareaSizes));
 }
 
+/// What a card and its tab show: the module's name, and for a layer its first effect's name while the layer keeps its type's default name
+/// (`Layer`, `Layer-2`), with the count of its effects and modifiers past one. Derived at draw time, so it follows the layer's contents
+/// with no rename: the name stays the module's address (REST path, OSC, presets).
+function moduleTitle(mod) {
+    if (mod.role !== "layer") return mod.name;
+    const parts = (mod.children || []).filter(k => k.role === "effect" || k.role === "modifier");
+    const first = parts.find(k => k.role === "effect") || parts[0];
+    const type = String(mod.type || "");
+    const suffix = mod.name.startsWith(type + "-") ? mod.name.slice(type.length + 1) : null;
+    const isDefault = mod.name === type || (suffix !== null && /^\d+$/.test(suffix));
+    const base = isDefault && first ? first.name : mod.name;
+    return parts.length > 1 ? `${base} (${parts.length})` : base;
+}
+
 function createCard(mod, depth) {
     const card = document.createElement("div");
     card.className = "card";
@@ -1838,7 +1874,7 @@ function createCard(mod, depth) {
 
     const name = document.createElement("span");
     name.className = "card-name";
-    name.textContent = mod.name;
+    name.textContent = moduleTitle(mod);   // the rename field holds the name alone
     // A module the user may delete or replace is theirs to name: a click turns the name into a field.
     if (isUserEditableChild(mod, depth)) {
         name.classList.add("card-name--renameable");
@@ -1989,7 +2025,7 @@ function createCard(mod, depth) {
         row.dataset.statusMid = mod.name;
         const label = document.createElement("span");
         label.className = "control-label";
-        label.textContent = "status";
+        label.textContent = "Status";
         const val = document.createElement("span");
         val.className = "status-value";
         val.dataset.sev = mod.severity || "status";
@@ -2760,7 +2796,9 @@ function createControl(moduleName, moduleType, ctrl, writeTo = (name, value) => 
                 input.value = numberFieldText(input, Math.max(nMin, Math.min(nMax, v)));
             }
         });
+        sizeField(input, ctrl.hex ? numberChars(0, "0x" + nMax.toString(16)) : numberChars(nMin, nMax));
         row.appendChild(input);
+        appendUnit(row, ctrl);
         resetButton(() => { input.value = numberFieldText(input, def); });
     } else switch (ctrl.type) {
         case "uint8": {
@@ -2818,6 +2856,7 @@ function createControl(moduleName, moduleType, ctrl, writeTo = (name, value) => 
             });
             row.appendChild(input);
             row.appendChild(numInput);
+            if (!ctrl.encoder && !ctrl.fader) appendUnit(row, ctrl, true);
             resetButton(() => {
                 input.value = def;
                 numInput.value = def;
@@ -2852,6 +2891,7 @@ function createControl(moduleName, moduleType, ctrl, writeTo = (name, value) => 
                 });
                 row.appendChild(input);
                 row.appendChild(numInput);
+                appendUnit(row, ctrl, true);
                 resetButton(() => {
                     input.value = def; numInput.value = def;
                 });
@@ -2870,7 +2910,9 @@ function createControl(moduleName, moduleType, ctrl, writeTo = (name, value) => 
                     v = Math.max(0, Math.min(65535, v));
                     debounceSend(key, 500, () => write(ctrl.name, v));
                 });
+                sizeField(input, numberChars(0, 65535));
                 row.appendChild(input);
+                appendUnit(row, ctrl);
                 resetButton(() => { input.value = def; });
             }
             break;
@@ -2895,6 +2937,7 @@ function createControl(moduleName, moduleType, ctrl, writeTo = (name, value) => 
                 v = Math.max(pMin, Math.min(pMax, v));
                 debounceSend(key, 500, () => write(ctrl.name, v));
             });
+            sizeField(input, numberChars(pMin, pMax));
             row.appendChild(input);
             resetButton(() => { input.value = def; });
             break;
@@ -2940,6 +2983,7 @@ function createControl(moduleName, moduleType, ctrl, writeTo = (name, value) => 
             });
             row.appendChild(input);
             row.appendChild(numInput);
+            appendUnit(row, ctrl, true);
             resetButton(() => {
                 input.value = def;
                 numInput.value = def;
@@ -2980,6 +3024,8 @@ function createControl(moduleName, moduleType, ctrl, writeTo = (name, value) => 
             const input = document.createElement("input");
             input.type = "text";
             input.value = ctrl.value ?? "";
+            // As wide as the longest text it takes, up to 32 characters: a receivers list or a long name keeps that and scrolls.
+            if (ctrl.maxLength) { input.maxLength = ctrl.maxLength; sizeField(input, Math.min(Math.max(ctrl.maxLength, 6), 32)); }
             input.dataset.mid = moduleName;
             input.dataset.key = ctrl.name;
             // ctrl.readonly is a UI hint (the server still accepts writes: the
@@ -3085,6 +3131,7 @@ function createControl(moduleName, moduleType, ctrl, writeTo = (name, value) => 
             const input = document.createElement("input");
             input.type = "password";
             input.value = decodePassword(ctrl.value);
+            if (ctrl.maxLength) { input.maxLength = ctrl.maxLength; sizeField(input, Math.min(Math.max(ctrl.maxLength, 6), 32)); }
             input.dataset.mid = moduleName;
             input.dataset.key = ctrl.name;
             input.addEventListener("input", () => {
@@ -3112,7 +3159,10 @@ function createControl(moduleName, moduleType, ctrl, writeTo = (name, value) => 
                 const at = font && Array.isArray(font.options) ? font.options.indexOf(opt) : -1;
                 if (at >= 0) write(ctrl.name, at);
             };
-            row.appendChild(buildChoice(moduleName, ctrl, key, pick));
+            const choice = buildChoice(moduleName, ctrl, key, pick);
+            // A dropdown as wide as its longest option, as a native select sizes itself.
+            if (choice.tagName === "SELECT") choice.classList.add("control-sized");
+            row.appendChild(choice);
             if (ctrl.name === "font" && (ctrl.options || [])[0] === "4x6") offerReleaseFonts(row, ctrl);
             // The row's current choice, since a live patch may have swapped a dropdown for segments.
             resetButton(() => setChoice(row.querySelector("select, .segmented"), selectIndex({ ...ctrl, value: def })));
@@ -3589,10 +3639,15 @@ function proposedPresetName(containerName) {
     // A prewired module (userEditable false, as the Preview driver) is in every container, so it names none.
     const walk = (m) => { if (NAMED_ROLES.has(m.role) && m.userEditable !== false) found.push(m.name); (m.children || []).forEach(walk); };
     if (root) walk(root);
-    const suffix = found.length > 1 ? ` (${found.length})` : "";
-    // validPresetName's rule: printable ASCII, . / and backslash excluded, at most 31 bytes.
-    const base = (found[0] || containerName || "").replace(/[^\x20-\x7E]|[./\\]/g, "-");
-    return base.slice(0, 31 - suffix.length) + suffix;
+    // validPresetName's rule: printable ASCII, . / and backslash excluded, at most 31 bytes. How much it holds is the pad's own line (presetHolds).
+    return (found[0] || containerName || "").replace(/[^\x20-\x7E]|[./\\]/g, "-").slice(0, 31);
+}
+
+/// What an effects preset holds, from the counts the device reads out of its file: its layers, and the effects and modifiers in them.
+function presetHolds(item) {
+    const counts = item && Array.isArray(item.counts) ? item.counts : null;
+    if (!counts || !(item.roles || []).includes("effects") || !counts[0]) return "";
+    return `${counts[0]} layer${counts[0] === 1 ? "" : "s"} · ${counts[1]}`;
 }
 
 /// Mark a name input the device refused, with the rule it applies.
@@ -3827,7 +3882,7 @@ function attachTargetPopup(row, input, ctrl) {
     if (label && ctrl.target) {
         const dot = ctrl.target.indexOf(".");
         const control = dot >= 0 ? ctrl.target.slice(dot + 1) : ctrl.target;
-        label.textContent = control === "enabled" ? ctrl.target.slice(0, dot) : control;
+        label.textContent = control === "enabled" ? ctrl.target.slice(0, dot) : humanize(control);   // a module keeps its own name
         label.title = `${displayName(ctrl.name)} drives ${ctrl.target}`;
     }
 }
@@ -4170,8 +4225,16 @@ function buildListPads(container, rows, opts) {
         nameEl.className = "list-pad-name";
         nameEl.textContent = label;
         pad.appendChild(nameEl);
+        // What an effects preset holds, derived from the file rather than written into its name: "2 layers · 5".
+        const holds = presetHolds(item);
+        if (holds) {
+            const holdsEl = document.createElement("span");
+            holdsEl.className = "list-pad-holds";
+            holdsEl.textContent = holds;
+            pad.appendChild(holdsEl);
+        }
         // The full name when truncated, and what each gesture does, since only the click is visible.
-        pad.title = `${emoji ? `${label} (${roles.join(", ")})` : label}\n${PAD_GESTURES}`;
+        pad.title = `${emoji ? `${label} (${roles.join(", ")})` : label}${holds ? ` · ${holds}` : ""}\n${PAD_GESTURES}`;
         pad.addEventListener("click", async () => {
             if (item == null || item.id == null) return;
             pad.disabled = true;
@@ -4745,11 +4808,11 @@ function redrawRangeDecorations(input) {
 // A control's DISPLAY label. The name itself stays the industry-standard word, because it is the
 // API key, the persisted key and the OSC address (`/mm/fader/1`), and a surface built against a
 // standard name is portable where an invented abbreviation is not. But eight of them side by side
-// in a strip have no room for it, so the shortening lives here, in the one place a label is drawn.
+// in a strip have no room for it, so the shortening lives here, in the one place a label is drawn. Every other name reads as words (humanize).
 const kShortLabels = {fader: "fad", encoder: "enc", switch: "sw"};
 function displayName(name) {
     const m = /^([a-z]+)(\d+)$/.exec(name);
-    return m && kShortLabels[m[1]] ? kShortLabels[m[1]] + m[2] : name;
+    return m && kShortLabels[m[1]] ? kShortLabels[m[1]] + m[2] : humanize(name);
 }
 
 function setText(el, text) {
@@ -4795,7 +4858,7 @@ function updateValues() {
                     statusRow.dataset.statusMid = mod.name;
                     const label = document.createElement("span");
                     label.className = "control-label";
-                    label.textContent = "status";
+                    label.textContent = "Status";
                     const val = document.createElement("span");
                     val.className = "status-value";
                     val.dataset.sev = mod.severity || "status";
@@ -5397,7 +5460,6 @@ function openTypePicker(parentMod, anchorEl) {
         }
         openPicker(anchorEl, {
             items: [...candidates, ...scripts],
-            actionLabel: "create",
             stickyRoles: roles,
             commit: (name, item) => addPickedType(item, parentMod.name),
         });
@@ -5414,7 +5476,6 @@ function openReplacePicker(targetMod, anchorEl) {
     mlScriptItems(roles).then((scripts) => {
         openPicker(anchorEl, {
             items: [...availableTypes.filter(t => roles.includes(t.role) && typeShown(t)), ...scripts],
-            actionLabel: "replace",
             currentType: targetMod.type,
             stickyRoles: roles,
             commit: (name, item) => replacePickedType(targetMod, item),
@@ -5492,7 +5553,7 @@ function openPicker(anchorEl, opts) {
     const picker = document.createElement("div");
     picker.className = "type-picker";
     // Dismiss: closes the modal when there is one (which removes it), and falls back to removing
-    // the picker itself. One function so every exit path (cancel, Enter, double-click, commit)
+    // the picker itself. One function so every exit path (cancel, Enter, a click on a row)
     // dismisses the same way.
     const closePicker = () => {
         const dlg = picker.closest("dialog");
@@ -5543,21 +5604,34 @@ function openPicker(anchorEl, opts) {
     list.className = "type-picker-list";
     picker.appendChild(list);
 
+    // A click on a row picks it, so the one button left is the way out a touch screen has instead of Esc.
     const actions = document.createElement("div");
     actions.className = "type-picker-actions";
     const cancelBtn = document.createElement("button");
     cancelBtn.textContent = "cancel";
     cancelBtn.addEventListener("click", () => closePicker());
-    const createBtn = document.createElement("button");
-    createBtn.className = "create";
-    createBtn.textContent = opts.actionLabel;
-    createBtn.disabled = true;
     actions.appendChild(cancelBtn);
-    actions.appendChild(createBtn);
     picker.appendChild(actions);
 
-    let selectedType = null;
-    let selectedItem = null;      // the row itself: commit needs more than its name
+    let matches = [];             // the rows on show, in list order
+    let selIdx = -1;              // the highlighted row, which Enter picks
+
+    // Pick a row: the caller's commit, then dismiss.
+    function pick(item) {
+        if (!item) return;
+        opts.commit(item.name, item);
+        closePicker();
+    }
+
+    // Move the highlight to row `i`, keeping it in view.
+    function highlight(i) {
+        const rows = list.querySelectorAll(".type-picker-item");
+        if (i < 0 || i >= rows.length) return;
+        rows[selIdx]?.classList.remove("selected");
+        selIdx = i;
+        rows[i].classList.add("selected");
+        rows[i].scrollIntoView({ block: "nearest" });
+    }
 
     // Types matching the search box AND all active emoji chips. The query matches
     // against both the raw typeName ("RainbowEffect") and the displayName
@@ -5575,7 +5649,7 @@ function openPicker(anchorEl, opts) {
     }
 
     function refresh() {
-        const matches = currentMatches();
+        matches = currentMatches();
         list.innerHTML = "";
         filterNote.replaceChildren();
         filterNote.hidden = activeChips.size === 0;
@@ -5590,8 +5664,8 @@ function openPicker(anchorEl, opts) {
         }
         // Highlight the module's current type if it's in the list (replace mode lands the cursor
         // on what's already there); otherwise the first row.
-        let selIdx = opts.currentType ? matches.findIndex(t => t.name === opts.currentType) : -1;
-        if (selIdx < 0) selIdx = 0;
+        selIdx = opts.currentType ? matches.findIndex(t => t.name === opts.currentType) : -1;
+        if (selIdx < 0 && matches.length) selIdx = 0;
         matches.forEach((t, i) => {
             const item = document.createElement("div");
             item.className = "type-picker-item" + (i === selIdx ? " selected" : "");
@@ -5621,67 +5695,25 @@ function openPicker(anchorEl, opts) {
             role.className = "role";
             role.textContent = t.role;
             item.appendChild(role);
-            item.addEventListener("click", () => {
-                list.querySelectorAll(".selected").forEach(x => x.classList.remove("selected"));
-                item.classList.add("selected");
-                selectedType = t.name;
-                selectedItem = t;
-                createBtn.disabled = false;
-            });
-            item.addEventListener("dblclick", () => {
-                opts.commit(t.name, t);
-                closePicker();
-            });
+            // One click or tap picks, as a menu does.
+            item.addEventListener("click", () => pick(t));
             list.appendChild(item);
         });
-        selectedItem = matches.length > 0 ? matches[selIdx] : null;
-        selectedType = selectedItem ? selectedItem.name : null;
-        createBtn.disabled = !selectedType;
         // Scroll the pre-selected row into view (it may be below the fold for a long list).
         const selEl = list.querySelector(".type-picker-item.selected");
         if (selEl) selEl.scrollIntoView({ block: "nearest" });
     }
 
     search.addEventListener("input", refresh);
-    search.addEventListener("keydown", (e) => {
-        const items = Array.from(list.querySelectorAll(".type-picker-item"));
-        const sel = list.querySelector(".selected");
-        const idx = items.indexOf(sel);
-        if (e.key === "ArrowDown") {
+    // On the whole picker, not the search box, so the keys work wherever focus sits, after a chip was clicked too. Esc is the dialog's own.
+    picker.addEventListener("keydown", (e) => {
+        if (e.key === "ArrowDown" || e.key === "ArrowUp") {
             e.preventDefault();
-            if (idx < items.length - 1) {
-                sel?.classList.remove("selected");
-                items[idx + 1].classList.add("selected");
-                selectedItem = filteredAt(idx + 1);
-                selectedType = selectedItem?.name;
-            }
-        } else if (e.key === "ArrowUp") {
+            highlight(selIdx + (e.key === "ArrowDown" ? 1 : -1));
+        } else if (e.key === "Enter" && !e.isComposing && !(e.target instanceof HTMLButtonElement)) {
+            // A focused button (a chip, cancel) keeps Enter for itself.
             e.preventDefault();
-            if (idx > 0) {
-                sel?.classList.remove("selected");
-                items[idx - 1].classList.add("selected");
-                selectedItem = filteredAt(idx - 1);
-                selectedType = selectedItem?.name;
-            }
-        } else if (e.key === "Enter") {
-            e.preventDefault();
-            if (selectedType) {
-                opts.commit(selectedType, selectedItem);
-                closePicker();
-            }
-        } else if (e.key === "Escape") {
-            closePicker();
-        }
-    });
-
-    function filteredAt(i) {
-        return currentMatches()[i];
-    }
-
-    createBtn.addEventListener("click", () => {
-        if (selectedType) {
-            opts.commit(selectedType, selectedItem);
-            closePicker();
+            pick(matches[selIdx]);
         }
     });
 
@@ -7600,11 +7632,8 @@ function joinFsPath(dir, name) {
     return dir.endsWith("/") ? dir + name : dir + "/" + name;
 }
 
-// Drag-drop upload (desktop → device). The device streams the body straight to the file (any size,
-// binary-safe), so the only client-side bound is a sanity cap matching the device's kUploadMax; a
-// file over it is skipped with a visible note (no silent drop). A too-big-for-free-space file is
-// also rejected device-side with a "not enough space" message.
-const FM_UPLOAD_CAP = 256 * 1024;   // matches HttpServerModule::kUploadMax
+// Drag-drop upload (desktop → device). The device streams the body straight to the file, any size and binary-safe, so the destination's
+// free space is the one bound: a file that does not fit is refused device-side with "not enough space", which the note names.
 
 // Wire an element as a drop target that uploads dropped files into `destDir`, then re-renders.
 function fmMakeDropTarget(el, destDir, hidden, rerender, st) {
@@ -7626,13 +7655,8 @@ function fmMakeDropTarget(el, destDir, hidden, rerender, st) {
         const skipped = await fmDropUpload(destDir, files);
         if (destDir !== "/") st.expanded.add(destDir);   // reveal where they landed
         rerender();
-        if (skipped.length) {
-            // Report what wasn't uploaded rather than dropping it silently; the card has no size cap
-            // of its own (only its free space, which a failed upload's own message already names), so
-            // naming FM_UPLOAD_CAP here would be wrong for an /sd drop and right for everything else.
-            const capNote = fmIsSdPath(destDir) ? "" : ` (over ${fmSize(FM_UPLOAD_CAP)} or failed)`;
-            alert(`Not uploaded${capNote}:\n` + skipped.join("\n"));
-        }
+        // Report what wasn't uploaded rather than dropping it silently, each with the device's own reason.
+        if (skipped.length) alert("Not uploaded:\n" + skipped.join("\n"));
     });
 }
 
@@ -7767,12 +7791,6 @@ function fmShowRestoreReport(entries, refresh, offerRestart) {
 }
 
 
-// True for destDir "/sd" or anything under it: the card has no upload cap of its own (only its free
-// space, which the server's 507 already enforces), so the flash-sized FM_UPLOAD_CAP below skips it.
-function fmIsSdPath(destDir) {
-    return destDir === "/sd" || destDir.startsWith("/sd/");
-}
-
 // A small floating panel, not a modal: a multi-minute /sd upload must not trap the rest of the UI
 // behind a backdrop the way showUpdateOverlay's firmware-flash overlay does. One row per file in
 // flight; a row closes when that file finishes, and the panel removes itself once every row has.
@@ -7803,15 +7821,13 @@ function fmUploadPanelRow(panel, name) {
     };
 }
 
-// Upload each dropped file into destDir via /api/file. Returns the names skipped (too big / failed)
+// Upload each dropped file into destDir via /api/file. Returns the names refused or failed, with why,
 // so the caller can report them. XMLHttpRequest (uploadWithProgress), not fetch: only xhr.upload's
 // progress event reports how far a multi-minute /sd transfer has got, and its own error event names
 // a dropped connection instead of the generic "NetworkError" fetch throws for the same failure.
 async function fmDropUpload(destDir, files) {
     const skipped = [];
-    const onSd = fmIsSdPath(destDir);
     for (const file of files) {
-        if (!onSd && file.size > FM_UPLOAD_CAP) { skipped.push(file.name + " (" + fmSize(file.size) + ")"); continue; }
         // Per file: the previous file's last row removed an emptied panel.
         const row = fmUploadPanelRow(fmUploadPanel(), file.name);
         const route = "/api/file?path=" + encodeURIComponent(joinFsPath(destDir, file.name));
@@ -8354,7 +8370,6 @@ function buildPaletteControl(row, key, def, moduleName, ctrl) {
         }));
         openPicker(trigger, {
             items,
-            actionLabel: "use",
             keepOrder: true,          // index order: the knob and HA step through it
             currentType: String(current),
             commit: async (name) => {
@@ -8818,7 +8833,6 @@ function buildFilePathControl(row, label, key, moduleName, ctrl) {
         // placed by openPicker rather than by whatever element it hangs from.
         openPicker(picker, {
             items,
-            actionLabel: "use",
             currentType: picker.value,
             // Route through the <select>'s own change handler, which already downloads a
             // remote script, updates the delete label and loads the editor. One path for

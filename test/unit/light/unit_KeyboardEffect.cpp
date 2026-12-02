@@ -47,7 +47,7 @@ TEST_CASE("a struck key takes its palette color across the top half, then fades 
     Keys keys;
     keys.e.ivory = 0;
     keys.e.noteNames = false;
-    keys.e.decay = 30;   // pin the short glow this test fades past
+    keys.e.decay = 300;   // pin the short glow this test fades past
     play(keys, audio, struck(48), 1000);
     const RGB want = expectedColor(48, 255);
     CHECK(keys.ch(19, 10, 0) == want.r);
@@ -106,7 +106,7 @@ TEST_CASE("a frame two ticks read is one hit: the glow fades on instead of start
     Keys keys;
     keys.e.ivory = 0;
     keys.e.noteNames = false;
-    keys.e.decay = 30;   // pin the 300 ms glow this test reads 80 ms into
+    keys.e.decay = 300;   // pin the 300 ms glow this test reads 80 ms into
     audio.frameForTest() = analyzed(struck(48), keys.confirm);
     audio.frameForTest().seq = 7;
     platform::setTestNowMs(1000);
@@ -124,7 +124,7 @@ TEST_CASE("a frame two ticks read is one hit: the glow fades on instead of start
     audio.release();
 }
 
-// The default glow lasts a second (decay 100), so a struck note stays colored instead of flashing out.
+// The default glow lasts a second (decay 1000 ms), so a struck note stays colored instead of flashing out.
 TEST_CASE("the default glow lasts a second") {
     golden::ScopedTestClock clock(1000);
     AudioService& audio = seat();

@@ -60,6 +60,7 @@ add_executable(mm_tests
     unit/core/unit_Control_apply_absent_key.cpp
     unit/core/unit_Control_capacity.cpp
     unit/core/unit_Control_int32.cpp
+    unit/core/unit_Control_unit.cpp
     unit/core/unit_Control_filepath.cpp
     unit/core/unit_Control_list.cpp
     unit/core/unit_DeviceIdentify.cpp

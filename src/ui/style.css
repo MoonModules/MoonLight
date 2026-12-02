@@ -1318,6 +1318,8 @@ body.help-hidden .control-row.has-help { margin-bottom: 6px; }
 }
 .list-pad-emoji { display: block; font-size: 11px; line-height: 1.2; }
 .list-pad-name  { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* What an effects preset holds, "2 layers · 5", quieter than its name. */
+.list-pad-holds { display: block; font-size: 10px; color: var(--fg-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .list-pad:hover { border-color: var(--accent); }
 .list-pad.list-dragging { opacity: 0.4; }
 .list-pad.list-drop-target { border-color: var(--accent); border-style: dashed; }
@@ -1393,6 +1395,22 @@ body.help-hidden .control-row.has-help { margin-bottom: 6px; }
     padding: 4px 8px;
     border-radius: 4px;
     font-size: 13px;
+}
+
+/* A field sized to what it holds (sizeField in app.js): as wide as its characters rather than the row, so its width says how much it
+   expects, and a number right-aligned so the digits of the rows above and below line up. The reset button keeps the row's end. */
+.control-row input.control-sized:not(.control-value-input),   /* the :not matches the number rule above, so this one, later, wins */
+.control-row select.control-sized {
+    flex: 0 1 auto;
+}
+.control-row input[type="number"].control-sized { text-align: right; }
+/* A numeric's unit, right after its field, quieter than the value. */
+.control-unit {
+    min-width: 2.5em;   /* the widest unit, dBm or kHz in capitals: a slider row keeps the slot empty, so its slider is as long as one with a unit */
+    margin-left: 4px;
+    font-size: 13px;
+    color: var(--fg-muted);
+    white-space: nowrap;
 }
 
 /* A few short choices, all shown at once: a pill as wide as its labels, the chosen segment filled to the
@@ -1652,7 +1670,7 @@ body.help-hidden .control-row.has-help { margin-bottom: 6px; }
 .control-value-input {
     font-size: 12px;
     color: var(--fg-muted);
-    width: 4ch;
+    width: 6ch;   /* one width for every slider's value, -32768 the widest common one, so the sliders in a card are one length */
     text-align: right;
     font-variant-numeric: tabular-nums;
     background: none;
@@ -1712,6 +1730,7 @@ body.help-hidden .control-row.has-help { margin-bottom: 6px; }
     width: 24px;
     height: 24px;
     flex-shrink: 0;   /* never let a wide input (e.g. an ipv4 field) squeeze the reset ↺ off the row */
+    margin-left: auto;   /* the row's end, also after a field sized to its content */
     border-radius: 4px;
     cursor: pointer;
     font-size: 14px;
@@ -1859,15 +1878,6 @@ body.help-hidden .control-row.has-help { margin-bottom: 6px; }
     color: var(--fg);
     cursor: pointer;
     font-size: 13px;
-}
-.type-picker-actions .create {
-    background: var(--accent);
-    border-color: var(--accent);
-    color: white;
-}
-.type-picker-actions .create:disabled {
-    opacity: 0.4;
-    cursor: not-allowed;
 }
 
 /* ============================================================

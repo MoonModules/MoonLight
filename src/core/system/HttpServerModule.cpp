@@ -386,21 +386,6 @@ static bool isStatePath(const char* req, const char* prefix) {
     return std::strncmp(req, prefix, n) == 0 && (req[n] == ' ' || req[n] == '?');
 }
 
-// A cheap scan of the query for a "/sd" path, which only sizes the Content-Length ceiling; parseFilePath is the real guard, downstream.
-static bool requestNamesSdPath(const char* req) {
-    const char* query = std::strchr(req, '?');
-    const char* lineEnd = std::strstr(req, "\r\n");
-    if (!query || (lineEnd && query > lineEnd)) return false;
-    const char* queryEnd = std::strchr(query, ' ');
-    char line[160];
-    const size_t len = static_cast<size_t>((queryEnd ? queryEnd : query + std::strlen(query)) - query - 1);
-    if (len >= sizeof(line)) return false;
-    std::memcpy(line, query + 1, len);
-    line[len] = '\0';
-    char path[160];
-    return HttpServerModule::parseFilePath(line, path, sizeof(path)) && platform::isSdPath(path);
-}
-
 // A module name from its path segment, percent-decoded (a space arrives as %20) up to `/` or `?`, and never '+' as a space, which keeps "A+B" reachable; its length.
 static size_t decodeModuleName(const char* name, char* out, size_t outLen) {
     size_t i = 0;
@@ -463,10 +448,10 @@ bool HttpServerModule::handleConnection(platform::TcpConnection& conn) {
         return true;
     }
     if (length == http::Length::Valid) {
-        // An /sd upload rides FAT32's own ceiling, 4 GiB-1 (UINT32_MAX), and a program image the platform's, whose otaBegin refuses one larger than its slot or a host's 256 MB.
-        const bool sdUpload = std::strncmp(req, "POST /api/file", 14) == 0 && requestNamesSdPath(req);
+        // A file upload streams to its destination, whose free space bounds it, up to FAT32's own ceiling, 4 GiB-1 (UINT32_MAX); a program image rides the platform's, whose otaBegin refuses one larger than its slot or a host's 256 MB.
+        const bool fileUpload = std::strncmp(req, "POST /api/file", 14) == 0;
         const bool imageUpload = isStreamingUpload(req) && std::strncmp(req, "POST /api/firmware/upload ", 26) == 0;
-        const uint64_t kContentLenMax = sdUpload || imageUpload ? 0xFFFFFFFFULL : 8ULL * 1024 * 1024;
+        const uint64_t kContentLenMax = fileUpload || imageUpload ? 0xFFFFFFFFULL : 8ULL * 1024 * 1024;
         // A well-formed number past the ceiling is too large, not malformed: 413, not 400.
         if (parsed > kContentLenMax) {
             sendResponse(conn, 413, "application/json",
@@ -508,11 +493,15 @@ void HttpServerModule::deferRequest(platform::TcpConnection& conn, const char* r
     if (!t) { platform::free(text); return; }
     t->kind = FileTransfer::Kind::Request;
     t->bufLen = got;
-    t->remaining = whole - got;
-    t->windowStartMs = platform::millis();
-    t->windowBytes = 0;
-    t->active = true;
-    t->conn = std::move(conn);
+    startTransfer(*t, conn, whole - got);
+}
+
+void HttpServerModule::startTransfer(FileTransfer& t, platform::TcpConnection& conn, size_t remaining) {
+    t.remaining = remaining;
+    t.windowStartMs = platform::millis();
+    t.windowBytes = 0;
+    t.active = true;
+    t.conn = std::move(conn);
 }
 
 // Whether a request names a file the embedded bundle folds into another: a JavaScript module into app.js, an imported sheet into style.css.
@@ -1000,14 +989,8 @@ void HttpServerModule::startUpload(platform::TcpConnection& conn, const char* pa
     }
     std::snprintf(uploadPath(*t), kUploadPathBytes, "%s", path);
     t->kind = FileTransfer::Kind::Upload;
-    t->remaining = contentLen - initial;
-    t->windowStartMs = platform::millis();
-    t->windowBytes = 0;
-    t->active = true;
-    t->conn = std::move(conn);
+    startTransfer(*t, conn, contentLen - initial);
 }
-
-static constexpr size_t kUploadMax = 256 * 1024;   // 256 KB: sanity bound on one upload to flash
 
 void HttpServerModule::handleWriteFile(platform::TcpConnection& conn, const char* query,
                                        const char* initialBody, size_t initialLen, size_t contentLen) {
@@ -1026,10 +1009,6 @@ void HttpServerModule::handleWriteFile(platform::TcpConnection& conn, const char
         total = platform::sdCardTotal();
         used = platform::sdCardUsed();
     } else {
-        if (contentLen > kUploadMax) {
-            sendResponse(conn, 413, "application/json", "{\"error\":\"file too large\"}");
-            return;
-        }
         total = platform::filesystemTotal();
         used = platform::filesystemUsed();
     }
@@ -1094,11 +1073,7 @@ void HttpServerModule::handleFirmwareUpload(platform::TcpConnection& conn, platf
     // The bytes that came with the request go first, at most Content-Length of them.
     const size_t initial = initialLen < contentLen ? initialLen : contentLen;
     if (initial && !t->refused && !platform::otaWrite(t->ota, reinterpret_cast<const uint8_t*>(initialBody), initial)) t->refused = true;
-    t->remaining = contentLen - initial;
-    t->windowStartMs = platform::millis();
-    t->windowBytes = 0;
-    t->active = true;
-    t->conn = std::move(conn);
+    startTransfer(*t, conn, contentLen - initial);
 }
 
 void HttpServerModule::handleRelay(platform::TcpConnection& conn, const char* query, const char* initialBody, size_t initialLen, size_t contentLen) {
@@ -1451,12 +1426,12 @@ void HttpServerModule::serveSystem(platform::TcpConnection& conn) {
     conn.write(reinterpret_cast<const uint8_t*>(header), std::strlen(header));
 
     JsonSink sink(conn);
-    // version, build and firmware first, what a peer's map reads; maxBlock is internal-only, since all-memory reports ~8 MB on PSRAM boards.
+    // version, build and firmware first, what a peer's map reads; maxBlockBytes is internal-only, since all-memory reports ~8 MB on PSRAM boards. A byte count carries its unit in its name (AIP-140), as tickTimeUs does.
     sink.appendf("{\"version\":\"%s\",\"build\":\"%s\",\"firmware\":\"%s\",", kVersion, kBuildId, kFirmwareName);
     writeDeviceSummary(sink);
     sink.appendf(
-        "\"fps\":%u,\"tickTimeUs\":%u,\"freeHeap\":%u,\"freeInternal\":%u,\"maxBlock\":%u,\"maxExec\":%u,"
-        "\"allocated\":%u,\"allocPeak\":%u,\"allocBlocks\":%u,\"uptime\":%u,\"modules\":[",
+        "\"fps\":%u,\"tickTimeUs\":%u,\"freeHeapBytes\":%u,\"freeInternalBytes\":%u,\"maxBlockBytes\":%u,\"maxExecBytes\":%u,"
+        "\"allocatedBytes\":%u,\"allocPeakBytes\":%u,\"allocBlocks\":%u,\"uptime\":%u,\"modules\":[",
         static_cast<unsigned>(scheduler_ ? scheduler_->fps() : 0),
         static_cast<unsigned>(scheduler_ ? scheduler_->tickTimeUs() : 0),
         static_cast<unsigned>(platform::freeHeap()),

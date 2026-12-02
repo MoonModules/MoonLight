@@ -35,6 +35,7 @@ public:
     /// Publish the cycle interval, the order, the palette and the overlay.
     void defineControls() override {
         controls_.addControl("interval", interval, 1, 120);
+        controls_.setUnit(controls_.count() - 1, "s");
         controls_.addControl("shuffle", shuffle);
         controls_.addControl("randomPalette", randomPalette);
         controls_.addControl("showName", showName);

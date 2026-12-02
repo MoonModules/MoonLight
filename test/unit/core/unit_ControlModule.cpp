@@ -387,6 +387,27 @@ TEST_CASE("ControlModule reports the roles a preset covers") {
     CHECK(row.find("\"roles\":[\"effects\"]") != std::string::npos);   // Effects is captured by default
 }
 
+// A pad says how much its preset holds, read from the file it lists anyway: the modules in the container, and those inside them.
+TEST_CASE("ControlModule counts the layers a preset sets and the effects and modifiers in them") {
+    Device d;
+    Device::writePreset("two layers",
+        R"({"Effects":{"$patch":"replace","Layer":{"type":"Layer","opacity":250,"Planes":{"type":"PlanesEffect","speed":60},"Mirror":{"type":"MirrorModifier"}},)"
+        R"("Layer-2":{"type":"Layer","Rain":{"type":"RainEffect"}}}})");
+    d.control->setup();
+    const std::string row = d.rowNamed("two layers");
+    CHECK(row.find("\"counts\":[2,3]") != std::string::npos);   // a control's value, `opacity` or `speed`, is no module
+}
+
+// A preset that also sets Drivers counts its layers alone: a driver is no layer.
+TEST_CASE("ControlModule counts only the Effects container's layers, whatever else a preset sets") {
+    Device d;
+    Device::writePreset("look and pins",
+        R"({"Effects":{"Layer":{"type":"Layer","Rain":{"type":"RainEffect"}}},)"
+        R"("Drivers":{"RmtLed":{"type":"RmtLedDriver"},"Preview":{"type":"PreviewDriver"}}})");
+    d.control->setup();
+    CHECK(d.rowNamed("look and pins").find("\"counts\":[1,1]") != std::string::npos);
+}
+
 // Fader 1 rides the global brightness through the same setControl primitive IR and the network bridges use.
 TEST_CASE("ControlModule fader 1 drives the global brightness") {
     Device d;

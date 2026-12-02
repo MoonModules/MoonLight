@@ -115,8 +115,11 @@ private:
                 sink.writeJsonString(dirLabel(c.live));
                 sink.append(",\"level\":");
                 sink.writeJsonString(c.live.level ? "HIGH" : "LOW");
-                sink.append(",\"drive\":");
-                sink.writeJsonString(driveLabel(c.live.driveCap));
+                // A drive strength for a pad that drives: an input-only pad has none to report.
+                if (c.live.output) {
+                    sink.append(",\"drive\":");
+                    sink.writeJsonString(driveLabel(c.live.driveCap));
+                }
             }
             sink.append("}");
         }

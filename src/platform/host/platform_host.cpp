@@ -1473,8 +1473,11 @@ size_t filesystemUsed() {
 }
 
 size_t filesystemTotal() {
-    // Host has no fixed quota; report a notional 384 KB to match the 4MB ESP32 partition.
-    return 384 * 1024;
+    // A computer's room is its disk: what MoonLight holds plus what the disk under the data folder has left. A reader keeping 32 bits clamps it there.
+    std::error_code ec;
+    const auto room = std::filesystem::space(hostFsPath("/"), ec);
+    if (ec) return 0;   // unknown: an upload's free-space check stands aside
+    return filesystemUsed() + static_cast<size_t>(room.available);
 }
 
 namespace {

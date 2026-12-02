@@ -35,7 +35,8 @@ public:
 
     /// Declare the shared debounce and the list of button rows.
     void defineControls() override {
-        controls_.addControl("debounceMs", debounceMs_, 1, 200);
+        controls_.addControl("debounce", debounceMs_, 1, 200);
+        controls_.setUnit(controls_.count() - 1, "ms");
         /// The buttons, each with a pin, its wiring, a live pressed readout and a target.
         /// @field pin The GPIO the button is wired to; -1 leaves the row unused.
         /// @field activeLow Active low for a switch to ground, the usual wiring; active high for one feeding 3V3.

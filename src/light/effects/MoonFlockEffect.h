@@ -89,10 +89,12 @@ public:
         addNotesSelect();
         controls_.addControl("growth", growth, 1, 255);
         controls_.addControl("fade", fade, 1, 60);
+        controls_.setUnit(controls_.count() - 1, "s");
         controls_.addControl("trigger", trigger, 1, 255);
         controls_.addControl("onsetGlow", onsetGlow, 0, 255);
         controls_.addControl("formEvery", formEvery, 0, 3600);
         controls_.addControl("hold", hold, 0, 120);
+        controls_.setUnit(controls_.count() - 1, "s");
         controls_.addSelect("dock", dock, kDockOptions, kDockCount);
     }
 

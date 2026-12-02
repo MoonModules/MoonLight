@@ -459,6 +459,8 @@ public:
         }
         sink.append("]");
         if (!firstActive) sink.append(",\"active\":true");
+        // How much it holds: the layers it sets in Effects, and the effects and modifiers inside them.
+        sink.appendf(",\"counts\":[%u,%u]", static_cast<unsigned>(p.counts[0]), static_cast<unsigned>(p.counts[1]));
         sink.append("}");
     }
 
@@ -899,6 +901,7 @@ private:
         bool older = false;       // written in the flat format before presets were documents
         uint8_t slot = 0;         // position on the grid (0..kMaxPresets-1), persisted in the file
         bool hasSlot = false;     // false for a file with no stored slot: assignFreeSlots places it
+        uint8_t counts[2] = {};   // the layers it sets in Effects, and the effects and modifiers inside them
     };
 
     /// A stored preset's pad: applied when it is the current preset of any role.
@@ -1027,20 +1030,42 @@ private:
         if (json::parse(body, doc)) {
             const json::JsonNode* root = doc.rootNode();
             if (root && root->type == json::JsonType::Object)
-                for (const json::JsonNode* m = doc.node(root->firstChild); m; m = doc.node(m->next)) readRootKey(p, *m);
+                for (const json::JsonNode* m = doc.node(root->firstChild); m; m = doc.node(m->next)) readRootKey(p, doc, *m);
         }
         platform::free(body);
     }
 
     /// What one root key says about a preset: the flat format's header, its pad, or a container it sets.
-    static void readRootKey(Preset& p, const json::JsonNode& m) {
+    static void readRootKey(Preset& p, const json::JsonDoc& doc, const json::JsonNode& m) {
         if (std::strcmp(m.key, "captures") == 0) p.older = true;
         if (std::strcmp(m.key, kSlotKey) == 0 && m.type == json::JsonType::Int) {
             p.hasSlot = m.intValue >= 0 && m.intValue < kMaxPresets;
             p.slot = p.hasSlot ? static_cast<uint8_t>(m.intValue) : 0;
         }
         for (uint8_t r = 0; m.type == json::JsonType::Object && r < kCaptureCount; r++)
-            if (std::strcmp(m.key, kCapturable[r]) == 0) p.roles |= 1u << r;
+            if (std::strcmp(m.key, kCapturable[r]) == 0) {
+                p.roles |= 1u << r;
+                // The Effects container alone: its layers and their modules are what an effects pad names.
+                if (r == kEffectsRole) countModules(p, doc, m);
+            }
+    }
+
+    /// Whether a document node is a module: an object that names its type, as every module in a state document does.
+    static bool isModuleNode(const json::JsonDoc& doc, const json::JsonNode& n) {
+        if (n.type != json::JsonType::Object) return false;
+        for (const json::JsonNode* k = doc.node(n.firstChild); k; k = doc.node(k->next))
+            if (k->key && std::strcmp(k->key, "type") == 0) return true;
+        return false;
+    }
+
+    /// Count the layers an Effects container sets and the modules inside them, while the file is parsed anyway, so a pad can say how much it holds.
+    static void countModules(Preset& p, const json::JsonDoc& doc, const json::JsonNode& container) {
+        for (const json::JsonNode* c = doc.node(container.firstChild); c; c = doc.node(c->next)) {
+            if (!isModuleNode(doc, *c)) continue;
+            if (p.counts[0] < UINT8_MAX) p.counts[0]++;
+            for (const json::JsonNode* g = doc.node(c->firstChild); g; g = doc.node(g->next))
+                if (isModuleNode(doc, *g) && p.counts[1] < UINT8_MAX) p.counts[1]++;
+        }
     }
 
     /// A preset file whole, on the heap (caller frees), or null when absent, empty or past the cap.

@@ -227,7 +227,7 @@ TEST_CASE("ParallelLedDriver: the ring's settings are declared, hidden, without 
     RegistryScope registry;
     mm::ParallelLedDriver d;
     d.defineControls();
-    for (const char* name : {"shiftOverclock", "useRing", "ringSnapshot", "ringAuto", "ringRows", "ringBufs", "ringPadUs"}) {
+    for (const char* name : {"shiftOverclock", "useRing", "ringSnapshot", "ringAuto", "ringRows", "ringBufs", "ringPad"}) {
         CAPTURE(name);
         const int idx = mm::controlIndex(d, name);
         REQUIRE(idx >= 0);

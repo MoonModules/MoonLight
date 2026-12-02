@@ -85,6 +85,7 @@ public:
         controls_.setAdvanced(controls_.count() - 1);
         // Zero lifts any prior cap rather than leaving it sticky.
         controls_.addControl("txPowerSetting", txPowerSetting_, 0, 21);
+        controls_.setUnit(controls_.count() - 1, "dBm");
         controls_.setHidden(controls_.count() - 1, !radioOn_);
         controls_.setAdvanced(controls_.count() - 1);
     }

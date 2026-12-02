@@ -69,6 +69,7 @@ public:
         controls_.addSelect("fit", fit, kFits, kFitCount);
         controls_.addSelect("sampling", sampling, kSamplings, kSamplingCount);
         controls_.addControl("edgeDepth", edgeDepth, 0, 50);
+        controls_.setUnit(controls_.count() - 1, "%");
         controls_.addControl("smoothing", smoothing, 0, 255);
         controls_.addControl("snapAbove", snapAbove, 0, 255);
         controls_.setHidden(static_cast<uint8_t>(controls_.count() - 1), smoothing == 0);

@@ -235,9 +235,12 @@ GpioLiveState gpioLiveState(uint8_t gpio) {
     if (!GPIO_IS_VALID_GPIO(gpio)) return s;   // valid=false → the map omits the live columns
     s.valid = true;
     s.level = gpio_get_level(static_cast<gpio_num_t>(gpio)) != 0;   // reads the pad, see the wire
-    gpio_drive_cap_t cap = GPIO_DRIVE_CAP_DEFAULT;
-    gpio_get_drive_capability(static_cast<gpio_num_t>(gpio), &cap);
-    s.driveCap = static_cast<uint8_t>(cap);    // 0..3 = WEAK / MEDIUM / STRONG / STRONGEST
+    // An input-only pad has no driver to read: the SDK logs an error each call and leaves the default.
+    if (GPIO_IS_VALID_OUTPUT_GPIO(gpio)) {
+        gpio_drive_cap_t cap = GPIO_DRIVE_CAP_DEFAULT;
+        gpio_get_drive_capability(static_cast<gpio_num_t>(gpio), &cap);
+        s.driveCap = static_cast<uint8_t>(cap);    // 0..3 = WEAK / MEDIUM / STRONG / STRONGEST
+    }
     // Live pin DIRECTION off the pad config, the role's intent aside: a role that should drive but reads back as input is a dead driver or wire fault, the mismatch the map flags.
     gpio_io_config_t io = {};
     if (gpio_get_io_config(static_cast<gpio_num_t>(gpio), &io) == ESP_OK) {

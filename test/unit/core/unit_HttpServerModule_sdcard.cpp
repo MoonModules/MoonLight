@@ -441,7 +441,7 @@ TEST_CASE("DELETE /api/dir on the card root spelled with extra slashes is refuse
     http.release();
 }
 
-// A relative path reaches the card as "/sd/...", so its upload gets the card's size limit, not flash's 8 MB: past the card's free space is 507, not 413.
+// A relative path reaches the card as "/sd/...", so its upload is bounded by the card's free space: past it is 507.
 TEST_CASE("an upload to a relative sd/ path gets the card's size limit") {
     SdFixture fix;
     mm::platform::setTestSdCardTotal(500);

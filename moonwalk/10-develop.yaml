@@ -240,7 +240,7 @@ processes:
         say: Check the heap on a refused compile.
         when: { call: { operation: getSystem } }
         detail: |
-          `codegen failed` on a classic ESP32 is usually memory, not the compiler: the same script lowers on the host. Read `freeInternal` and `maxBlock` before you theorize about registers or the emitter, and when the host and the device disagree on identical input, make the device name which guard fired.
+          `codegen failed` on a classic ESP32 is usually memory, not the compiler: the same script lowers on the host. Read `freeInternalBytes` and `maxBlockBytes` before you theorize about registers or the emitter, and when the host and the device disagree on identical input, make the device name which guard fired.
       - id: repeat
         say: Repeat until the product owner approves.
         when: { manual: "Each round uploads, reads back and reads the status." }
