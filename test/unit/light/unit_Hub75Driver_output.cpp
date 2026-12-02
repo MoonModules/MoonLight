@@ -776,6 +776,37 @@ TEST_CASE("Hub75Driver on ESP32 refuses unequal panels, unmarked oversized walls
     }
 }
 
+TEST_CASE("Hub75Driver derives clean chains from named PanelsLayout chains with circle shape and from rotated placed panels") {
+    mm::PortGuard guard;
+    const auto checkOpenChain = [](auto setup) {
+        auto rig = makeBusRig(setup);
+        CHECK(rig->driver.severity() == mm::MoonModule::Severity::Status);
+        CHECK(std::string(rig->driver.status()).find("32x32 (2x 16x32), 1/16 scan") != std::string::npos);
+        CHECK(rig->driver.dynamicBytes() == 2u * 16u * 32u * 3u);
+        return rig;
+    };
+    {
+        // 1x2 U-loop stack of 16x32 panels with named chain + rotateP + circle shape on Layouts.
+        mm::PanelsLayout wall;
+        wall.horizontalPanels = 1; wall.verticalPanels = 2;
+        wall.chain = mm::PanelsLayout::kChainTopLeftSerpentine;
+        wall.rotateP = true;
+        wall.panelWidth = 16; wall.panelHeight = 32; wall.snake = false;
+        auto rig = checkOpenChain([&](mm::Layouts& l) { l.shape = mm::kShapeCircle; l.addChild(&wall); });
+        rig->layouts.removeChild(&wall);
+    }
+    {
+        // Two 16x32 panels placed individually with mixed 0 deg and 90 deg rotation.
+        mm::PanelLayout a, b;
+        a.panelWidth = b.panelWidth = 16; a.panelHeight = b.panelHeight = 32;
+        a.snake = b.snake = false;
+        b.positionX = 16; b.rotate = mm::kRot90;
+        auto rig = checkOpenChain([&](mm::Layouts& l) { l.addChild(&a); l.addChild(&b); });
+        rig->layouts.removeChild(&b);
+        rig->layouts.removeChild(&a);
+    }
+}
+
 TEST_CASE("Hub75Driver refuses incomplete panel geometry until the layout records the whole chain") {
     mm::PortGuard guard;
     struct RestoreAlloc { ~RestoreAlloc() { mm::platform::setTestMaxAllocBlock(0); } } restore;

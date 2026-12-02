@@ -10,6 +10,10 @@
      "text": "Disabling a layout removes its lights and the layouts after it shift down. Reordering by drag and drop shifts them too. Both move Art-Net universe assignments, so disable the driver to keep a mapping stable."
     },
     {
+     "title": "Whole-wall orientation and shape",
+     "text": "`rotate` and `mirror` turn or flip the assembled wall around its bounding box at mapping-build time, at zero per-frame cost. `shape` inscribes a rectangle, circle or ellipse in the wall's box and turns lights outside into dark gaps while keeping wire order intact."
+    },
+    {
      "title": "The status line",
      "text": "It reports the total light count and the physical bounding box. A dense grid's count equals its box volume, so a smaller count signals a sparse layout."
     },
@@ -20,6 +24,15 @@
    ],
    "image": "https://moonmodules.org/MoonLight/assets/core/Layouts.png",
    "controls": {
+    "rotate": {
+     "line": "Whole-wall quarter-turn clockwise rotation around the wall's box."
+    },
+    "mirror": {
+     "line": "Whole-wall reflection across the wall's box after rotation."
+    },
+    "shape": {
+     "line": "Shape inscribed in the wall's box, masking outside lights as gaps."
+    },
     "superSync": {
      "line": "Whether this device draws its part of its groups' wall: a-wall-of-several-devices."
     },
@@ -329,6 +342,21 @@
    "controls": {
     "scale": {
      "line": "The overall size: the spacing out from each lamp's center."
+    },
+    "positionX": {
+     "line": "Placement offset along x, in lights."
+    },
+    "positionY": {
+     "line": "Placement offset along y, in lights."
+    },
+    "positionZ": {
+     "line": "Placement offset along z, in lights."
+    },
+    "rotate": {
+     "line": "Quarter-turn clockwise rotation around this layout's own box."
+    },
+    "mirror": {
+     "line": "Reflection across this layout's own box after rotation."
     }
    },
    "role": "layout",
@@ -372,6 +400,21 @@
     },
     "snakeZ": {
      "line": "Whether z snakes."
+    },
+    "positionX": {
+     "line": "Placement offset along x, in lights."
+    },
+    "positionY": {
+     "line": "Placement offset along y, in lights."
+    },
+    "positionZ": {
+     "line": "Placement offset along z, in lights."
+    },
+    "rotate": {
+     "line": "Quarter-turn clockwise rotation around this layout's own box."
+    },
+    "mirror": {
+     "line": "Reflection across this layout's own box after rotation."
     }
    },
    "role": "layout",
@@ -395,6 +438,21 @@
     },
     "depth": {
      "line": "Its extent on z."
+    },
+    "positionX": {
+     "line": "Placement offset along x, in lights."
+    },
+    "positionY": {
+     "line": "Placement offset along y, in lights."
+    },
+    "positionZ": {
+     "line": "Placement offset along z, in lights."
+    },
+    "rotate": {
+     "line": "Quarter-turn clockwise rotation around this layout's own box."
+    },
+    "mirror": {
+     "line": "Reflection across this layout's own box after rotation."
     }
    },
    "role": "layout",
@@ -420,6 +478,21 @@
    "controls": {
     "script": {
      "line": "Which `.mll` script runs, picked from the library and edited here."
+    },
+    "positionX": {
+     "line": "Placement offset along x, in lights."
+    },
+    "positionY": {
+     "line": "Placement offset along y, in lights."
+    },
+    "positionZ": {
+     "line": "Placement offset along z, in lights."
+    },
+    "rotate": {
+     "line": "Quarter-turn clockwise rotation around this layout's own box."
+    },
+    "mirror": {
+     "line": "Reflection across this layout's own box after rotation."
     }
    },
    "role": "layout",
@@ -440,6 +513,9 @@
     },
     "verticalPanels": {
      "line": "How many panels down."
+    },
+    "chain": {
+     "line": "Named panel chain order; custom reveals the per-axis controls below."
     },
     "wiringOrderP": {
      "line": "Which axis the panel grid walks first."
@@ -473,6 +549,21 @@
     },
     "snake": {
      "line": "Serpentine inside each panel: alternate lines run in reverse."
+    },
+    "positionX": {
+     "line": "Placement offset along x, in lights."
+    },
+    "positionY": {
+     "line": "Placement offset along y, in lights."
+    },
+    "positionZ": {
+     "line": "Placement offset along z, in lights."
+    },
+    "rotate": {
+     "line": "Quarter-turn clockwise rotation around this layout's own box."
+    },
+    "mirror": {
+     "line": "Reflection across this layout's own box after rotation."
     }
    },
    "role": "layout",
@@ -492,6 +583,21 @@
     },
     "nrOfLightsPerGourd": {
      "line": "Lights per gourd when one gourd is one light."
+    },
+    "positionX": {
+     "line": "Placement offset along x, in lights."
+    },
+    "positionY": {
+     "line": "Placement offset along y, in lights."
+    },
+    "positionZ": {
+     "line": "Placement offset along z, in lights."
+    },
+    "rotate": {
+     "line": "Quarter-turn clockwise rotation around this layout's own box."
+    },
+    "mirror": {
+     "line": "Reflection across this layout's own box after rotation."
     }
    },
    "role": "layout",
@@ -557,6 +663,21 @@
        "url": "https://moonmodules.org/MoonLight/reference/tests.html#networkreceiveeffect:live:scenario_NetworkReceive_two_boards"
       }
      ]
+    },
+    "positionX": {
+     "line": "Placement offset along x, in lights."
+    },
+    "positionY": {
+     "line": "Placement offset along y, in lights."
+    },
+    "positionZ": {
+     "line": "Placement offset along z, in lights."
+    },
+    "rotate": {
+     "line": "Quarter-turn clockwise rotation around this layout's own box."
+    },
+    "mirror": {
+     "line": "Reflection across this layout's own box after rotation."
     }
    },
    "role": "layout",
@@ -589,6 +710,21 @@
     },
     "blackStart": {
      "line": "The first dark column."
+    },
+    "positionX": {
+     "line": "Placement offset along x, in lights."
+    },
+    "positionY": {
+     "line": "Placement offset along y, in lights."
+    },
+    "positionZ": {
+     "line": "Placement offset along z, in lights."
+    },
+    "rotate": {
+     "line": "Quarter-turn clockwise rotation around this layout's own box."
+    },
+    "mirror": {
+     "line": "Reflection across this layout's own box after rotation."
     }
    },
    "role": "layout",
@@ -621,6 +757,21 @@
     },
     "snake": {
      "line": "Serpentine wiring: alternate lines run in reverse."
+    },
+    "positionX": {
+     "line": "Placement offset along x, in lights."
+    },
+    "positionY": {
+     "line": "Placement offset along y, in lights."
+    },
+    "positionZ": {
+     "line": "Placement offset along z, in lights."
+    },
+    "rotate": {
+     "line": "Quarter-turn clockwise rotation around this layout's own box."
+    },
+    "mirror": {
+     "line": "Reflection across this layout's own box after rotation."
     }
    },
    "role": "layout",
@@ -655,6 +806,21 @@
     },
     "centerY": {
      "line": "The center's y before scaling; 0 places the ring by its size."
+    },
+    "positionX": {
+     "line": "Placement offset along x, in lights."
+    },
+    "positionY": {
+     "line": "Placement offset along y, in lights."
+    },
+    "positionZ": {
+     "line": "Placement offset along z, in lights."
+    },
+    "rotate": {
+     "line": "Quarter-turn clockwise rotation around this layout's own box."
+    },
+    "mirror": {
+     "line": "Reflection across this layout's own box after rotation."
     }
    },
    "role": "layout",
@@ -677,6 +843,21 @@
     },
     "angleFirst": {
      "line": "The angle light 0 of each ring sits at, in degrees."
+    },
+    "positionX": {
+     "line": "Placement offset along x, in lights."
+    },
+    "positionY": {
+     "line": "Placement offset along y, in lights."
+    },
+    "positionZ": {
+     "line": "Placement offset along z, in lights."
+    },
+    "rotate": {
+     "line": "Quarter-turn clockwise rotation around this layout's own box."
+    },
+    "mirror": {
+     "line": "Reflection across this layout's own box after rotation."
     }
    },
    "role": "layout",
@@ -702,6 +883,21 @@
     },
     "reversed order": {
      "line": "Wire it top to bottom rather than bottom to top."
+    },
+    "positionX": {
+     "line": "Placement offset along x, in lights."
+    },
+    "positionY": {
+     "line": "Placement offset along y, in lights."
+    },
+    "positionZ": {
+     "line": "Placement offset along z, in lights."
+    },
+    "rotate": {
+     "line": "Quarter-turn clockwise rotation around this layout's own box."
+    },
+    "mirror": {
+     "line": "Reflection across this layout's own box after rotation."
     }
    },
    "role": "layout",
@@ -727,6 +923,21 @@
     },
     "reversed order": {
      "line": "Wire it right to left rather than left to right."
+    },
+    "positionX": {
+     "line": "Placement offset along x, in lights."
+    },
+    "positionY": {
+     "line": "Placement offset along y, in lights."
+    },
+    "positionZ": {
+     "line": "Placement offset along z, in lights."
+    },
+    "rotate": {
+     "line": "Quarter-turn clockwise rotation around this layout's own box."
+    },
+    "mirror": {
+     "line": "Reflection across this layout's own box after rotation."
     }
    },
    "role": "layout",
@@ -741,6 +952,21 @@
    "controls": {
     "radius": {
      "line": "The shell's radius, in lights."
+    },
+    "positionX": {
+     "line": "Placement offset along x, in lights."
+    },
+    "positionY": {
+     "line": "Placement offset along y, in lights."
+    },
+    "positionZ": {
+     "line": "Placement offset along z, in lights."
+    },
+    "rotate": {
+     "line": "Quarter-turn clockwise rotation around this layout's own box."
+    },
+    "mirror": {
+     "line": "Reflection across this layout's own box after rotation."
     }
    },
    "role": "layout",
@@ -763,6 +989,21 @@
     },
     "height": {
      "line": "The vertical rise from base to tip."
+    },
+    "positionX": {
+     "line": "Placement offset along x, in lights."
+    },
+    "positionY": {
+     "line": "Placement offset along y, in lights."
+    },
+    "positionZ": {
+     "line": "Placement offset along z, in lights."
+    },
+    "rotate": {
+     "line": "Quarter-turn clockwise rotation around this layout's own box."
+    },
+    "mirror": {
+     "line": "Reflection across this layout's own box after rotation."
     }
    },
    "role": "layout",
@@ -786,6 +1027,21 @@
     },
     "reversed": {
      "line": "Wire each tube from its top."
+    },
+    "positionX": {
+     "line": "Placement offset along x, in lights."
+    },
+    "positionY": {
+     "line": "Placement offset along y, in lights."
+    },
+    "positionZ": {
+     "line": "Placement offset along z, in lights."
+    },
+    "rotate": {
+     "line": "Quarter-turn clockwise rotation around this layout's own box."
+    },
+    "mirror": {
+     "line": "Reflection across this layout's own box after rotation."
     }
    },
    "role": "layout",
@@ -810,6 +1066,21 @@
     },
     "ledsPerSpoke": {
      "line": "How many lights each spoke carries."
+    },
+    "positionX": {
+     "line": "Placement offset along x, in lights."
+    },
+    "positionY": {
+     "line": "Placement offset along y, in lights."
+    },
+    "positionZ": {
+     "line": "Placement offset along z, in lights."
+    },
+    "rotate": {
+     "line": "Quarter-turn clockwise rotation around this layout's own box."
+    },
+    "mirror": {
+     "line": "Reflection across this layout's own box after rotation."
     }
    },
    "role": "layout",
@@ -6119,7 +6390,7 @@
    "title": "Layouts",
    "base": "LayoutBase",
    "line": "A layout says where the lights physically are: it maps each light's index to an (x, y, z) position, the shape an [effect](https://moonmodules.org/MoonLight/moonmodules/light/effects.html) draws onto and a [driver](https://moonmodules.org/MoonLight/moonmodules/light/drivers.html) sends out.",
-   "summary": "The [Layouts](https://moonmodules.org/MoonLight/moonmodules/light/supporting.html#layouts) container holds one or more layouts and composes them into one coordinate space, which a [Layer](https://moonmodules.org/MoonLight/moonmodules/light/supporting.html#layer) renders over. The container itself takes no controls.\n\nEach card's emoji are its tags, as the [tag emoji legend](https://moonmodules.org/MoonLight/explanation/architecture/index.html#tag-emoji-legend) explains.",
+   "summary": "The [Layouts](https://moonmodules.org/MoonLight/moonmodules/light/supporting.html#layouts) container holds one or more layouts and composes them into one coordinate space, which a [Layer](https://moonmodules.org/MoonLight/moonmodules/light/supporting.html#layer) renders over. Each layout carries expert-mode placement controls so separate layouts combine in space without overlapping.\n\nEach card's emoji are its tags, as the [tag emoji legend](https://moonmodules.org/MoonLight/explanation/architecture/index.html#tag-emoji-legend) explains.",
    "videos": [
     {
      "video": "https://moonmodules.org/MoonLight/assets/moontube/05-layouts.webm",

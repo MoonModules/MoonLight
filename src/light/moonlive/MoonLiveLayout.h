@@ -66,7 +66,7 @@ public:
     Dim dimensions() const override { return script_.dimensions(); }
 
     /// Publish the script name, and every control the script declares.
-    void defineControls() override {
+    void defineLayoutControls() override {
         // The script's name rather than its text, so a module costs bytes instead of a kilobyte; empty on a fresh card, it places no lights until one is named.
         controls_.addFilePath("script", script_.buffer(), script_.bufferSize(),
                               moonlive::kLayoutPick);

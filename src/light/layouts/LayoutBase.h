@@ -3,8 +3,9 @@
 /// One include writes a layout: the base plus the maths a coordinate placement reaches for.
 
 #include "core/module/MoonModule.h"
-#include "light/util/light_types.h" // lengthType, nrOfLightsType, Coord3D
-#include "core/util/math8.h"        // sin8/cos8/atan2_8, integer trig for circular layouts
+#include "light/layouts/LayoutTransform.h"  // LayoutBox, BoxTransform, kRotateOptions, kMirrorOptions
+#include "light/util/light_types.h"         // lengthType, nrOfLightsType, Coord3D
+#include "core/util/math8.h"                // sin8/cos8/atan2_8, integer trig for circular layouts
 
 #include <cmath>              // sinf/cosf/fmodf, float trig where a layout needs it
 #include <cstdint>          // fixed-width ints
@@ -73,26 +74,51 @@ struct LightEmitter {
     }
     /// Place a whole layout as the next part, shifted by (dx, dy, dz), its numbering continuing this one's and its gaps and panel markers forwarded.
     void place(const LayoutBase& part, lengthType dx = 0, lengthType dy = 0, lengthType dz = 0);
+    /// Place a layout applying its own placement (position, rotation, mirror); untransformed layouts run in one pass, rotated or mirrored ones measure their box first.
+    void placePlaced(const LayoutBase& part);
+
+private:
+    void emitPart(const LayoutBase& part, const LayoutBox& box, const BoxTransform& xform, lengthType oz, bool rotated);
 };
 
 /// A layout says where the lights physically are: it maps each light's index to an (x, y, z) position, the shape an [effect](https://moonmodules.org/MoonLight/moonmodules/light/effects.html) draws onto and a [driver](https://moonmodules.org/MoonLight/moonmodules/light/drivers.html) sends out.
 /// @video 05-layouts.webm Layouts: a grid, a ring, a spiral, a cube, tubes, and two written in MoonLive.
 ///
-/// The @ref Layouts container holds one or more layouts and composes them into one coordinate space, which a @ref Layer renders over. The container itself takes no controls.
+/// The @ref Layouts container holds one or more layouts and composes them into one coordinate space, which a @ref Layer renders over. Each layout carries expert-mode placement controls so separate layouts combine in space without overlapping.
 ///
 /// Each card's emoji are its tags, as the [tag emoji legend](https://moonmodules.org/MoonLight/explanation/architecture/index.html#tag-emoji-legend) explains.
 ///
 /// @technical
 ///
-/// A concrete layout implements `lightCount` and `placeLights` directly. Every layout control changes the light count, so any change rebuilds the pipeline.
+/// A concrete layout implements `lightCount`, `placeLights`, and `defineLayoutControls`. Every layout control changes the mapping, so any change rebuilds the pipeline.
 ///
 /// A wiring control, reversed, serpentine or an axis order, changes only the order the lights are emitted in, never a light's coordinate: the order is what the driver's index means. A layout counts by running its own walk without a sink, so the count and the lights cannot disagree. Float trig is fine here, since placement runs at rebuild, never in the render loop.
 ///
-/// A layout can be built from others: it makes one, sets its public settings and places it through `LightEmitter::place` as the next part, its numbering continuing. The Layouts container places its children the same way. CarLights and Rings241 are made of rings, Tubes of columns, Panels of panels and GridBlacks of a grid.
+/// A layout can be built from others: it makes one, sets its public settings and places it through `LightEmitter::place` as the next part, its numbering continuing. The Layouts container places its children through `LightEmitter::placePlaced`, applying each child's placement at build time. CarLights and Rings241 are made of rings, Tubes of columns, Panels of panels and GridBlacks of a grid.
 class LayoutBase : public MoonModule {
 public:
+    /// Placement offset along x, in lights.
+    lengthType positionX = 0;
+    /// Placement offset along y, in lights.
+    lengthType positionY = 0;
+    /// Placement offset along z, in lights.
+    lengthType positionZ = 0;
+    /// Quarter-turn clockwise rotation around this layout's own box.
+    uint8_t rotate = kRot0;
+    /// Reflection across this layout's own box after rotation.
+    uint8_t mirror = kMirrorNone;
+
     /// A layout, so the Layouts container accepts it as a child.
     ModuleRole role() const MM_NONBLOCKING override { return ModuleRole::Layout; }
+    /// Publish this layout's own controls followed by the expert-mode placement controls.
+    void defineControls() final {
+        defineLayoutControls();
+        addPlacementControls();
+    }
+    /// A layout's own controls, added ahead of placement; this is what each concrete layout overrides.
+    virtual void defineLayoutControls() {}
+    /// Whether this layout rotates or mirrors around its own box and therefore needs a box-measuring pass.
+    bool hasPlacementTransform() const { return rotate != kRot0 || mirror != kMirrorNone; }
     /// How many physical lights this layout places.
     virtual nrOfLightsType lightCount() const = 0;
     /// Emit every light's position into the sink, in physical index order.
@@ -111,31 +137,68 @@ public:
         constexpr uint64_t kMax = std::numeric_limits<nrOfLightsType>::max();
         return static_cast<nrOfLightsType>(n > kMax ? kMax : n);
     }
+
+private:
+    /// Append the expert-mode placement controls after the layout's own controls.
+    void addPlacementControls() {
+        const uint8_t first = controls_.count();
+        controls_.addControl("positionX", positionX, 0, 3840);
+        controls_.addControl("positionY", positionY, 0, 2160);
+        controls_.addControl("positionZ", positionZ, 0, 2160);
+        for (uint8_t i = first; i < controls_.count(); i++) controls_.setNumberField(i);
+        controls_.addSelect("rotate", rotate, kRotateOptions, kRotateCount);
+        controls_.addSelect("mirror", mirror, kMirrorOptions, kMirrorCount);
+        for (uint8_t i = first; i < controls_.count(); i++) controls_.setAdvanced(i);
+    }
 };
 
-inline void LightEmitter::place(const LayoutBase& part, lengthType dx, lengthType dy, lengthType dz) {
-    if (!sink) {
-        idx += part.lightCount();
-        return;
-    }
+inline void LightEmitter::emitPart(const LayoutBase& part, const LayoutBox& box,
+                                   const BoxTransform& xform, lengthType oz, bool rotated) {
     const uint32_t start = idx;
     const uint32_t expected = part.lightCount();
-    struct Relay { LightEmitter* out; lengthType dx, dy, dz; };
-    Relay relay{this, dx, dy, dz};
+    struct Relay { LightEmitter* out; LayoutBox box; BoxTransform xform; lengthType oz; bool rotated; };
+    Relay relay{this, box, xform, oz, rotated};
     part.placeLights(CoordSink{
         [](void* c, nrOfLightsType, lengthType x, lengthType y, lengthType z) {
             auto* r = static_cast<Relay*>(c);
-            r->out->addLight(static_cast<lengthType>(x + r->dx), static_cast<lengthType>(y + r->dy), static_cast<lengthType>(z + r->dz));
+            mapPartCoord(r->box, r->xform, r->rotated, x, y);
+            r->out->addLight(x, y, static_cast<lengthType>(z + r->oz));
         },
         [](void* c, nrOfLightsType, lengthType x, lengthType y, lengthType z) {
             auto* r = static_cast<Relay*>(c);
-            r->out->addGap(static_cast<lengthType>(x + r->dx), static_cast<lengthType>(y + r->dy), static_cast<lengthType>(z + r->dz));
+            mapPartCoord(r->box, r->xform, r->rotated, x, y);
+            r->out->addGap(x, y, static_cast<lengthType>(z + r->oz));
         },
         &relay,
         [](void* c) {
             static_cast<Relay*>(c)->out->nextPanel();
         }});
     if (idx < start + expected) idx = start + expected;
+}
+
+inline void LightEmitter::place(const LayoutBase& part, lengthType dx, lengthType dy, lengthType dz) {
+    if (!sink) { idx += part.lightCount(); return; }
+    emitPart(part, LayoutBox{}, {kRot0, kMirrorNone, dx, dy}, dz, false);
+}
+
+inline void LightEmitter::placePlaced(const LayoutBase& part) {
+    if (!part.hasPlacementTransform()) {
+        place(part, part.positionX, part.positionY, part.positionZ);
+        return;
+    }
+    if (!sink) { idx += part.lightCount(); return; }
+    // Pass 1: measure the child's own 2D box (including gaps) so rotation and mirror stay anchored at its corner.
+    LayoutBox box;
+    part.placeLights(CoordSink{
+        [](void* c, nrOfLightsType, lengthType x, lengthType y, lengthType) {
+            static_cast<LayoutBox*>(c)->include(x, y);
+        },
+        nullptr, &box});
+    if (!box.any) {
+        idx += part.lightCount();
+        return;
+    }
+    emitPart(part, box, {part.rotate, part.mirror, part.positionX, part.positionY}, part.positionZ, true);
 }
 
 } // namespace mm

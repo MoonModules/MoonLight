@@ -33,7 +33,7 @@ public:
     bool snake = true;
 
     /// The controls a user sets on the card.
-    void defineControls() override {
+    void defineLayoutControls() override {
         // Geometry only, its ranges clamped to what the coordinate type holds.
         controls_.addControl("panelWidth",  panelWidth,  1, 512);
         controls_.addControl("panelHeight", panelHeight, 1, 512);

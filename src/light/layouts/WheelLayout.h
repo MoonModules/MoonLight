@@ -24,7 +24,7 @@ public:
     uint16_t ledsPerSpoke = 10;
 
     /// The controls a user sets on the card.
-    void defineControls() override {
+    void defineLayoutControls() override {
         controls_.addControl("spokes", spokes, 2, 64);
         controls_.addControl("ledsPerSpoke", ledsPerSpoke, 1, 256);
     }

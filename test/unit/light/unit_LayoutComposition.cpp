@@ -10,6 +10,7 @@
 #include "light/layouts/TubesLayout.h"
 #include "layout_lights.h"   // Light, lightsOf
 
+#include <cstring>
 #include <tuple>
 #include <vector>
 
@@ -215,5 +216,56 @@ TEST_CASE("PanelsLayout rotateP rotates even-sized serpentine panels 180 degrees
     CHECK(h[8] == Light{3, 3, 0});
     for (size_t k = 0; k < 8; k++) {
         CHECK(h[8 + k] == Light{static_cast<mm::lengthType>(2 + (1 - h[k].x)), static_cast<mm::lengthType>(3 - h[k].y), 0});
+    }
+}
+
+TEST_CASE("PanelsLayout named chain patterns walk all 8 orders, rotate odd wire passes, and hide custom outer controls") {
+    struct Case {
+        uint8_t chain;
+        std::vector<std::tuple<int, int>> tiles;   // expected (px, py) tile order on a 2x3 wall
+    };
+    const std::vector<Case> cases = {
+        {mm::PanelsLayout::kChainTopLeftSerpentine,     {{0,0},{1,0}, {1,1},{0,1}, {0,2},{1,2}}},
+        {mm::PanelsLayout::kChainTopRightSerpentine,    {{1,0},{0,0}, {0,1},{1,1}, {1,2},{0,2}}},
+        {mm::PanelsLayout::kChainBottomLeftSerpentine,  {{0,2},{1,2}, {1,1},{0,1}, {0,0},{1,0}}},
+        {mm::PanelsLayout::kChainBottomRightSerpentine, {{1,2},{0,2}, {0,1},{1,1}, {1,0},{0,0}}},
+        {mm::PanelsLayout::kChainTopLeftRows,           {{0,0},{1,0}, {0,1},{1,1}, {0,2},{1,2}}},
+        {mm::PanelsLayout::kChainTopRightRows,          {{1,0},{0,0}, {1,1},{0,1}, {1,2},{0,2}}},
+        {mm::PanelsLayout::kChainBottomLeftRows,        {{0,2},{1,2}, {0,1},{1,1}, {0,0},{1,0}}},
+        {mm::PanelsLayout::kChainBottomRightRows,       {{1,2},{0,2}, {1,1},{0,1}, {1,0},{0,0}}},
+    };
+    for (const auto& tc : cases) {
+        CAPTURE(tc.chain);
+        mm::PanelsLayout wall;
+        wall.horizontalPanels = 2; wall.verticalPanels = 3;
+        wall.panelWidth = 4; wall.panelHeight = 2;
+        wall.snake = false;
+        wall.chain = tc.chain;
+        wall.rotateP = true;
+        const auto pts = lightsOf(wall);
+        REQUIRE(pts.size() == 48);
+        for (size_t i = 0; i < 6; i++) {
+            const auto [px, py] = tc.tiles[i];
+            const bool oddPass = ((i / 2) & 1) != 0;
+            const mm::lengthType ex = static_cast<mm::lengthType>(px * 4 + (oddPass ? 3 : 0));
+            const mm::lengthType ey = static_cast<mm::lengthType>(py * 2 + (oddPass ? 1 : 0));
+            CHECK(pts[i * 8] == Light{ex, ey, 0});
+        }
+    }
+
+    // Named chains hide the four custom outer controls while keeping rotateP visible in normal mode.
+    mm::PanelsLayout wall;
+    wall.chain = mm::PanelsLayout::kChainBottomLeftSerpentine;
+    wall.defineControls();
+    for (uint8_t i = 0; i < wall.controls().count(); i++) {
+        const auto& c = wall.controls()[i];
+        if (std::strcmp(c.name, "wiringOrderP") == 0 || std::strcmp(c.name, "X++P") == 0 ||
+            std::strcmp(c.name, "Y++P") == 0 || std::strcmp(c.name, "snakeP") == 0) {
+            CHECK(c.hidden);
+        }
+        if (std::strcmp(c.name, "rotateP") == 0 || std::strcmp(c.name, "chain") == 0) {
+            CHECK_FALSE(c.hidden);
+            CHECK(c.minMode == mm::kModeUser);
+        }
     }
 }

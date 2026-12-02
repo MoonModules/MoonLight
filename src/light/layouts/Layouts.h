@@ -7,8 +7,9 @@
 #include "core/system/Devices.h"    // this device's place in a wall, and the wall its groups make
 #include "light/util/light_types.h" // lengthType, nrOfLightsType
 
-#include <cstdio> // std::snprintf for the status line
-#include <limits> // the most lights a boot outside safe mode places
+#include <cstdio>  // std::snprintf for the status line
+#include <cstring> // std::strcmp in affectsPrepare
+#include <limits>  // the most lights a boot outside safe mode places
 
 namespace mm {
 
@@ -24,6 +25,10 @@ namespace mm {
 ///
 /// Disabling a layout removes its lights and the layouts after it shift down. Reordering by drag and drop shifts them too. Both move Art-Net universe assignments, so disable the driver to keep a mapping stable.
 ///
+/// ## Whole-wall orientation and shape
+///
+/// `rotate` and `mirror` turn or flip the assembled wall around its bounding box at mapping-build time, at zero per-frame cost. `shape` inscribes a rectangle, circle or ellipse in the wall's box and turns lights outside into dark gaps while keeping wire order intact.
+///
 /// ## The status line
 ///
 /// It reports the total light count and the physical bounding box. A dense grid's count equals its box volume, so a smaller count signals a sparse layout.
@@ -38,7 +43,7 @@ namespace mm {
 ///
 /// ## The container owns coordinate iteration
 ///
-/// `placeLights` walks each enabled child's coordinates, offsetting the physical indices, so sixteen strips making one panel address as a single run and a layer builds its mapping from them.
+/// `placeLights` walks each enabled child through `LightEmitter::placePlaced`, offsetting physical indices and applying each child's placement, then applies the container's whole-wall rotation, mirror and shape mask.
 ///
 /// ## Disabling and reordering shift indices
 ///
@@ -54,6 +59,13 @@ public:
     /// The child role this container accepts, which is layouts alone.
     const char* acceptsChildRoles() const override { return "layout"; }
 
+    /// Whole-wall quarter-turn clockwise rotation around the wall's box.
+    uint8_t rotate = kRot0;
+    /// Whole-wall reflection across the wall's box after rotation.
+    uint8_t mirror = kMirrorNone;
+    /// Shape inscribed in the wall's box, masking outside lights as gaps.
+    uint8_t shape = kShapeRectangle;
+
     /// Whether this device draws its part of its groups' wall: @xref{a-wall-of-several-devices}.
     bool superSync = false;
     /// This device's corner in the wall along x, in lights, which every layer and group reads.
@@ -63,8 +75,11 @@ public:
     /// The same along z, for devices stacked in depth.
     lengthType positionZ = 0;
 
-    /// SuperSync and the device's place in the wall, read live, so a change shows within a second and the lights' mapping stays as built.
+    /// Whole-wall orientation and shape, plus SuperSync and this device's place in a multi-device wall.
     void defineControls() override {
+        controls_.addSelect("rotate", rotate, kRotateOptions, kRotateCount);
+        controls_.addSelect("mirror", mirror, kMirrorOptions, kMirrorCount);
+        controls_.addSelect("shape", shape, kShapeOptions, kShapeCount);
         controls_.addControl("superSync", superSync);
         controls_.setAdvanced(controls_.count() - 1);   // a wall of devices is an expert's setup
         controls_.addControl("positionX", positionX, 0, 3840);
@@ -76,6 +91,14 @@ public:
             controls_.setHidden(i, !superSync);   // defineControls reruns on a change, so the position shows once SuperSync is on
         }
         MoonModule::defineControls();   // the layouts' own controls
+    }
+
+    /// Orientation and shape rebuild the mapping; SuperSync coordinates are read live in tick1s.
+    bool affectsPrepare(const char* controlName) const override {
+        if (!controlName) return false;
+        return std::strcmp(controlName, "rotate") == 0 ||
+               std::strcmp(controlName, "mirror") == 0 ||
+               std::strcmp(controlName, "shape") == 0;
     }
 
     /// Use `devices` for this device's place and its groups' wall, a test's; prepare finds the device's own otherwise.
@@ -121,17 +144,46 @@ public:
         return total < maxLights() ? total : maxLights();
     }
 
-    /// Emit every enabled child's positions into the sink, offset into one address space: @xref{the-container-owns-coordinate-iteration}.
+    /// Emit every enabled child's positions into the sink, applying child placement and whole-wall orientation and shape: @xref{the-container-owns-coordinate-iteration}.
     void placeLights(const CoordSink& sink) const {
         if (!enabled()) return;
-        LightEmitter e{&sink, maxLights()};
-        for (uint8_t i = 0; i < childCount(); i++)
-            if (child(i)->enabled()) e.place(*static_cast<LayoutBase*>(child(i)));
+        if (rotate == kRot0 && mirror == kMirrorNone && shape == kShapeRectangle) {
+            emitChildren(sink);
+            return;
+        }
+        // Pass 1: measure the assembled wall's 2D box (including gaps) before rotating, mirroring or masking it.
+        LayoutBox wallBox;
+        emitChildren(CoordSink{
+            [](void* c, nrOfLightsType, lengthType x, lengthType y, lengthType) {
+                static_cast<LayoutBox*>(c)->include(x, y);
+            },
+            nullptr, &wallBox});
+        if (!wallBox.any) return;
+        // Pass 2: transform every light and gap into the rotated wall box and mask outside lights as real-coordinate gaps.
+        struct WallRelay { const CoordSink* out; LayoutBox wallBox; LayoutBox shapedBox; BoxTransform xform; uint8_t shape; };
+        WallRelay relay{&sink, wallBox, wallBox.rotated(rotate), {rotate, mirror, 0, 0}, shape};
+        emitChildren(CoordSink{
+            [](void* c, nrOfLightsType idx, lengthType x, lengthType y, lengthType z) {
+                auto* r = static_cast<WallRelay*>(c);
+                applyBoxTransform(r->wallBox, r->xform, x, y);
+                if (wallShapeContains(r->shape, r->shapedBox, x, y)) r->out->addLight(idx, x, y, z);
+                else r->out->addGap(idx, x, y, z);
+            },
+            [](void* c, nrOfLightsType idx, lengthType x, lengthType y, lengthType z) {
+                auto* r = static_cast<WallRelay*>(c);
+                applyBoxTransform(r->wallBox, r->xform, x, y);
+                r->out->addGap(idx, x, y, z);
+            },
+            &relay,
+            [](void* c) {
+                static_cast<WallRelay*>(c)->out->nextPanel();
+            }});
     }
 
-    /// Whether any enabled child holds physical slots dark, which turns the dense-identity fast path off, since an identity map would light a gap.
+    /// Whether the container's shape mask or any enabled child holds physical slots dark, turning the dense-identity fast path off.
     bool hasGaps() const {
         if (!enabled()) return false;
+        if (shape != kShapeRectangle) return true;
         for (uint8_t i = 0; i < childCount(); i++) {
             if (child(i)->enabled() && static_cast<LayoutBase*>(child(i))->hasGaps()) return true;
         }
@@ -184,6 +236,13 @@ public:
     }
 
 private:
+    /// Emit all enabled children in card order, applying each child's placement.
+    void emitChildren(const CoordSink& sink) const {
+        LightEmitter e{&sink, maxLights()};
+        for (uint8_t i = 0; i < childCount(); i++)
+            if (child(i)->enabled()) e.placePlaced(*static_cast<LayoutBase*>(child(i)));
+    }
+
     /// The top-level Devices container, found once unless a test injected one, as Effects finds its Layouts.
     void findDevices() {
         if (devices_) return;

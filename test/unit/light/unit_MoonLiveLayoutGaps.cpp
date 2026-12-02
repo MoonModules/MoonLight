@@ -195,4 +195,51 @@ TEST_CASE("the factory layouts stacked128.mll and stacked128_round.mll declare t
     }
 }
 
+TEST_CASE("MoonLiveLayout inherits expert placement controls and rotates/shifts inside Layouts") {
+    const char* src =
+        "class Strip3x2 {\n"
+        "  void placeLights() {\n"
+        "    for (int y = 0; y < 2; y = y + 1) {\n"
+        "      for (int x = 0; x < 3; x = x + 1) { addLight(x, y, 0); }\n"
+        "    }\n"
+        "    nextPanel();\n"
+        "  }\n"
+        "}\n";
+    MoonLiveLayout layout;
+    layout.defineControls();
+    layout.setScript(mmWriteScript(src));
+    layout.prepare();
+    // Placement controls survive MoonLiveLayout's rebuildControls() at prepare() time.
+    bool sawRotate = false, sawPosX = false;
+    for (uint8_t i = 0; i < layout.controls().count(); i++) {
+        const auto& c = layout.controls()[i];
+        if (std::strcmp(c.name, "rotate") == 0) { sawRotate = true; CHECK(c.minMode == mm::kModeExpert); }
+        if (std::strcmp(c.name, "positionX") == 0) { sawPosX = true; CHECK(c.minMode == mm::kModeExpert); }
+    }
+    CHECK(sawRotate);
+    CHECK(sawPosX);
+
+    layout.positionX = 10;
+    layout.positionY = 5;
+    layout.rotate = mm::kRot90;
+    Layouts group;
+    group.addChild(&layout);
+    group.prepare();
+    REQUIRE(group.panelCount() == 1);
+    CHECK(group.panel(0).rowLen == 3);
+    CHECK(group.panel(0).rows == 2);
+    CHECK(group.panel(0).plainRows);
+    struct Pt { mm::lengthType x, y; };
+    std::vector<Pt> pts;
+    group.placeLights(mm::CoordSink{
+        [](void* c, mm::nrOfLightsType, mm::lengthType x, mm::lengthType y, mm::lengthType) {
+            static_cast<std::vector<Pt>*>(c)->push_back({x, y});
+        }, nullptr, &pts});
+    REQUIRE(pts.size() == 6);
+    CHECK(pts[0].x == 11); CHECK(pts[0].y == 5);   // (0,0) rotated 90 CW in 3x2 -> (1,0) + (10,5)
+    CHECK(pts[2].x == 11); CHECK(pts[2].y == 7);   // (2,0) -> (1,2) + (10,5)
+    CHECK(pts[3].x == 10); CHECK(pts[3].y == 5);   // (0,1) -> (0,0) + (10,5)
+    group.removeChild(&layout);
+}
+
 #endif  // MM_MOONLIVE_HAS_HOST_JIT

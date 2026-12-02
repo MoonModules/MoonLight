@@ -37,7 +37,7 @@ public:
     lengthType blackCount = 0;
 
     /// The controls a user sets on the card.
-    void defineControls() override {
+    void defineLayoutControls() override {
         controls_.addControl("width",  width,  1, 512);
         controls_.addControl("height", height, 1, 512);
         controls_.addControl("depth",  depth,  1, 512);

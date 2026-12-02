@@ -20,7 +20,7 @@ public:
     lengthType radius = 4;
 
     /// The controls a user sets on the card.
-    void defineControls() override {
+    void defineLayoutControls() override {
         controls_.addControl("radius", radius, 1, 64);
     }
 

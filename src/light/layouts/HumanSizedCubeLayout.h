@@ -24,7 +24,7 @@ public:
     uint8_t depth  = 10;
 
     /// The controls a user sets on the card.
-    void defineControls() override {
+    void defineLayoutControls() override {
         controls_.addControl("width",  width,  1, 20);
         controls_.addControl("height", height, 1, 20);
         controls_.addControl("depth",  depth,  1, 20);

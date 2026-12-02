@@ -23,7 +23,7 @@ public:
     uint8_t granularity = kLedPerLight;
 
     /// The controls a user sets on the card.
-    void defineControls() override {
+    void defineLayoutControls() override {
         controls_.addSelect("granularity", granularity, kGranularityOptions, kGranularityCount);
         // It matters only when one gourd is one light.
         controls_.addControl("nrOfLightsPerGourd", nrOfLightsPerGourd, 1, 128);
