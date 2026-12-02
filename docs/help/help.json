@@ -453,6 +453,9 @@
     "snakeP": {
      "line": "Serpentine across the panel grid: alternate panel rows run in reverse."
     },
+    "rotateP": {
+     "line": "Rotate alternate panel passes 180 degrees for flipped chains."
+    },
     "panelWidth": {
      "line": "Each panel's width in lights."
     },

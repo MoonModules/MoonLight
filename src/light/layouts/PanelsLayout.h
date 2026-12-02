@@ -29,6 +29,8 @@ public:
     bool       incYP            = true;
     /// Serpentine across the panel grid: alternate panel rows run in reverse.
     bool       snakeP           = false;
+    /// Rotate alternate panel passes 180 degrees for flipped chains.
+    bool       rotateP          = false;
 
     /// Each panel's width in lights.
     lengthType panelWidth  = 16;
@@ -52,6 +54,7 @@ public:
         controls_.addControl("X++P",  incXP);
         controls_.addControl("Y++P",  incYP);
         controls_.addControl("snakeP", snakeP);
+        controls_.addControl("rotateP", rotateP);
 
         // Each panel, the inner walk, its size clamped to what the coordinate type holds.
         controls_.addControl("panelWidth",  panelWidth,  1, 512);
@@ -93,12 +96,29 @@ public:
         panel.incX = incX;
         panel.incY = incY;
         panel.snake = snake;
-        // Each cell of the grid walk places one whole panel at its tile.
-        struct Tiler { LightEmitter* e; const PanelLayout* panel; lengthType w, h; };
-        Tiler tiler{&e, &panel, panelWidth, panelHeight};
+        // Each cell of the grid walk places one whole panel at its tile; odd passes rotate 180 degrees when rotateP is set.
+        struct Tiler {
+            LightEmitter* e;
+            const PanelLayout* panel;
+            lengthType w, h;
+            bool rotate, yx;
+        };
+        Tiler tiler{&e, &panel, panelWidth, panelHeight, rotateP, wiringOrderP == 1};
         grid.placeLights(CoordSink{[](void* c, nrOfLightsType, lengthType px, lengthType py, lengthType) {
             auto* t = static_cast<Tiler*>(c);
-            t->e->place(*t->panel, static_cast<lengthType>(px * t->w), static_cast<lengthType>(py * t->h));
+            const lengthType ox = static_cast<lengthType>(px * t->w);
+            const lengthType oy = static_cast<lengthType>(py * t->h);
+            if (!t->rotate || (((t->yx ? px : py) & 1) == 0)) {
+                t->e->place(*t->panel, ox, oy);
+                return;
+            }
+            // The panel's own marker is forwarded, so a rotated panel still ends where the driver reads a panel boundary.
+            struct Rotator { LightEmitter* e; lengthType ox, oy, w, h; } rot{t->e, ox, oy, t->w, t->h};
+            t->panel->placeLights(CoordSink{[](void* rc, nrOfLightsType, lengthType lx, lengthType ly, lengthType lz) {
+                auto* r = static_cast<Rotator*>(rc);
+                r->e->addLight(static_cast<lengthType>(r->ox + (r->w - 1 - lx)),
+                               static_cast<lengthType>(r->oy + (r->h - 1 - ly)), lz);
+            }, nullptr, &rot, [](void* rc) { static_cast<Rotator*>(rc)->e->nextPanel(); }});
         }, nullptr, &tiler});
     }
 

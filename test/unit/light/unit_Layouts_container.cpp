@@ -281,3 +281,29 @@ TEST_CASE("a panel mounted mirrored or turned a quarter still records plain rows
     CHECK(portrait.rows == 8);
     CHECK(portrait.plainRows);
 }
+
+TEST_CASE("a Panels stack with rotateP records each rotated panel as its own panel") {
+    // Three panels stacked: the middle one runs upside down, and it still ends where the driver reads a panel boundary.
+    mm::Layouts layouts;
+    mm::PanelsLayout stack;
+    stack.horizontalPanels = 1;
+    stack.verticalPanels = 3;
+    stack.panelWidth = 4;
+    stack.panelHeight = 3;
+    stack.snake = false;
+    stack.rotateP = true;
+    layouts.addChild(&stack);
+    layouts.prepare();
+
+    REQUIRE(layouts.panelCount() == 3);
+    for (size_t i = 0; i < 3; i++) {
+        CAPTURE(i);
+        const mm::LayoutPanel& p = layouts.panel(i);
+        CHECK(p.start == i * 12);
+        CHECK(p.count == 12);
+        CHECK(p.rowLen == 4);
+        CHECK(p.rows == 3);
+        CHECK(p.plainRows);
+    }
+    layouts.removeChild(&stack);
+}
