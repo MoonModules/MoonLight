@@ -169,94 +169,72 @@ TEST_CASE("PinsModule flags a HUB75 board line colliding with an LED lane") {
     CHECK(flagged == 2);
 }
 
-// A published map can land a line on a pin THIS module has wired to PSRAM (the MatrixPortal's b, d and b2 on 35-37, the PSRAM bus on an octal part). The LCD bus there resets the chip with no panic, so the driver refuses before init.
-TEST_CASE("Hub75Driver refuses a line on a flash/PSRAM pin and names it, rather than resetting") {
-    platform::GpioCapability psram;
-    psram.reserved = true;
-    const ScopedGpioCapability held(36, psram);   // MatrixPortal's b line
+namespace {
 
-    Layouts layouts; GridLayout grid; Layer layer; Hub75Driver d;
-    grid.width = 64; grid.height = 64; grid.depth = 1;
+void prepareMatrixPortal(lengthType rows, uint8_t badGpio, bool inputOnly, Hub75Driver& d,
+                         const char* scanLabel = nullptr) {
+    platform::GpioCapability cap;
+    if (inputOnly) cap.outputCapable = false;
+    else cap.reserved = true;
+    const ScopedGpioCapability held(badGpio, cap);
+
+    Layouts layouts; GridLayout grid; Layer layer;
+    grid.width = 64; grid.height = rows; grid.depth = 1;
     layouts.addChild(&grid);
     layer.setLayouts(&layouts);
     layer.setChannelsPerLight(3);
     layer.applyState();
     d.setLayer(&layer);
     d.defineControls();
-    selectBoard(d, "MatrixPortal S3");
+    selectBoard(d, "MatrixPortal S3");   // a=45, b=36, c=48, d=35, e=21
+    if (scanLabel) {
+        const int k = optionIndex(d, "scan", scanLabel);
+        REQUIRE(k >= 0);
+        d.scanSel = static_cast<uint8_t>(k);
+    }
     layouts.prepare();   // the Layouts container records the panels before any driver reads them, as the tree prepares it first
     d.prepare();
+}
 
+void checkRunning(lengthType rows, uint8_t badGpio, bool inputOnly, const char* expectedScan,
+                  const char* scanLabel = nullptr) {
+    Hub75Driver d;
+    prepareMatrixPortal(rows, badGpio, inputOnly, d, scanLabel);
+    REQUIRE(d.status() != nullptr);
+    CHECK(d.severity() != MoonModule::Severity::Error);
+    CHECK(std::strstr(d.status(), expectedScan) != nullptr);
+}
+
+void checkRefused(lengthType rows, uint8_t badGpio, const char* expectedRole, const char* extra = nullptr) {
+    Hub75Driver d;
+    prepareMatrixPortal(rows, badGpio, false, d);
     REQUIRE(d.status() != nullptr);
     CHECK(d.severity() == MoonModule::Severity::Error);
-    CHECK(std::strstr(d.status(), "b on GPIO 36") != nullptr);
-    CHECK(std::strstr(d.status(), "PSRAM") != nullptr);
+    CHECK(std::strstr(d.status(), expectedRole) != nullptr);
+    if (extra) CHECK(std::strstr(d.status(), extra) != nullptr);
+}
+
+}  // namespace
+
+// A published map can land a line on a pin THIS module has wired to PSRAM (the MatrixPortal's b, d and b2 on 35-37, the PSRAM bus on an octal part). The LCD bus there resets the chip with no panic, so the driver refuses before init.
+TEST_CASE("Hub75Driver refuses a line on a flash/PSRAM pin and names it, rather than resetting") {
+    checkRefused(64, 36, "b on GPIO 36", "PSRAM");
 }
 
 TEST_CASE("Hub75Driver ignores unused address lines for narrower scans and still refuses active ones") {
     const PortGuard port;
-    auto prepareWithPin = [](lengthType rows, uint8_t badGpio, bool inputOnly, Hub75Driver& d,
-                             const char* scanLabel = nullptr) {
-        platform::GpioCapability cap;
-        if (inputOnly) cap.outputCapable = false;
-        else cap.reserved = true;
-        const ScopedGpioCapability held(badGpio, cap);
-        Layouts layouts; GridLayout grid; Layer layer;
-        grid.width = 64; grid.height = rows; grid.depth = 1;
-        layouts.addChild(&grid);
-        layer.setLayouts(&layouts);
-        layer.setChannelsPerLight(3);
-        layer.applyState();
-        d.setLayer(&layer);
-        d.defineControls();
-        selectBoard(d, "MatrixPortal S3");   // a=45, b=36, c=48, d=35, e=21
-        if (scanLabel) {
-            const int k = optionIndex(d, "scan", scanLabel);
-            REQUIRE(k >= 0);
-            d.scanSel = static_cast<uint8_t>(k);
-        }
-        layouts.prepare();
-        d.prepare();
-    };
-
     SUBCASE("1/4 scan uses A-B and ignores an unusable C pin") {
-        Hub75Driver ok;
-        prepareWithPin(8, 48, true, ok);
-        REQUIRE(ok.status() != nullptr);
-        CHECK(ok.severity() != MoonModule::Severity::Error);
-        CHECK(std::strstr(ok.status(), "1/4 scan") != nullptr);
+        checkRunning(8, 48, true, "1/4 scan");
     }
     SUBCASE("1/8 scan uses A-C, ignores an unusable D pin, and refuses an unusable C pin") {
-        Hub75Driver ok;
-        prepareWithPin(16, 35, false, ok);
-        REQUIRE(ok.status() != nullptr);
-        CHECK(ok.severity() != MoonModule::Severity::Error);
-        CHECK(std::strstr(ok.status(), "1/8 scan") != nullptr);
-
-        Hub75Driver bad;
-        prepareWithPin(16, 48, false, bad);
-        REQUIRE(bad.status() != nullptr);
-        CHECK(bad.severity() == MoonModule::Severity::Error);
-        CHECK(std::strstr(bad.status(), "c on GPIO 48") != nullptr);
+        checkRunning(16, 35, false, "1/8 scan");
+        checkRefused(16, 48, "c on GPIO 48");
     }
     SUBCASE("1/16 scan uses A-D, ignores an unusable E pin, and refuses an unusable D pin") {
-        Hub75Driver ok;
-        prepareWithPin(32, 21, true, ok);
-        REQUIRE(ok.status() != nullptr);
-        CHECK(ok.severity() != MoonModule::Severity::Error);
-        CHECK(std::strstr(ok.status(), "1/16 scan") != nullptr);
-
-        Hub75Driver bad;
-        prepareWithPin(32, 35, false, bad);
-        REQUIRE(bad.status() != nullptr);
-        CHECK(bad.severity() == MoonModule::Severity::Error);
-        CHECK(std::strstr(bad.status(), "d on GPIO 35") != nullptr);
+        checkRunning(32, 21, true, "1/16 scan");
+        checkRefused(32, 35, "d on GPIO 35");
     }
     SUBCASE("explicit folded 1/4 scan on a 16-row panel ignores an unusable C pin") {
-        Hub75Driver ok;
-        prepareWithPin(16, 48, false, ok, "1/4");
-        REQUIRE(ok.status() != nullptr);
-        CHECK(ok.severity() != MoonModule::Severity::Error);
-        CHECK(std::strstr(ok.status(), "1/4 scan") != nullptr);
+        checkRunning(16, 48, false, "1/4 scan", "1/4");
     }
 }
