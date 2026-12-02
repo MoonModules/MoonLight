@@ -126,24 +126,29 @@ inline uint16_t hub75AddrMask(uint16_t row, uint8_t addrBits) {
     return m;
 }
 
+/// Compute the shift-register scan plan for `geo`, supporting both panel-by-panel and lane-wide RGB rasters.
+inline ScanPlan makeScanPlan(const Hub75Geometry& geo, size_t holdWords) {
+    const uint16_t pairs = geo.rowsPerScan() / 2;
+    // For one pair, a lane-wide raster already has the desired shift order.
+    const uint16_t panelCols = geo.panelCols && !(geo.laneRaster && pairs == 1) ? geo.panelCols : geo.width;
+    const size_t panelRowBytes = static_cast<size_t>(panelCols) * 3;
+    const size_t rowBytes = geo.laneRaster ? static_cast<size_t>(geo.width) * 3 : panelRowBytes;
+    const size_t panelStride = geo.laneRaster ? panelRowBytes : rowBytes * geo.height;
+    return ScanPlan{
+        pairs, static_cast<uint16_t>(geo.height / 2),
+        panelCols, static_cast<uint16_t>(geo.width / panelCols), geo.scanRate,
+        holdWords, rowBytes, panelStride,
+    };
+}
+
 /// One body, compiled twice: with `kHold` false the hold words are the constant 0, a wide row's per-word loop. On an S3 the pair ticks 1.2 and 1.4% faster than one body at widths 128 and 32, 1.0% slower at 16, for 816 bytes.
 template <bool kHold>
 inline size_t hub75EncodeFrame(const uint8_t* rgb, uint8_t* out, const Hub75Geometry& geo) {
     // The default layout, a compile-time constant: every bit position below folds into an immediate.
     constexpr Hub75Layout lay{};
     const uint16_t rows = geo.scanRows();
-    const uint16_t pairs = geo.rowsPerScan() / 2;
-    // For one pair, a lane-wide raster already has the desired shift order.
-    const uint16_t panelCols = geo.panelCols && !(geo.laneRaster && pairs == 1) ? geo.panelCols : geo.width;
     const size_t holdWords = kHold ? geo.holdWords() : 0;
-    const size_t panelRowBytes = static_cast<size_t>(panelCols) * 3;
-    const size_t rowBytes = geo.laneRaster ? static_cast<size_t>(geo.width) * 3 : panelRowBytes;
-    const size_t panelStride = geo.laneRaster ? panelRowBytes : rowBytes * geo.height;
-    const ScanPlan plan{
-        pairs, static_cast<uint16_t>(geo.height / 2),
-        panelCols, static_cast<uint16_t>(geo.width / panelCols), geo.scanRate,
-        holdWords, rowBytes, panelStride,
-    };
+    const ScanPlan plan = makeScanPlan(geo, holdWords);
     // Only the first `addrBits` are read, so a 1/4 panel uses A-B and a 1/8 panel leaves D and E unread.
     const uint8_t addrBits = hub75AddressBits(geo.scanRate);
     const size_t passWords = geo.rowWords() + holdWords;

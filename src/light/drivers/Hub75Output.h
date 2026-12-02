@@ -237,12 +237,8 @@ protected:
         return true;
     }
 
-    /// Derive the panel dimensions, chain length, and walk status from the driven layout's panel record; formats `message` and returns false on refusal.
-    bool resolveWall(DerivedWall& out, uint8_t requestedLanes, uint8_t maxLanes, const char* board,
-                     char* message, size_t cap) const {
-        out = {};
-        if (message && cap) message[0] = '\0';
-        const Layouts* layouts = layer() ? layer()->layouts() : nullptr;
+    /// Verify the layout recorded a complete, non-empty panel chain before validating panel geometry.
+    static bool checkLayoutsReady(const Layouts* layouts, char* message, size_t cap) {
         if (layouts && !layouts->panelRecordComplete()) {
             std::snprintf(message, cap, "not enough memory to record the layout's panels");
             return false;
@@ -251,6 +247,16 @@ protected:
             std::snprintf(message, cap, "The layout has no lights.");
             return false;
         }
+        return true;
+    }
+
+    /// Derive the panel dimensions, chain length, and walk status from the driven layout's panel record; formats `message` and returns false on refusal.
+    bool resolveWall(DerivedWall& out, uint8_t requestedLanes, uint8_t maxLanes, const char* board,
+                     char* message, size_t cap) const {
+        out = {};
+        if (message && cap) message[0] = '\0';
+        const Layouts* layouts = layer() ? layer()->layouts() : nullptr;
+        if (!checkLayoutsReady(layouts, message, cap)) return false;
         if (!validatePanels(*layouts, out.offPanel, message, cap)) return false;
         const uint8_t effLanes = maxLanes == 1 ? 1 : requestedLanes;
         if (!checkLaneLimits(*layouts, effLanes, maxLanes, board, message, cap)) return false;

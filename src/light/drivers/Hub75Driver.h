@@ -147,7 +147,7 @@ public:
             setConfigErr(kBlockInUse);
             return;
         }
-        if (Layouts* ls = layer_->layouts(); ls && ls->panelRecordComplete() && ls->panelCount() == 0 && ls->totalLightCount() > 0) ls->prepare();
+        ensureLayoutsPrepared();
         if (const char* why = output_->open(static_cast<uint16_t>(layer_->physicalWidth()),
                                             static_cast<uint16_t>(layer_->physicalHeight()))) {
             setStatus(why, Severity::Error);
@@ -265,6 +265,12 @@ private:
         controls_.setHidden(controls_.count() - 1, !clockShown);
         controls_.addControl("latchBlank", latchBlankWords, 0, 8);   // extra dark words before each latch, for a panel that ghosts
         controls_.setHidden(controls_.count() - 1, !clockShown);
+    }
+
+    /// Lazily prepare Layouts when a caller prepared the Layer directly without preparing Layouts first.
+    void ensureLayoutsPrepared() {
+        Layouts* ls = layer_->layouts();
+        if (ls && ls->panelRecordComplete() && ls->panelCount() == 0 && ls->totalLightCount() > 0) ls->prepare();
     }
 
     /// Offer the backends the machine has, one case per machine: re-pointing by label, so a dropped backend cannot select another.
