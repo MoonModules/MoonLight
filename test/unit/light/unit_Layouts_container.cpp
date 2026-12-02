@@ -2,6 +2,7 @@
 
 #include "doctest.h"
 #include "light/layers/Layer.h"
+#include "light/drivers/Drivers.h"
 #include "light/layouts/Layouts.h"
 #include "light/layouts/GridLayout.h"
 #include "light/layouts/PanelLayout.h"
@@ -11,6 +12,7 @@
 #include "platform/platform_heap.h"
 #include "platform/platform_system.h"   // setTestBootRecord
 
+#include <algorithm>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -369,6 +371,14 @@ TEST_CASE("Layouts container whole-wall rotate, mirror, and inscribed circle/ell
     CHECK(rotOut[0].x == 3); CHECK(rotOut[0].y == 0);    // (0,0) -> (3,0)
     CHECK(rotOut[16].x == 3); CHECK(rotOut[16].y == 4);  // panel 1's (4,0) -> (3,4)
 
+    layouts.rotate = mm::kRot0;
+    layouts.mirror = mm::kMirrorX;
+    const auto mirrored = collectTagged(layouts);
+    REQUIRE(mirrored.size() == 32);
+    CHECK(mirrored[0].x == 7); CHECK(mirrored[0].y == 0);
+    CHECK(mirrored[16].x == 3); CHECK(mirrored[16].y == 0);
+    layouts.mirror = mm::kMirrorNone;
+
     // Whole-wall circle inscribed in 8x4 (diameter 4 centered at (4, 2)) masks wings as gaps with real coordinates.
     layouts.rotate = mm::kRot0;
     layouts.shape = mm::kShapeCircle;
@@ -378,6 +388,7 @@ TEST_CASE("Layouts container whole-wall rotate, mirror, and inscribed circle/ell
     CHECK(layouts.panel(0).rowLen == 4); CHECK(layouts.panel(0).rows == 4); CHECK(layouts.panel(0).plainRows);
     const auto circOut = collectTagged(layouts);
     REQUIRE(circOut.size() == 32);
+    CHECK(std::count_if(circOut.begin(), circOut.end(), [](const TaggedSample& s) { return s.gap; }) == 20);
     CHECK(circOut[0].gap);   CHECK(circOut[0].x == 0); CHECK(circOut[0].y == 0);   // far left corner masked
     CHECK_FALSE(circOut[7].gap);  CHECK(circOut[7].x == 3); CHECK(circOut[7].y == 1);  // near center (3,1) lit
     CHECK_FALSE(circOut[20].gap); CHECK(circOut[20].x == 4); CHECK(circOut[20].y == 1); // near center (4,1) lit
@@ -497,4 +508,94 @@ TEST_CASE("a Panels stack with rotateP records each rotated panel as its own pan
         CHECK(p.plainRows);
     }
     layouts.removeChild(&stack);
+}
+
+TEST_CASE("Layout placement turns a Ring around its own box and preserves wire order") {
+    mm::RingLayout ring;
+    ring.centerX = 20;
+    ring.centerY = 30;
+    mm::Layouts layouts;
+    layouts.addChild(&ring);
+    const auto original = collectTagged(layouts);
+    REQUIRE(original.size() > 1);
+    const auto x = std::min_element(original.begin(), original.end(), [](auto a, auto b) { return a.x < b.x; })->x;
+    const auto [lowY, highY] = std::minmax_element(original.begin(), original.end(), [](auto a, auto b) { return a.y < b.y; });
+    ring.rotate = mm::kRot90;
+    ring.positionX = 5;
+    const auto rotated = collectTagged(layouts);
+    REQUIRE(rotated.size() == original.size());
+    for (size_t i = 0; i < rotated.size(); i++) {
+        CHECK(rotated[i].idx == original[i].idx);
+        CHECK(rotated[i].x == x + 5 + highY->y - original[i].y);
+        CHECK(rotated[i].y == lowY->y + original[i].x - x);
+    }
+    layouts.removeChild(&ring);
+}
+
+TEST_CASE("Out-of-range placement preserves dark slots and refuses the recorded panel geometry") {
+    mm::SingleRowLayout row;
+    row.width = 4;
+    row.positionX = std::numeric_limits<mm::lengthType>::max() - 2;
+    mm::Layouts layouts;
+    layouts.addChild(&row);
+    layouts.prepare();
+    CHECK_FALSE(layouts.panelPositionsValid());
+    CHECK(layouts.panelCount() == 0);
+    const auto out = collectTagged(layouts);
+    REQUIRE(out.size() == 4);
+    CHECK_FALSE(out[1].gap);
+    CHECK(out[2].gap);
+    CHECK(out[3].gap);
+    CHECK(out[3].idx == 3);
+    layouts.removeChild(&row);
+}
+
+TEST_CASE("Ellipse containment is exact across the full coordinate range") {
+    using Limits = std::numeric_limits<mm::lengthType>;
+    const mm::LayoutBox square{Limits::min(), Limits::min(), Limits::max(), Limits::max(), true};
+    CHECK_FALSE(mm::wallShapeContains(mm::kShapeEllipse, square, Limits::max(), Limits::max()));
+    CHECK(mm::wallShapeContains(mm::kShapeEllipse, square, Limits::max(), 0));
+    auto unequal = square;
+    unequal.maxY--;
+    CHECK_FALSE(mm::wallShapeContains(mm::kShapeEllipse, unequal, Limits::min(), Limits::min()));
+    CHECK(mm::wallShapeContains(mm::kShapeEllipse, unequal, Limits::max(), 0));
+    CHECK_FALSE(mm::wallShapeContains(mm::kShapeEllipse, unequal, 0, Limits::max()));
+}
+
+TEST_CASE("A masked layout stays dark when either its mapping or shared output cannot allocate") {
+    struct RestoreAlloc { ~RestoreAlloc() { mm::platform::setTestAllocRefusedFrom(0); } } restore;
+    mm::GridLayout grid;
+    grid.width = grid.height = 16;
+    grid.depth = 1;
+    mm::Layouts layouts;
+    layouts.shape = mm::kShapeCircle;
+    layouts.addChild(&grid);
+    mm::Layer layer;
+    layer.setLayouts(&layouts);
+    layer.setChannelsPerLight(3);
+
+    mm::platform::setTestAllocRefusedFrom(900);   // the black RGB frame fits, the LUT offsets do not
+    layer.prepare();
+    CHECK(layer.lutSkipped());
+    CHECK(layer.lut().hasLUT());
+    CHECK(layer.lut().memoryUsed() == 0);
+    CHECK(layer.lut().destinationCount() == 0);
+    CHECK(layer.buffer().count() == 256);
+
+    mm::platform::setTestAllocRefusedFrom(0);
+    layer.prepare();
+    CHECK_FALSE(layer.lutSkipped());
+    CHECK(layer.lut().destinationCount() > 0);
+    REQUIRE(layer.buffer().data());
+    std::memset(layer.buffer().data(), 255, layer.buffer().bytes());
+    mm::Drivers drivers;
+    drivers.setLayer(&layer);
+    drivers.multicore = false;
+    mm::platform::setTestAllocRefusedFrom(768);   // the existing layer fits, but a second RGB frame is refused
+    drivers.prepare();
+    drivers.tick();
+    CHECK(std::all_of(layer.buffer().span().begin(), layer.buffer().span().end(), [](uint8_t v) { return v == 0; }));
+    drivers.release();
+    layer.release();
+    layouts.removeChild(&grid);
 }

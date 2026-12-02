@@ -8,6 +8,7 @@
 #include "light/moonlive/MoonLiveLayout.h"
 #include "light/layers/Layer.h"
 #include "light/layouts/Layouts.h"
+#include "light/layouts/GridLayout.h"
 
 #include <cstring>
 #include <filesystem>
@@ -195,10 +196,15 @@ TEST_CASE("the factory layouts stacked128.mll and stacked128_round.mll declare t
     }
 }
 
-TEST_CASE("MoonLiveLayout inherits expert placement controls and rotates/shifts inside Layouts") {
+TEST_CASE("MoonLiveLayout keeps script names and places its rotated slots beside a Grid") {
     const char* src =
         "class Strip3x2 {\n"
-        "  void placeLights() {\n"
+        "  byte calls = 0; byte rotate = 2; int positionX = 7;\n"
+        "  void defineControls() {\n"
+        "    addControl(\"calls\", calls, 0, 255); addControl(\"rotate\", rotate, 0, 3);\n"
+        "    addControl(\"positionX\", positionX, 0, 20);\n"
+        "  }\n"
+        "  void placeLights() { calls = calls + 1;\n"
         "    for (int y = 0; y < 2; y = y + 1) {\n"
         "      for (int x = 0; x < 3; x = x + 1) { addLight(x, y, 0); }\n"
         "    }\n"
@@ -210,35 +216,63 @@ TEST_CASE("MoonLiveLayout inherits expert placement controls and rotates/shifts 
     layout.setScript(mmWriteScript(src));
     layout.prepare();
     // Placement controls survive MoonLiveLayout's rebuildControls() at prepare() time.
-    bool sawRotate = false, sawPosX = false;
-    for (uint8_t i = 0; i < layout.controls().count(); i++) {
-        const auto& c = layout.controls()[i];
-        if (std::strcmp(c.name, "rotate") == 0) { sawRotate = true; CHECK(c.minMode == mm::kModeExpert); }
-        if (std::strcmp(c.name, "positionX") == 0) { sawPosX = true; CHECK(c.minMode == mm::kModeExpert); }
+    auto find = [&](const char* name) -> const ControlDescriptor* {
+        for (uint8_t i = 0; i < layout.controls().count(); i++)
+            if (std::strcmp(layout.controls()[i].name, name) == 0) return &layout.controls()[i];
+        return nullptr;
+    };
+    for (const char* name : {"layoutPlacementPositionX", "layoutPlacementPositionY", "layoutPlacementPositionZ",
+                             "layoutPlacementRotation90", "layoutPlacementMirrorAxes"}) {
+        const auto* c = find(name);
+        REQUIRE(c);
+        CHECK(c->minMode == mm::kModeExpert);
     }
-    CHECK(sawRotate);
-    CHECK(sawPosX);
-
+    const auto* scriptRotate = find("rotate");
+    const auto* scriptX = find("positionX");
+    const auto* calls = find("calls");
+    REQUIRE(scriptRotate);
+    REQUIRE(scriptX);
+    REQUIRE(calls);
+    CHECK(*static_cast<uint8_t*>(scriptRotate->ptr) == 2);
+    CHECK(*static_cast<int32_t*>(scriptX->ptr) == 7);
+    CHECK(find("layoutPlacementRotation90")->ptr == &layout.rotate);
+    CHECK(find("layoutPlacementPositionX")->ptr == &layout.positionX);
+    auto& count = *static_cast<uint8_t*>(calls->ptr);
+    const CoordSink sink{[](void*, nrOfLightsType, lengthType, lengthType, lengthType) {}, nullptr, nullptr};
     layout.positionX = 10;
+    count = 0;
+    LightEmitter{&sink}.placePlaced(layout);
+    CHECK(count == 1);
+    layout.rotate = kRot90;
+    count = 0;
+    LightEmitter{&sink}.placePlaced(layout);
+    CHECK(count == 2);
+
     layout.positionY = 5;
-    layout.rotate = mm::kRot90;
     Layouts group;
+    GridLayout grid;
+    grid.width = 2;
+    grid.height = 2;
     group.addChild(&layout);
+    group.addChild(&grid);
     group.prepare();
-    REQUIRE(group.panelCount() == 1);
+    REQUIRE(group.panelCount() == 2);
     CHECK(group.panel(0).rowLen == 3);
     CHECK(group.panel(0).rows == 2);
     CHECK(group.panel(0).plainRows);
+    CHECK(group.panel(1).start == 6);
     struct Pt { mm::lengthType x, y; };
     std::vector<Pt> pts;
     group.placeLights(mm::CoordSink{
         [](void* c, mm::nrOfLightsType, mm::lengthType x, mm::lengthType y, mm::lengthType) {
             static_cast<std::vector<Pt>*>(c)->push_back({x, y});
         }, nullptr, &pts});
-    REQUIRE(pts.size() == 6);
+    REQUIRE(pts.size() == 10);
+    CHECK(pts[6].x == 0); CHECK(pts[6].y == 0);
     CHECK(pts[0].x == 11); CHECK(pts[0].y == 5);   // (0,0) rotated 90 CW in 3x2 -> (1,0) + (10,5)
     CHECK(pts[2].x == 11); CHECK(pts[2].y == 7);   // (2,0) -> (1,2) + (10,5)
     CHECK(pts[3].x == 10); CHECK(pts[3].y == 5);   // (0,1) -> (0,0) + (10,5)
+    group.removeChild(&grid);
     group.removeChild(&layout);
 }
 

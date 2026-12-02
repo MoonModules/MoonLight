@@ -272,6 +272,10 @@ protected:
             std::snprintf(message, cap, "not enough memory to record the layout's panels");
             return false;
         }
+        if (layouts && !layouts->panelPositionsValid()) {
+            std::snprintf(message, cap, "layout placement is out of range");
+            return false;
+        }
         if (!layouts || layouts->panelCount() == 0) {
             std::snprintf(message, cap, "The layout has no lights.");
             return false;

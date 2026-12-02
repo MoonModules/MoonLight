@@ -246,7 +246,7 @@ public:
 
     /// The effect whose wiring-order frame goes to the output unmapped, or null: the sole enabled layer, mapped, no enabled modifier, one enabled effect that delivers wiring order.
     EffectBase* wiringSource() const MM_NONBLOCKING {
-        if (!lut_.hasLUT()) return nullptr;   // an identity mapping is already one copy
+        if (!lut_.hasLUT() || (lutSkipped_ && masksSlots_)) return nullptr;
         EffectBase* source = soleEffect();
         return source && source->deliversWiringOrder() && soleLayer() ? source : nullptr;
     }
@@ -281,6 +281,8 @@ public:
 
     /// Whether a mapping was wanted but could not be built, so the layer degraded to identity.
     bool lutSkipped() const { return lutSkipped_; }
+    /// Whether this layer requires a mapping to keep wire slots dark.
+    bool masksSlots() const MM_NONBLOCKING { return masksSlots_; }
 
     /// Fold the box through the static modifiers and build the mapping, on the cold path, once the physical dimensions are set.
     void rebuildLUT();
@@ -322,6 +324,7 @@ private:
     uint8_t channelsPerLight_ = 3;
     FixtureChannels fixture_;
     bool lutSkipped_ = false;
+    bool masksSlots_ = false;
     lengthType physicalWidth_ = 0;
     lengthType physicalHeight_ = 0;
     lengthType physicalDepth_ = 0;

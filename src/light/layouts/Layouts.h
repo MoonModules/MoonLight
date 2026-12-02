@@ -154,24 +154,24 @@ public:
         // Pass 1: measure the assembled wall's 2D box (including gaps) before rotating, mirroring or masking it.
         LayoutBox wallBox;
         emitChildren(CoordSink{
-            [](void* c, nrOfLightsType, lengthType x, lengthType y, lengthType) {
-                static_cast<LayoutBox*>(c)->include(x, y);
+            [](void* c, nrOfLightsType, lengthType x, lengthType y, lengthType z) {
+                if (validLayoutSlot(x, y, z)) static_cast<LayoutBox*>(c)->include(x, y);
             },
             nullptr, &wallBox});
-        if (!wallBox.any) return;
         // Pass 2: transform every light and gap into the rotated wall box and mask outside lights as real-coordinate gaps.
         struct WallRelay { const CoordSink* out; LayoutBox wallBox; LayoutBox shapedBox; BoxTransform xform; uint8_t shape; };
         WallRelay relay{&sink, wallBox, wallBox.rotated(rotate), {rotate, mirror, 0, 0}, shape};
         emitChildren(CoordSink{
             [](void* c, nrOfLightsType idx, lengthType x, lengthType y, lengthType z) {
                 auto* r = static_cast<WallRelay*>(c);
-                applyBoxTransform(r->wallBox, r->xform, x, y);
-                if (wallShapeContains(r->shape, r->shapedBox, x, y)) r->out->addLight(idx, x, y, z);
+                if (validLayoutSlot(x, y, z)) applyBoxTransform(r->wallBox, r->xform, x, y);
+                if (validLayoutSlot(x, y, z) && wallShapeContains(r->shape, r->shapedBox, x, y))
+                    r->out->addLight(idx, x, y, z);
                 else r->out->addGap(idx, x, y, z);
             },
             [](void* c, nrOfLightsType idx, lengthType x, lengthType y, lengthType z) {
                 auto* r = static_cast<WallRelay*>(c);
-                applyBoxTransform(r->wallBox, r->xform, x, y);
+                if (validLayoutSlot(x, y, z)) applyBoxTransform(r->wallBox, r->xform, x, y);
                 r->out->addGap(idx, x, y, z);
             },
             &relay,
@@ -194,6 +194,8 @@ public:
     size_t panelCount() const MM_NONBLOCKING { return panelCount_; }
     /// Whether the latest prepare recorded the entire panel chain.
     bool panelRecordComplete() const MM_NONBLOCKING { return panelRecordComplete_; }
+    /// Whether every recorded slot has a representable position.
+    bool panelPositionsValid() const MM_NONBLOCKING { return panelPositionsValid_; }
     /// Panel `i`'s recorded span and inferred geometry (`0 <= i < panelCount()`).
     const LayoutPanel& panel(size_t i) const MM_NONBLOCKING { return panels_[i]; }
     /// Whether any child emitted an explicit `nextPanel()` marker during the last prepare().
@@ -205,18 +207,22 @@ public:
         const nrOfLightsType lights = totalLightCount();
         // One placeLights pass measures both the bounding box and every panel's light span and grid geometry.
         PanelRecorder rec(panels_);
+        struct Record { PanelRecorder& panels; bool positionsValid = true; } record{rec};
         // A gap counts toward both the box and the panel's row walk, carrying its real position.
         placeLights(CoordSink{
             [](void* ctx, nrOfLightsType idx, lengthType x, lengthType y, lengthType z) {
-                static_cast<PanelRecorder*>(ctx)->onSlot(idx, x, y, z);
+                auto& r = *static_cast<Record*>(ctx);
+                if (validLayoutSlot(x, y, z)) r.panels.onSlot(idx, x, y, z);
+                else r.positionsValid = false;
             },
-            nullptr, &rec,
+            nullptr, &record,
             [](void* ctx) {
-                static_cast<PanelRecorder*>(ctx)->onNextPanel();
+                static_cast<Record*>(ctx)->panels.onNextPanel();
             }});
         rec.finish();
-        panelCount_ = rec.panelCount();
+        panelCount_ = record.positionsValid ? rec.panelCount() : 0;
         panelRecordComplete_ = rec.complete();
+        panelPositionsValid_ = record.positionsValid;
         hasPanelMarkers_ = rec.hasMarkers();
         own_ = rec.extent();   // this device's size in a wall
         std::snprintf(statusBuf_, sizeof(statusBuf_), "%u lights · %u×%u×%u%s",
@@ -224,6 +230,7 @@ public:
                       static_cast<unsigned>(own_.x), static_cast<unsigned>(own_.y), static_cast<unsigned>(own_.z),
                       MoonModule::safeMode() ? " · safe mode" : "");
         if (!panelRecordComplete_) setStatus("not enough memory to record the layout's panels", Severity::Warning);
+        else if (!panelPositionsValid_) setStatus("layout placement is out of range", Severity::Warning);
         else setStatus(statusBuf_, lights == 0 ? Severity::Warning : Severity::Status);
     }
 
@@ -232,6 +239,7 @@ public:
         panelCount_ = 0;
         hasPanelMarkers_ = false;
         panelRecordComplete_ = true;
+        panelPositionsValid_ = true;
         MoonModule::release();
     }
 
@@ -257,6 +265,7 @@ private:
     ScratchBuffer<LayoutPanel> panels_{*this};   ///< recorded panels from the last prepare, freed on release
     size_t panelCount_ = 0;            ///< valid entries in panels_
     bool panelRecordComplete_ = true; ///< whether all panels fit in the buffer
+    bool panelPositionsValid_ = true; ///< whether all panel slots have a representable position
     bool hasPanelMarkers_ = false;     ///< whether any child emitted nextPanel() in the last prepare
 };
 

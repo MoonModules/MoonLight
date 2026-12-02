@@ -125,6 +125,20 @@ public:
     void setScript(const char* name) { script_.setName(name); }
 
 private:
+    /// Host placement keys exceed MoonLive's control-name length, leaving user script keys intact.
+    void addPlacementControls() override {
+        static_assert(sizeof("layoutPlacementPositionX") > moonlive::kMaxControlName);
+        static_assert(sizeof("layoutPlacementRotation90") > moonlive::kMaxControlName);
+        static_assert(sizeof("layoutPlacementMirrorAxes") > moonlive::kMaxControlName);
+        const uint8_t first = controls_.count();
+        controls_.addControl("layoutPlacementPositionX", positionX, 0, 3840);
+        controls_.addControl("layoutPlacementPositionY", positionY, 0, 2160);
+        controls_.addControl("layoutPlacementPositionZ", positionZ, 0, 2160);
+        for (uint8_t i = first; i < controls_.count(); i++) controls_.setNumberField(i);
+        controls_.addSelect("layoutPlacementRotation90", rotate, kRotateOptions, kRotateCount);
+        controls_.addSelect("layoutPlacementMirrorAxes", mirror, kMirrorOptions, kMirrorCount);
+    }
+
     /// Compile if the source has changed since the program that is loaded, called from lightCount and placeLights too, because applyState runs parent-first.
     void compile() const {
         // A content hash makes an unchanged call cost a read rather than a recompile.

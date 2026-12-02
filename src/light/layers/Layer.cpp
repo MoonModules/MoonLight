@@ -38,19 +38,32 @@ void Layer::prepare() {
         setDynamicBytes({});
         // Clear the status string AND the flag: a stale flag reports a LUT already freed.
         lutSkipped_ = false;
+        masksSlots_ = false;
         clearStatus();
         return;   // applyState() recurses to the effects next
     }
 
     // A gap counts toward the box, occupying a real position, so one callback handles both.
-    struct DimCtx { lengthType maxX, maxY, maxZ; };
-    DimCtx dctx{0, 0, 0};
-    layouts_->placeLights(CoordSink{[](void* ctx, nrOfLightsType, lengthType x, lengthType y, lengthType z) {
-        auto* d = static_cast<DimCtx*>(ctx);
-        if (x > d->maxX) d->maxX = x;
-        if (y > d->maxY) d->maxY = y;
-        if (z > d->maxZ) d->maxZ = z;
-    }, nullptr, &dctx});
+    struct DimCtx {
+        lengthType maxX = 0, maxY = 0, maxZ = 0;
+        bool hasGaps = false;
+        void include(lengthType x, lengthType y, lengthType z) {
+            if (!validLayoutSlot(x, y, z)) return;
+            if (x > maxX) maxX = x;
+            if (y > maxY) maxY = y;
+            if (z > maxZ) maxZ = z;
+        }
+    } dctx;
+    layouts_->placeLights(CoordSink{
+        [](void* ctx, nrOfLightsType, lengthType x, lengthType y, lengthType z) {
+            static_cast<DimCtx*>(ctx)->include(x, y, z);
+        },
+        [](void* ctx, nrOfLightsType, lengthType x, lengthType y, lengthType z) {
+            auto* d = static_cast<DimCtx*>(ctx);
+            d->hasGaps = true;
+            d->include(x, y, z);
+        }, &dctx});
+    masksSlots_ = dctx.hasGaps || layouts_->hasGaps();
     physicalWidth_ = dctx.maxX + 1;
     physicalHeight_ = dctx.maxY + 1;
     physicalDepth_ = dctx.maxZ + 1;
@@ -251,10 +264,9 @@ void Layer::rebuildLUT() {
     const nrOfLightsType driverCount = physicalLightCount();   // == Layouts::totalLightCount()
     const bool dense = (driverCount == boxCount);
     // A gap fills a cell but must not receive its color, so the identity map is wrong here.
-    const bool anyGap = layouts_ && layouts_->hasGaps();
 
     // The frame-rate floor for the common case: box cell i is driver light i. Keep it first.
-    if (staticCount_ == 0 && dense && !anyGap && isNaturalOrder()) {
+    if (staticCount_ == 0 && dense && !masksSlots_ && isNaturalOrder()) {
         lut_.setIdentity(boxCount);
         allocateBuffer(boxCount);
         return;
@@ -262,8 +274,17 @@ void Layer::rebuildLUT() {
 
     // Each physical light contributes at most one destination, so driverCount is the ceiling.
     if (!buildFoldedLUT(logical, logicalCount, driverCount)) {
-        // Degrade to identity rather than crashing, at the cost of lighting a gapped layout.
         lutSkipped_ = true;
+        if (masksSlots_) {
+            // Keep a black frame in wire order and prevent effects drawing into it.
+            lut_.setEmpty();
+            width_ = height_ = depth_ = 0;
+            if (const uint8_t need = requiredChannels(); need > channelsPerLight_) channelsPerLight_ = need;
+            buffer_.allocate(driverCount, channelsPerLight_);
+            setDynamicBytes(buffer_.heap());
+            setStatus("masked layout is dark: not enough memory for its mapping", Severity::Warning);
+            return;
+        }
         setStatus("modifier mapping skipped: not enough memory", Severity::Warning);
         width_ = physicalWidth_; height_ = physicalHeight_; depth_ = physicalDepth_;
         lut_.setIdentity(boxCount);

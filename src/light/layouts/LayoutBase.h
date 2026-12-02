@@ -113,7 +113,9 @@ public:
     /// Publish this layout's own controls followed by the expert-mode placement controls.
     void defineControls() final {
         defineLayoutControls();
+        const uint8_t first = controls_.count();
         addPlacementControls();
+        for (uint8_t i = first; i < controls_.count(); i++) controls_.setAdvanced(i);
     }
     /// A layout's own controls, added ahead of placement; this is what each concrete layout overrides.
     virtual void defineLayoutControls() {}
@@ -138,9 +140,9 @@ public:
         return static_cast<nrOfLightsType>(n > kMax ? kMax : n);
     }
 
-private:
-    /// Append the expert-mode placement controls after the layout's own controls.
-    void addPlacementControls() {
+protected:
+    /// Append placement controls after the layout's own controls.
+    virtual void addPlacementControls() {
         const uint8_t first = controls_.count();
         controls_.addControl("positionX", positionX, 0, 3840);
         controls_.addControl("positionY", positionY, 0, 2160);
@@ -148,57 +150,62 @@ private:
         for (uint8_t i = first; i < controls_.count(); i++) controls_.setNumberField(i);
         controls_.addSelect("rotate", rotate, kRotateOptions, kRotateCount);
         controls_.addSelect("mirror", mirror, kMirrorOptions, kMirrorCount);
-        for (uint8_t i = first; i < controls_.count(); i++) controls_.setAdvanced(i);
     }
 };
 
 inline void LightEmitter::emitPart(const LayoutBase& part, const LayoutBox& box,
                                    const BoxTransform& xform, lengthType oz, bool rotated) {
-    const uint32_t start = idx;
-    const uint32_t expected = part.lightCount();
-    struct Relay { LightEmitter* out; LayoutBox box; BoxTransform xform; lengthType oz; bool rotated; };
+    struct Relay {
+        LightEmitter* out;
+        const LayoutBox& box;
+        const BoxTransform& xform;
+        lengthType oz;
+        bool rotated;
+
+        void emit(lengthType x, lengthType y, lengthType z, bool gap) const {
+            if (validLayoutSlot(x, y, z)) {
+                mapPartCoord(box, xform, rotated, x, y);
+                z = placedLayoutCoord(z + oz);
+            }
+            if (gap || !validLayoutSlot(x, y, z)) out->addGap(x, y, z);
+            else out->addLight(x, y, z);
+        }
+    };
     Relay relay{this, box, xform, oz, rotated};
     part.placeLights(CoordSink{
         [](void* c, nrOfLightsType, lengthType x, lengthType y, lengthType z) {
-            auto* r = static_cast<Relay*>(c);
-            mapPartCoord(r->box, r->xform, r->rotated, x, y);
-            r->out->addLight(x, y, static_cast<lengthType>(z + r->oz));
+            static_cast<Relay*>(c)->emit(x, y, z, false);
         },
         [](void* c, nrOfLightsType, lengthType x, lengthType y, lengthType z) {
-            auto* r = static_cast<Relay*>(c);
-            mapPartCoord(r->box, r->xform, r->rotated, x, y);
-            r->out->addGap(x, y, static_cast<lengthType>(z + r->oz));
+            static_cast<Relay*>(c)->emit(x, y, z, true);
         },
         &relay,
         [](void* c) {
             static_cast<Relay*>(c)->out->nextPanel();
         }});
-    if (idx < start + expected) idx = start + expected;
 }
 
 inline void LightEmitter::place(const LayoutBase& part, lengthType dx, lengthType dy, lengthType dz) {
-    if (!sink) { idx += part.lightCount(); return; }
-    emitPart(part, LayoutBox{}, {kRot0, kMirrorNone, dx, dy}, dz, false);
+    const uint32_t end = idx + part.lightCount();
+    if (sink) emitPart(part, LayoutBox{}, {kRot0, kMirrorNone, dx, dy}, dz, false);
+    if (idx < end) idx = end;
 }
 
 inline void LightEmitter::placePlaced(const LayoutBase& part) {
+    if (!sink) { idx += part.lightCount(); return; }
+    const BoxTransform transform{part.rotate, part.mirror, part.positionX, part.positionY};
     if (!part.hasPlacementTransform()) {
-        place(part, part.positionX, part.positionY, part.positionZ);
+        emitPart(part, LayoutBox{}, transform, part.positionZ, false);
         return;
     }
-    if (!sink) { idx += part.lightCount(); return; }
     // Pass 1: measure the child's own 2D box (including gaps) so rotation and mirror stay anchored at its corner.
     LayoutBox box;
     part.placeLights(CoordSink{
-        [](void* c, nrOfLightsType, lengthType x, lengthType y, lengthType) {
-            static_cast<LayoutBox*>(c)->include(x, y);
+        [](void* c, nrOfLightsType, lengthType x, lengthType y, lengthType z) {
+            if (validLayoutSlot(x, y, z)) static_cast<LayoutBox*>(c)->include(x, y);
         },
         nullptr, &box});
-    if (!box.any) {
-        idx += part.lightCount();
-        return;
-    }
-    emitPart(part, box, {part.rotate, part.mirror, part.positionX, part.positionY}, part.positionZ, true);
+    emitPart(part, box, transform, part.positionZ, box.any);
 }
 
 } // namespace mm

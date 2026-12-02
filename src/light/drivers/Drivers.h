@@ -339,7 +339,11 @@ public:
 
     /// Fill the shared output from the layers: blended when several, a wiring-order frame as it is, else the one layer mapped. @xref{the-shared-output-buffer}
     void composite(Layer* srcLayer, EffectBase* wired) MM_NONBLOCKING {
-        if (!outputBuffer_.data()) return;   // the drivers read the layer's buffer directly
+        if (!outputBuffer_.data()) {
+            // A direct copy would light masked slots if the shared frame allocation failed.
+            if (srcLayer && srcLayer->masksSlots()) srcLayer->buffer().clear();
+            return;
+        }
         if (effects_ && effects_->enabledLayerCount() > 1) {
             // The bottom layer lies over black, faded by its opacity; each one above blends per its own mode and opacity.
             effects_->forEachEnabledLayer([&](Layer* L, bool first) { blendLayer(*L, first); });

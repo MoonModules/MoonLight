@@ -51,6 +51,12 @@ public:
         logicalCount_ = count;
     }
 
+    /// Map no lights and hold no table, used when a masked frame cannot be mapped safely.
+    void setEmpty() {
+        free();
+        identity_ = false;
+    }
+
     /// Allocate a table filled in logical order by `setMapping`, in three tiers: a single block, then pages, then refusal; false only when memory genuinely cannot hold it.
     bool build(nrOfLightsType logicalCount, nrOfLightsType maxDestinations) {
         return beginBuild(logicalCount) && sizeDestinations(maxDestinations);
@@ -153,14 +159,14 @@ public:
 
     /// The bytes the table uses, which is zero in identity mode.
     size_t memoryUsed() const {
-        if (identity_) return 0;
+        if (!offsets_) return 0;
         return static_cast<size_t>(logicalCount_ + 1) * sizeof(nrOfLightsType)
              + static_cast<size_t>(destinationCount_) * sizeof(nrOfLightsType);
     }
 
     /// The same bytes with the memory type they live in; the pages come from one allocator, so the first one's address tells theirs.
     HeapBytes heap() const {
-        if (identity_) return {};
+        if (!offsets_) return {};
         const size_t offsets = static_cast<size_t>(logicalCount_ + 1) * sizeof(nrOfLightsType);
         return heapOf(offsets_, offsets) + heapOf(paged_ ? pages_[0] : destinations_, memoryUsed() - offsets);
     }
