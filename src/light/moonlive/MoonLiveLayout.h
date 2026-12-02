@@ -87,7 +87,7 @@ public:
     nrOfLightsType lightCount() const override {
         compile();
         Counter c{0, false};
-        if (script_.ok()) runScript(&addToCounter, &gapToCounter, &c);
+        if (script_.ok()) runScript(&addToCounter, &gapToCounter, nullptr, &c);
         hasGaps_ = c.gaps;   // set once, after the count, so the flag always holds a finished count's answer
         return c.n;
     }
@@ -95,12 +95,12 @@ public:
     /// Whether the last count met an addGap; the Layer counts the lights before it asks, so this is the current script's answer.
     bool hasGaps() const override { return hasGaps_; }
 
-    /// Run the script again, emitting each light into the consumer's sink.
+    /// Run the script again, emitting each light, gap, and panel boundary into the consumer's sink.
     void placeLights(const CoordSink& sink) const override {
         compile();
         if (!script_.ok()) return;
         Emitter e{&sink, 0};
-        runScript(&addToSink, &gapToSink, &e);
+        runScript(&addToSink, &gapToSink, &panelToSink, &e);
     }
 
     /// A changed file may be this module's script, which the next prepare then reads again.
@@ -153,13 +153,16 @@ private:
         e->sink->addGap(e->idx++, static_cast<lengthType>(x),
                             static_cast<lengthType>(y), static_cast<lengthType>(z));
     }
+    static void panelToSink(void* ctx) {
+        static_cast<Emitter*>(ctx)->sink->nextPanel();   // the recorder ignores an empty run
+    }
 
-    /// Point addLight at `fn` and addGap at `gapFn`, and run the script once, given a single scratch light, which satisfies run()'s precondition without staging anything.
-    void runScript(moonlive::AddLightFn fn, moonlive::AddLightFn gapFn, void* ctx) const {
+    /// Point addLight, addGap, and nextPanel at callbacks and run the script once, given a single scratch light to satisfy run()'s precondition cleanly.
+    void runScript(moonlive::AddLightFn fn, moonlive::AddLightFn gapFn, moonlive::NextPanelFn panelFn, void* ctx) const {
         uint8_t scratch[3] = {0, 0, 0};
         // Checked before the sink is installed, which would otherwise point at a dead frame.
         if (!script_.engine().hasEntry(moonlive::kEntryPlaceLights)) return;
-        moonlive::setAddLightSink(fn, ctx, gapFn);
+        moonlive::setAddLightSink(fn, ctx, gapFn, panelFn);
         script_.engine().run(scratch, 1, 3, 0, moonlive::kEntryPlaceLights);
         moonlive::setAddLightSink(nullptr, nullptr);
     }

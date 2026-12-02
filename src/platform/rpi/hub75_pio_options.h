@@ -56,8 +56,8 @@ inline constexpr OptionRule<Options> kHub75CommonRules[] = {
     {[](const Options& o) { return hub75Outside(o.parallel, 1, kHub75Lanes); }, "parallel must be 1..3 (the board drives 3 lanes)"},
     {[](const Options& o) { return hub75Outside(o.panelsPerLane, 1, kHub75PanelsPerLaneMax); }, "panelsPerLane must be 1..32 panels"},
     {[](const Options& o) { return o.rows == 0 || o.cols == 0; }, "rows and cols must be non-zero"},
-    {[](const Options& o) { return o.scanRate != 8 && o.scanRate != 16 && o.scanRate != 32; },
-     "scanRate must be 8, 16 or 32 (1/64 is not supported: the encoder has no 6th address line and the board no F line)"},
+    {[](const Options& o) { return o.scanRate != 4 && o.scanRate != 8 && o.scanRate != 16 && o.scanRate != 32; },
+     "scanRate must be 4, 8, 16 or 32 (1/64 is not supported: the encoder has no 6th address line and the board no F line)"},
     {[](const Options& o) { return hub75Outside(o.bitDepth, 2, kHub75EncodeMaxBitDepth); }, "bitDepth must be 2..8 (MoonLight encoder limit)"},
 };
 
@@ -70,6 +70,8 @@ Hub75Geometry hub75LaneGeometry(const Options& o, int width, int height, uint8_t
     geo.scanRate = o.scanRate;
     geo.bitDepth = o.bitDepth;
     geo.brightness = brightness;
+    geo.laneRaster = true;
+    if (o.panelsPerLane > 1) geo.panelCols = static_cast<uint16_t>(width / o.panelsPerLane);
     return geo;
 }
 

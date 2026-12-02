@@ -247,11 +247,12 @@ TEST_CASE("Hub75Gpio: the seam answers the scan and the driven width a wiring gi
     CHECK(hub75GpioDrivenCols(mm::platform::kHub75MultiplexNormal, 64) == 64);
     CHECK(hub75GpioDrivenCols(mm::platform::kHub75MultiplexStripe, 64) == 128);
     CHECK(hub75GpioDrivenCols(mm::platform::kHub75MultiplexStripe, 40000) == 80000);   // past 16 bits, as a width of its own
-    for (const uint8_t rows : {uint8_t{16}, uint8_t{32}, uint8_t{64}}) CHECK(hub75GpioRowsDriveScan(mm::platform::kHub75MultiplexNormal, rows));
-    for (const uint8_t rows : {uint8_t{8}, uint8_t{17}, uint8_t{33}, uint8_t{40}}) CHECK_FALSE(hub75GpioRowsDriveScan(mm::platform::kHub75MultiplexNormal, rows));
+    for (const uint8_t rows : {uint8_t{8}, uint8_t{16}, uint8_t{32}, uint8_t{64}}) CHECK(hub75GpioRowsDriveScan(mm::platform::kHub75MultiplexNormal, rows));
+    for (const uint8_t rows : {uint8_t{4}, uint8_t{17}, uint8_t{33}, uint8_t{40}}) CHECK_FALSE(hub75GpioRowsDriveScan(mm::platform::kHub75MultiplexNormal, rows));
     CHECK(hub75GpioRowsDriveScan(mm::platform::kHub75MultiplexStripe, 32));
     CHECK(hub75GpioRowsDriveScan(mm::platform::kHub75MultiplexStripe, 64));
-    CHECK_FALSE(hub75GpioRowsDriveScan(mm::platform::kHub75MultiplexStripe, 16));
+    CHECK(hub75GpioRowsDriveScan(mm::platform::kHub75MultiplexStripe, 16));
+    CHECK_FALSE(hub75GpioRowsDriveScan(mm::platform::kHub75MultiplexStripe, 8));
 }
 
 TEST_CASE("Hub75Gpio: a recorded open refuses what the engine would refuse, with its reason") {

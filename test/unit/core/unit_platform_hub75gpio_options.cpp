@@ -43,7 +43,7 @@ TEST_CASE("Hub75GpioOptions: the rules accept the bench wall and refuse each opt
         {[](mm::platform::Hub75GpioOptions& o) { o.bitDepth = 1; }, "bitDepth must be 2..8"},
         {[](mm::platform::Hub75GpioOptions& o) { o.parallel = 4; }, "parallel must be 1..3"},
         {[](mm::platform::Hub75GpioOptions& o) { o.panelsPerLane = 0; }, "panelsPerLane must be 1..32"},
-        {[](mm::platform::Hub75GpioOptions& o) { o.scanRate = 64; }, "scanRate must be 8, 16 or 32"},
+        {[](mm::platform::Hub75GpioOptions& o) { o.scanRate = 64; }, "scanRate must be 4, 8, 16 or 32"},
         {[](mm::platform::Hub75GpioOptions& o) { o.pwmLsbNs = 49; }, "pwmLsbNs must be 50..3000 ns"},
         {[](mm::platform::Hub75GpioOptions& o) { o.pwmLsbNs = 3001; }, "pwmLsbNs must be 50..3000 ns"},
         {[](mm::platform::Hub75GpioOptions& o) { o.slowdown = -2; }, "slowdown must be -1 (auto) or 0..4"},

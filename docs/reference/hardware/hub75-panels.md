@@ -33,7 +33,7 @@ The driver speaks to plain shift-register driver chips, such as the MBI5124, whe
 
 Steps: [Set up a driver or service for the hardware](../../moonwalk.md#driver-setup), its HUB75 choice.
 
-- **`scanRate`** is read off the panel's label or listing, not calculated: two panels of the same size can scan differently. A 1/32-scan panel needs the `e` line; on 1/16 that pin is free.
+- **`scan`** defaults to `auto`, half the panel rows on ESP32. Use the panel's documented rate for folded-scan panels. A 1/4-scan panel uses A and B, and a 1/32-scan panel uses A through E.
 - **`peripheral`** matters on a P4, which has one LCD_CAM and one Parlio: a board already driving LED strips from one needs the panel on the other.
 - **`clockEdge`**: every pixel one column over means the other edge.
 - **`fixture`** names the panel's color order: a panel showing red as blue takes the BGR profile. A new driver starts on RGB, and a wider profile gives its red, green and blue.
@@ -87,7 +87,7 @@ E carries row address bit 4, so a 1/32-scan panel needs it, on HUB75 pin 4 or 8 
 
 ### Geometry
 
-`rows`, `cols` and `panelsPerLane` are one panel's size and the panels in series on one lane. The layout's lights, cut into whole panels, are the panels, and the lanes driven at once follow, up to the board's three. The defaults are a 256x192 wall: 128x64 panels, 2 to a lane, 3 lanes, stacked to 256x192 at 1/32 scan and 6-bit, clocked at 10 MHz. The scan follows the rows, `rows` / 2, so a 64-row panel scans 1/32 on its own. Only a `rows` value of 16, 32 or 64 opens; any other is refused at open, with the status naming the rows that work. A geometry that does not cable into the lanes is refused with the way out, and a layout of another count, or off plain rows, shows a warning. The Pi card's settings live on the driver, so a saved card keeps them through a boot where the PIO refuses.
+The layout supplies the panel size and chain order. Use Panel or Panels, or call `nextPanel()` between physical panels in a MoonLive layout. Set `lanes` to the number of parallel ribbons, from one to three. Each lane takes the same number of panels of the same size. For example, six 128×64 panels across three lanes form a 256×192 lane canvas, with two panels per lane. The driver reports incompatible panel geometry or wiring order. With `scan` on `auto`, a 64-row panel scans at 1/32.
 
 ### Pins the kernel may own
 
@@ -128,7 +128,7 @@ The card offers 2 to 8 planes, starting at 6; 8 is set on the card. A frame at 8
 
 A Pi 3 or 4 has no RP1 and no PIO, so it drives HUB75 panels straight from its 40-pin header: a realtime thread clocks the GPIO and the hardware PWM block times output-enable. The HUB75 driver offers `Pi GPIO` in its `peripheral` select on any Raspberry Pi 1 to 4 or Zero, and a Pi 5 offers `Pi PIO` instead. The output runs on a Pi 3, a Pi Zero 2 and a compute module 3 (BCM2837) and on a Pi 4, a Pi 400 and a compute module 4 (BCM2711); the SoC decides, so a Pi 2 v1.2 (a BCM2837) runs as a Pi 3, while a Pi 1, a Zero and an earlier Pi 2 (other SoCs) are offered it and refused, the status naming the host. The output stays selected when the engine refuses, and its status gives the reason. The readings behind the figures here, taken on the Pi 4 sign, are in the [bench record](hub75-bench.md#raspberry-pi-34-pi-gpio).
 
-The [wiring](#wiring) and the [geometry](#geometry) are the Pi 5's, the same board, with two differences: the scan follows the rows as `rows` / 2, or `rows` / 4 under Stripe, the driven panel's scan, and the kernel drivers of [the pins the kernel may own](#pins-the-kernel-may-own) take their pins back from the GPIO as from the PIO. Output-enable rides the PWM block on GPIO 18, so the PWM audio device must stay off.
+The [wiring](#wiring) and the [geometry](#geometry) are the Pi 5's, the same board, with two differences: `scan` on `auto` uses half the panel rows in Normal mode and one quarter under Stripe, and the kernel drivers of [the pins the kernel may own](#pins-the-kernel-may-own) take their pins back from the GPIO as from the PIO. Output-enable rides the PWM block on GPIO 18, so the PWM audio device must stay off.
 
 ### Multiplexing
 

@@ -50,6 +50,11 @@ inline size_t hub75HoldWords(size_t rowWords, uint8_t bitDepth) {
     return pass - rowWords;
 }
 
+/// HUB75 row-address lines used for a supported scan denominator.
+constexpr uint8_t hub75AddressBits(uint8_t scanRate) {
+    return scanRate > 16 ? 5 : scanRate > 8 ? 4 : scanRate > 4 ? 3 : 2;
+}
+
 /// The geometry one encode needs. `scanRate` is the panel's own and is NOT derivable from the height. Two panels of identical dimensions can scan differently, which is why it is a control rather than a calculation.
 struct Hub75Geometry {
     /// Bytes on the wire per pixel clock: one 16-bit bus word, sixteen rather than eight since the control lines live at bits 8-14.
@@ -61,12 +66,16 @@ struct Hub75Geometry {
     uint16_t width = 64;
     /// Panel height in pixels.
     uint16_t height = 64;
-    /// The panel's own scan rate, meaning 1/N, up to 32 for the encoder's five address lines; the ESP32 port takes 8, 16 or 32.
+    /// The panel's own scan rate, meaning 1/N, up to 32 for the encoder's five address lines; the ESP32 port takes 4, 8, 16 or 32.
     uint8_t  scanRate = 16;
     /// Bit planes per frame, 2 to `kHub75EncodeMaxBitDepth`. Every plane costs a full scan pass.
     uint8_t  bitDepth = 4;
     /// How long each plane is lit, 0 to 255 of its full window: the global brightness, as time.
     uint8_t  brightness = 255;
+    /// Columns per physical panel on the wire, or zero for one lane-wide panel.
+    uint16_t panelCols = 0;
+    /// Whether RGB uses lane-wide rows. Otherwise it contains one complete raster per panel.
+    bool laneRaster = false;
 
     /// Address steps one plane walks: the panel's scanRate, so a 1/16 panel steps 16 addresses whatever its height.
     uint16_t scanRows() const { return scanRate; }
@@ -74,18 +83,25 @@ struct Hub75Geometry {
     /// Rows driven per address step: four on a 64-row 1/16 panel, since encoding only the first pair leaves three quarters dark.
     uint16_t rowsPerScan() const { return scanRate ? height / scanRate : 0; }
 
+    /// Whether `panelCols` divides `width` cleanly (or is 0 for a single lane-wide raster).
+    bool panelColsValid() const { return panelCols == 0 || (panelCols <= width && width % panelCols == 0); }
+
+    /// Whether the RGB and encoded frames both fit a 32-bit size_t.
+    bool fitsFrameLimit() const {
+        const uint64_t rgbBytes = static_cast<uint64_t>(width) * height * 3;
+        const uint64_t encodedBytes = static_cast<uint64_t>(bitDepth) * scanRows() * (static_cast<uint64_t>(rowWords()) + holdWords()) * kBytesPerSlot;
+        return rgbBytes <= kMaxFrameBytes && encodedBytes <= kMaxFrameBytes;
+    }
+
     /// Is this geometry encodable? Each step drives an upper and a lower row together, so an odd count leaves one unpaired.
     bool valid() const {
-        if (width == 0 || height == 0) return false;
+        if (width == 0 || height == 0 || !panelColsValid()) return false;
         // The encoder's ceiling: above it the plane shift in hub75Encode goes negative and the cast wraps. A port limits the depth it takes below that, the ESP32 port at `kHub75PortMaxBitDepth`.
         if (bitDepth < 2 || bitDepth > kHub75EncodeMaxBitDepth) return false;
         // The encoder has five address lines, so 32 steps: above that rows alias.
         if (scanRate == 0 || scanRate > 32 || height % scanRate != 0) return false;
         if (rowsPerScan() % 2 != 0) return false;
-        // The RGB frame and the encoded frame fit 32 bits on every target, counted in 64, so a 32-bit size_t holds every size the encode and its buffers use.
-        const uint64_t rgbBytes = static_cast<uint64_t>(width) * height * 3;
-        const uint64_t encodedBytes = static_cast<uint64_t>(bitDepth) * scanRows() * (static_cast<uint64_t>(rowWords()) + holdWords()) * kBytesPerSlot;
-        return rgbBytes <= kMaxFrameBytes && encodedBytes <= kMaxFrameBytes;
+        return fitsFrameLimit();
     }
 
     /// Shift words one (plane, row) group clocks into the panel: the width times the color passes per address step.

@@ -84,6 +84,23 @@ inline void becomeMachine(mm::Hub75Driver& driver, mm::platform::Machine kind) {
     driver.rebuildControls();
 }
 
+/// Default PIO options from a freshly constructed driver with Pi PIO selected.
+inline mm::platform::Hub75PioOptions defaultPioOptions() {
+    auto driver = std::make_unique<mm::Hub75Driver>();
+    REQUIRE(pickBackend(*driver, "Pi PIO"));
+    return static_cast<mm::Hub75PioOutput*>(driver->outputForTest())->options();
+}
+
+/// Verify a Pi rig selects `backend` under `label`, opens healthy, and claims the Pi header.
+template <class Rig>
+inline void checkPiBackendOpens(Rig& r, mm::platform::Hub75Backend backend, const char* label) {
+    CHECK(r.driver.selectedBackend() == backend);
+    CHECK(std::string(mm::platform::hub75BackendLabel(backend)) == label);
+    r.open();
+    CHECK(r.driver.severity() == mm::MoonModule::Severity::Status);
+    CHECK(r.driver.hwBlock() == mm::LedHwBlock::PiHeader);
+}
+
 /// What the PIO output's tests read from its seam: the output's type and backend, the guard that records, the name the status gives it, and what the seam kept and holds.
 struct PioSeam {
     using Output = mm::Hub75PioOutput;                                                       ///< the output under test
@@ -146,8 +163,6 @@ struct PiRig : Hub75Bench {
         panels.snake = snake;
         layouts.addChild(&panels);
         finish(static_cast<mm::nrOfLightsType>(across) * down * panelW * panelH);
-        driver.panelRows = static_cast<uint8_t>(panelH);
-        driver.panelCols = panelW;
     }
 
     /// A raster of `width` by `height` holding `lights` lights, or as many as the raster has when `lights` is 0.
@@ -168,9 +183,7 @@ private:
         wire(lights);
         REQUIRE(pickBackend(driver, Seam::backendLabel));   // by label, not by position
         REQUIRE(driver.outputForTest()->hwBlock() == mm::LedHwBlock::PiHeader);
-        driver.panelRows = 32;   // panels forming a 16x32 canvas, unless a case changes them
-        driver.panelCols = 16;
-        driver.panelsPerLane = 1;   // one panel per lane, unless a case puts several on one: the card's own default is 2, the wall's
+        driver.lanes = 1;
     }
 };
 
@@ -182,6 +195,16 @@ void showGrayAt(Rig& r, uint8_t brightness, uint8_t value) {
     r.driver.rebuildCorrection(brightness);
     r.paint(0, value, value, value);
     r.driver.tick();
+}
+
+/// Six 128x64 panels configured for 3 lanes, 4-bit depth, and falling clock edge.
+template <class Seam>
+std::unique_ptr<PiRig<Seam>> sixPanelWall() {
+    auto r = PiRig<Seam>::cabled(2, 3, 128, 64);
+    r->driver.lanes = 3;
+    r->driver.bitDepth = 4;
+    r->driver.clockEdgeSel = Hub75Settings::kEdgeFalling;
+    return r;
 }
 
 /// A light corrected through a profile of `n` channels, `roles` placing its color, shows its red, green and blue on the panel's first pixel.

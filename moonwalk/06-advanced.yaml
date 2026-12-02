@@ -222,11 +222,11 @@ processes:
         detail: |
           A published map fills the pins and hides their rows. Custom or a generic chip set shows them, to type the GPIO for each line. [Boards and the R1/G1/B1 naming trap](reference/hardware/hub75-panels.md#which-board).
       - id: scan
-        say: Set scanRate from the panel's label.
-        when: { manual: "Pick the panel's scan in scanRate." }
+        say: Set scan, auto unless the label says otherwise.
+        when: { manual: "Keep scan at auto, half the panel's rows; pick 1/4 to 1/32 for a panel whose label says otherwise." }
         given: [{ input: driver, equals: Hub75Driver }]
         detail: |
-          Read it off the label or listing, not calculated: two panels of the same size can scan differently. [Settings the panel cannot tell you](reference/hardware/hub75-panels.md#settings-the-panel-cannot-tell-you).
+          Auto fits most panels. A folded-scan panel reads its scan off the label or listing, not calculated: two panels of the same size can scan differently. [Settings the panel cannot tell you](reference/hardware/hub75-panels.md#settings-the-panel-cannot-tell-you).
       - id: peripheral
         say: Pick the peripheral.
         when: { manual: "Pick LCD_CAM or Parlio in peripheral." }

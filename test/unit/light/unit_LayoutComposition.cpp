@@ -143,3 +143,77 @@ TEST_CASE("a later part continues the numbering and stops at the light cap, the 
     for (const auto& [i, x] : placed) CHECK(i < 1024);
 }
 
+TEST_CASE("PanelsLayout rotateP rotates every odd panel pass 180 degrees, walking from the opposite corner") {
+    // Stacked 1x2 panels (like two 128x64 panels in a 1x2 chain) with plain rows inside each panel.
+    mm::PanelsLayout stack;
+    stack.horizontalPanels = 1;
+    stack.verticalPanels = 2;
+    stack.panelWidth = 4;
+    stack.panelHeight = 3;
+    stack.snake = false;
+    stack.rotateP = true;
+
+    const auto v = lightsOf(stack);
+    REQUIRE(v.size() == 24);
+    // Pass 0 (top panel, y = 0..2): upright from (0, 0) to (3, 2).
+    CHECK(v[0] == Light{0, 0, 0});
+    CHECK(v[1] == Light{1, 0, 0});
+    CHECK(v[4] == Light{0, 1, 0});
+    CHECK(v[11] == Light{3, 2, 0});
+    // Pass 1 (bottom panel, y = 3..5): rotated 180 degrees from (3, 5) back to (0, 3).
+    CHECK(v[12] == Light{3, 5, 0});
+    CHECK(v[13] == Light{2, 5, 0});
+    CHECK(v[16] == Light{3, 4, 0});
+    CHECK(v[23] == Light{0, 3, 0});
+
+    // In YX outer order, the pass axis is x, so column 1 rotates 180 degrees while column 0 stays upright.
+    mm::PanelsLayout side;
+    side.horizontalPanels = 2;
+    side.verticalPanels = 1;
+    side.wiringOrderP = 1;
+    side.panelWidth = 4;
+    side.panelHeight = 3;
+    side.snake = false;
+    side.rotateP = true;
+    const auto h = lightsOf(side);
+    REQUIRE(h.size() == 24);
+    CHECK(h[0] == Light{0, 0, 0});
+    CHECK(h[12] == Light{7, 2, 0});
+    CHECK(h[13] == Light{6, 2, 0});
+    CHECK(h[23] == Light{4, 0, 0});
+}
+
+TEST_CASE("PanelsLayout rotateP rotates even-sized serpentine panels 180 degrees in both XY and YX wiring") {
+    // 4x2 panel with snake=true in XY: pass 1 must start at (3, 3) (rotated 180 deg of (0, 0)), not (0, 3) (mirrored).
+    mm::PanelsLayout xy;
+    xy.horizontalPanels = 1;
+    xy.verticalPanels = 2;
+    xy.panelWidth = 4;
+    xy.panelHeight = 2;
+    xy.wiringOrder = 0;
+    xy.snake = true;
+    xy.rotateP = true;
+    const auto v = lightsOf(xy);
+    REQUIRE(v.size() == 16);
+    CHECK(v[8] == Light{3, 3, 0});
+    for (size_t k = 0; k < 8; k++) {
+        CHECK(v[8 + k] == Light{static_cast<mm::lengthType>(3 - v[k].x), static_cast<mm::lengthType>(2 + (1 - v[k].y)), 0});
+    }
+
+    // 2x4 panel with snake=true in YX: pass 1 (x = 2..3) must be an exact 180-degree rotation of pass 0.
+    mm::PanelsLayout yx;
+    yx.horizontalPanels = 2;
+    yx.verticalPanels = 1;
+    yx.wiringOrderP = 1;
+    yx.panelWidth = 2;
+    yx.panelHeight = 4;
+    yx.wiringOrder = 1;
+    yx.snake = true;
+    yx.rotateP = true;
+    const auto h = lightsOf(yx);
+    REQUIRE(h.size() == 16);
+    CHECK(h[8] == Light{3, 3, 0});
+    for (size_t k = 0; k < 8; k++) {
+        CHECK(h[8 + k] == Light{static_cast<mm::lengthType>(2 + (1 - h[k].x)), static_cast<mm::lengthType>(3 - h[k].y), 0});
+    }
+}

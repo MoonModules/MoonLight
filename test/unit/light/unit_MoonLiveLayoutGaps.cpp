@@ -10,6 +10,7 @@
 #include "light/layouts/Layouts.h"
 
 #include <cstring>
+#include <filesystem>
 #include <set>
 #include <vector>
 
@@ -113,6 +114,84 @@ TEST_CASE("a scripted layout with gaps maps no light to them, and switching gaps
             CHECK(lit.size() == 12);
             for (nrOfLightsType c : {0, 3, 12, 15}) CHECK(lit.count(c) == 0);
         }
+    }
+}
+
+namespace {
+
+const char* const kTwoPanelsWithMaskedOrigin =
+    "class TwoPanelsMaskedLayout {\n"
+    "  void placeLights() {\n"
+    "    nextPanel();\n"
+    "    for (int p = 0; p < 2; p = p + 1) {\n"
+    "      for (int y = 0; y < 4; y = y + 1) {\n"
+    "        for (int x = 0; x < 6; x = x + 1) {\n"
+    "          int gx = p * 6 + x;\n"
+    "          if (x == 0 && y == 0) { addGap(gx, y, 0); } else { addLight(gx, y, 0); }\n"
+    "        }\n"
+    "      }\n"
+    "      nextPanel();\n"
+    "      nextPanel();\n"
+    "    }\n"
+    "  }\n"
+    "}\n";
+
+std::string readGalleryScript(const char* relPath) {
+    const std::filesystem::path root = std::filesystem::path(__FILE__).parent_path().parent_path().parent_path().parent_path();
+    const std::string full = (root / relPath).string();
+    FILE* f = std::fopen(full.c_str(), "rb");
+    REQUIRE(f != nullptr);
+    std::string text;
+    char buf[1024];
+    while (size_t n = std::fread(buf, 1, sizeof(buf), f)) text.append(buf, n);
+    std::fclose(f);
+    return text;
+}
+
+void checkTwoPanels(Layouts& group, uint16_t rowLen, uint16_t rows) {
+    const nrOfLightsType perPanel = static_cast<nrOfLightsType>(rowLen) * rows;
+    CHECK(group.hasPanelMarkers());
+    REQUIRE(group.panelCount() == 2);
+    for (size_t i = 0; i < 2; i++) {
+        CHECK(group.panel(i).start == i * perPanel);
+        CHECK(group.panel(i).count == perPanel);
+        CHECK(group.panel(i).rowLen == rowLen);
+        CHECK(group.panel(i).rows == rows);
+        CHECK(group.panel(i).plainRows);
+    }
+}
+
+}  // namespace
+
+TEST_CASE("MoonLive nextPanel() records panel boundaries, ignores empty runs, and keeps masked pixel 0 grid geometry") {
+    MoonLiveLayout layout;
+    layout.defineControls();
+    layout.setScript(mmWriteScript(kTwoPanelsWithMaskedOrigin));
+    layout.prepare();
+
+    Layouts group;
+    group.addChild(&layout);
+    group.prepare();
+    checkTwoPanels(group, 6, 4);   // the script's empty and duplicate markers leave exactly two panels
+    group.removeChild(&layout);
+}
+
+TEST_CASE("Gallery scripts stacked128.mll and stacked128_round.mll declare two 128x64 plain-row panels") {
+    for (const char* path : {"moonlive/layouts/stacked128.mll", "moonlive/layouts/stacked128_round.mll"}) {
+        CAPTURE(path);
+        const std::string src = readGalleryScript(path);
+        MoonLiveLayout layout;
+        layout.defineControls();
+        layout.setScript(mmWriteScript(src.c_str()));
+        layout.prepare();
+        REQUIRE(layout.lightCount() == 16384);
+        CHECK(layout.hasGaps() == (std::strstr(path, "round") != nullptr));
+
+        Layouts group;
+        group.addChild(&layout);
+        group.prepare();
+        checkTwoPanels(group, 128, 64);
+        group.removeChild(&layout);
     }
 }
 

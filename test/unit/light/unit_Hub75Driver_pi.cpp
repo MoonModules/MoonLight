@@ -50,9 +50,9 @@ struct Booted {
     }
 };
 
-// The PIO card as a user saved it: a small wall at 20 MHz with two blank words at 8 bits.
+// The PIO card as a user saved it: 2 lanes at 20 MHz with two blank words at 8 bits.
 const char* const kSavedPioCard =
-    "{\"Hub75Driver\":{\"peripheral\":0,\"rows\":32,\"cols\":64,\"panelsPerLane\":1,\"pixelClock\":20000,\"latchBlank\":2,\"bitDepth\":8}}";
+    "{\"Hub75Driver\":{\"peripheral\":0,\"lanes\":2,\"scan\":0,\"pixelClock\":20000,\"latchBlank\":2,\"bitDepth\":8}}";
 
 bool has(const std::string& doc, const char* text) { return doc.find(text) != std::string::npos; }
 
@@ -65,7 +65,7 @@ std::string textOfSelect(mm::MoonModule& m, const char* name) {
     return options[*static_cast<const uint8_t*>(c.ptr)];
 }
 
-// Two HUB75 drivers under one container on a 16x32 layout, the box the default 1/16 scan pairs into rows; on the heap, since drivers and a layer outgrow a test's stack frame.
+// Two HUB75 drivers under one container on a 16x32 layout, the box auto scan pairs into rows; on the heap, since drivers and a layer outgrow a test's stack frame.
 struct Siblings {
     mm::MoonModule owner;
     mm::Layouts layouts;
@@ -122,16 +122,15 @@ TEST_CASE("Hub75Driver reloads a saved Pi PIO card unchanged") {
     mm::PioPortGuard guard;
     auto first = std::make_unique<Booted>();
     REQUIRE(first->apply(kSavedPioCard));
-    CHECK(first->driver->panelRows == 32);
-    CHECK(first->driver->panelCols == 64);
-    CHECK(first->driver->panelsPerLane == 1);
+    CHECK(first->driver->lanes == 2);
+    CHECK(first->driver->scanSel == 0);
     CHECK(first->driver->pixelClockKhz == 20000);
     CHECK(first->driver->latchBlankWords == 2);
     CHECK(first->driver->bitDepth == 8);
     CHECK(first->driver->selectedBackend() == mm::platform::Hub75Backend::Pio);
 
     const std::string doc = first->saved();
-    for (const char* kept : {"\"rows\":32", "\"cols\":64", "\"panelsPerLane\":1", "\"pixelClock\":20000", "\"latchBlank\":2", "\"bitDepth\":8"}) {
+    for (const char* kept : {"\"lanes\":2", "\"scan\":\"auto\"", "\"pixelClock\":20000", "\"latchBlank\":2", "\"bitDepth\":8"}) {
         CAPTURE(kept);
         CHECK(has(doc, kept));
     }
@@ -160,7 +159,7 @@ TEST_CASE("Hub75Driver on a Pi 5 keeps the PIO output when the PIO refuses, show
         const std::string saved = refused->saved();
         CHECK(saved == doc);   // every setting survives untouched
         CHECK(has(saved, "\"bitDepth\":8"));
-        for (const char* name : {"rows", "cols", "panelsPerLane", "pixelClock", "latchBlank", "bitDepth"}) {
+        for (const char* name : {"lanes", "scan", "pixelClock", "latchBlank", "bitDepth"}) {
             CAPTURE(name);
             CHECK(mm::isVisible(*refused->driver, name));   // the Pi card, not the bus's
         }
@@ -191,12 +190,13 @@ TEST_CASE("Hub75Driver on an earlier Pi keeps the GPIO output when the engine re
     REQUIRE(booted->apply(kSavedPioCard));
     CHECK(std::string(mm::platform::hub75BackendLabel(booted->driver->selectedBackend())) == "Pi GPIO");   // the Pi card's output, offered whether or not it opens
     CHECK(textOfSelect(*booted->driver, "peripheral") == "Pi GPIO");
-    CHECK(mm::isVisible(*booted->driver, "rows"));
+    CHECK(mm::isVisible(*booted->driver, "lanes"));
+    CHECK(mm::isVisible(*booted->driver, "scan"));
     CHECK(mm::isHidden(*booted->driver, "pixelClock"));   // the PIO's clock and blanking, which the GPIO output ignores, so its card hides them
     CHECK(mm::isHidden(*booted->driver, "latchBlank"));
     CHECK(booted->driver->bitDepth == 8);
     const std::string saved = booted->saved();
-    for (const char* kept : {"\"rows\":32", "\"cols\":64", "\"panelsPerLane\":1", "\"pixelClock\":20000", "\"latchBlank\":2", "\"bitDepth\":8"}) {
+    for (const char* kept : {"\"lanes\":2", "\"scan\":\"auto\"", "\"pixelClock\":20000", "\"latchBlank\":2", "\"bitDepth\":8"}) {
         CAPTURE(kept);
         CHECK(has(saved, kept));
     }
@@ -208,9 +208,7 @@ TEST_CASE("Hub75Driver on an earlier Pi keeps the GPIO output when the engine re
     bench->layouts.addChild(&bench->grid);
     bench->wire(16 * 32);
     bench->driver.defineControls();
-    bench->driver.panelRows = 32;
-    bench->driver.panelCols = 16;
-    bench->driver.panelsPerLane = 1;
+    bench->driver.lanes = 1;
     bench->open();
     CHECK(bench->driver.severity() == mm::MoonModule::Severity::Error);
     CHECK(std::string(bench->driver.status()) == mm::platform::kGpioTestRefusal);   // the GPIO's reason, not the PIO's or the bus's
@@ -222,21 +220,22 @@ TEST_CASE("Hub75Driver on another host takes the bus output and its own refusal,
     auto booted = std::make_unique<Booted>();
     CHECK(booted->driver->outputForTest()->hwBlock() != mm::LedHwBlock::PiHeader);
     REQUIRE(booted->apply(kSavedPioCard));
-    for (const char* name : {"rows", "cols", "panelsPerLane", "pixelClock", "latchBlank"}) {
+    for (const char* name : {"lanes", "pixelClock", "latchBlank"}) {
         CAPTURE(name);
         CHECK(mm::isHidden(*booted->driver, name));
     }
     const std::string saved = booted->saved();
-    CHECK(has(saved, "\"rows\":32"));
+    CHECK(has(saved, "\"lanes\":2"));
     CHECK(has(saved, "\"pixelClock\":20000"));
     CHECK(has(saved, "\"bitDepth\":6"));   // the bus's range clamps the depth
 }
 
-TEST_CASE("Hub75Driver on an ESP32 offers the bus backends and falls back within them") {
+TEST_CASE("Hub75Driver on an ESP32 offers the bus backends, hides lanes, and falls back within them") {
     mm::MachineGuard esp(mm::platform::Machine::Esp32);
     {
         mm::PortGuard port(true);   // LCD_CAM and Parlio both
         auto r = std::make_unique<Booted>();
+        CHECK(mm::isHidden(*r->driver, "lanes"));
         CHECK(textOfSelect(*r->driver, "peripheral") == "LCD_CAM");
         const int parlio = mm::optionIndex(*r->driver, "peripheral", "Parlio");
         REQUIRE(parlio >= 0);
@@ -261,7 +260,7 @@ TEST_CASE("Hub75Driver holds both outputs by value, so its size and memory reado
     CHECK(sizeof(mm::Hub75Driver) >= sizeof(mm::DriverBase) + sizeof(mm::Hub75BusOutput) + (mm::platform::hasHub75Pio ? sizeof(mm::Hub75PioOutput) : 0));
     mm::PioPortGuard guard;
     auto r = mm::PiRig<mm::PioSeam>::cabled(2, 1, 16, 32);   // two 16x32 panels in one lane: a canvas to count
-    r->driver.panelsPerLane = 2;
+    r->driver.lanes = 1;
     r->open();
     REQUIRE(r->driver.severity() == mm::MoonModule::Severity::Status);
     CHECK(r->driver.dynamicBytes() == 2 * 1024 * 3);   // the frame and the canvas, counted once each
@@ -346,7 +345,7 @@ TEST_CASE("Hub75Driver warns while a submit is stalled, alone, and says nothing 
 
 TEST_CASE("Hub75Driver joins the failing submits to the warnings it already shows, none hiding another") {
     mm::PioPortGuard guard;
-    auto r = mm::PiRig<mm::PioSeam>::raster(20, 40);   // a raster wider than the panel: the walk's warning
+    auto r = mm::PiRig<mm::PioSeam>::cabled(2, 1, 16, 32, true);   // serpentine panels: the walk's warning
     r->open();
     const std::string before = r->driver.status();
     REQUIRE(r->driver.severity() == mm::MoonModule::Severity::Warning);
@@ -421,9 +420,7 @@ TEST_CASE("Hub75Driver gives the Pi's header to the first of two drivers that pr
     auto s = std::make_unique<Siblings>();
     for (mm::Hub75Driver* d : {&s->first, &s->second}) {
         REQUIRE(pickBackend(*d, "Pi PIO"));
-        d->panelRows = 32;   // one 16x32 panel on a lane, the layout's own box
-        d->panelCols = 16;
-        d->panelsPerLane = 1;
+        d->lanes = 1;
     }
     s->second.prepare();   // the order of the prepares decides, not the order of the siblings
     REQUIRE(s->second.hwBlock() == mm::LedHwBlock::PiHeader);
@@ -435,9 +432,9 @@ TEST_CASE("Hub75Driver gives the Pi's header to the first of two drivers that pr
     CHECK(s->first.hwBlock() == mm::LedHwBlock::PiHeader);
 }
 
-TEST_CASE("Hub75Driver on the bus shows its plain status when the layout holds more lights than its box") {
+TEST_CASE("Hub75Driver on the bus warns with a nextPanel() hint when unmarked layouts chain without markers") {
     mm::PortGuard guard;
-    mm::GridLayout overlap;   // a second grid on the first: a 16x32 box holding 1,024 lights
+    mm::GridLayout overlap;   // a second unmarked 16x32 grid chained after the first: 16x64 total, jumping at row 32
     overlap.width = 16;
     overlap.height = 32;
     overlap.depth = 1;
@@ -448,8 +445,8 @@ TEST_CASE("Hub75Driver on the bus shows its plain status when the layout holds m
     REQUIRE(s->layer.physicalLightCount() == 1024);
 
     s->first.prepare();
-    CHECK(s->first.severity() == mm::MoonModule::Severity::Status);
-    CHECK(std::string(s->first.status()).rfind("16x32, 1/16 scan", 0) == 0);
+    CHECK(s->first.severity() == mm::MoonModule::Severity::Warning);
+    CHECK(says(s->first, "call nextPanel() between chained panels"));
     s->layouts.removeChild(&overlap);
 }
 

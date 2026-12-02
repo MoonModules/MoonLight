@@ -42,6 +42,8 @@
     {"layouts/rose.mll", 0xaaa163ddfd7f7582ull},
     {"layouts/se16.mll", 0xb3d61a600c981e77ull},
     {"layouts/sixteen-rings.mll", 0x2be3763b705091acull},
+    {"layouts/stacked128.mll", 0xb873ecd5a0985e0full},
+    {"layouts/stacked128_round.mll", 0xa00c3a712b722bbbull},
     {"layouts/two-rows.mll", 0x87d0dc459e897bf6ull},
     {"modifiers/mirror.mlm", 0x72dcbfe7e1304111ull},
     {"modifiers/shift.mlm", 0xd8b0753f0d8df134ull},

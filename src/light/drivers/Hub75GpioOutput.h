@@ -12,7 +12,7 @@ namespace mm {
 
 /// The HUB75 driver's output on a Raspberry Pi 3/4's header, through the CPU bit-bang + PWM OE pulser engine: it hands the corrected frame to the GPIO seam, behind which a realtime thread clocks the panels (why not DMA: platform/rpi/hub75_gpio_backend.h); the engine scales the codes by the brightness (@xref{brightness-and-the-curve|brightness and the curve}).
 ///
-/// Its pins are the active 3-channel board's (hub75_board_pins.h). The defaults are a 256x192 wall: 128x64 panels, 2 to a lane, 3 lanes in parallel, stacked to 256x192 at 1/32 scan and 6-bit, lit at a 130 ns LSB; the card offers 2 to 8 planes (@xref{8-bit-color|8-bit color}).
+/// Its pins are the active 3-channel board's (hub75_board_pins.h). The defaults are a 256x192 wall: 128x64 panels, 2 to a lane, 3 lanes in parallel, stacked to 256x192 at 1/32 scan and 6-bit, lit at a 130 ns LSB (@xref{the-refresh|the refresh}); the card offers 2 to 8 planes (@xref{8-bit-color|8-bit color}).
 ///
 /// **The scan** follows the rows, so no scan control exists (@xref{scan}).
 ///
@@ -83,10 +83,10 @@ public:
         controls.addReadOnly("shown", shownStr_, sizeof(shownStr_));
     }
 
-    /// Every GPIO option but `carryBits` reopens the panels, and the read-only rate does not. The scan is not listed: it follows the rows, and rows reopens.
+    /// Every GPIO option but `carryBits` reopens the panels, and the read-only rate does not.
     bool affectsPrepare(const char* name) const override {
         static const char* const kReopen[] = {
-            "rows", "cols", "panelsPerLane", "multiplexing", "bitDepth", "clockEdge", "pwmLsbNs", "slowdown",
+            "lanes", "scan", "multiplexing", "bitDepth", "clockEdge", "pwmLsbNs", "slowdown",
         };
         return isOneOf(name, kReopen);
     }
@@ -116,24 +116,18 @@ public:
     }
 
 protected:
-    /// The rows that give a scan the engine drives, 8, 16 or 32 at rows / 2 (rows/4 under Stripe): the status names the rows that work.
-    const char* optionsRefusal() const override {
-        if (platform::hub75GpioRowsDriveScan(multiplexingSel, owner_->panelRows)) return nullptr;
-        static const char* const kRowsRefusal[platform::kHub75MultiplexCount] = {
-            "the scan is half the panel's rows, so rows must be 16, 32 or 64",
-            "the Stripe scan is a quarter of the panel's rows, so rows must be 32 or 64",
-        };
-        return kRowsRefusal[std::min<uint8_t>(multiplexingSel, platform::kHub75MultiplexCount - 1)];
-    }
-
-    /// The panel as the rate counts it: rows/2 address steps of cols, or rows/4 of cols*2 under Stripe, at the engine's column time (@xref{the-refresh}).
-    PanelSpec panelSpec(uint8_t bits) const override {
-        // The dump skips the encoder's hold words, since the pulser sets the lit time, so the rate counts the shift words alone at every depth.
-        const uint16_t shiftTenths = static_cast<uint16_t>(platform::hub75GpioPredictedColumnTimeNs(resolvedSlowdown()) * 10);
-        const uint16_t darkTenths = static_cast<uint16_t>(platform::kHub75GpioDarkIntervalNs * 10);
-        PanelSpec panel{owner_->panelRows, owner_->panelCols, scanRate(), bits, pwmLsbNs, shiftTenths, darkTenths};
-        panel.rateCols = static_cast<uint16_t>(platform::hub75GpioDrivenCols(multiplexingSel, owner_->panelCols));   // the card holds cols to 512, so the driven width fits
-        return panel;
+    /// Validate scan compatibility with the derived panel's rows (and Stripe's rows/4 rule when active).
+    const char* optionsRefusal(const DerivedWall& wall, char* out, size_t cap) const override {
+        const uint8_t scan = scanRate();
+        if (multiplexingSel == platform::kHub75MultiplexStripe) {
+            if (isSupportedScan(scan) && wall.rows == static_cast<uint16_t>(scan) * 4u) return nullptr;
+            std::snprintf(out, cap,
+                          wall.hasMarkers ? "Stripe drives rows/4 address steps: %ux%u cannot run at 1/%u scan"
+                                          : "Stripe drives rows/4 address steps: %ux%u cannot run at 1/%u scan: call nextPanel() between chained panels",
+                          static_cast<unsigned>(wall.cols), static_cast<unsigned>(wall.rows), static_cast<unsigned>(scan));
+            return out;
+        }
+        return validateScan(wall, scan, out, cap) ? nullptr : out;
     }
 
     bool openSeam(uint16_t& width, uint16_t& height) override {
@@ -164,9 +158,11 @@ private:
         return static_cast<uint8_t>(platform::hub75GpioResolvedSlowdown(slowdownRequested()));
     }
 
-    /// The scan the rows wire: rows/2, or rows/4 under Stripe: @xref{scan}.
+    /// Effective scan rate: explicit override when chosen, else rows/2 direct or rows/4 under Stripe (@xref{scan}).
     uint8_t scanRate() const {
-        return platform::hub75GpioScanRate(multiplexingSel, owner_->panelRows);
+        const uint16_t rows = panelRows();
+        const uint8_t autoScan = platform::hub75GpioScanRate(multiplexingSel, static_cast<uint8_t>(rows));
+        return owner_->resolvedScan(rows, autoScan);
     }
 
     char slowdownTrueStr_[4] = "";   ///< The resolved slowdown as one digit, empty while closed

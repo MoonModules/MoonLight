@@ -1,6 +1,7 @@
 #pragma once
 
 #include "light/layouts/LayoutBase.h"  // LayoutBase and CoordCallback, which children are cast to
+#include "light/layouts/LayoutPanels.h"  // LayoutPanel and PanelRecorder: single-pass panel geometry record
 #include "core/module/MoonModule.h"
 #include "core/module/Scheduler.h"  // topOfType: the Devices container, found once
 #include "core/system/Devices.h"    // this device's place in a wall, and the wall its groups make
@@ -137,29 +138,49 @@ public:
         return false;
     }
 
-    /// Report the light count and the physical bounding box on the status line, recomputed on a rebuild rather than per tick, an empty setup flagging a warning: @xref{the-status-line}.
+    /// How many physical panels the last prepare() recorded.
+    size_t panelCount() const MM_NONBLOCKING { return panelCount_; }
+    /// Whether the latest prepare recorded the entire panel chain.
+    bool panelRecordComplete() const MM_NONBLOCKING { return panelRecordComplete_; }
+    /// Panel `i`'s recorded span and inferred geometry (`0 <= i < panelCount()`).
+    const LayoutPanel& panel(size_t i) const MM_NONBLOCKING { return panels_[i]; }
+    /// Whether any child emitted an explicit `nextPanel()` marker during the last prepare().
+    bool hasPanelMarkers() const MM_NONBLOCKING { return hasPanelMarkers_; }
+
+    /// Report the light count, physical bounding box, and per-panel geometry on rebuild, an empty setup flagging a warning: @xref{the-status-line}.
     void prepare() override {
         findDevices();
         const nrOfLightsType lights = totalLightCount();
-        // One placeLights pass for the bounding box: max coordinate + 1 per axis.
-        struct Extent { lengthType x, y, z; bool any; } e{0, 0, 0, false};
-        // A gap counts toward the box, occupying a real position, so one callback handles both.
-        placeLights(CoordSink{[](void* ctx, nrOfLightsType, lengthType x, lengthType y, lengthType z) {
-            auto* ex = static_cast<Extent*>(ctx);
-            if (x > ex->x) ex->x = x;
-            if (y > ex->y) ex->y = y;
-            if (z > ex->z) ex->z = z;
-            ex->any = true;
-        }, nullptr, &e});
-        const lengthType w = e.any ? e.x + 1 : 0;
-        const lengthType h = e.any ? e.y + 1 : 0;
-        const lengthType d = e.any ? e.z + 1 : 0;
-        own_ = {w, h, d};   // this device's size in a wall
+        // One placeLights pass measures both the bounding box and every panel's light span and grid geometry.
+        PanelRecorder rec(panels_);
+        // A gap counts toward both the box and the panel's row walk, carrying its real position.
+        placeLights(CoordSink{
+            [](void* ctx, nrOfLightsType idx, lengthType x, lengthType y, lengthType z) {
+                static_cast<PanelRecorder*>(ctx)->onSlot(idx, x, y, z);
+            },
+            nullptr, &rec,
+            [](void* ctx) {
+                static_cast<PanelRecorder*>(ctx)->onNextPanel();
+            }});
+        rec.finish();
+        panelCount_ = rec.panelCount();
+        panelRecordComplete_ = rec.complete();
+        hasPanelMarkers_ = rec.hasMarkers();
+        own_ = rec.extent();   // this device's size in a wall
         std::snprintf(statusBuf_, sizeof(statusBuf_), "%u lights · %u×%u×%u%s",
                       static_cast<unsigned>(lights),
-                      static_cast<unsigned>(w), static_cast<unsigned>(h), static_cast<unsigned>(d),
+                      static_cast<unsigned>(own_.x), static_cast<unsigned>(own_.y), static_cast<unsigned>(own_.z),
                       MoonModule::safeMode() ? " · safe mode" : "");
-        setStatus(statusBuf_, lights == 0 ? Severity::Warning : Severity::Status);
+        if (!panelRecordComplete_) setStatus("not enough memory to record the layout's panels", Severity::Warning);
+        else setStatus(statusBuf_, lights == 0 ? Severity::Warning : Severity::Status);
+    }
+
+    /// Free recorded panels and reset panel metadata on release.
+    void release() override {
+        panelCount_ = 0;
+        hasPanelMarkers_ = false;
+        panelRecordComplete_ = true;
+        MoonModule::release();
     }
 
 private:
@@ -174,6 +195,10 @@ private:
     Coord3D own_{0, 0, 0};             ///< this device's own box, from the last prepare
     Devices* devices_ = nullptr;       ///< where this device's place goes and its groups' wall comes from
     WallPlace wall_;                   ///< the wall as last derived, unplaced outside one
+    ScratchBuffer<LayoutPanel> panels_{*this};   ///< recorded panels from the last prepare, freed on release
+    size_t panelCount_ = 0;            ///< valid entries in panels_
+    bool panelRecordComplete_ = true; ///< whether all panels fit in the buffer
+    bool hasPanelMarkers_ = false;     ///< whether any child emitted nextPanel() in the last prepare
 };
 
 } // namespace mm

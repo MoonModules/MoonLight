@@ -15,7 +15,10 @@
 
 #include "doctest.h"
 #include "platform/Hub75Encode.h"
+#include "platform/Hub75Gpio.h"
+#include "platform/rpi/hub75_pio_options.h"
 
+#include <algorithm>
 #include <span>
 #include <vector>
 
@@ -626,4 +629,76 @@ TEST_CASE("HUB75 encode: the hold words carry no color and no latch, are address
     CHECK((slot(out, geo.passWords() - 1) & (1u << kLayout.lat)) != 0);
     CHECK((slot(out, geo.passWords() - 1) & (1u << kLayout.oe)) == 0);
     CHECK((slot(out, geo.passWords() - 1) & (1u << kLayout.r1)) != 0);
+}
+
+TEST_CASE("HUB75 encode: chained panels with multiple pairs keep each panel's pairs contiguous on the wire") {
+    // Two 4x16 panels in series at 1/4 scan: panel 0's eight shift words come before panel 1's eight.
+    mm::Hub75Geometry geo;
+    geo.width = 8;
+    geo.height = 16;
+    geo.panelCols = 4;
+    geo.scanRate = 4;
+    geo.bitDepth = 2;
+
+    std::vector<uint8_t> rgb(static_cast<size_t>(geo.width) * geo.height * 3, 0);
+    const size_t panelBytes = static_cast<size_t>(geo.panelCols) * geo.height * 3;
+    // Panel 0 pair 0 -> red, pair 1 -> green; panel 1 pair 0 -> blue, pair 1 -> white.
+    rgb[0] = 0xFF;
+    rgb[geo.scanRate * geo.panelCols * 3 + 1] = 0xFF;
+    rgb[panelBytes + 2] = 0xFF;
+    rgb[panelBytes + geo.scanRate * geo.panelCols * 3 + 0] = 0xFF;
+    rgb[panelBytes + geo.scanRate * geo.panelCols * 3 + 1] = 0xFF;
+    rgb[panelBytes + geo.scanRate * geo.panelCols * 3 + 2] = 0xFF;
+
+    std::vector<uint8_t> out(geo.frameBytes(), 0);
+    REQUIRE(mm::hub75Encode(rgb.data(), out.data(), geo) == geo.frameBytes());
+
+    const size_t base = geo.holdWords();
+    CHECK((slot(out, base + 0) & (1u << kLayout.r1)) != 0);   // panel 0, pair 0
+    CHECK((slot(out, base + 4) & (1u << kLayout.g1)) != 0);   // panel 0, pair 1
+    CHECK((slot(out, base + 8) & (1u << kLayout.b1)) != 0);   // panel 1, pair 0
+    const uint16_t p1p1 = slot(out, base + 12);               // panel 1, pair 1
+    CHECK((p1p1 & (1u << kLayout.r1)) != 0);
+    CHECK((p1p1 & (1u << kLayout.g1)) != 0);
+    CHECK((p1p1 & (1u << kLayout.b1)) != 0);
+
+    // A Pi lane arrives as a lane-wide raster. Its storage order must yield the same shift words.
+    std::vector<uint8_t> lane(rgb.size());
+    const size_t panelRowBytes = geo.panelCols * 3;
+    for (size_t row = 0; row < geo.height; row++) {
+        for (size_t panel = 0; panel < 2; panel++) {
+            const auto from = rgb.begin() + panel * panelBytes + row * panelRowBytes;
+            std::copy_n(from, panelRowBytes, lane.begin() + (row * 2 + panel) * panelRowBytes);
+        }
+    }
+    auto checkLane = [&](auto options) {
+        options.cols = geo.panelCols;
+        options.rows = static_cast<uint8_t>(geo.height);
+        options.panelsPerLane = 2;
+        options.scanRate = geo.scanRate;
+        options.bitDepth = geo.bitDepth;
+        const auto piGeo = mm::platform::hub75LaneGeometry(options, geo.width, geo.height, geo.brightness);
+        std::vector<uint8_t> piOut(out.size());
+        REQUIRE(mm::hub75Encode(lane.data(), piOut.data(), piGeo) == geo.frameBytes());
+        CHECK(piOut == out);
+    };
+    checkLane(mm::platform::Hub75PioOptions{});
+    checkLane(mm::platform::Hub75GpioOptions{});
+}
+
+TEST_CASE("HUB75 encode: 1/4 scan drives only A and B address lines") {
+    mm::Hub75Geometry geo;
+    geo.width = 16;
+    geo.height = 8;
+    geo.scanRate = 4;
+    geo.bitDepth = 2;
+
+    const auto out = encodeFilled(geo, 0);
+    // Row 0 latches row 3 (binary 11 -> A and B set, C/D/E clear).
+    const uint16_t w0 = slot(out, 0);
+    CHECK((w0 & (1u << kLayout.a)) != 0);
+    CHECK((w0 & (1u << kLayout.b)) != 0);
+    CHECK((w0 & (1u << kLayout.c)) == 0);
+    CHECK((w0 & (1u << kLayout.d)) == 0);
+    CHECK((w0 & (1u << kLayout.e)) == 0);
 }
