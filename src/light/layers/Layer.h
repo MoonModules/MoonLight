@@ -378,10 +378,16 @@ private:
     /// The channel count this layer's fixtures need, or 0 when nothing in the rig moves.
     uint8_t requiredChannels() const;
 
+    /// Degrade cleanly when a folded LUT could not be built for `boxCount` / `driverCount`.
+    void fallbackUnmappedLUT(nrOfLightsType boxCount, nrOfLightsType driverCount);
     /// Allocate the buffer for `count` lights, halving the box until it fits, and say so in the status when it shrank or failed.
     void allocateBuffer(nrOfLightsType count);
     /// Whether the buffer of `count` lights is held or allocated, false when the heap cannot afford it.
     bool tryAllocate(nrOfLightsType count);
+    /// Whether the buffer of `count` lights allocates directly or after dropping the wire-gap cache.
+    bool tryAllocateOrEvict(nrOfLightsType count);
+    /// Whether all box dimensions have reached the degradation floor (8).
+    bool atMinimumBox() const { return width_ <= 8 && height_ <= 8 && depth_ <= 8; }
     /// Halve each box dimension, down to 1, and return the light count of the smaller box.
     nrOfLightsType halveBox();
 };

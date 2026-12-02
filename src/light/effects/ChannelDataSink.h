@@ -43,9 +43,7 @@ public:
         const size_t lights = senderMapped_ ? layer->physicalLightCount() : owner_.nrOfLights();
         resizeOrEvict(staging_, lights * owner_.channelsPerLight(), *layer);
         const bool mapped = senderMapped_ && layer->lut().hasLUT();
-        // Without modifiers the LUT already maps every cell, so fallback needs no placement table even after Drivers evicts wireGaps_.
-        useLutPlacement_ = mapped && layer->masksSlots() && !layer->lutSkipped()
-                           && layer->soleEffect() == &owner_ && layer->soleLayer();
+        useLutPlacement_ = mapped && needsLutPlacement(*layer);
         const bool placed = mapped && !useLutPlacement_ && layer->wiringSource() != &owner_;
         resizeOrEvict(placement_, placed ? owner_.nrOfLights() : 0, *layer);
         if (placement_) layer->placeByLayout(placement_.data(), placement_.count(), {layer->width(), layer->height(), layer->depth()});
@@ -112,35 +110,48 @@ public:
     size_t bytes() const { return staging_.bytes(); }
 
 private:
-    /// Copy staging into the layer when it changed or the layer was overwritten, through whichever placement the frame needs.
-    void copyIntoLayer(const Layer* layer) {
-        uint8_t* buf = owner_.buffer();
-        if (!buf || !staging_) return;
-        const uint32_t gen = layer ? layer->bufferGen() : 0;
-        // Nothing new and nobody else wrote the layer: our own tick's bump is the next generation, not someone else's write.
-        if (!copiedToOutput_ && !dirty_.load(std::memory_order_acquire) && layer && gen == lastGen_) {
-            lastGen_ = gen + 1;
-            return;
-        }
-        copiedToOutput_ = false;
-        // By the layout's positions for a sender-mapped frame the layer maps, else as it is: row by row, or wiring order on an identity mapping.
-        const size_t cpl = owner_.channelsPerLight();
-        const size_t bufBytes = static_cast<size_t>(owner_.nrOfLights()) * cpl;
+    /// Whether this sole effect can gather sender-mapped cells straight through the layer's LUT without a separate placement table.
+    bool needsLutPlacement(const Layer& layer) const {
+        return layer.masksSlots() && !layer.lutSkipped() && layer.soleEffect() == &owner_ && layer.soleLayer();
+    }
+
+    /// Whether staging must be copied into the layer this tick; advances `lastGen_` when skipping.
+    bool shouldCopy(const Layer* layer, uint32_t gen) {
+        if (copiedToOutput_ || dirty_.load(std::memory_order_acquire) || !layer || gen != lastGen_) return true;
+        lastGen_ = gen + 1;
+        return false;
+    }
+
+    /// Copy staging into `buf` through the LUT, placement table, or direct wire order.
+    void copyToBuffer(const Layer* layer, uint8_t* buf, size_t cpl, size_t bufBytes) {
         if (useLutPlacement_ && layer) {
             copyInChunks(bufBytes, [&](size_t at, size_t len) {
                 gatherPlaced(buf, at / cpl, (at + len) / cpl, [&](size_t cell) {
                     return layer->lut().firstDestination(static_cast<nrOfLightsType>(cell), Layer::kNoDriver);
                 });
             });
-        } else if (placement_) {
+            return;
+        }
+        if (placement_) {
             const size_t cells = bufBytes / cpl < placement_.count() ? bufBytes / cpl : placement_.count();
             copyInChunks(cells * cpl, [&](size_t at, size_t len) {
                 gatherPlaced(buf, at / cpl, (at + len) / cpl, [&](size_t cell) { return placement_[cell]; });
             });
-        } else {
-            const size_t n = staging_.bytes() < bufBytes ? staging_.bytes() : bufBytes;
-            copyInChunks(n, [&](size_t at, size_t len) { std::memcpy(buf + at, staging_.data() + at, len); });
+            return;
         }
+        const size_t n = staging_.bytes() < bufBytes ? staging_.bytes() : bufBytes;
+        copyInChunks(n, [&](size_t at, size_t len) { std::memcpy(buf + at, staging_.data() + at, len); });
+    }
+
+    /// Copy staging into the layer when it changed or the layer was overwritten, through whichever placement the frame needs.
+    void copyIntoLayer(const Layer* layer) {
+        uint8_t* buf = owner_.buffer();
+        if (!buf || !staging_) return;
+        const uint32_t gen = layer ? layer->bufferGen() : 0;
+        if (!shouldCopy(layer, gen)) return;
+        copiedToOutput_ = false;
+        const size_t cpl = owner_.channelsPerLight();
+        copyToBuffer(layer, buf, cpl, static_cast<size_t>(owner_.nrOfLights()) * cpl);
         lastGen_ = gen + 1;   // the Layer bumps the generation after this tick, for our own copy
     }
 

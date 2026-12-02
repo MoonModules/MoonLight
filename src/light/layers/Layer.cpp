@@ -297,6 +297,24 @@ Coord3D Layer::foldBox() {
     return box;
 }
 
+void Layer::fallbackUnmappedLUT(nrOfLightsType boxCount, nrOfLightsType driverCount) {
+    lutSkipped_ = true;
+    if (masksSlots_) {
+        // Keep a black frame in wire order and prevent effects drawing into it.
+        lut_.setEmpty();
+        width_ = height_ = depth_ = 0;
+        if (const uint8_t need = requiredChannels(); need > channelsPerLight_) channelsPerLight_ = need;
+        buffer_.allocate(driverCount, channelsPerLight_);
+        setDynamicBytes(buffer_.heap());
+        setStatus("masked layout is dark: not enough memory for its mapping", Severity::Warning);
+        return;
+    }
+    setStatus("modifier mapping skipped: not enough memory", Severity::Warning);
+    width_ = physicalWidth_; height_ = physicalHeight_; depth_ = physicalDepth_;
+    lut_.setIdentity(boxCount);
+    allocateBuffer(boxCount);
+}
+
 void Layer::rebuildLUT() {
     lutSkipped_ = false;
     clearStatus();  // re-evaluated below if a degrade path is taken
@@ -327,24 +345,7 @@ void Layer::rebuildLUT() {
         // The regular mapping takes priority over the one-copy path when memory is tight.
         mapped = buildFoldedLUT(logical, logicalCount, driverCount);
     }
-    if (!mapped) {
-        lutSkipped_ = true;
-        if (masksSlots_) {
-            // Keep a black frame in wire order and prevent effects drawing into it.
-            lut_.setEmpty();
-            width_ = height_ = depth_ = 0;
-            if (const uint8_t need = requiredChannels(); need > channelsPerLight_) channelsPerLight_ = need;
-            buffer_.allocate(driverCount, channelsPerLight_);
-            setDynamicBytes(buffer_.heap());
-            setStatus("masked layout is dark: not enough memory for its mapping", Severity::Warning);
-            return;
-        }
-        setStatus("modifier mapping skipped: not enough memory", Severity::Warning);
-        width_ = physicalWidth_; height_ = physicalHeight_; depth_ = physicalDepth_;
-        lut_.setIdentity(boxCount);
-        allocateBuffer(boxCount);
-        return;
-    }
+    if (!mapped) { fallbackUnmappedLUT(boxCount, driverCount); return; }
     allocateBuffer(logicalCount);
 }
 
@@ -436,6 +437,10 @@ bool Layer::tryAllocate(nrOfLightsType count) {
     return false;
 }
 
+bool Layer::tryAllocateOrEvict(nrOfLightsType count) {
+    return tryAllocate(count) || (dropWireGapCache() && tryAllocate(count));
+}
+
 nrOfLightsType Layer::halveBox() {
     // Halve each dimension, which quarters a plane and eighths a cube.
     width_ = width_ > 1 ? width_ / 2 : 1;
@@ -450,26 +455,21 @@ void Layer::allocateBuffer(nrOfLightsType count) {
     // Widened before the allocation: changing the width afterwards resizes it under its holder.
     if (const uint8_t need = requiredChannels(); need > channelsPerLight_) channelsPerLight_ = need;
 
-    // Try to allocate buffer, halve dimensions if needed
     bool reduced = false;
     constexpr uint64_t kMaxCells = std::numeric_limits<nrOfLightsType>::max();
-    while (exactCellCount({width_, height_, depth_}) > kMaxCells) {
-        count = halveBox();
-        reduced = true;
-    }
+    while (exactCellCount({width_, height_, depth_}) > kMaxCells) { count = halveBox(); reduced = true; }
     while (count > 0) {
-        if (tryAllocate(count) || (dropWireGapCache() && tryAllocate(count))) {
+        if (tryAllocateOrEvict(count)) {
             setDynamicBytes(buffer_.heap() + lut_.heap() + heapOf(wireGaps_.data(), wireGaps_.bytes()));
             if (reduced) setStatus("buffer reduced: not enough memory", Severity::Warning);
             return;
         }
         count = halveBox();
         reduced = true;
-        if (width_ <= 8 && height_ <= 8 && depth_ <= 8) break; // minimum
+        if (atMinimumBox()) break; // minimum
     }
     if (!buffer_.allocate(count, channelsPerLight_)) {
-        std::printf("  DEGRADE  buffer_.allocate failed at minimum size %u\n",
-                    static_cast<unsigned>(count));
+        std::printf("  DEGRADE  buffer_.allocate failed at minimum size %u\n", static_cast<unsigned>(count));
         setStatus("buffer allocation failed: not enough memory", Severity::Error);
     } else if (reduced) {
         setStatus("buffer reduced: not enough memory", Severity::Warning);

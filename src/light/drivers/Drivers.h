@@ -451,6 +451,8 @@ private:
     SourceShape sourceShape() const;
     /// Whether the composition needs its own output buffer: several layers composite, or the first one is mapped.
     static bool needsOutput(const SourceShape& shape);
+    /// Drop cached wire-gap tables across bound layers; true if any layer freed memory.
+    bool dropLayerWireGapCaches();
     /// Size the output buffer for `shape` when `want`, free it otherwise, and degrade visibly when the allocation fails.
     void allocateOutput(const SourceShape& shape, bool want);
     /// Engage or drop the core-1 split to match `shouldSplit`, giving an identity layer's buffer back when the inline path needs none.
