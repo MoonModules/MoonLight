@@ -11,6 +11,9 @@
 #include "correction_presets.h"   // rebuildFromPreset
 #include "light/drivers/Hub75Driver.h"
 #include "light/layers/Buffer.h"
+#include "light/layouts/PanelLayout.h"
+#include "light/layouts/PanelsLayout.h"
+#include "light/layouts/RingLayout.h"
 #include "platform/Hub75Bus.h"   // kHub75PortMaxBitDepth
 #include "platform/platform_heap.h"   // alloc
 #include "platform/platform_leds.h"   // setTestHub75RefreshHz, Hub75TestPort, hub75TestPort
@@ -20,6 +23,7 @@
 #include <memory>
 #include <string>
 #include <type_traits>
+#include <vector>
 
 namespace {
 
@@ -120,7 +124,7 @@ TEST_CASE("Hub75Driver's card lists the board, the fourteen pins, the peripheral
     auto d = std::make_unique<mm::Hub75Driver>();
     d->defineControls();
     const char* const expected[] = {"board", "r1", "g1", "b1", "r2", "g2", "b2", "a", "b", "c", "d", "e",
-                                    "clk", "lat", "oe", "peripheral", "scanRate", "bitDepth", "clockEdge", "refresh"};
+                                    "clk", "lat", "oe", "peripheral", "scan", "bitDepth", "clockEdge", "refresh"};
     const void* const bound[] = {&d->boardSel, &d->r1, &d->g1, &d->b1, &d->r2, &d->g2, &d->b2, &d->addrA, &d->addrB,
                                  &d->addrC, &d->addrD, &d->addrE, &d->clk, &d->lat, &d->oe, &d->peripheralSel_,
                                  &d->scanSel, &d->bitDepth, &d->clockEdgeSel, nullptr};   // the refresh readout binds a text buffer
@@ -138,10 +142,10 @@ TEST_CASE("Hub75Driver's card lists the board, the fourteen pins, the peripheral
     const auto& depth = d->controls()[static_cast<uint8_t>(first + 17)];
     CHECK(depth.min == 2);
     CHECK(depth.max == mm::kHub75PortMaxBitDepth);
-    CHECK(d->controls()[static_cast<uint8_t>(first + 16)].max == 3);   // 1/8, 1/16, 1/32
+    CHECK(d->controls()[static_cast<uint8_t>(first + 16)].max == 5);   // auto, 1/4, 1/8, 1/16, 1/32
     CHECK(d->controls()[static_cast<uint8_t>(first + 18)].max == 2);   // rising, falling
     CHECK(d->controls()[static_cast<uint8_t>(first + 19)].type == mm::ControlType::ReadOnly);
-    CHECK(d->scanSel == 1);
+    CHECK(d->scanSel == mm::Hub75Driver::kScanAuto);
     CHECK(d->bitDepth == 6);
     CHECK(d->clockEdgeSel == mm::Hub75Driver::kEdgeRising);
 }
@@ -204,7 +208,7 @@ TEST_CASE("Hub75Driver asks for a re-prepare on a change to the board, each of t
         CAPTURE(name);
         CHECK(d->affectsPrepare(name));
     }
-    for (const char* name : {"board", "peripheral", "scanRate", "bitDepth", "clockEdge"}) {
+    for (const char* name : {"board", "peripheral", "scan", "bitDepth", "clockEdge"}) {
         CAPTURE(name);
         CHECK(d->affectsPrepare(name));
     }
@@ -220,14 +224,16 @@ TEST_CASE("Hub75Driver offers the clock edge as rising, then falling") {
     CHECK(mm::optionIndex(*d, "clockEdge", "falling") == mm::Hub75Driver::kEdgeFalling);
 }
 
-TEST_CASE("Hub75Driver offers the scan rate as 1/8, 1/16, then 1/32, on the scan select and not the clock edge's") {
+TEST_CASE("Hub75Driver offers the scan rate as auto, 1/4, 1/8, 1/16, then 1/32, on the scan select and not the clock edge's") {
     // The labels index the select, and kScanRates maps each index to the rate it names.
     auto d = std::make_unique<mm::Hub75Driver>();
     d->defineControls();
-    CHECK(mm::optionIndex(*d, "scanRate", "1/8") == 0);
-    CHECK(mm::optionIndex(*d, "scanRate", "1/16") == 1);
-    CHECK(mm::optionIndex(*d, "scanRate", "1/32") == 2);
-    CHECK(mm::optionIndex(*d, "scanRate", "rising") == -1);
+    CHECK(mm::optionIndex(*d, "scan", "auto") == mm::Hub75Driver::kScanAuto);
+    CHECK(mm::optionIndex(*d, "scan", "1/4") == mm::Hub75Driver::kScan4);
+    CHECK(mm::optionIndex(*d, "scan", "1/8") == mm::Hub75Driver::kScan8);
+    CHECK(mm::optionIndex(*d, "scan", "1/16") == mm::Hub75Driver::kScan16);
+    CHECK(mm::optionIndex(*d, "scan", "1/32") == mm::Hub75Driver::kScan32);
+    CHECK(mm::optionIndex(*d, "scan", "rising") == -1);
     CHECK(mm::optionIndex(*d, "clockEdge", "1/16") == -1);
 }
 
@@ -472,24 +478,24 @@ TEST_CASE("Hub75Driver asks the platform about the bytes its layout takes, and n
 
     // 24 rows at 1/8 leave three rows a scan, which pair up no better than one; its geometry still has a size, which the output does not offer.
     auto odd = std::make_unique<WiredDriver>(24);
-    odd->driver.scanSel = 0;
+    odd->driver.scanSel = mm::Hub75Driver::kScan8;
     odd->driver.rebuildControls();
     CHECK(mm::platform::hub75TestPort().offeredBytes == 0);
 }
 
 TEST_CASE("Hub75Driver offers 48 rows at 1/8 scan and refuses them at 1/16, so the scan select reaches the geometry") {
-    // 48 rows leave 6 rows a scan at 1/8, which pair, and 3 at 1/16, which do not; the select alone changes which. A height of 24 pairs at no scan and 32 pairs at 1/8 and 1/16 alike, so of 24, 32 and 48 only 48 shows that.
+    // 48 rows leave 6 rows a scan at 1/8, which pair, and 3 at 1/16, which do not; auto (24) is unsupported.
     mm::PortGuard guard;
-    auto w = std::make_unique<WiredDriver>(48);   // the default 1/16 scan
+    auto w = std::make_unique<WiredDriver>(48);   // auto gives 1/24 (unsupported)
     CHECK(w->driver.severity() == mm::MoonModule::Severity::Error);
     CHECK(mm::platform::hub75TestPort().offeredBytes == 0);
-    w->driver.scanSel = 0;
+    w->driver.scanSel = mm::Hub75Driver::kScan8;
     w->driver.rebuildControls();
     CHECK(mm::platform::hub75TestPort().offeredBytes > 0);
     w->driver.prepare();
     CHECK(w->driver.severity() == mm::MoonModule::Severity::Status);
     CHECK(std::string(w->driver.status()) == "16x48, 1/8 scan, 6-bit (LCD_CAM)");
-    w->driver.scanSel = 1;
+    w->driver.scanSel = mm::Hub75Driver::kScan16;
     w->driver.rebuildControls();
     CHECK(mm::platform::hub75TestPort().offeredBytes == 0);
     w->driver.prepare();
@@ -650,4 +656,122 @@ TEST_CASE("Hub75Driver's memory readout counts the gained tables and the 16-bit 
     CHECK(d.dynamicBytes() == 16u * 32u * 3u + 4u * 256u + 2u * (256u + 4u * 256u));   // and the 16-bit curve and its gained rows
     d.release();
     CHECK(d.dynamicBytes() == 0);
+}
+
+namespace {
+
+template <typename SetupFn>
+struct CustomBusRig {
+    mm::Layouts layouts;
+    mm::Layer layer;
+    mm::Buffer source;
+    mm::Hub75Driver driver;
+
+    explicit CustomBusRig(SetupFn&& setup) {
+        setup(layouts);
+        layouts.applyState();
+        layer.setLayouts(&layouts);
+        layer.setChannelsPerLight(3);
+        layer.applyState();
+        if (layer.physicalLightCount() > 0) REQUIRE(source.allocate(layer.physicalLightCount(), 3));
+        driver.setLayer(&layer);
+        driver.setSourceBuffer(&source);
+        driver.defineControls();
+        mm::rebuildFromPreset(driver.correctionForTest(), 255, mm::PresetOrder::RGB);
+        driver.applyState();
+    }
+    ~CustomBusRig() { driver.release(); }
+};
+
+template <typename SetupFn>
+std::unique_ptr<CustomBusRig<SetupFn>> makeBusRig(SetupFn&& setup) {
+    return std::make_unique<CustomBusRig<SetupFn>>(std::forward<SetupFn>(setup));
+}
+
+}  // namespace
+
+TEST_CASE("Hub75Driver on ESP32 derives chained panel geometry from PanelsLayout and encodes panel-by-panel") {
+    mm::PortGuard guard;
+    mm::PanelsLayout wall;
+    wall.horizontalPanels = 1;
+    wall.verticalPanels = 2;
+    wall.panelWidth = 16;
+    wall.panelHeight = 32;
+    wall.snake = false;
+    auto rig = makeBusRig([&](mm::Layouts& l) { l.addChild(&wall); });
+    CHECK(rig->driver.severity() == mm::MoonModule::Severity::Status);
+    CHECK(std::string(rig->driver.status()) == "32x32 (2x 16x32), 1/16 scan, 6-bit (LCD_CAM)");
+    CHECK(rig->driver.dynamicBytes() == 2u * 16u * 32u * 3u);
+    rig->layouts.removeChild(&wall);
+}
+
+TEST_CASE("Hub75Driver on ESP32 drives a single 90-degree rotated panel and folded-scan panels") {
+    mm::PortGuard guard;
+    {
+        // A 32x16 PanelLayout walked YX (rows along Y of length 16, 32 columns) derives 16x32, 1/16 scan.
+        mm::PanelLayout rotated;
+        rotated.panelWidth = 32;
+        rotated.panelHeight = 16;
+        rotated.wiringOrder = 1;
+        rotated.snake = false;
+        auto rig = makeBusRig([&](mm::Layouts& l) { l.addChild(&rotated); });
+        CHECK(rig->driver.severity() == mm::MoonModule::Severity::Status);
+        CHECK(std::string(rig->driver.status()) == "16x32, 1/16 scan, 6-bit (LCD_CAM)");
+        rig->layouts.removeChild(&rotated);
+    }
+    {
+        // Folded scan: 64-row panel at explicit 1/16 scan.
+        mm::PanelLayout folded;
+        folded.panelWidth = 16;
+        folded.panelHeight = 64;
+        folded.snake = false;
+        auto rig = makeBusRig([&](mm::Layouts& l) { l.addChild(&folded); });
+        rig->driver.scanSel = mm::Hub75Driver::kScan16;
+        rig->driver.prepare();
+        CHECK(rig->driver.severity() == mm::MoonModule::Severity::Status);
+        CHECK(std::string(rig->driver.status()) == "16x64, 1/16 scan, 6-bit (LCD_CAM)");
+        rig->layouts.removeChild(&folded);
+    }
+}
+
+TEST_CASE("Hub75Driver on ESP32 refuses unequal panels, unmarked oversized walls with nextPanel() hint, and non-rectangular layouts") {
+    mm::PortGuard guard;
+    {
+        mm::PanelLayout a, b;
+        a.panelWidth = 16; a.panelHeight = 32; a.snake = false;
+        b.panelWidth = 32; b.panelHeight = 32; b.snake = false;
+        auto rig = makeBusRig([&](mm::Layouts& l) {
+            l.addChild(&a);
+            l.addChild(&b);
+        });
+        CHECK(rig->driver.severity() == mm::MoonModule::Severity::Error);
+        CHECK(std::string(rig->driver.status()).find("every panel on a lane must have the same size") != std::string::npos);
+        rig->layouts.removeChild(&a);
+        rig->layouts.removeChild(&b);
+    }
+    {
+        // Unmarked 16x128 wall: auto scan gives 1/64 (unsupported), hinting nextPanel().
+        auto w = std::make_unique<WiredDriver>(128);
+        CHECK(w->driver.severity() == mm::MoonModule::Severity::Error);
+        CHECK(std::string(w->driver.status()).find("call nextPanel() between chained panels") != std::string::npos);
+    }
+    {
+        mm::RingLayout ring;
+        ring.nrOfLEDs = 32;
+        auto rig = makeBusRig([&](mm::Layouts& l) { l.addChild(&ring); });
+        CHECK(rig->driver.severity() == mm::MoonModule::Severity::Error);
+        CHECK(std::string(rig->driver.status()).find("does not form rectangular panels") != std::string::npos);
+        rig->layouts.removeChild(&ring);
+    }
+    {
+        // Serpentine panel opens with a clear plain-rows warning.
+        mm::PanelLayout snakePanel;
+        snakePanel.panelWidth = 16;
+        snakePanel.panelHeight = 32;
+        snakePanel.snake = true;
+        auto rig = makeBusRig([&](mm::Layouts& l) { l.addChild(&snakePanel); });
+        CHECK(rig->driver.severity() == mm::MoonModule::Severity::Warning);
+        CHECK(std::string(rig->driver.status()).find("does not run in plain rows of 16") != std::string::npos);
+        rig->layouts.removeChild(&snakePanel);
+    }
 }

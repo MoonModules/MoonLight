@@ -60,10 +60,11 @@ public:
     /// How many wiring orders there are.
     static constexpr uint8_t kWiringCount = 2;
 
-    /// Emit every light's coordinate, in wiring order.
+    /// Emit every light's coordinate, in wiring order, then mark the end of this physical panel.
     void placeLights(const CoordSink& sink) const override {
         LightEmitter e{&sink, lightCount()};
         forEachCell(panelWidth, panelHeight, wiringOrder, incX, incY, snake, [&](lengthType x, lengthType y) { return e.addLight(x, y, 0); });
+        e.nextPanel();
     }
 
 private:

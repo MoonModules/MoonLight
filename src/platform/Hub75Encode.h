@@ -42,28 +42,107 @@ namespace mm {
 
 namespace detail {
 
+/// Per-row control word masks and shift state passed into `encodePanelRow`.
+struct RowWords {
+    uint16_t lit;       ///< address and OE bits while lit
+    uint16_t dark;      ///< address bits while dark
+    uint16_t latch;     ///< address and latch bits for the last column
+    size_t pass;        ///< total words in this scan pass
+    size_t litCount;    ///< lit window length in words
+    uint8_t shift;      ///< bit shift for the current plane
+};
+
+/// Pack one panel's `cols` upper/lower pixels into little-endian 16-bit bus words starting at pass index `base`.
+inline void encodePanelRow(const uint8_t* upRow, const uint8_t* loRow, uint16_t cols, size_t base,
+                           const RowWords& rw, uint8_t* out, size_t& w) {
+    constexpr Hub75Layout lay{};
+    for (uint16_t cx = 0; cx < cols; cx++) {
+        const uint8_t* up = upRow + static_cast<size_t>(cx) * 3;
+        const uint8_t* lo = loRow + static_cast<size_t>(cx) * 3;
+        uint16_t word = 0;
+        if ((up[0] >> rw.shift) & 1) word |= static_cast<uint16_t>(1u << lay.r1);
+        if ((up[1] >> rw.shift) & 1) word |= static_cast<uint16_t>(1u << lay.g1);
+        if ((up[2] >> rw.shift) & 1) word |= static_cast<uint16_t>(1u << lay.b1);
+        if ((lo[0] >> rw.shift) & 1) word |= static_cast<uint16_t>(1u << lay.r2);
+        if ((lo[1] >> rw.shift) & 1) word |= static_cast<uint16_t>(1u << lay.g2);
+        if ((lo[2] >> rw.shift) & 1) word |= static_cast<uint16_t>(1u << lay.b2);
+        // The last word latches; the rest are lit inside this plane's window and dark after it. The index counts from the pass start, hold words first, so the window spans both.
+        const size_t i = base + cx;
+        word |= (i == rw.pass - 1) ? rw.latch : (i < rw.litCount ? rw.lit : rw.dark);
+        // Little-endian, matching how the peripheral latches a 16-bit bus word.
+        out[w++] = static_cast<uint8_t>(word & 0xFF);
+        out[w++] = static_cast<uint8_t>((word >> 8) & 0xFF);
+    }
+}
+
+/// Pack one scan step `r` across all color pairs and chained panels.
+struct ScanPlan {
+    uint16_t pairs;       ///< color passes per address step
+    uint16_t pairSpan;    ///< vertical offset between paired upper and lower rows
+    uint16_t panelCols;   ///< columns per panel in panel-by-panel RGB order
+    uint16_t panels;      ///< chained panels on this lane
+    uint16_t width;       ///< total wire columns
+    uint8_t scanRate;     ///< panel scan rate
+    size_t holdWords;     ///< leading hold words per pass
+    size_t rowBytes;      ///< bytes per panel row
+    size_t panelBytes;    ///< bytes per panel
+};
+
+/// Emit all shift words for scan row `r`, keeping each chained panel's row pairs contiguous on the wire.
+inline void encodeScanStep(const uint8_t* rgb, uint16_t r, const ScanPlan& plan, const RowWords& rw,
+                           uint8_t* out, size_t& w) {
+    const size_t panelWords = static_cast<size_t>(plan.pairs) * plan.panelCols;
+    for (uint16_t p = 0; p < plan.panels; p++) {
+        const uint8_t* panelRgb = rgb + static_cast<size_t>(p) * plan.panelBytes;
+        const size_t panelBase = plan.holdWords + static_cast<size_t>(p) * panelWords;
+        for (uint16_t pair = 0; pair < plan.pairs; pair++) {
+            // Pair `pair` of step `r` is row `r + pair * scanRate`, paired half a panel below.
+            const uint16_t upRow = static_cast<uint16_t>(r + pair * plan.scanRate);
+            const size_t upOff = static_cast<size_t>(upRow) * plan.rowBytes;
+            const size_t loOff = static_cast<size_t>(upRow + plan.pairSpan) * plan.rowBytes;
+            const size_t base = panelBase + static_cast<size_t>(pair) * plan.panelCols;
+            encodePanelRow(panelRgb + upOff, panelRgb + loOff, plan.panelCols, base, rw, out, w);
+        }
+    }
+}
+
+/// Emit `holdWords` dark/lit leading words addressed to the latched row.
+inline void emitHoldWords(size_t holdWords, uint32_t litWords, uint16_t litWord, uint16_t darkWord,
+                          uint8_t* out, size_t& w) {
+    for (size_t i = 0; i < holdWords; i++) {
+        const uint16_t word = i < litWords ? litWord : darkWord;
+        // Little-endian, matching how the peripheral latches a 16-bit bus word.
+        out[w++] = static_cast<uint8_t>(word & 0xFF);
+        out[w++] = static_cast<uint8_t>((word >> 8) & 0xFF);
+    }
+}
+
+/// Build the row address bitmask for scan row `row` across `addrBits` address lines.
+inline uint16_t hub75AddrMask(uint16_t row, uint8_t addrBits) {
+    constexpr Hub75Layout lay{};
+    constexpr uint8_t addr[5] = {lay.a, lay.b, lay.c, lay.d, lay.e};
+    uint16_t m = 0;
+    for (uint8_t bit = 0; bit < addrBits; bit++)
+        if ((row >> bit) & 1) m |= static_cast<uint16_t>(1u << addr[bit]);
+    return m;
+}
+
 /// One body, compiled twice: with `kHold` false the hold words are the constant 0, a wide row's per-word loop. On an S3 the pair ticks 1.2 and 1.4% faster than one body at widths 128 and 32, 1.0% slower at 16, for 816 bytes.
 template <bool kHold>
 inline size_t hub75EncodeFrame(const uint8_t* rgb, uint8_t* out, const Hub75Geometry& geo) {
     // The default layout, a compile-time constant: every bit position below folds into an immediate.
     constexpr Hub75Layout lay{};
     const uint16_t rows = geo.scanRows();
-    const uint16_t pairs = geo.rowsPerScan() / 2;   // color passes per address step
-    const uint16_t pairSpan = geo.height / 2;       // upper row pairs with row + span
-    // Only the first `addrBits` are read, so a 1/8 panel leaves D and E unread.
-    constexpr uint8_t addr[5] = {lay.a, lay.b, lay.c, lay.d, lay.e};
-    uint8_t addrBits = 3;                       // 1/8 scan
-    if (geo.scanRate > 8) addrBits = 4;         // 1/16
-    if (geo.scanRate > 16) addrBits = 5;        // 1/32
-
-    // A row's address lines as one mask, built once per scan row rather than bit by bit on every word.
-    auto addrMask = [&](uint16_t row) {
-        uint16_t m = 0;
-        for (uint8_t bit = 0; bit < addrBits; bit++)
-            if ((row >> bit) & 1) m |= static_cast<uint16_t>(1u << addr[bit]);
-        return m;
-    };
+    const uint16_t panelCols = (geo.panelCols != 0 && geo.panelCols < geo.width) ? geo.panelCols : geo.width;
     const size_t holdWords = kHold ? geo.holdWords() : 0;
+    const size_t rowBytes = static_cast<size_t>(panelCols) * 3;
+    const ScanPlan plan{
+        static_cast<uint16_t>(geo.rowsPerScan() / 2), static_cast<uint16_t>(geo.height / 2),
+        panelCols, static_cast<uint16_t>(geo.width / panelCols), geo.width, geo.scanRate,
+        holdWords, rowBytes, static_cast<size_t>(geo.height) * rowBytes,
+    };
+    // Only the first `addrBits` are read, so a 1/4 panel uses A-B and a 1/8 panel leaves D and E unread.
+    const uint8_t addrBits = geo.scanRate > 16 ? 5 : (geo.scanRate > 8 ? 4 : (geo.scanRate > 4 ? 3 : 2));
     const size_t passWords = geo.rowWords() + holdWords;
     // Lit words in plane p's window: one division per plane, and one more for row 0's group, which lights the plane before. The numerator is 64-bit: 32 bits overflow above ~131,000 row words at 8 bits.
     const uint32_t span = 255u << (geo.bitDepth - 1);
@@ -80,40 +159,15 @@ inline size_t hub75EncodeFrame(const uint8_t* rgb, uint8_t* out, const Hub75Geom
             // The row in the LATCH while these words clock in: the previous one, and for row 0 the last row of the previous plane or frame.
             const uint16_t latched = static_cast<uint16_t>((r + rows - 1) % rows);
             // Lit words name the latched row; the latch word strobes row r and moves the address to it, in the dark.
-            const uint16_t darkWord = addrMask(latched);
+            const uint16_t darkWord = hub75AddrMask(latched, addrBits);
             const uint16_t litWord = static_cast<uint16_t>(darkWord | (1u << lay.oe));
-            const uint16_t latchWord = static_cast<uint16_t>(addrMask(r) | (1u << lay.lat));
+            const uint16_t latchWord = static_cast<uint16_t>(hub75AddrMask(r, addrBits) | (1u << lay.lat));
             // The plane whose data the latch holds while these words clock in, the previous one for row 0: its window is the one these words light.
             const uint32_t litWords = r == 0 ? windowWords(static_cast<uint8_t>((plane + geo.bitDepth - 1) % geo.bitDepth)) : planeWindow;
             // The hold words lead the pass: no data shifts in yet (color 0), the address names the latched row, and OE follows the window like any other word.
-            if constexpr (kHold) {
-                for (size_t i = 0; i < holdWords; i++) {
-                    const uint16_t word = i < litWords ? litWord : darkWord;
-                    // Little-endian, matching how the peripheral latches a 16-bit bus word.
-                    out[w++] = static_cast<uint8_t>(word & 0xFF);
-                    out[w++] = static_cast<uint8_t>((word >> 8) & 0xFF);
-                }
-            }
-            for (uint16_t pair = 0; pair < pairs; pair++)
-            for (uint16_t x = 0; x < geo.width; x++) {
-                // Pair p of step r is row r + p*scanRate, paired half a panel below.
-                const uint16_t upRow = static_cast<uint16_t>(r + pair * geo.scanRate);
-                const size_t up = (static_cast<size_t>(upRow) * geo.width + x) * 3;
-                const size_t lo = (static_cast<size_t>(upRow + pairSpan) * geo.width + x) * 3;
-                uint16_t word = 0;
-                if ((rgb[up + 0] >> shift) & 1) word |= static_cast<uint16_t>(1u << lay.r1);
-                if ((rgb[up + 1] >> shift) & 1) word |= static_cast<uint16_t>(1u << lay.g1);
-                if ((rgb[up + 2] >> shift) & 1) word |= static_cast<uint16_t>(1u << lay.b1);
-                if ((rgb[lo + 0] >> shift) & 1) word |= static_cast<uint16_t>(1u << lay.r2);
-                if ((rgb[lo + 1] >> shift) & 1) word |= static_cast<uint16_t>(1u << lay.g2);
-                if ((rgb[lo + 2] >> shift) & 1) word |= static_cast<uint16_t>(1u << lay.b2);
-                // The last word latches; the rest are lit inside this plane's window and dark after it. The index counts from the pass start, hold words first, so the window spans both.
-                const size_t i = holdWords + static_cast<size_t>(pair) * geo.width + x;
-                word |= (i == passWords - 1) ? latchWord : (i < litWords ? litWord : darkWord);
-                // Little-endian, matching how the peripheral latches a 16-bit bus word.
-                out[w++] = static_cast<uint8_t>(word & 0xFF);
-                out[w++] = static_cast<uint8_t>((word >> 8) & 0xFF);
-            }
+            if constexpr (kHold) emitHoldWords(holdWords, litWords, litWord, darkWord, out, w);
+            const RowWords rw{litWord, darkWord, latchWord, passWords, litWords, shift};
+            encodeScanStep(rgb, r, plan, rw, out, w);
         }
     }
     // The frame ends on the last row's latch word, dark, and row 0's data words name that last row: the loop closes with every row lit once.

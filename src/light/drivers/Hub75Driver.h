@@ -56,7 +56,7 @@ inline Hub75Output* asHub75Output(NoPiOutput& /*output*/) { return nullptr; }
 ///
 /// An earlier Pi takes the GPIO output, which likewise stays selected when the engine refuses. Any other host takes the bus output and its refusal, or the test port's backends.
 ///
-/// **The Pi's settings** (rows, columns and panels per lane, the pixel clock and the latch blank) live on the driver, bound on every host and shown on the Pi card, the clock and the blank on the PIO's alone, so a saved card keeps them through a boot where the PIO refuses.
+/// **The Pi's settings** (lanes, pixel clock and latch blank) live on the driver, bound on every host and shown on the Pi card, the clock and the blank on the PIO's alone, so a saved card keeps them through a boot where the PIO refuses.
 ///
 /// The GPIO output keeps its own controls (multiplexing, the carry, the LSB time, the slowdown) on itself.
 ///
@@ -89,7 +89,7 @@ public:
         return backendIndex_[peripheralSel_ < backendOptionCount_ ? peripheralSel_ : 0];
     }
 
-    /// The layer this driver reads its layout from, which the Pi output cuts into panels.
+    /// The layer this driver reads its layout from, which the outputs read panel geometry from.
     Layer* drivenLayer() const override { return layer(); }
 
     /// A panel shows a level only as lit time, so brightness shortens the planes' windows rather than scaling values.
@@ -106,11 +106,11 @@ public:
     /// No window: the panels open at the layer's full size and take its lights in one pass.
     bool hasWindowControls() const override { return false; }
 
-    /// Publish the Pi's panel settings where a Pi can run, the output's wiring, the peripheral select, then the output's own controls, the output being the one the select names.
+    /// Publish the Pi's lane and timing settings where a Pi can run, the output's wiring, the peripheral select, then the output's own controls, the output being the one the select names.
     void defineDriverControls() override {
         buildBackendOptions();
         selectOutput();
-        if constexpr (platform::hasHub75Pio || platform::hasHub75Gpio) addPanelControls();
+        if constexpr (platform::hasHub75Pio || platform::hasHub75Gpio) addLaneControls();
         output_->addWiringControls(controls_);
         controls_.addSelect("peripheral", peripheralSel_, backendOptions_, backendOptionCount_);
         output_->addControls(controls_);
@@ -147,6 +147,7 @@ public:
             setConfigErr(kBlockInUse);
             return;
         }
+        if (Layouts* ls = layer_->layouts(); ls && ls->panelCount() == 0 && ls->totalLightCount() > 0) ls->prepare();
         if (const char* why = output_->open(static_cast<uint16_t>(layer_->physicalWidth()),
                                             static_cast<uint16_t>(layer_->physicalHeight()))) {
             setStatus(why, Severity::Error);
@@ -254,15 +255,11 @@ private:
         bitDepth = std::clamp(bitDepth, range.min, range.max);
     }
 
-    /// Add the Pi's panel and clock settings, hidden while another output runs: they stay bound, so a saved card keeps them.
-    void addPanelControls() {
+    /// Add the Pi's lane and clock settings, hidden while another output runs: they stay bound, so a saved card keeps them.
+    void addLaneControls() {
         const bool shown = output_->hwBlock() == LedHwBlock::PiHeader;
         const bool clockShown = shown && selectedBackend() == platform::Hub75Backend::Pio;   // the PIO's clock and blanking: the GPIO output has its own timing controls
-        controls_.addControl("rows", panelRows, 16, 64);      // 16 rows scan at 1/8, the fewest the engine drives; 64 is the panel the board is built for
-        controls_.setHidden(controls_.count() - 1, !shown);
-        controls_.addControl("cols", panelCols, 16, 512);     // 16 is the narrowest panel; 512 by kPanelsPerLaneMax keeps the canvas width, 16,384, inside 16 bits
-        controls_.setHidden(controls_.count() - 1, !shown);
-        controls_.addControl("panelsPerLane", panelsPerLane, 1, kPanelsPerLaneMax);
+        controls_.addControl("lanes", lanes, 1, static_cast<uint8_t>(platform::kHub75Lanes));   // parallel HUB75 ribbons driven at once; hidden on ESP32 (one bus)
         controls_.setHidden(controls_.count() - 1, !shown);
         controls_.addControl("pixelClock", pixelClockKhz, 1000, 40000);   // 1 to 40 MHz: below 1 MHz the wall crawls, above 40 the divider bottoms out
         controls_.setHidden(controls_.count() - 1, !clockShown);

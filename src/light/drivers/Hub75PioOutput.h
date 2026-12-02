@@ -28,9 +28,7 @@ namespace mm {
 ///
 /// ## Scan rate
 ///
-/// The scan is rows / 2, so the card carries no `scanRate` control and a 64-row wall is 1/32 on its own; a 1/16 scan on that wall stripes it (bench 2026-11-13).
-///
-/// That shuts out a 32-row panel scanned 1/8 and a 64-row panel scanned 1/16, which the engine could drive. Only 16, 32 and 64 rows open; any other count is refused at open with the status line naming the rows that work.
+/// The `scan` select defaults to `auto` (`rows / 2`), with explicit `1/4`, `1/8`, `1/16` and `1/32` overrides for folded-scan panels.
 ///
 /// ## Brightness and the curve
 ///
@@ -40,7 +38,7 @@ public:
     /// The lane canvas is `owner`'s memory, counted in its readout and freed on its release.
     explicit Hub75PioOutput(MoonModule& owner) : Hub75PiOutput(owner, "PIO") {}
 
-    /// The depth, the clock edge and the frames shown each second, below the peripheral select; the panel's rows, columns, panels per lane, clock and latch blank are the driver's.
+    /// The depth, the clock edge and the frames shown each second, below the peripheral select; `lanes`, clock and latch blank are the driver's.
     void addSeamControls(ControlList& controls) override {
         controls.addControl("bitDepth", owner_->bitDepth, depthRange().min, depthRange().max);
         controls.addSelect("clockEdge", owner_->clockEdgeSel, Hub75Settings::kEdgeOptions, Hub75Settings::kEdgeCount);
@@ -50,7 +48,7 @@ public:
     /// Every PIO option reopens the panels; the read-only rate does not.
     bool affectsPrepare(const char* name) const override {
         static const char* const kReopen[] = {
-            "rows", "cols", "panelsPerLane", "bitDepth", "clockEdge", "pixelClock", "latchBlank",
+            "lanes", "scan", "bitDepth", "clockEdge", "pixelClock", "latchBlank",
         };
         return isOneOf(name, kReopen);
     }
@@ -66,23 +64,9 @@ public:
     }
 
 protected:
-    /// The rows that give a scan the engine drives, 8, 16 or 32 at rows / 2: 16, 32 and 64.
-    const char* optionsRefusal() const override {
-        const uint8_t rows = owner_->panelRows;
-        if (rows == 16 || rows == 32 || rows == 64) return nullptr;
-        return "the scan is half the panel's rows, so rows must be 16, 32 or 64";
-    }
-
-    /// The panel as the rate counts it: address steps of rows / 2, each one shift of the lane, at the pixel clock.
-    PanelSpec panelSpec(uint8_t bits) const override {
-        // The shift is one pixel clock a pixel, the latch rides the last one, and no lit time outlasts a row's shift.
-        const uint8_t rows = owner_->panelRows;
-        const uint16_t scanRows = rows > 1 ? static_cast<uint16_t>(rows / 2) : 1;
-        const uint16_t shiftTenths = owner_->pixelClockKhz ? static_cast<uint16_t>(10'000'000u / owner_->pixelClockKhz) : 10000;
-        PanelSpec panel{rows, owner_->panelCols, scanRows, bits, 0, shiftTenths, 0};
-        panel.pairs = 1;   // a scan of rows / 2 pairs one row of the upper half with one of the lower
-        panel.encoderHold = true;   // the frame is the encoder's: a narrow row's hold words count as shift
-        return panel;
+    /// Validate that the derived panel's rows divide into `scanRate()` row pairs (1/4, 1/8, 1/16, 1/32).
+    const char* optionsRefusal(const DerivedWall& wall, char* out, size_t cap) const override {
+        return validateScan(wall, scanRate(), out, cap) ? nullptr : out;
     }
 
     bool openSeam(uint16_t& width, uint16_t& height) override {
@@ -103,10 +87,8 @@ protected:
     void push(const uint8_t* rgb) MM_NONBLOCKING override { platform::hub75PioPush(rgb); }
 
 private:
-    /// The scan rate the panel's rows imply, rows / 2: 64 rows is 1/32, 32 rows 1/16, 16 rows 1/8 (@xref{scan-rate|scan rate}).
-    uint8_t scanRate() const {
-        return owner_->panelRows > 1 ? static_cast<uint8_t>(owner_->panelRows / 2) : 1;
-    }
+    /// Effective scan rate: explicit override when chosen, else rows / 2 (@xref{scan-rate|scan rate}).
+    uint8_t scanRate() const { return owner_->resolvedScan(panelRows()); }
 };
 
 } // namespace mm

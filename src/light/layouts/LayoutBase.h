@@ -15,6 +15,8 @@ namespace mm {
 
 /// The per-light function a `CoordSink` carries, taking a physical index and a position.
 using CoordCallback = void(*)(void* ctx, nrOfLightsType idx, lengthType x, lengthType y, lengthType z);
+/// The panel-boundary marker a `CoordSink` carries, fired when the lights since the previous marker form one physical panel.
+using PanelCallback = void(*)(void* ctx);
 
 /// The sink a layout emits its positions into, with one named method per kind of light in the builder and visitor shape, avoiding a boolean parameter.
 struct CoordSink {
@@ -24,6 +26,8 @@ struct CoordSink {
     CoordCallback gapCb;
     /// The consumer's own state, handed back to whichever handler runs.
     void* ctx;
+    /// The panel-boundary handler, or null when the consumer does not track panels.
+    PanelCallback panelCb = nullptr;
 
     /// A normal light at physical index `idx`, position (x,y,z). What every layout calls.
     void addLight(nrOfLightsType idx, lengthType x, lengthType y, lengthType z) const {
@@ -32,6 +36,10 @@ struct CoordSink {
     /// A gap light: a physical slot that stays black, for a layout with dark regions.
     void addGap(nrOfLightsType idx, lengthType x, lengthType y, lengthType z) const {
         (gapCb ? gapCb : cb)(ctx, idx, x, y, z);
+    }
+    /// Mark that the lights emitted since the previous marker form one physical panel.
+    void nextPanel() const {
+        if (panelCb) panelCb(ctx);
     }
 };
 
@@ -45,6 +53,8 @@ struct LightEmitter {
     uint32_t limit = std::numeric_limits<uint32_t>::max();
     /// The next physical index, and so the count so far.
     uint32_t idx = 0;
+    /// The physical index where the current panel started, so nextPanel() on an empty run is a no-op.
+    uint32_t panelStart = 0;
     /// Emit the next light, false once the bound is reached.
     bool addLight(lengthType x, lengthType y, lengthType z) {
         if (idx >= limit) return false;
@@ -59,7 +69,13 @@ struct LightEmitter {
         idx++;
         return true;
     }
-    /// Place a whole layout as the next part, shifted by (dx, dy, dz), its numbering continuing this one's and its gaps staying gaps.
+    /// Mark that the lights emitted since the last marker form one physical panel; does nothing on an empty run.
+    void nextPanel() {
+        if (idx <= panelStart) return;
+        panelStart = idx;
+        if (sink) sink->nextPanel();
+    }
+    /// Place a whole layout as the next part, shifted by (dx, dy, dz), its numbering continuing this one's and its gaps and panel markers forwarded.
     void place(const LayoutBase& part, lengthType dx = 0, lengthType dy = 0, lengthType dz = 0);
 };
 
@@ -102,23 +118,28 @@ public:
 };
 
 inline void LightEmitter::place(const LayoutBase& part, lengthType dx, lengthType dy, lengthType dz) {
-    if (sink) {
-        struct Relay { const CoordSink* sink; uint32_t offset, limit; lengthType dx, dy, dz; };
-        Relay relay{sink, idx, limit, dx, dy, dz};
-        part.placeLights(CoordSink{
-            [](void* c, nrOfLightsType i, lengthType x, lengthType y, lengthType z) {
-                auto* r = static_cast<Relay*>(c);
-                if (uint32_t(i) + r->offset < r->limit)
-                    r->sink->addLight(static_cast<nrOfLightsType>(i + r->offset), static_cast<lengthType>(x + r->dx), static_cast<lengthType>(y + r->dy), static_cast<lengthType>(z + r->dz));
-            },
-            [](void* c, nrOfLightsType i, lengthType x, lengthType y, lengthType z) {
-                auto* r = static_cast<Relay*>(c);
-                if (uint32_t(i) + r->offset < r->limit)
-                    r->sink->addGap(static_cast<nrOfLightsType>(i + r->offset), static_cast<lengthType>(x + r->dx), static_cast<lengthType>(y + r->dy), static_cast<lengthType>(z + r->dz));
-            },
-            &relay});
+    if (!sink) {
+        idx += part.lightCount();
+        return;
     }
-    idx += part.lightCount();
+    const uint32_t start = idx;
+    const uint32_t expected = part.lightCount();
+    struct Relay { LightEmitter* out; lengthType dx, dy, dz; };
+    Relay relay{this, dx, dy, dz};
+    part.placeLights(CoordSink{
+        [](void* c, nrOfLightsType, lengthType x, lengthType y, lengthType z) {
+            auto* r = static_cast<Relay*>(c);
+            r->out->addLight(static_cast<lengthType>(x + r->dx), static_cast<lengthType>(y + r->dy), static_cast<lengthType>(z + r->dz));
+        },
+        [](void* c, nrOfLightsType, lengthType x, lengthType y, lengthType z) {
+            auto* r = static_cast<Relay*>(c);
+            r->out->addGap(static_cast<lengthType>(x + r->dx), static_cast<lengthType>(y + r->dy), static_cast<lengthType>(z + r->dz));
+        },
+        &relay,
+        [](void* c) {
+            static_cast<Relay*>(c)->out->nextPanel();
+        }});
+    if (idx < start + expected) idx = start + expected;
 }
 
 } // namespace mm

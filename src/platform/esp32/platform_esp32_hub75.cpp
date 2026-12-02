@@ -185,8 +185,8 @@ bool buildPinOrder(const Hub75Pins& p, uint8_t scanRate, gpio_num_t* out) {
         p.a, p.b, p.c, p.d, p.e,
         p.lat, p.oe,
     };
-    // How many address lines this panel's scan rate actually uses: a 1/8 panel leaves D and E unwired, and demanding them would refuse a perfectly good port.
-    const uint8_t addrBits = (scanRate > 16) ? 5 : (scanRate > 8) ? 4 : 3;
+    // How many address lines this panel's scan rate actually uses: a 1/4 panel uses A-B, and a 1/8 panel leaves D and E unwired.
+    const uint8_t addrBits = (scanRate > 16) ? 5 : (scanRate > 8) ? 4 : (scanRate > 4) ? 3 : 2;
 
     for (size_t bit = 0; bit < kBusLanes; bit++) {
         const bool isAddr = (bit >= 8 && bit <= 12);
@@ -244,9 +244,9 @@ bool hub75Init(Hub75Handle& h, Hub75Backend backend, const Hub75Pins& pins,
         return false;
     }
 
-    // The port's own rule: a real panel is 1/8, 1/16 or 1/32, and buildPinOrder derives the address width from it, so a config file's 3 would ask for an address no panel has. The rest of the geometry is `valid()`'s, below.
-    if (scanRate != 8 && scanRate != 16 && scanRate != 32) {
-        g_lastError = "scan rate must be 1/8, 1/16 or 1/32";
+    // The port's own rule: a real panel is 1/4, 1/8, 1/16 or 1/32, and buildPinOrder derives the address width from it.
+    if (scanRate != 4 && scanRate != 8 && scanRate != 16 && scanRate != 32) {
+        g_lastError = "scan rate must be 1/4, 1/8, 1/16 or 1/32";
         return false;
     }
 

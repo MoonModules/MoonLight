@@ -224,12 +224,17 @@ TEST_CASE("Hub75Driver parks its container's worker before a wider wiring moves 
     owner.removeChild(&r->driver);
 }
 
-TEST_CASE("Hub75Driver packs the frame the encoder makes at 1/8, 1/16 and 1/32 scan, at every depth, and at full, dim and lowest brightness") {
+TEST_CASE("Hub75Driver packs the frame the encoder makes at 1/4, 1/8, 1/16 and 1/32 scan, at every depth, and at full, dim and lowest brightness") {
     // The bytes on the panel's wire are the encoder's, byte for byte.
     mm::PortGuard guard;
-    // The layout's height pairs into rows at each scan: 32 rows at 1/8 and 1/16, 64 at 1/32.
+    // The layout's height pairs into rows at each scan: 16 rows at 1/4, 32 rows at 1/8 and 1/16, 64 at 1/32.
     struct Pass { uint8_t scanSel; uint8_t scanRate; uint16_t height; const char* status; };
-    const Pass passes[] = {{0, 8, 32, "1/8 scan"}, {1, 16, 32, "1/16 scan"}, {2, 32, 64, "1/32 scan"}};
+    const Pass passes[] = {
+        {mm::Hub75Driver::kScan4, 4, 16, "1/4 scan"},
+        {mm::Hub75Driver::kScan8, 8, 32, "1/8 scan"},
+        {mm::Hub75Driver::kScan16, 16, 32, "1/16 scan"},
+        {mm::Hub75Driver::kScan32, 32, 64, "1/32 scan"},
+    };
     const uint8_t brightnesses[] = {255, 100, 1};
     for (const Pass& pass : passes) {
         for (uint8_t depth = 2; depth <= mm::kHub75PortMaxBitDepth; depth++) {

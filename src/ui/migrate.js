@@ -72,10 +72,17 @@ export const TYPE_RENAMES = {
 // mandatory: a bare-name rename is a landmine for every other module using that name (found on
 // the bench: a blanket fps → targetFps corrupted NetworkSendDriver's own `fps`). `review` marks
 // a value-semantics change: the name maps, the value needs the user's eye.
-// The audio service, which three entries below scope to.
+// The audio service, HUB75 driver, and control module, which several entries below scope to.
 const AUDIO_SERVICE = ["AudioService"];
+const HUB75_DRIVER = ["Hub75Driver"];
+const CONTROL_MODULE = ["ControlModule"];
 
 export const CONTROL_RENAMES = {
+    // HUB75 scanRate became scan with auto (rows/2) as index 0 and 1/4..1/32 overrides.
+    "scanRate": {
+        name: "scan", date: "2026-12-02", onTypes: HUB75_DRIVER,
+        review: "scan now defaults to auto (rows / 2) with 1/4, 1/8, 1/16 and 1/32 overrides: review on folded-scan panels",
+    },
     // The MIDI desk's USB switch names both places a desk can be: a `source` select, browser or USB.
     "usb": { name: "source", date: "2026-10-08", onTypes: ["MidiService"] },
     "pacmen": { name: "moonmen", date: "2026-11-17", onTypes: ["MoonManEffect"] },
@@ -106,14 +113,14 @@ export const CONTROL_RENAMES = {
     "levelBar": { name: "readouts", date: "2026-11-04", onTypes: ["AudioSpectrumEffect"] },
     // ControlModule's encoders spell the word out: the interface uses the industry term, the UI
     // abbreviates it to `enc` for the strip. Scoped, because `enc1` is a plausible name anywhere.
-    "enc1": { name: "encoder1", date: "2026-08-30", onTypes: ["ControlModule"] },
-    "enc2": { name: "encoder2", date: "2026-08-30", onTypes: ["ControlModule"] },
-    "enc3": { name: "encoder3", date: "2026-08-30", onTypes: ["ControlModule"] },
-    "enc4": { name: "encoder4", date: "2026-08-30", onTypes: ["ControlModule"] },
-    "enc5": { name: "encoder5", date: "2026-08-30", onTypes: ["ControlModule"] },
-    "enc6": { name: "encoder6", date: "2026-08-30", onTypes: ["ControlModule"] },
-    "enc7": { name: "encoder7", date: "2026-08-30", onTypes: ["ControlModule"] },
-    "enc8": { name: "encoder8", date: "2026-08-30", onTypes: ["ControlModule"] },
+    "enc1": { name: "encoder1", date: "2026-08-30", onTypes: CONTROL_MODULE },
+    "enc2": { name: "encoder2", date: "2026-08-30", onTypes: CONTROL_MODULE },
+    "enc3": { name: "encoder3", date: "2026-08-30", onTypes: CONTROL_MODULE },
+    "enc4": { name: "encoder4", date: "2026-08-30", onTypes: CONTROL_MODULE },
+    "enc5": { name: "encoder5", date: "2026-08-30", onTypes: CONTROL_MODULE },
+    "enc6": { name: "encoder6", date: "2026-08-30", onTypes: CONTROL_MODULE },
+    "enc7": { name: "encoder7", date: "2026-08-30", onTypes: CONTROL_MODULE },
+    "enc8": { name: "encoder8", date: "2026-08-30", onTypes: CONTROL_MODULE },
     // PreviewDriver's fps → targetFps (now trades resolution for rate). Other drivers keep `fps`.
     "fps": { name: "targetFps", date: "2026-08-25", onTypes: ["PreviewDriver"] },
     // The correction Select every LED driver inherits from DriverBase.
@@ -132,6 +139,10 @@ export const CONTROL_RENAMES = {
 
 // A control removed on purpose → why, scoped like the renames. Its stored value is dropped, since nothing carries it.
 export const CONTROL_RETIREMENTS = {
+    // HUB75 derives panel size and chain length from the layout (nextPanel()); only parallel lanes stay on Pi.
+    "rows": { date: "2026-12-02", onTypes: HUB75_DRIVER, detail: "the layout owns panel height now" },
+    "cols": { date: "2026-12-02", onTypes: HUB75_DRIVER, detail: "the layout owns panel width now" },
+    "panelsPerLane": { date: "2026-12-02", onTypes: HUB75_DRIVER, detail: "derived from the layout's panels divided by lanes" },
     // The audio levels set themselves (MIGRATING: floor, gain and levels give way to squelch).
     "levels": { date: "2026-11-04", onTypes: AUDIO_SERVICE, detail: "the levels set themselves" },
     "gain": { date: "2026-11-04", onTypes: AUDIO_SERVICE, detail: "the levels set themselves" },

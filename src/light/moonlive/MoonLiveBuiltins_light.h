@@ -109,9 +109,6 @@ extern "C" inline uint32_t mm_light_escape(const uintptr_t* args, uint32_t, cons
     return (n >= iters) ? 0u : (n * 255u) / iters;
 }
 
-
-
-
 /// The angle of an offset from the center; the polar builtins re-center their offsets, so a script need not reason about the wrap.
 extern "C" inline uint32_t mm_light_polarA(const uintptr_t* args, uint32_t, const uint8_t*) {
     return static_cast<uint32_t>(atan16(signedArg(args[1]), signedArg(args[0])));
@@ -120,26 +117,20 @@ extern "C" inline uint32_t mm_light_polarR(const uintptr_t* args, uint32_t, cons
     return dist16(signedArg(args[0]), signedArg(args[1]));
 }
 
-
-
 /// Fractal noise of several octaves at a point; `octaves` is the cost knob, since each one is another noise sample per pixel.
 extern "C" inline uint32_t mm_light_fbm(const uintptr_t* args, uint32_t, const uint8_t*) {
     return fbm8(uint32_t(args[0]), uint32_t(args[1]), static_cast<uint8_t>(uint32_t(args[2])));
 }
-
 /// Noise sampled where the field displaced it, at three noise samples per call.
 extern "C" inline uint32_t mm_light_warp(const uintptr_t* args, uint32_t, const uint8_t*) {
     return warp8(uint32_t(args[0]), uint32_t(args[1]), static_cast<uint16_t>(uint32_t(args[2])), 1);
 }
-
 /// The volumetric fbm, its 2D form when z is 0, so depth passes unconditionally; warp3 is the same for warp.
 extern "C" inline uint32_t mm_light_fbm3(const uintptr_t* args, uint32_t, const uint8_t*) {
-    return fbm8(uint32_t(args[0]), uint32_t(args[1]), uint32_t(args[2]),
-                static_cast<uint8_t>(uint32_t(args[3])));
+    return fbm8(uint32_t(args[0]), uint32_t(args[1]), uint32_t(args[2]), static_cast<uint8_t>(uint32_t(args[3])));
 }
 extern "C" inline uint32_t mm_light_warp3(const uintptr_t* args, uint32_t, const uint8_t*) {
-    return warp8(uint32_t(args[0]), uint32_t(args[1]), uint32_t(args[2]),
-                 static_cast<uint16_t>(uint32_t(args[3])), 1);
+    return warp8(uint32_t(args[0]), uint32_t(args[1]), uint32_t(args[2]), static_cast<uint16_t>(uint32_t(args[3])), 1);
 }
 
 /// A low-frequency oscillator in one of four shapes, a pure function of time, so two calls at one rate stay locked for as long as the device runs.
@@ -156,15 +147,15 @@ extern "C" inline uint32_t mm_light_osc(const uintptr_t* args, uint32_t, const u
     }
 }
 
-
 // Rate-limited because the call sites are per-light: 16,384 prints would stall the render.
-
 
 /// Where addLight sends each light, one call per light and nothing stored, since staging a 16k fixture needs 48 KB the classic lacks.
 using AddLightFn = void (*)(void* ctx, uint16_t x, uint16_t y, uint16_t z);
+/// Where nextPanel() signals the end of one physical panel.
+using NextPanelFn = void (*)(void* ctx);
 
-/// The addLight sink for one thread, installed by the binding around each run, and keyed on the task handle, since `thread_local` dies on an ESP32 task without TLS. `gapFn` takes addGap, a slot the driver clocks that stays dark.
-struct AddLightSink { AddLightFn fn = nullptr; void* ctx = nullptr; AddLightFn gapFn = nullptr; };
+/// The addLight sink for one thread, installed by the binding around each run, and keyed on the task handle, since `thread_local` dies on an ESP32 task without TLS. `gapFn` takes addGap and `panelFn` takes nextPanel().
+struct AddLightSink { AddLightFn fn = nullptr; void* ctx = nullptr; AddLightFn gapFn = nullptr; NextPanelFn panelFn = nullptr; };
 
 /// Where fade(amt) sends its request, forwarded to the layer, which applies one amount per frame, so the longest trail wins.
 using FadeFn = void (*)(void* ctx, uint8_t amt);
@@ -367,8 +358,8 @@ inline void setFlowSink(const FlowSink& f) MM_NONBLOCKING {
     if (!f.a) detail::releaseIfEmpty(s);
 }
 
-/// Point addLight, and addGap when `gapFn` is given, at a consumer for one run, nullptr to detach; detaching releases the slot unless another half is live, so passing tasks do not exhaust it.
-inline void setAddLightSink(AddLightFn fn, void* ctx, AddLightFn gapFn = nullptr) {
+/// Point addLight, addGap, and nextPanel at a consumer for one run, nullptr to detach; detaching releases the slot unless another half is live, so passing tasks do not exhaust it.
+inline void setAddLightSink(AddLightFn fn, void* ctx, AddLightFn gapFn = nullptr, NextPanelFn panelFn = nullptr) {
     if (!fn && !ctx) {
         // Clear first, release last, so the slot never looks free while it still holds a sink.
         detail::SinkSlot* s = detail::ownedSlot(false);
@@ -377,7 +368,7 @@ inline void setAddLightSink(AddLightFn fn, void* ctx, AddLightFn gapFn = nullptr
     }
     // Only into an owned slot, since the shared overflow would alias two threads' contexts.
     detail::SinkSlot* s = detail::ownedSlot(true);
-    if (s) s->sink = {fn, ctx, gapFn};
+    if (s) s->sink = {fn, ctx, gapFn, panelFn};
 }
 
 /// Place one light at the script's coordinates through this thread's layout sink.
@@ -394,6 +385,13 @@ extern "C" inline uint32_t mm_light_addLight(const uintptr_t* args, uint32_t, co
 extern "C" inline uint32_t mm_light_addGap(const uintptr_t* args, uint32_t, const uint8_t*) {
     const AddLightSink s = addLightSink();
     if (s.gapFn && s.ctx) s.gapFn(s.ctx, uint16_t(args[0]), uint16_t(args[1]), uint16_t(args[2]));
+    return 0;
+}
+
+/// Mark that the lights emitted since the previous marker form one physical panel.
+extern "C" inline uint32_t mm_light_nextPanel(const uintptr_t*, uint32_t, const uint8_t*) {
+    const AddLightSink s = addLightSink();
+    if (s.panelFn && s.ctx) s.panelFn(s.ctx);
     return 0;
 }
 
@@ -972,9 +970,10 @@ inline const BuiltinTable& lightBuiltins() {
     t.add({"warp3", 4, /*returns*/ true, BuiltinKind::Call, &mm_light_warp3, {}});
     // osc is an LFO, and stateless, so oscillators sharing a rate hold their relationship.
     t.add({"osc", 3, /*returns*/ true, BuiltinKind::Call, &mm_light_osc, {}});
-    // addLight places a light and addGap a dark slot the driver still clocks: a scripted layout's whole vocabulary.
+    // addLight places a light, addGap a dark slot, and nextPanel marks a physical panel boundary: a scripted layout's whole vocabulary.
     t.add({"addLight", 3, /*returns*/ false, BuiltinKind::Call, &mm_light_addLight, {}});
     t.add({"addGap", 3, /*returns*/ false, BuiltinKind::Call, &mm_light_addGap, {}});
+    t.add({"nextPanel", 0, /*returns*/ false, BuiltinKind::Call, &mm_light_nextPanel, {}});
     // line draws a segment on the canvas through the shared draw::line.
     t.add({"line", 7, /*returns*/ false, BuiltinKind::Call, &mm_light_line, {}});
     // circle draws an outline of a given stroke width, the shape a script cannot build from line alone. Named for draw::circle, and NOT `ring`, which a shipped layout already defines as its own function.

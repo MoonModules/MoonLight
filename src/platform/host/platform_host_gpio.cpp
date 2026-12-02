@@ -114,7 +114,7 @@ uint8_t hub75GpioScanRate(uint8_t multiplexing, uint8_t rows) { return hub75Gpio
 
 bool hub75GpioRowsDriveScan(uint8_t multiplexing, uint8_t rows) {
     const uint8_t scan = hub75GpioMultiplexScanRate(multiplexing, rows);
-    return hub75GpioMultiplexScanCoversRows(multiplexing, rows, scan) && (scan == 8 || scan == 16 || scan == 32);
+    return hub75GpioMultiplexScanCoversRows(multiplexing, rows, scan) && (scan == 4 || scan == 8 || scan == 16 || scan == 32);
 }
 
 uint32_t hub75GpioDrivenCols(uint8_t multiplexing, uint16_t cols) { return hub75GpioMultiplexDrivenCols(multiplexing, cols); }

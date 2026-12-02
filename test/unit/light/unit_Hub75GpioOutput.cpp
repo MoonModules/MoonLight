@@ -59,9 +59,8 @@ TEST_CASE("The HUB75 driver on a Pi 3/4 offers Pi GPIO alone, and the Pi 5 offer
     auto r = Rig::raster(16, 32);
     CHECK(mm::optionIndex(r->driver, "peripheral", "Pi PIO") == -1);   // an earlier Pi has no RP1
     CHECK(mm::optionIndex(r->driver, "peripheral", "Pi GPIO") >= 0);
-    r->driver.panelRows = 32;
-    r->driver.panelCols = 64;
-    r->driver.panelsPerLane = 1;
+    r->driver.lanes = 3;
+    r->driver.scanSel = mm::Hub75Settings::kScan16;
     r->driver.bitDepth = 8;
 
     mm::becomeMachine(r->driver, mm::platform::Machine::Pi5);
@@ -69,9 +68,8 @@ TEST_CASE("The HUB75 driver on a Pi 3/4 offers Pi GPIO alone, and the Pi 5 offer
     CHECK(mm::optionIndex(r->driver, "peripheral", "Pi GPIO") == -1);   // the header belongs to the PIO there
     mm::becomeMachine(r->driver, mm::platform::Machine::PiGpio);
     CHECK(r->driver.selectedBackend() == mm::platform::Hub75Backend::Gpio);
-    CHECK(r->driver.panelRows == 32);   // the settings live on the driver, so no output change loses them
-    CHECK(r->driver.panelCols == 64);
-    CHECK(r->driver.panelsPerLane == 1);
+    CHECK(r->driver.lanes == 3);   // the settings live on the driver, so no output change loses them
+    CHECK(r->driver.scanSel == mm::Hub75Settings::kScan16);
     CHECK(r->driver.bitDepth == 8);
 }
 
@@ -82,7 +80,7 @@ TEST_CASE("Hub75GpioOutput starts from the seam's own defaults") {
     REQUIRE(mm::pickBackend(bench->driver, "Pi GPIO"));
     auto& output = *static_cast<Output*>(bench->driver.outputForTest());
     const auto o = output.options();
-    mm::checkWallOptions(o, defaults.rows, defaults.cols, defaults.panelsPerLane, 1, 32, defaults.bitDepth);   // the layout decides the lanes in open(); 64 rows, the default, derive 1/32
+    mm::checkWallOptions(o, defaults.rows, defaults.cols, defaults.panelsPerLane, 1, 32, defaults.bitDepth);
     CHECK(o.multiplexing == defaults.multiplexing);
     CHECK(o.pwmLsbNs == defaults.pwmLsbNs);
     CHECK(o.slowdown == defaults.slowdown);
@@ -92,10 +90,7 @@ TEST_CASE("Hub75GpioOutput starts from the seam's own defaults") {
 
 TEST_CASE("Hub75GpioOutput opens the wall with its controls: three lanes of two 128x64 panels at 1/32 scan") {
     mm::GpioPortGuard guard;
-    auto r = Rig::cabled(2, 3, 128, 64);   // the wall: six 128 by 64 panels
-    r->driver.panelsPerLane = 2;
-    r->driver.bitDepth = 4;
-    r->driver.clockEdgeSel = 1;   // falling
+    auto r = mm::sixPanelWall<mm::GpioSeam>();
     r->out().pwmLsbNs = 3000;
     r->out().slowdownSel = Output::kSlowdown2;
     r->open();
@@ -155,24 +150,29 @@ TEST_CASE("Hub75GpioOutput offers the LSB time between the engine's bounds") {
     CHECK(r->driver.controls()[static_cast<uint8_t>(i)].max == mm::platform::kHub75GpioPwmLsbMaxNs);
 }
 
-TEST_CASE("Hub75GpioOutput derives the scan from the rows, so the wall cannot come up striped") {
+TEST_CASE("Hub75GpioOutput derives auto scan from the layout's rows and accepts explicit folded-scan overrides") {
     mm::GpioPortGuard guard;
-    // The rows decide the scan, so 64 rows is 1/32 whatever scanSel says (@xref{scan-from-the-rows|Technical → Scan from the rows}).
-    auto r = Rig::cabled(2, 3, 128, 64);   // the wall: six 128 by 64 panels
-    r->driver.panelsPerLane = 2;
-    REQUIRE(r->driver.scanSel == 1);   // the driver's default, 1/16: left untouched
-    CHECK(mm::controlIndex(r->driver, "scanRate") < 0);
+    auto r = Rig::cabled(2, 3, 128, 64);   // six 128x64 panels on 3 lanes
+    r->driver.lanes = 3;
+    REQUIRE(r->driver.scanSel == mm::Hub75Settings::kScanAuto);
+    CHECK(mm::controlIndex(r->driver, "scan") >= 0);
     r->open();
     CHECK(mm::GpioSeam::options().scanRate == 32);
 
-    auto s = Rig::raster(16, 32);   // a 32-row panel is 1/16
+    auto s = Rig::raster(16, 32);   // a 32-row panel is 1/16 on auto
     s->open();
+    CHECK(mm::GpioSeam::options().scanRate == 16);
+
+    // Explicit folded-scan override on a 64-row panel.
+    r->driver.scanSel = mm::Hub75Settings::kScan16;
+    r->open();
+    CHECK(r->driver.severity() == mm::MoonModule::Severity::Status);
     CHECK(mm::GpioSeam::options().scanRate == 16);
 }
 
 TEST_CASE("Hub75GpioOutput derives the Stripe scan from the rows: rows/4, the driven panel's scan") {
     mm::GpioPortGuard guard;
-    // Stripe halves the rows first, so the scan is the driven panel's (@xref{scan-from-the-rows|Technical → Scan from the rows}).
+    // Stripe halves the rows first, so auto scan is rows/4 (16->1/4, 32->1/8, 64->1/16).
     auto s = Rig::raster(16, 32);
     s->out().multiplexingSel = mm::platform::kHub75MultiplexStripe;
     s->open();
@@ -180,37 +180,34 @@ TEST_CASE("Hub75GpioOutput derives the Stripe scan from the rows: rows/4, the dr
     CHECK(mm::GpioSeam::options().multiplexing == mm::platform::kHub75MultiplexStripe);
 
     auto w = Rig::cabled(2, 3, 128, 64);   // the wall's panels, Stripe wired
-    w->driver.panelsPerLane = 2;
+    w->driver.lanes = 3;
     w->out().multiplexingSel = mm::platform::kHub75MultiplexStripe;
     w->open();
     CHECK(mm::GpioSeam::options().scanRate == 16);
 }
 
-TEST_CASE("Hub75GpioOutput refuses a Stripe panel of 16 rows, whose quarter is no scan, and takes 32 and 64") {
+TEST_CASE("Hub75GpioOutput accepts 16, 32, and 64 rows under Stripe (1/4, 1/8, 1/16) and refuses 24 rows") {
     mm::GpioPortGuard guard;
-    auto refused = Rig::raster(24, 16);
-    refused->driver.panelRows = 16;
-    refused->driver.panelCols = 24;
+    auto refused = Rig::raster(24, 24);
     refused->out().multiplexingSel = mm::platform::kHub75MultiplexStripe;
     refused->open();
     CHECK(refused->driver.severity() == mm::MoonModule::Severity::Error);
-    CHECK(std::string(refused->driver.status()) == "the Stripe scan is a quarter of the panel's rows, so rows must be 32 or 64");
+    CHECK(std::string(refused->driver.status()).find("Stripe drives rows/4 address steps") != std::string::npos);
 
-    for (const uint8_t rows : {uint8_t{32}, uint8_t{64}}) {
+    for (const uint8_t rows : {uint8_t{16}, uint8_t{32}, uint8_t{64}}) {
         CAPTURE(static_cast<int>(rows));
         auto r = Rig::raster(24, rows);
-        r->driver.panelRows = rows;
-        r->driver.panelCols = 24;
         r->out().multiplexingSel = mm::platform::kHub75MultiplexStripe;
         r->open();
         CHECK(r->driver.severity() == mm::MoonModule::Severity::Status);
+        CHECK(mm::GpioSeam::options().scanRate == rows / 4);
     }
 }
 
 TEST_CASE("Hub75GpioOutput opens the sign: three 64x32 Stripe panels, one to a lane, 64x96") {
     mm::GpioPortGuard guard;
     auto r = Rig::cabled(1, 3, 64, 32);   // the sign: three 64 by 32 panels
-    r->driver.panelsPerLane = 1;
+    r->driver.lanes = 3;
     r->out().multiplexingSel = mm::platform::kHub75MultiplexStripe;   // the sign's panels
     r->out().pwmLsbNs = 160;
     r->out().slowdownSel = Output::kSlowdown2;   // the sign's setting: the card stores the index, slowdown is index - 1
@@ -263,17 +260,14 @@ TEST_CASE("Hub75GpioOutput resolves auto slowdown by the host's model: 2 on a Pi
 TEST_CASE("Hub75GpioOutput reopens the panels on every GPIO option but carryBits, and on nothing else") {
     mm::GpioPortGuard guard;
     auto r = Rig::raster(16, 32);
-    for (const char* n : {"rows", "cols", "panelsPerLane", "multiplexing", "bitDepth", "clockEdge",
-                          "pwmLsbNs", "slowdown", "peripheral"}) {
+    for (const char* n : {"lanes", "scan", "multiplexing", "bitDepth", "clockEdge", "pwmLsbNs", "slowdown", "peripheral"}) {
         CAPTURE(n);
         CHECK(r->driver.affectsPrepare(n));
     }
-    CHECK_FALSE(r->driver.affectsPrepare("scanRate"));   // no such control: the scan follows the rows, and rows reopens
-    CHECK_FALSE(r->driver.affectsPrepare("curve"));
-    CHECK_FALSE(r->driver.affectsPrepare("localBrightness"));
-    CHECK_FALSE(r->driver.affectsPrepare("carryBits"));   // applies on the next frame, through the seam
-    CHECK_FALSE(r->driver.affectsPrepare("shown"));
-    CHECK_FALSE(r->driver.affectsPrepare("slowdownTrue"));   // a readout, like shown: it follows the slowdown's reopen
+    for (const char* n : {"rows", "cols", "panelsPerLane", "curve", "localBrightness", "carryBits", "shown", "slowdownTrue"}) {
+        CAPTURE(n);
+        CHECK_FALSE(r->driver.affectsPrepare(n));
+    }
 }
 
 TEST_CASE("Hub75GpioOutput names why the panels would not open, and stays inert") {
@@ -295,52 +289,6 @@ TEST_CASE("Hub75GpioOutput names why a host with no Pi hardware refuses, since t
     CHECK(std::string(r->driver.status()) == mm::platform::kGpioTestRefusal);
     r->driver.tick();
     CHECK(mm::platform::hub75GpioWidth() == 0);
-}
-
-TEST_CASE("Hub75GpioOutput quotes the rates from the column time, the LSB and the slowdown") {
-    mm::GpioPortGuard guard;
-    auto r = Rig::cabled(5, 1, 128, 64);   // five 128 by 64 panels, which lanes of 2 cannot cable
-    r->driver.panelsPerLane = 2;
-    r->out().slowdownSel = Output::kSlowdown1;
-    r->open();
-    // 235 ns a column at slowdown 1, 130 ns LSB: the shift bounds every plane.
-    CHECK(std::string(r->driver.status()).find("1 lane of 5 (640x64, 35 Hz)") != std::string::npos);
-
-    r->out().pwmLsbNs = 3000;   // the longest LSB: the top plane (96 us) is shorter than the shift (168 us), so the rate holds
-    r->open();
-    CHECK(std::string(r->driver.status()).find("1 lane of 5 (640x64, 35 Hz)") != std::string::npos);
-
-    r->out().slowdownSel = Output::kSlowdown4;   // 271 ns a column: the shift lengthens again, past every plane
-    r->open();
-    CHECK(std::string(r->driver.status()).find("1 lane of 5 (640x64, 30 Hz)") != std::string::npos);
-
-    r->out().pwmLsbNs = 130;   // back to the default LSB, slowdown 4 alone
-    r->open();
-    CHECK(std::string(r->driver.status()).find("1 lane of 5 (640x64, 30 Hz)") != std::string::npos);
-}
-
-TEST_CASE("Hub75GpioOutput quotes the Stripe rate from the driven width and the driven scan") {
-    mm::GpioPortGuard guard;
-    auto r = Rig::cabled(5, 1, 128, 64);   // five 128 by 64 panels, which lanes of 2 cannot cable
-    r->driver.panelsPerLane = 2;
-    r->out().slowdownSel = Output::kSlowdown1;
-    r->out().multiplexingSel = mm::platform::kHub75MultiplexStripe;   // 16 driven steps of 256 columns a row
-    r->open();
-    // 235 ns a column at slowdown 1, 130 ns LSB: the shift bounds every plane, 35 Hz (@xref{quoted-rate|Technical → Quoted rate}).
-    CHECK(std::string(r->driver.status()).find("1 lane of 5 (640x64, 35 Hz)") != std::string::npos);
-}
-
-TEST_CASE("Hub75GpioOutput quotes the dark interval as the seam names it, so the rate counts the address and latch time") {
-    mm::GpioPortGuard guard;
-    auto r = Rig::raster(64, 32);   // one 64 by 32 panel, which lanes of 2 cannot cable
-    r->driver.panelRows = 32;
-    r->driver.panelCols = 64;
-    r->driver.panelsPerLane = 2;
-    r->out().slowdownSel = Output::kSlowdown1;
-    r->driver.bitDepth = 2;
-    r->open();
-    // 2 planes x 16 rows x (64 cols x 235 ns + 0.5 us dark) = 497,280 ns: 2,011 Hz, the engine's own prediction (unit_platform_hub75gpio_engine.cpp pins it from the engine).
-    CHECK(std::string(r->driver.status()).find("1 lane of 1 (64x32, 2011 Hz)") != std::string::npos);
 }
 
 TEST_CASE("Hub75GpioOutput shows the frames the GPIO shows each second, and nothing once released") {

@@ -3,6 +3,8 @@
 #include "doctest.h"
 #include "light/layouts/Layouts.h"
 #include "light/layouts/GridLayout.h"
+#include "light/layouts/PanelLayout.h"
+#include "light/layouts/PanelsLayout.h"
 #include "platform/platform_system.h"   // setTestBootRecord
 
 #include <string>
@@ -109,4 +111,104 @@ TEST_CASE("safe mode places the first 1024 lights of a larger layout") {
     REQUIRE(layouts.status() != nullptr);
     CHECK(std::string(layouts.status()).find("safe mode") != std::string::npos);
     layouts.removeChild(&grid);
+}
+
+TEST_CASE("Layouts records per-panel span, rowLen, rows, and plainRows for Panel, Panels, and unmarked Grids") {
+    {
+        mm::Layouts layouts;
+        mm::PanelsLayout wall;
+        wall.horizontalPanels = 2;
+        wall.verticalPanels = 3;
+        wall.panelWidth = 16;
+        wall.panelHeight = 8;
+        wall.snake = false;
+        layouts.addChild(&wall);
+        layouts.prepare();
+
+        CHECK(layouts.hasPanelMarkers());
+        REQUIRE(layouts.panelCount() == 6);
+        for (size_t i = 0; i < 6; i++) {
+            CAPTURE(i);
+            const mm::LayoutPanel& p = layouts.panel(i);
+            CHECK(p.start == i * 128);
+            CHECK(p.count == 128);
+            CHECK(p.rowLen == 16);
+            CHECK(p.rows == 8);
+            CHECK(p.plainRows);
+        }
+        layouts.removeChild(&wall);
+    }
+    {
+        mm::Layouts layouts;
+        mm::PanelLayout panel;
+        panel.panelWidth = 16;
+        panel.panelHeight = 8;
+        panel.snake = true;
+        layouts.addChild(&panel);
+        layouts.prepare();
+
+        CHECK(layouts.hasPanelMarkers());
+        REQUIRE(layouts.panelCount() == 1);
+        CHECK(layouts.panel(0).rowLen == 16);
+        CHECK(layouts.panel(0).rows == 8);
+        CHECK_FALSE(layouts.panel(0).plainRows);
+        layouts.removeChild(&panel);
+    }
+    {
+        mm::Layouts layouts;
+        mm::GridLayout grid;
+        grid.width = 12; grid.height = 6; grid.depth = 1;
+        layouts.addChild(&grid);
+        layouts.prepare();
+
+        CHECK_FALSE(layouts.hasPanelMarkers());
+        REQUIRE(layouts.panelCount() == 1);
+        CHECK(layouts.panel(0).rowLen == 12);
+        CHECK(layouts.panel(0).rows == 6);
+        CHECK(layouts.panel(0).plainRows);
+        layouts.removeChild(&grid);
+    }
+}
+
+namespace {
+
+// A custom layout emitting two 4x4 panels with a masked pixel 0 (real-coordinate addGap) and duplicate/trailing nextPanel() calls.
+struct MaskedPanelsLayout : mm::LayoutBase {
+    mm::nrOfLightsType lightCount() const override { return 32; }
+    bool hasGaps() const override { return true; }
+    void placeLights(const mm::CoordSink& sink) const override {
+        mm::LightEmitter e{&sink};
+        e.nextPanel();   // empty leading marker: must be a no-op
+        for (uint8_t p = 0; p < 2; p++) {
+            for (mm::lengthType y = 0; y < 4; y++) {
+                for (mm::lengthType x = 0; x < 4; x++) {
+                    const mm::lengthType gx = static_cast<mm::lengthType>(p * 4 + x);
+                    if (x == 0 && y == 0) e.addGap(gx, y, 0);
+                    else e.addLight(gx, y, 0);
+                }
+            }
+            e.nextPanel();
+            e.nextPanel();   // duplicate trailing marker: must be a no-op
+        }
+    }
+};
+
+} // namespace
+
+TEST_CASE("nextPanel() ignores empty runs and real-coordinate addGap() preserves row-length inference") {
+    mm::Layouts layouts;
+    MaskedPanelsLayout masked;
+    layouts.addChild(&masked);
+    layouts.prepare();
+
+    CHECK(layouts.hasPanelMarkers());
+    REQUIRE(layouts.panelCount() == 2);
+    for (size_t i = 0; i < 2; i++) {
+        CHECK(layouts.panel(i).start == i * 16);
+        CHECK(layouts.panel(i).count == 16);
+        CHECK(layouts.panel(i).rowLen == 4);
+        CHECK(layouts.panel(i).rows == 4);
+        CHECK(layouts.panel(i).plainRows);
+    }
+    layouts.removeChild(&masked);
 }

@@ -67,6 +67,8 @@ struct Hub75Geometry {
     uint8_t  bitDepth = 4;
     /// How long each plane is lit, 0 to 255 of its full window: the global brightness, as time.
     uint8_t  brightness = 255;
+    /// Columns per panel when the RGB input runs panel by panel; 0 or equal to width reads one lane-wide raster.
+    uint16_t panelCols = 0;
 
     /// Address steps one plane walks: the panel's scanRate, so a 1/16 panel steps 16 addresses whatever its height.
     uint16_t scanRows() const { return scanRate; }
@@ -74,18 +76,25 @@ struct Hub75Geometry {
     /// Rows driven per address step: four on a 64-row 1/16 panel, since encoding only the first pair leaves three quarters dark.
     uint16_t rowsPerScan() const { return scanRate ? height / scanRate : 0; }
 
+    /// Whether `panelCols` divides `width` cleanly (or is 0 for a single lane-wide raster).
+    bool panelColsValid() const { return panelCols == 0 || (panelCols <= width && width % panelCols == 0); }
+
+    /// Whether the RGB and encoded frames both fit a 32-bit size_t.
+    bool fitsFrameLimit() const {
+        const uint64_t rgbBytes = static_cast<uint64_t>(width) * height * 3;
+        const uint64_t encodedBytes = static_cast<uint64_t>(bitDepth) * scanRows() * (static_cast<uint64_t>(rowWords()) + holdWords()) * kBytesPerSlot;
+        return rgbBytes <= kMaxFrameBytes && encodedBytes <= kMaxFrameBytes;
+    }
+
     /// Is this geometry encodable? Each step drives an upper and a lower row together, so an odd count leaves one unpaired.
     bool valid() const {
-        if (width == 0 || height == 0) return false;
+        if (width == 0 || height == 0 || !panelColsValid()) return false;
         // The encoder's ceiling: above it the plane shift in hub75Encode goes negative and the cast wraps. A port limits the depth it takes below that, the ESP32 port at `kHub75PortMaxBitDepth`.
         if (bitDepth < 2 || bitDepth > kHub75EncodeMaxBitDepth) return false;
         // The encoder has five address lines, so 32 steps: above that rows alias.
         if (scanRate == 0 || scanRate > 32 || height % scanRate != 0) return false;
         if (rowsPerScan() % 2 != 0) return false;
-        // The RGB frame and the encoded frame fit 32 bits on every target, counted in 64, so a 32-bit size_t holds every size the encode and its buffers use.
-        const uint64_t rgbBytes = static_cast<uint64_t>(width) * height * 3;
-        const uint64_t encodedBytes = static_cast<uint64_t>(bitDepth) * scanRows() * (static_cast<uint64_t>(rowWords()) + holdWords()) * kBytesPerSlot;
-        return rgbBytes <= kMaxFrameBytes && encodedBytes <= kMaxFrameBytes;
+        return fitsFrameLimit();
     }
 
     /// Shift words one (plane, row) group clocks into the panel: the width times the color passes per address step.

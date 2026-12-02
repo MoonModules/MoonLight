@@ -627,3 +627,52 @@ TEST_CASE("HUB75 encode: the hold words carry no color and no latch, are address
     CHECK((slot(out, geo.passWords() - 1) & (1u << kLayout.oe)) == 0);
     CHECK((slot(out, geo.passWords() - 1) & (1u << kLayout.r1)) != 0);
 }
+
+TEST_CASE("HUB75 encode: chained panels with multiple pairs keep each panel's pairs contiguous on the wire") {
+    // Two 4x8 panels in series at 1/2 scan (pairs = 2): panel 0's 8 shift words come before panel 1's 8 shift words.
+    mm::Hub75Geometry geo;
+    geo.width = 8;
+    geo.height = 8;
+    geo.panelCols = 4;
+    geo.scanRate = 2;
+    geo.bitDepth = 2;
+
+    std::vector<uint8_t> rgb(static_cast<size_t>(geo.width) * geo.height * 3, 0);
+    const size_t panelBytes = static_cast<size_t>(geo.panelCols) * geo.height * 3;
+    // Panel 0 pair 0 -> red, pair 1 -> green; panel 1 pair 0 -> blue, pair 1 -> white.
+    rgb[0] = 0xFF;
+    rgb[2 * geo.panelCols * 3 + 1] = 0xFF;
+    rgb[panelBytes + 2] = 0xFF;
+    rgb[panelBytes + 2 * geo.panelCols * 3 + 0] = 0xFF;
+    rgb[panelBytes + 2 * geo.panelCols * 3 + 1] = 0xFF;
+    rgb[panelBytes + 2 * geo.panelCols * 3 + 2] = 0xFF;
+
+    std::vector<uint8_t> out(geo.frameBytes(), 0);
+    REQUIRE(mm::hub75Encode(rgb.data(), out.data(), geo) == geo.frameBytes());
+
+    const size_t base = geo.holdWords();
+    CHECK((slot(out, base + 0) & (1u << kLayout.r1)) != 0);   // panel 0, pair 0
+    CHECK((slot(out, base + 4) & (1u << kLayout.g1)) != 0);   // panel 0, pair 1
+    CHECK((slot(out, base + 8) & (1u << kLayout.b1)) != 0);   // panel 1, pair 0
+    const uint16_t p1p1 = slot(out, base + 12);               // panel 1, pair 1
+    CHECK((p1p1 & (1u << kLayout.r1)) != 0);
+    CHECK((p1p1 & (1u << kLayout.g1)) != 0);
+    CHECK((p1p1 & (1u << kLayout.b1)) != 0);
+}
+
+TEST_CASE("HUB75 encode: 1/4 scan drives only A and B address lines") {
+    mm::Hub75Geometry geo;
+    geo.width = 16;
+    geo.height = 8;
+    geo.scanRate = 4;
+    geo.bitDepth = 2;
+
+    const auto out = encodeFilled(geo, 0);
+    // Row 0 latches row 3 (binary 11 -> A and B set, C/D/E clear).
+    const uint16_t w0 = slot(out, 0);
+    CHECK((w0 & (1u << kLayout.a)) != 0);
+    CHECK((w0 & (1u << kLayout.b)) != 0);
+    CHECK((w0 & (1u << kLayout.c)) == 0);
+    CHECK((w0 & (1u << kLayout.d)) == 0);
+    CHECK((w0 & (1u << kLayout.e)) == 0);
+}

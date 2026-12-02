@@ -15,11 +15,11 @@
 
 namespace mm {
 
-/// What a Raspberry Pi output shares: the panel geometry, the fit of the layout to it, the lane canvas, and the handover of a frame to a seam.
+/// What a Raspberry Pi output shares: the panel geometry derived from the layout, the lane canvas, and the handover of a frame to a seam.
 ///
-/// **The layout sets the geometry.** `panelRows` and `panelCols` are one panel's, `panelsPerLane` the panels in series on one lane, all settings of the driver, and the layout's lights, cut into whole panels, are the panels; the lanes driven at once follow, bounded by the board's three.
+/// **The layout sets the geometry.** The layout's panels (`nextPanel()`) give the panel size and count, and the driver's `lanes` divides them across parallel ribbons, bounded by the board's three.
 ///
-/// The subclass names its seam: the panel's timing, the call that opens the engine, the one that feeds it, the one that closes it, and the controls only that engine has. While the panels run it shows their rate and failing submits (@xref{running|Running}). The ESP32 bus output has no panel geometry and inherits none of this.
+/// The subclass names its seam: the scan check, the call that opens the engine, the one that feeds it, the one that closes it, and the controls only that engine has. While the panels run it shows their rate and failing submits (@xref{running|Running}).
 ///
 /// **The wiring is fixed,** the active 3-channel board's: three lanes of HUB75 data lines on the Pi's header, each lane up to 32 panels in series, so the card carries no pin controls and no wiring row.
 ///
@@ -27,13 +27,13 @@ namespace mm {
 ///
 /// ## Opening
 ///
-/// open() is the one sequence the seam follows: close, cut the layout into panels, refuse a geometry that does not cable into the lanes with the way out, open the seam, size the lane canvas, and format the status. The driver clamps the depth into the output's range when the output changes, so open() reads the depth as it is.
+/// open() is the one sequence the seam follows: close, derive the wall from the layout's panel record, validate the scan, open the seam, size the lane canvas, and format the status. The driver clamps the depth into the output's range when the output changes, so open() reads the depth as it is.
 ///
-/// The subclass supplies the steps that differ through protected virtuals: panelSpec() for the panel's timing, openSeam() and seamError() for the engine, seamWarning() for what degrades it, and closeSeam().
+/// The subclass supplies the steps that differ through protected virtuals: optionsRefusal() for the scan check, openSeam() and seamError() for the engine, seamWarning() for what degrades it, and closeSeam().
 ///
 /// ## The lane canvas
 ///
-/// The seam's canvas is `panelCols * panelsPerLane` wide while the layout's lights run panel by panel, so with several panels per lane each panel row is copied to its place before the push; a layout of another count, or off plain rows, is the warning.
+/// The seam's canvas is `cols * panelsPerLane` wide while the layout's lights run panel by panel, so with several panels per lane each panel row is copied to its place before the push; a layout of another count, or off plain rows, is the warning.
 ///
 /// ## Running
 ///
@@ -43,8 +43,11 @@ public:
     /// The lanes the board drives: three, one per HUB75 data path.
     static constexpr uint8_t kParallelMax = static_cast<uint8_t>(platform::kHub75Lanes);
 
-    /// No controls of its own beyond the seam's: the panel's rows, columns and panels per lane are the driver's, shown there while this output runs.
-    void addControls(ControlList& controls) override { addSeamControls(controls); }
+    /// Add the shared `scan` select, then the seam's own controls.
+    void addControls(ControlList& controls) override {
+        controls.addSelect("scan", owner_->scanSel, Hub75Settings::kScanOptions, Hub75Settings::kScanCount);
+        addSeamControls(controls);
+    }
 
     /// The wiring is fixed, so the output adds no wiring row above the peripheral select.
     void addWiringControls(ControlList& /*controls*/) override {}
@@ -61,27 +64,15 @@ public:
     /// No line has a visible pin control to claim: the wiring is fixed and unlisted.
     uint8_t fixedPins(MoonModule::FixedPin* /*out*/, uint8_t /*max*/) const override { return 0; }
 
-    /// Open the panels; the canvas they form is the frame, whatever the layout's box, and warnFit() compares the light counts (@xref{opening}).
+    /// Open the panels using the panel chain derived from the layout (@xref{opening}).
     const char* open(uint16_t /*width*/, uint16_t /*height*/) override {
         close();
-        if (const char* why = optionsRefusal()) return why;
-        const uint8_t bits = owner_->bitDepth;
-
-        // The layout sets the geometry: its lights, cut into whole panels, are the panels, and the card's panels per lane divide them into lanes.
-        const uint32_t perPanel = static_cast<uint32_t>(owner_->panelRows) * owner_->panelCols;
-        const uint32_t layoutLights = layer() ? layer()->physicalLightCount() : 0;
-        const uint32_t panels = perPanel ? layoutLights / perPanel : 0;
         char board[16];
         std::snprintf(board, sizeof(board), "Pi %s", label_);
-        const CardGeometry geometry{panelSpec(bits), owner_->panelsPerLane, kParallelMax, board};
-        const GeometryFit fit = checkGeometry(panels, owner_->panelsPerLane, kParallelMax);
-        message_[0] = '\0';
-        if (fit != GeometryFit::Ok) {
-            geometryMessage(fit, panels, geometry, message_, sizeof(message_));
-            return message_;
-        }
-        derivedParallel_ = static_cast<uint8_t>(panels / owner_->panelsPerLane);
-
+        DerivedWall wall;
+        if (!resolveWall(wall, owner_->lanes, kParallelMax, board, message_, sizeof(message_))) return message_;
+        placed_ = {wall.rows, wall.cols, wall.panelsPerLane, wall.lanes};
+        if (const char* why = optionsRefusal(wall, message_, sizeof(message_))) return why;
         if (!openSeam(canvasW_, canvasH_)) {
             // Copied: the seam's text lives in a string its next open rewrites, and the status keeps the pointer.
             const char* why = seamError();
@@ -91,15 +82,14 @@ public:
         open_ = true;
         lastErrors_ = shownErrors_ = 0;   // the seam counts from this open
         stalled_ = false;   // a stall still there at the first tick shows, as the tick compares against this open's state
-        placed_ = {owner_->panelRows, owner_->panelCols, owner_->panelsPerLane};
         // A lane of several panels is not a raster: the layout's lights run panel by panel, so the push reads a second frame they are placed on.
-        if (owner_->panelsPerLane > 1 && !canvas_.resize(lights() * 3)) {
+        if (placed_.panelsPerLane > 1 && !canvas_.resize(lights() * 3)) {
             close();
             return "not enough memory for the lane canvas";
         }
         std::snprintf(status_, sizeof(status_), "%ux%u, %u-bit, %s", static_cast<unsigned>(canvasW_), static_cast<unsigned>(canvasH_),
-                      static_cast<unsigned>(bits), label_);
-        warnFit(layoutLights);
+                      static_cast<unsigned>(owner_->bitDepth), label_);
+        warnFit(wall);
         return nullptr;
     }
 
@@ -138,6 +128,7 @@ public:
     void close() override {
         if (open_) closeSeam();
         open_ = false;
+        placed_ = {};
         canvasW_ = canvasH_ = 0;
         canvas_.resize(0);
         shownStr_[0] = '\0';   // a closed panel shows an empty rate
@@ -159,35 +150,30 @@ protected:
     /// The lane canvas is `owner`'s memory, counted in its readout and freed on its release; `label` names the seam in the status and its warnings ("PIO", "GPIO").
     Hub75PiOutput(MoonModule& owner, const char* label) : label_(label), canvas_(owner) {}
 
-    /// Whether `name` is in `list`, for the controls that reopen the panels.
-    template <size_t N>
-    static bool isOneOf(const char* name, const char* const (&list)[N]) {
-        for (const char* n : list) {
-            if (std::strcmp(name, n) == 0) return true;
-        }
-        return false;
-    }
+    /// Panel rows derived in open(), or the seam's default while closed.
+    uint16_t panelRows() const { return placed_.rows ? placed_.rows : Hub75Settings::kPiDefaults.rows; }
+    /// Panel columns derived in open(), or the seam's default while closed.
+    uint16_t panelCols() const { return placed_.rows ? placed_.cols : Hub75Settings::kPiDefaults.cols; }
+    /// Chained panels per lane derived in open(), or the seam's default while closed.
+    uint8_t panelsPerLane() const { return placed_.rows ? placed_.panelsPerLane : Hub75Settings::kPiDefaults.panelsPerLane; }
+    /// Parallel lanes derived in open(), or the driver's `lanes` while closed.
+    uint8_t parallel() const { return placed_.rows ? placed_.lanes : owner_->lanes; }
 
-    /// Fill the options the seam takes: the panel, the lanes the layout decides in open(), the depth and the clock edge.
+    /// Fill the options the seam takes: the derived panel chain, the depth and the clock edge.
     template <class Options>
     void fillOptions(Options& o) const {
-        o.rows = owner_->panelRows;
-        o.cols = owner_->panelCols;
-        o.panelsPerLane = owner_->panelsPerLane;
+        o.rows = static_cast<uint8_t>(panelRows());
+        o.cols = panelCols();
+        o.panelsPerLane = panelsPerLane();
         o.parallel = parallel();
         o.bitDepth = owner_->bitDepth;
         o.clockFallingEdge = owner_->clockEdgeSel == Hub75Settings::kEdgeFalling;
     }
 
-    /// The lanes the layout's panels divide into, set by open(); one before it runs.
-    uint8_t parallel() const { return derivedParallel_ ? derivedParallel_ : 1; }
-
-    /// Why the settings cannot open the seam at all, in the settings' own words, or null.
-    virtual const char* optionsRefusal() const { return nullptr; }
+    /// Why the resolved wall and scan settings cannot open the seam, or null when valid.
+    virtual const char* optionsRefusal(const DerivedWall& /*wall*/, char* /*out*/, size_t /*cap*/) const { return nullptr; }
     /// Add the seam's controls: the depth, the edge and the `shown` rate last.
     virtual void addSeamControls(ControlList& controls) = 0;
-    /// The panel as the seam clocks it, for the arrangements' rate and the message of a geometry that does not fit.
-    virtual PanelSpec panelSpec(uint8_t bits) const = 0;
     /// Open the seam with the current options and answer the canvas it forms; false when it would not open.
     virtual bool openSeam(uint16_t& width, uint16_t& height) = 0;
     /// Why the seam did not open, or null.
@@ -210,22 +196,17 @@ protected:
     virtual void push(const uint8_t* rgb) MM_NONBLOCKING = 0;
 
 private:
-    /// The layer the driver draws from.
-    Layer* layer() const { return owner_->drivenLayer(); }
-
     /// The canvas's pixels, one light each, whether or not the panels are open.
     size_t canvasLights() const MM_NONBLOCKING { return static_cast<size_t>(canvasW_) * canvasH_; }
 
     /// Build the warning, each part whole and joined with "; ": the seam's, a light count other than the canvas's, then the walk's panel.
-    void warnFit(uint32_t layoutLights) {
+    void warnFit(const DerivedWall& wall) {
         detail::Text t{message_, sizeof(message_)};
         if (const char* seam = seamWarning()) t.add("%s", seam);
+        const uint32_t layoutLights = layer() ? layer()->physicalLightCount() : 0;
         if (layoutLights != lights())
             t.add("%slayout %u lights, panels %u", t.n ? "; " : "", static_cast<unsigned>(layoutLights), static_cast<unsigned>(lights()));
-        const uint32_t off = offPanel();
-        if (off != PanelWalk::kNone)
-            t.add("%sthe layout's panel %u does not run in plain rows of %u: lay the panels out in cabling order, each in plain rows with snake off",
-                  t.n ? "; " : "", static_cast<unsigned>(off + 1), static_cast<unsigned>(placed_.cols));
+        appendWalkWarning(t, wall);
         baseLen_ = t.n < sizeof(message_) ? t.n : sizeof(message_) - 1;
     }
 
@@ -248,20 +229,6 @@ private:
         else if (failing) mm::formatTo(at, room, "%sthe %s is failing: %u submits failed since it opened, and the panels may be dark", sep, label_, static_cast<unsigned>(errors));
     }
 
-    /// The first driven panel, counted from 0, whose lights leave plain rows, or PanelWalk::kNone; lights past the last whole panel are the count's.
-    uint32_t offPanel() const {
-        Layouts* layouts = layer() ? layer()->layouts() : nullptr;
-        if (!layouts) return PanelWalk::kNone;
-        struct Driven { PanelWalk walk; size_t lights; };
-        Driven driven{PanelWalk(placed_.rows, placed_.cols), lights()};
-        layouts->placeLights(CoordSink{[](void* c, nrOfLightsType i, lengthType x, lengthType y, lengthType) {
-                                           auto* d = static_cast<Driven*>(c);
-                                           if (i < d->lights) d->walk.light(i, x, y);
-                                       },
-                                       nullptr, &driven});
-        return driven.walk.firstOffPanel();
-    }
-
     /// Copy the corrected frame onto the canvas a panel row at a time: a panel's row is contiguous in both, so each row is one blit (@xref{the-lane-canvas}).
     void placeOnCanvas(const uint8_t* rgb) MM_NONBLOCKING {
         const size_t width = static_cast<size_t>(placed_.cols) * placed_.panelsPerLane;
@@ -275,11 +242,12 @@ private:
         }
     }
 
-    /// One panel and its panels per lane as the panels were opened, so a control changed before the reopen moves no row.
+    /// The derived wall dimensions as the panels were opened, so a control changed before the reopen moves no row.
     struct Placed {
         uint16_t rows = 0;
         uint16_t cols = 0;
-        uint8_t  panelsPerLane = 0;
+        uint8_t  panelsPerLane = 1;
+        uint8_t  lanes = 1;
     };
 
     const char* label_;   ///< the seam's name in the status line
@@ -287,8 +255,7 @@ private:
     bool     closeStuck_ = false;   ///< the seam's last close did not finish, and message_ says why
     bool     failing_ = false;   ///< whether submits failed in the last second, and the warning says so
     bool     stalled_ = false;   ///< whether a submit is stalled, and the warning says so
-    uint8_t  derivedParallel_ = 0;   ///< the outputs the layout's panels divide into, set by open()
-    char     message_[kGeometryMessageMax] = "";   ///< the way out of a geometry that does not fit, or the running panels' warnings, whole
+    char     message_[kGeometryMessageMax] = "";   ///< the refusal or the running panels' warnings, whole
     size_t   baseLen_ = 0;   ///< the length of the warning's fixed parts, which the failing-submit part follows
     uint16_t canvasW_ = 0;
     uint16_t canvasH_ = 0;

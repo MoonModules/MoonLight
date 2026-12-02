@@ -31,6 +31,12 @@ For a device still on old firmware (no Backup button yet), the [installer page](
 
 ## v7.1.0
 
+### HUB75 derives panel size and chain length from the layout
+
+**Action: *re-set a control*, on a Raspberry Pi wall with more than one ribbon (`lanes`), or a folded-scan panel (`scan`).**
+
+`rows`, `cols` and `panelsPerLane` left `Hub75Driver`: the layout now owns panel dimensions and chain order through `nextPanel()` (called automatically by `Panel` and `Panels`, and available to MoonLive layouts). On Raspberry Pi, `lanes` (1 to 3, hidden on ESP32) sets how many parallel ribbons divide the layout's panels. `scanRate` was renamed to `scan` and defaults to `auto` (half the panel's rows, or a quarter under Pi GPIO `Stripe`), with `1/4`, `1/8`, `1/16` and `1/32` overrides for folded-scan panels.
+
 ### MoonBase reads behind until it is updated
 
 **Action: update MoonBase once, from the device card's offer.**

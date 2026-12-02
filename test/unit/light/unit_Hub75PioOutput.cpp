@@ -57,20 +57,36 @@ TEST_CASE("Hub75PioOutput starts from the seam's own defaults") {
     const mm::platform::Hub75PioOptions defaults{};
     auto driver = piDriver();
     const auto o = optionsOf(*driver);
-    mm::checkWallOptions(o, defaults.rows, defaults.cols, defaults.panelsPerLane, 1, 32, defaults.bitDepth);   // the layout decides the lanes in open(); 64 rows, the default, derive 1/32
+    mm::checkWallOptions(o, defaults.rows, defaults.cols, defaults.panelsPerLane, 1, 32, defaults.bitDepth);
     CHECK(o.pixelClockHz == defaults.pixelClockHz);
     CHECK(o.latchBlankWords == defaults.latchBlankWords);
     CHECK(o.clockFallingEdge == defaults.clockFallingEdge);
 }
 
-TEST_CASE("Hub75PioOutput derives the scan from the panel's rows: 64 rows is 1/32, 32 rows 1/16, 16 rows 1/8") {
+TEST_CASE("Hub75PioOutput derives auto scan from the layout's panel rows and honors explicit folded-scan overrides") {
     mm::PioPortGuard guard;
-    auto driver = piDriver();
-    CHECK(optionsOf(*driver).scanRate == 32);   // 64 rows, the default, is 1/32, so the wall needs no hand setting
-    driver->panelRows = 32;
-    CHECK(optionsOf(*driver).scanRate == 16);
-    driver->panelRows = 16;
-    CHECK(optionsOf(*driver).scanRate == 8);
+    for (const uint16_t rows : {uint16_t{64}, uint16_t{32}, uint16_t{16}, uint16_t{8}}) {
+        CAPTURE(rows);
+        auto r = Rig::raster(16, rows);
+        r->open();
+        CHECK(r->driver.severity() == mm::MoonModule::Severity::Status);
+        CHECK(mm::platform::hub75PioTestPort().options.scanRate == rows / 2);
+    }
+    // Folded scan: 64-row panel at explicit 1/16 scan, and 16-row panel at explicit 1/4 scan.
+    {
+        auto r = Rig::raster(64, 64);
+        r->driver.scanSel = mm::Hub75Driver::kScan16;
+        r->open();
+        CHECK(r->driver.severity() == mm::MoonModule::Severity::Status);
+        CHECK(mm::platform::hub75PioTestPort().options.scanRate == 16);
+    }
+    {
+        auto r = Rig::raster(32, 16);
+        r->driver.scanSel = mm::Hub75Driver::kScan4;
+        r->open();
+        CHECK(r->driver.severity() == mm::MoonModule::Severity::Status);
+        CHECK(mm::platform::hub75PioTestPort().options.scanRate == 4);
+    }
 }
 
 TEST_CASE("Hub75Driver on Pi PIO opens at 8-bit when set, and the status names it") {
@@ -84,11 +100,7 @@ TEST_CASE("Hub75Driver on Pi PIO opens at 8-bit when set, and the status names i
 
 TEST_CASE("Hub75PioOutput opens the wall with its controls: three lanes of two 128x64 panels at 1/32 scan") {
     mm::PioPortGuard guard;
-    auto r = Rig::cabled(2, 3, 128, 64);   // the wall: six 128 by 64 panels
-    r->driver.panelsPerLane = 2;
-    r->driver.scanSel = 0;   // 1/8: the bus output's select, which the PIO output ignores; the scan derives from rows, so the wall is 1/32 with no hand setting
-    r->driver.bitDepth = 4;
-    r->driver.clockEdgeSel = 1;   // falling
+    auto r = mm::sixPanelWall<mm::PioSeam>();
     r->driver.pixelClockKhz = 20000;
     r->driver.latchBlankWords = 2;
     r->open();
@@ -104,15 +116,14 @@ TEST_CASE("Hub75PioOutput opens the wall with its controls: three lanes of two 1
 TEST_CASE("Hub75PioOutput reopens the panels on every PIO option and on nothing else") {
     mm::PioPortGuard guard;
     auto r = Rig::raster(16, 32);
-    for (const char* n : {"rows", "cols", "panelsPerLane", "bitDepth", "clockEdge",
-                          "pixelClock", "latchBlank", "peripheral"}) {
+    for (const char* n : {"lanes", "scan", "bitDepth", "clockEdge", "pixelClock", "latchBlank", "peripheral"}) {
         CAPTURE(n);
         CHECK(r->driver.affectsPrepare(n));
     }
-    CHECK_FALSE(r->driver.affectsPrepare("scanRate"));   // no such control on the PIO card: the scan derives from rows
-    CHECK_FALSE(r->driver.affectsPrepare("curve"));
-    CHECK_FALSE(r->driver.affectsPrepare("localBrightness"));
-    CHECK_FALSE(r->driver.affectsPrepare("shown"));
+    for (const char* n : {"rows", "cols", "panelsPerLane", "curve", "localBrightness", "shown"}) {
+        CAPTURE(n);
+        CHECK_FALSE(r->driver.affectsPrepare(n));
+    }
 }
 
 TEST_CASE("Hub75PioOutput names why the panels would not open, and stays inert") {
@@ -124,27 +135,4 @@ TEST_CASE("Hub75PioOutput names why the panels would not open, and stays inert")
     CHECK(std::string(r->driver.status()) == "the test seam refuses the open");
     r->driver.tick();   // must not crash, and has no frame to hand over
     CHECK(mm::platform::hub75PioWidth() == 0);
-}
-
-TEST_CASE("Hub75PioOutput quotes the rates from the pixel clock") {
-    mm::PioPortGuard guard;
-    auto r = Rig::cabled(5, 1, 128, 64);   // five 128 by 64 panels, which lanes of 2 cannot cable
-    r->driver.panelsPerLane = 2;
-    r->open();
-    CHECK(std::string(r->driver.status()).find("1 lane of 5 (640x64, 81 Hz)") != std::string::npos);
-
-    r->driver.pixelClockKhz = 20000;   // twice the clock, twice the rate
-    r->open();
-    CHECK(std::string(r->driver.status()).find("1 lane of 5 (640x64, 163 Hz)") != std::string::npos);
-}
-
-TEST_CASE("Hub75PioOutput quotes a narrow panel's rate with the encoder's hold words, the rate the wire runs") {
-    mm::PioPortGuard guard;
-    auto r = Rig::raster(64, 32);   // one 64 by 32 panel at 8 bits, which lanes of 2 cannot cable
-    r->driver.panelRows = 32;
-    r->driver.panelCols = 64;
-    r->driver.panelsPerLane = 2;
-    r->driver.bitDepth = 8;
-    r->open();
-    CHECK(std::string(r->driver.status()).find("1 lane of 1 (64x32, 606 Hz)") != std::string::npos);   // the shift alone would quote 1,221 Hz
 }

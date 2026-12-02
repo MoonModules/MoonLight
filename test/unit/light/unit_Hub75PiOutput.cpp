@@ -72,81 +72,58 @@ TEST_CASE_TEMPLATE("Hub75PiOutput hands light i to canvas pixel i, row by row", 
     CHECK(S::pixel(5, 3)[0] == 40); CHECK(S::pixel(5, 3)[1] == 50); CHECK(S::pixel(5, 3)[2] == 60);
 }
 
-TEST_CASE_TEMPLATE("Hub75PiOutput refuses a layout smaller than one panel, in full, and opens nothing", S, mm::PioSeam, mm::GpioSeam) {
+// Open `r` and verify it refuses with the `nextPanel()` hint and leaves the seam closed.
+template <class S>
+void checkNextPanelHint(mm::PiRig<S>& r) {
+    r.open();
+    CHECK(r.driver.severity() == mm::MoonModule::Severity::Error);
+    CHECK(std::string(r.driver.status()).find("call nextPanel() between chained panels") != std::string::npos);
+    CHECK(S::width() == 0);
+}
+
+TEST_CASE_TEMPLATE("Hub75PiOutput refuses a layout with too few rows to form a valid HUB75 scan, and opens nothing", S, mm::PioSeam, mm::GpioSeam) {
     using Rig = mm::PiRig<S>;
     typename S::RecordGuard guard;
-    auto r = Rig::raster(4, 2);   // 8 lights, a panel is 16 by 32
-    r->open();
-    CHECK(r->driver.severity() == mm::MoonModule::Severity::Error);
-    CHECK(std::string(r->driver.status()) == "The layout holds fewer lights than one 16x32 panel.");
-    CHECK(S::width() == 0);
+    auto r = Rig::raster(4, 2);   // 2 rows -> 1/1 scan (unsupported)
+    checkNextPanelHint<S>(*r);
 }
 
 TEST_CASE_TEMPLATE("Hub75PiOutput takes a layout of the canvas turned on its side as a match, since the layout owns rotation", S, mm::PioSeam, mm::GpioSeam) {
     using Rig = mm::PiRig<S>;
     typename S::RecordGuard guard;
-    auto r = std::make_unique<Rig>(1, 1, 32, 16, uint8_t{1}, false);   // one panel 32 across and 16 down, its rows walked down the columns
-    r->driver.panelRows = 32;   // the card's 16x32 panel, turned on its side by the layout
-    r->driver.panelCols = 16;
+    auto r = std::make_unique<Rig>(1, 1, 32, 16, uint8_t{1}, false);   // one panel 32 across and 16 down, walked down the columns -> 16x32
     r->open();
     checkPlainPanelStatus<S>(r->driver);
 }
 
-TEST_CASE_TEMPLATE("Hub75PiOutput follows two stacked layouts: two panels' worth of lights make two outputs, and the status says so", S, mm::PioSeam, mm::GpioSeam) {
+TEST_CASE_TEMPLATE("Hub75PiOutput follows two marked panels across two lanes: two 16x32 panels on 2 lanes make a 16x64 canvas", S, mm::PioSeam, mm::GpioSeam) {
     using Rig = mm::PiRig<S>;
     typename S::RecordGuard guard;
-    mm::GridLayout second;   // outlives the rig, whose Layouts holds it
-    second.width = 16;
-    second.height = 32;
-    second.depth = 1;
-    auto r = Rig::raster(16, 32);
-    r->layouts.addChild(&second);
-    r->layouts.applyState();
-    r->layer.applyState();
+    auto r = Rig::cabled(1, 2, 16, 32);
+    r->driver.lanes = 2;
     r->open();
     CHECK(r->driver.severity() == mm::MoonModule::Severity::Status);
     CHECK(std::string(r->driver.status()) == std::string("16x64, 6-bit, ") + S::label);
     CHECK(S::options().parallel == 2);
+    CHECK(S::options().panelsPerLane == 1);
 }
 
-TEST_CASE_TEMPLATE("Hub75PiOutput shows as many of a larger layout's lights as the panels hold", S, mm::PioSeam, mm::GpioSeam) {
+TEST_CASE_TEMPLATE("Hub75PiOutput refuses unequal panels on a lane and names both sizes", S, mm::PioSeam, mm::GpioSeam) {
     using Rig = mm::PiRig<S>;
     typename S::RecordGuard guard;
-    auto r = Rig::raster(20, 40);
-    r->open();
-    r->paint(511, 1, 2, 3);   // the canvas's last pixel, (15, 31)
-    r->paint(512, 9, 9, 9);   // one past the canvas
-    r->driver.tick();
-
-    REQUIRE(S::frameCount() == 1);
-    CHECK(S::pixel(15, 31)[0] == 1); CHECK(S::pixel(15, 31)[2] == 3);
-}
-
-TEST_CASE_TEMPLATE("Hub75PiOutput joins a light count other than the canvas's with the walk's panel, so none hides another", S, mm::PioSeam, mm::GpioSeam) {
-    using Rig = mm::PiRig<S>;
-    typename S::RecordGuard guard;
-    auto r = Rig::raster(20, 40);   // a raster wider than the 16x32 panel: another light count, and panel 1 leaves plain rows
-    r->open();
-    CHECK(r->driver.severity() == mm::MoonModule::Severity::Warning);
-    CHECK(std::string(r->driver.status()) ==
-          "layout 800 lights, panels 512; "
-          "the layout's panel 1 does not run in plain rows of 16: lay the panels out in cabling order, each in plain rows with snake off");
-}
-
-TEST_CASE_TEMPLATE("Hub75PiOutput warns of lights past the last whole panel, and judges only the panels it drives", S, mm::PioSeam, mm::GpioSeam) {
-    using Rig = mm::PiRig<S>;
-    typename S::RecordGuard guard;
-    mm::GridLayout extra;   // 8 lights after one 16x32 panel in plain rows; outlives the rig, whose Layouts holds it
-    extra.width = 4;
-    extra.height = 2;
-    extra.depth = 1;
-    auto r = Rig::raster(16, 32, 520);
-    r->layouts.addChild(&extra);
+    mm::PanelLayout second;
+    second.panelWidth = 32;
+    second.panelHeight = 32;
+    second.snake = false;
+    auto r = Rig::cabled(1, 1, 16, 32);
+    r->layouts.addChild(&second);
     r->layouts.applyState();
     r->layer.applyState();
     r->open();
-    CHECK(r->driver.severity() == mm::MoonModule::Severity::Warning);
-    CHECK(std::string(r->driver.status()) == "layout 520 lights, panels 512");
+    CHECK(r->driver.severity() == mm::MoonModule::Severity::Error);
+    CHECK(std::string(r->driver.status()).find("every panel on a lane must have the same size") != std::string::npos);
+    CHECK(S::width() == 0);
+    r->layouts.removeChild(&second);
 }
 
 TEST_CASE_TEMPLATE("Hub75PiOutput shows a wide profile's red, green and blue, wherever the profile puts them", S, mm::PioSeam, mm::GpioSeam) {
@@ -194,7 +171,7 @@ TEST_CASE_TEMPLATE("Hub75PiOutput's lane canvas counts in the driver's memory wh
     using Rig = mm::PiRig<S>;
     typename S::RecordGuard guard;
     auto r = Rig::cabled(2, 1, 16, 32);   // two 16x32 panels in cabling order, one lane: a 1024-light canvas
-    r->driver.panelsPerLane = 2;
+    r->driver.lanes = 1;
     r->open();
     REQUIRE(r->driver.severity() == mm::MoonModule::Severity::Status);
     CHECK(r->driver.dynamicBytes() == 2 * 1024 * 3);   // the corrected frame and the canvas
@@ -214,7 +191,7 @@ TEST_CASE_TEMPLATE("Hub75PiOutput's memory readout is the frame, the canvas and 
     using Rig = mm::PiRig<S>;
     typename S::RecordGuard guard;
     auto r = Rig::cabled(2, 1, 16, 32);   // two 16x32 panels in one lane: a 1024-light canvas
-    r->driver.panelsPerLane = 2;
+    r->driver.lanes = 1;
     r->open();
     REQUIRE(r->driver.severity() == mm::MoonModule::Severity::Status);
     const mm::WideProfile wide;
@@ -273,11 +250,11 @@ TEST_CASE_TEMPLATE("Hub75PiOutput counts a reopened panel's failed submits from 
 TEST_CASE_TEMPLATE("Hub75PiOutput places lights by the panels as opened, whatever a control reads before the reopen", S, mm::PioSeam, mm::GpioSeam) {
     using Rig = mm::PiRig<S>;
     typename S::RecordGuard guard;
-    auto r = Rig::raster(32, 32);   // two 16 by 32 panels in one lane
-    r->driver.panelsPerLane = 2;
+    auto r = Rig::cabled(2, 1, 16, 32);   // two 16 by 32 panels in one lane
+    r->driver.lanes = 1;
     r->open();
     REQUIRE(S::width() == 32);
-    r->driver.panelsPerLane = 1;   // a control moved before any prepare
+    r->driver.lanes = 2;   // a control moved before any prepare
     r->paint(512, 200, 0, 0);      // panel 1, first light
     r->paint(528, 0, 200, 0);      // panel 1, first light of its second row
     r->driver.tick();
@@ -290,8 +267,8 @@ TEST_CASE_TEMPLATE("Hub75PiOutput places lights by the panels as opened, whateve
 TEST_CASE_TEMPLATE("Hub75Driver on a Pi output puts the second panel of a lane to the right of the first", S, mm::PioSeam, mm::GpioSeam) {
     using Rig = mm::PiRig<S>;
     typename S::RecordGuard guard;
-    auto r = Rig::raster(32, 32);   // 1024 lights: two 16 by 32 panels
-    r->driver.panelsPerLane = 2;
+    auto r = Rig::cabled(2, 1, 16, 32);   // 1024 lights: two 16 by 32 panels
+    r->driver.lanes = 1;
     r->paint(0, 200, 0, 0);       // panel 0, first light
     r->paint(15, 0, 200, 0);      // panel 0, last light of its first row
     r->paint(16, 0, 0, 200);      // panel 0, first light of its second row
@@ -311,8 +288,8 @@ TEST_CASE_TEMPLATE("Hub75Driver on a Pi output puts the second panel of a lane t
 TEST_CASE_TEMPLATE("Hub75Driver on a Pi output stacks the lanes: six panels, two to a lane on three lanes, make a 32 by 96 canvas", S, mm::PioSeam, mm::GpioSeam) {
     using Rig = mm::PiRig<S>;
     typename S::RecordGuard guard;
-    auto r = Rig::raster(32, 96);   // 3072 lights: six 16 by 32 panels
-    r->driver.panelsPerLane = 2;
+    auto r = Rig::cabled(2, 3, 16, 32);   // 3072 lights: six 16 by 32 panels
+    r->driver.lanes = 3;
     r->paint(1024, 200, 0, 0);     // panel 2: place 0 of lane 1
     r->paint(2560, 0, 200, 0);     // panel 5: place 1 of lane 2
     r->paint(3071, 0, 0, 200);     // the last light of the last panel
@@ -328,73 +305,46 @@ TEST_CASE_TEMPLATE("Hub75Driver on a Pi output stacks the lanes: six panels, two
 TEST_CASE_TEMPLATE("Hub75Driver on a Pi output leaves a lane of one panel as it was: light i is canvas pixel i", S, mm::PioSeam, mm::GpioSeam) {
     using Rig = mm::PiRig<S>;
     typename S::RecordGuard guard;
-    auto r = Rig::raster(16, 96);   // three 16 by 32 panels, one to a lane
-    r->driver.panelsPerLane = 1;
+    auto r = Rig::cabled(1, 3, 16, 32);   // three 16 by 32 panels, one to a lane
+    r->driver.lanes = 3;
     r->paint(514, 200, 0, 0);
     r->open();
     r->driver.tick();
     CHECK(S::pixel(2, 32)[0] == 200);   // light 514 is panel 1 (row 32 of the canvas), column 2
 }
 
-// The panels follow the layout; Hub75Fit's cases pin the geometry text, these that the output shows it whole and leaves the panels closed.
-
-TEST_CASE_TEMPLATE("Hub75PiOutput derives the parallel lanes from the layout, and the card has no such control", S, mm::PioSeam, mm::GpioSeam) {
+TEST_CASE_TEMPLATE("Hub75PiOutput divides the layout's panels by lanes and refuses indivisible counts or unsupported lane counts", S, mm::PioSeam, mm::GpioSeam) {
     using Rig = mm::PiRig<S>;
     typename S::RecordGuard guard;
-    auto r = Rig::cabled(2, 3, 16, 32);   // six 16 by 32 panels
-    r->driver.panelsPerLane = 2;
-    CHECK(mm::controlIndex(r->driver, "parallel") < 0);
-    r->open();
-    CHECK(S::options().parallel == 3);
-    CHECK(std::string(r->driver.status()) == std::string("32x96, 6-bit, ") + S::label);
-}
-
-TEST_CASE_TEMPLATE("Hub75PiOutput names the fix in full for panels that do not cable into the lane, and opens nothing", S, mm::PioSeam, mm::GpioSeam) {
-    using Rig = mm::PiRig<S>;
-    typename S::RecordGuard guard;
-    auto r = Rig::raster(112, 32);   // seven 16 by 32 panels
-    r->driver.panelsPerLane = 2;
-    r->open();
-    CHECK(r->driver.severity() == mm::MoonModule::Severity::Error);
-    const std::string s = r->driver.status();
-    CHECK(s.rfind("7 panels cannot be cabled in lanes of 2.", 0) == 0);
-    CHECK(s.find("Cable all 7 (rates computed from the pixel clock): 1 lane of 7") != std::string::npos);
-    CHECK(s.find("Keep lanes of 2 (rates computed from the pixel clock): use 6 panels, 1 spare, as 3 lanes") != std::string::npos);
-    CHECK(s.size() > 64);   // past 64 bytes, so the status holds a long message whole
-    CHECK(S::width() == 0);
-}
-
-TEST_CASE_TEMPLATE("Hub75PiOutput says how many lanes the board drives when the layout needs more", S, mm::PioSeam, mm::GpioSeam) {
-    using Rig = mm::PiRig<S>;
-    typename S::RecordGuard guard;
-    auto r = Rig::raster(64, 32);   // four 16 by 32 panels, one to a lane: four outputs
-    r->driver.panelsPerLane = 1;
-    r->open();
-    CHECK(r->driver.severity() == mm::MoonModule::Severity::Error);
-    CHECK(std::string(r->driver.status()).rfind(std::string("4 panels in lanes of 1 need 4 lanes, but the Pi ") + S::label + " board drives at most 3.", 0) == 0);
-    CHECK(S::width() == 0);
-}
-
-// A raster across panels in series matches every count, so only the walk catches it: the wall shows bands.
-TEST_CASE_TEMPLATE("Hub75PiOutput warns when a raster layout feeds panels in series, naming the panel and the fix, and the panels still run", S, mm::PioSeam, mm::GpioSeam) {
-    using Rig = mm::PiRig<S>;
-    typename S::RecordGuard guard;
-    auto r = Rig::raster(256, 64);   // one raster across two 128 by 64 panels
-    r->driver.panelRows = 64;
-    r->driver.panelCols = 128;
-    r->driver.panelsPerLane = 2;
-    r->open();
-    CHECK(r->driver.severity() == mm::MoonModule::Severity::Warning);
-    CHECK(std::string(r->driver.status()) ==
-          "the layout's panel 1 does not run in plain rows of 128: lay the panels out in cabling order, each in plain rows with snake off");
-    CHECK(S::width() == 256);
+    {
+        auto r = Rig::cabled(5, 1, 16, 32);   // 5 panels cannot divide across 2 lanes
+        r->driver.lanes = 2;
+        r->open();
+        CHECK(r->driver.severity() == mm::MoonModule::Severity::Error);
+        CHECK(std::string(r->driver.status()) == "5 panels cannot be divided across 2 lanes.");
+        CHECK(S::width() == 0);
+    }
+    {
+        // Unmarked layout cannot divide across 2 lanes -> includes nextPanel() hint.
+        auto r = Rig::raster(16, 32);
+        r->driver.lanes = 2;
+        checkNextPanelHint<S>(*r);
+    }
+    {
+        auto r = Rig::cabled(4, 1, 16, 32);
+        r->driver.lanes = 4;   // past kParallelMax (3)
+        r->open();
+        CHECK(r->driver.severity() == mm::MoonModule::Severity::Error);
+        CHECK(std::string(r->driver.status()).find("lanes must be 1..3") != std::string::npos);
+        CHECK(S::width() == 0);
+    }
 }
 
 TEST_CASE_TEMPLATE("Hub75PiOutput warns when a Panels layout snakes inside its panels, the Panels layout's default", S, mm::PioSeam, mm::GpioSeam) {
     using Rig = mm::PiRig<S>;
     typename S::RecordGuard guard;
     auto r = Rig::cabled(2, 1, 16, 32, true);
-    r->driver.panelsPerLane = 2;
+    r->driver.lanes = 1;
     r->open();
     CHECK(r->driver.severity() == mm::MoonModule::Severity::Warning);
     CHECK(std::string(r->driver.status()).rfind("the layout's panel 1 does not run in plain rows of 16", 0) == 0);
@@ -409,17 +359,12 @@ TEST_CASE_TEMPLATE("Hub75PiOutput applies brightness in the engine and leaves th
     CHECK(S::pixel(0, 0)[0] == 200);   // the engine dims it by time or scales the code, not the correction's value
 }
 
-TEST_CASE_TEMPLATE("Hub75PiOutput refuses a rows count other than 16, 32 or 64, in rows rather than in the scan rate the card hides", S, mm::PioSeam, mm::GpioSeam) {
+TEST_CASE_TEMPLATE("Hub75PiOutput refuses row counts whose auto scan is unsupported (40, 17, 33, 128)", S, mm::PioSeam, mm::GpioSeam) {
     using Rig = mm::PiRig<S>;
     typename S::RecordGuard guard;
-    for (const uint8_t rows : {uint8_t{40}, uint8_t{17}, uint8_t{33}, uint8_t{8}}) {   // 17 and 33 halve, in whole numbers, to the scans 8 and 16
+    for (const uint16_t rows : {uint16_t{40}, uint16_t{17}, uint16_t{33}, uint16_t{128}}) {
         CAPTURE(static_cast<int>(rows));
         auto r = Rig::raster(24, rows);
-        r->driver.panelRows = rows;
-        r->driver.panelCols = 24;
-        r->open();
-        CHECK(r->driver.severity() == mm::MoonModule::Severity::Error);
-        CHECK(std::string(r->driver.status()) == "the scan is half the panel's rows, so rows must be 16, 32 or 64");
-        CHECK(S::width() == 0);
+        checkNextPanelHint<S>(*r);
     }
 }
