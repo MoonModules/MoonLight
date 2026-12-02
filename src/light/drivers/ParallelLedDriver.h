@@ -177,7 +177,8 @@ public:
         controls_.addControl("ringBufs", ringBufs, platform::kRingBufsMin, platform::kRingBufsMax);   // depth buys jitter absorption, so only the average refill must beat the slice deadline
         controls_.setHidden(controls_.count() - 1, !ring);
         controls_.setAdvanced(controls_.count() - 1);
-        controls_.addControl("ringPadUs", ringPadUs, 0, platform::kRingPadMaxUs);
+        controls_.addControl("ringPad", ringPadUs, 0, platform::kRingPadMaxUs);
+        controls_.setUnit(controls_.count() - 1, "µs");
         controls_.setHidden(controls_.count() - 1, !ring);
         controls_.setAdvanced(controls_.count() - 1);
     }

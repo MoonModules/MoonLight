@@ -78,7 +78,7 @@ public:
     /// @guide The test pattern is a test card in the layout of Philips' PM5544, drawn at any size. With **usb capture**, MJPEG from an HDMI grabber fills the picture; the status names the grabber's mode. **gif** and **video** play a file from the filesystem.
     uint8_t source = 0;
     /// Gap tolerated before the picture is dropped, in milliseconds.
-    /// @guide A source that stops leaves its last picture on the lights, which reads as the room lit from a frozen frame. Past **staleMs** the picture goes, and the lights with it.
+    /// @guide A source that stops leaves its last picture on the lights, which reads as the room lit from a frozen frame. Past **stale** the picture goes, and the lights with it.
     uint16_t staleMs = 2000;
     /// The picture's width in pixels, and the most a capture scales its frames to.
     uint16_t width = 64;
@@ -97,7 +97,8 @@ public:
         controls_.addSelect("source", source, visibleNames_, visibleCount_);
         controls_.setPersistLabel(static_cast<uint8_t>(controls_.count() - 1));
         if (activeSource_) activeSource_->defineControls(controls_, *this);
-        controls_.addControl("staleMs", staleMs, 100, 10000);
+        controls_.addControl("stale", staleMs, 100, 10000);
+        controls_.setUnit(controls_.count() - 1, "ms");
         controls_.setHidden(static_cast<uint8_t>(controls_.count() - 1), !activeSource_ || !activeSource_->isLive());   // a file source plays from storage, so staleness is a live source's
         const bool hideSize = activeSource_ && activeSource_->ownsCanvasSize();
         controls_.addControl("width", width, 1, kMaxSide);

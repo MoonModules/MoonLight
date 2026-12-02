@@ -430,12 +430,12 @@ TEST_CASE("PinsModule: a safe pin carries no severity field") {
 // --- live state (increment #4) ----------------------------------------------------------------
 // gpioLiveState is stubbed valid=false on host (no real pins), so inject a live state and assert PinsModule emits the level/drive columns; a pin with no live state omits them.
 
-TEST_CASE("PinsModule: a claimed pin with live state emits level + drive columns") {
-    platform::clearTestGpioLiveState();
-    platform::GpioLiveState live;
-    live.valid = true; live.level = true; live.driveCap = 2;   // HIGH, STRONG
-    platform::setTestGpioLiveState(18, live);
+namespace {
 
+// The Pins rows for a driver holding GPIO 18 whose pad reads back `live`.
+std::string rowsWithLiveState(const platform::GpioLiveState& live) {
+    platform::clearTestGpioLiveState();
+    platform::setTestGpioLiveState(18, live);
     Scheduler scheduler;
     FakePinModule drv("RmtLed");
     drv.sck = 18;
@@ -444,11 +444,28 @@ TEST_CASE("PinsModule: a claimed pin with live state emits level + drive columns
     scheduler.addModule(&pins);
     scheduler.setup();
     pins.tick1s();
+    std::string rows = allRows(*pinsSource(pins));
+    platform::clearTestGpioLiveState();
+    return rows;
+}
 
-    const std::string rows = allRows(*pinsSource(pins));
+}  // namespace
+
+TEST_CASE("PinsModule: a claimed pin with live state emits level + drive columns") {
+    platform::GpioLiveState live;
+    live.valid = true; live.level = true; live.output = true; live.driveCap = 2;   // driving HIGH, STRONG
+    const std::string rows = rowsWithLiveState(live);
     CHECK(rows.find("\"level\":\"HIGH\"") != std::string::npos);
     CHECK(rows.find("\"drive\":\"STRONG\"") != std::string::npos);
-    platform::clearTestGpioLiveState();
+}
+
+// An input-only pad, an IR receiver on GPIO 34, has no driver, so its row names no drive strength.
+TEST_CASE("a pin that only reads shows its level and no drive strength") {
+    platform::GpioLiveState live;
+    live.valid = true; live.input = true;
+    const std::string rows = rowsWithLiveState(live);
+    CHECK(rows.find("\"level\":\"LOW\"") != std::string::npos);
+    CHECK(rows.find("\"drive\"") == std::string::npos);
 }
 
 TEST_CASE("PinsModule: a pin with no live state (valid=false) omits the live columns") {

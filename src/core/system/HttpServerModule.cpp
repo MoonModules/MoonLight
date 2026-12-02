@@ -1451,12 +1451,12 @@ void HttpServerModule::serveSystem(platform::TcpConnection& conn) {
     conn.write(reinterpret_cast<const uint8_t*>(header), std::strlen(header));
 
     JsonSink sink(conn);
-    // version, build and firmware first, what a peer's map reads; maxBlock is internal-only, since all-memory reports ~8 MB on PSRAM boards.
+    // version, build and firmware first, what a peer's map reads; maxBlockBytes is internal-only, since all-memory reports ~8 MB on PSRAM boards. A byte count carries its unit in its name (AIP-140), as tickTimeUs does.
     sink.appendf("{\"version\":\"%s\",\"build\":\"%s\",\"firmware\":\"%s\",", kVersion, kBuildId, kFirmwareName);
     writeDeviceSummary(sink);
     sink.appendf(
-        "\"fps\":%u,\"tickTimeUs\":%u,\"freeHeap\":%u,\"freeInternal\":%u,\"maxBlock\":%u,\"maxExec\":%u,"
-        "\"allocated\":%u,\"allocPeak\":%u,\"allocBlocks\":%u,\"uptime\":%u,\"modules\":[",
+        "\"fps\":%u,\"tickTimeUs\":%u,\"freeHeapBytes\":%u,\"freeInternalBytes\":%u,\"maxBlockBytes\":%u,\"maxExecBytes\":%u,"
+        "\"allocatedBytes\":%u,\"allocPeakBytes\":%u,\"allocBlocks\":%u,\"uptime\":%u,\"modules\":[",
         static_cast<unsigned>(scheduler_ ? scheduler_->fps() : 0),
         static_cast<unsigned>(scheduler_ ? scheduler_->tickTimeUs() : 0),
         static_cast<unsigned>(platform::freeHeap()),

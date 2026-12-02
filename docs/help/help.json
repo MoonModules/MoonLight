@@ -979,7 +979,7 @@
    "image": "https://moonmodules.org/MoonLight/assets/light/effects/DrumKitEffect.gif",
    "controls": {
     "decay": {
-     "line": "How long a hit glows, in tens of milliseconds."
+     "line": "How long a hit glows."
     },
     "idle": {
      "line": "How bright the kit shows between hits, 0 for dark."
@@ -1017,7 +1017,7 @@
      "line": "How many octaves the keyboard shows, the rest only as circles."
     },
     "decay": {
-     "line": "How long a struck note glows, in tens of milliseconds."
+     "line": "How long a struck note glows."
     },
     "noteNames": {
      "line": "The strongest pitch classes top left, the key top right."
@@ -1046,7 +1046,7 @@
      "more": "Tidier, but a guess: the shape lights chord tones nobody played and drops melody notes outside the chord. Leave it off to see what the player plays."
     },
     "decay": {
-     "line": "How long a struck note glows, in tens of milliseconds."
+     "line": "How long a struck note glows."
     },
     "noteNames": {
      "line": "The strongest pitch classes top left, the key top right."
@@ -1455,10 +1455,10 @@
     "fx": {
      "line": "Brightness from the level, 128 the level itself."
     },
-    "lowHz": {
+    "low": {
      "line": "The frequency at the palette's start."
     },
-    "highHz": {
+    "high": {
      "line": "The frequency at the palette's end."
     },
     "audioSpeed": {
@@ -4371,7 +4371,7 @@
     "carryBits": {
      "line": "Bits of each pixel's lost shade carried to its next refresh, 0 off"
     },
-    "pwmLsbNs": {
+    "pwmLsb": {
      "line": "The shortest lit time in nanoseconds"
     },
     "slowdown": {
@@ -4427,13 +4427,13 @@
     "timing": {
      "line": "Wire bit rate: a 12V WS2811 needs 400kHz, most LEDs the faster."
     },
-    "t0hNs": {
+    "t0h": {
      "line": "Custom timing: how long a 0 bit stays high, in nanoseconds."
     },
-    "t1hNs": {
+    "t1h": {
      "line": "Custom timing: how long a 1 bit stays high, in nanoseconds."
     },
-    "periodNs": {
+    "period": {
      "line": "Custom timing: the whole bit cell, in nanoseconds."
     },
     "loopbackTest": {
@@ -4599,7 +4599,7 @@
     "ringBufs": {
      "line": "How many buffers the DMA circulates, each `ringRows` rows of internal RAM."
     },
-    "ringPadUs": {
+    "ringPad": {
      "line": "Inter-buffer zero-pad in µs, buying refill deadline at a linear frame-time cost."
     },
     "ringDbg": {
@@ -4680,7 +4680,7 @@
     "fps": {
      "line": "Frames rendered per second."
     },
-    "tickTimeUs": {
+    "tickTime": {
      "line": "Microseconds one tick takes."
     },
     "heap": {
@@ -4930,7 +4930,7 @@
     "onsets": {
      "line": "The drum hits heard per second, and the spectral flux."
     },
-    "peakHz": {
+    "peakFrequency": {
      "line": "The dominant frequency of the audio driving the effects."
     },
     "cpu": {
@@ -4987,9 +4987,9 @@
      "line": "Source bytes at or below this read as black.",
      "more": "A grabber's black is rarely a 0: a dark frame decodes to a 1 or 2, which no screen shows and every LED does. Raise **noiseFloor** to the level its noise reaches."
     },
-    "staleMs": {
+    "stale": {
      "line": "Gap tolerated before the picture is dropped, in milliseconds.",
-     "more": "A source that stops leaves its last picture on the lights, which reads as the room lit from a frozen frame. Past **staleMs** the picture goes, and the lights with it."
+     "more": "A source that stops leaves its last picture on the lights, which reads as the room lit from a frozen frame. Past **stale** the picture goes, and the lights with it."
     },
     "width": {
      "line": "The picture's width in pixels, and the most a capture scales its frames to."
@@ -5122,7 +5122,7 @@
    ],
    "image": "https://moonmodules.org/MoonLight/assets/core/ButtonService.png",
    "controls": {
-    "debounceMs": {
+    "debounce": {
      "line": "How long a level must hold before it counts as a press, shared by every button."
     },
     "buttons": {
@@ -5324,7 +5324,7 @@
     },
     {
      "title": "Checking a key",
-     "text": "The status line says \"set pin to receive\" until a receiver pin is entered, and shows the code of a key no row holds. On some boards the receiver shares its pin with another peripheral through a board switch."
+     "text": "The status line says \"set pin to receive\" until a receiver pin is entered, and shows the code of a key no row holds. On some boards the receiver shares its pin with another peripheral through a board switch.\n\nBeside RMT LEDs on a classic ESP32 or a C3 the receiver is unavailable, and says so: the LEDs come first."
     }
    ],
    "image": "https://moonmodules.org/MoonLight/assets/core/InfraredService.png",

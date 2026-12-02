@@ -143,7 +143,7 @@ inline constexpr uint8_t kModeDeveloper = 2;  ///< and what diagnoses the firmwa
 struct ControlDescriptor {
     void* ptr = nullptr;        ///< the bound variable, which the hot path reads directly
     const char* name = nullptr; ///< the control's name, a flash literal
-    uintptr_t aux = 0;          ///< a total, an options array, or a unit, by type
+    uintptr_t aux = 0;          ///< a total, an options array, or a unit (a numeric's or a read-only integer's), by type
     ControlType type = ControlType::Uint8;   ///< which storage, widget and mapping apply
     int32_t min = 0;            ///< the lower bound, or unused for a text type; signed and wide, so one pair bounds every numeric type and sizes every buffer
     int32_t max = 255;          ///< the upper bound, or the buffer size for a text type
@@ -311,6 +311,9 @@ public:
 
     /// Render a numeric as a hexadecimal number input, as `0x18`.
     void setHexField(uint8_t i);
+
+    /// Give a numeric its unit, a flash literal such as "ms", which the UI draws after the field: the name stays the quantity.
+    void setUnit(uint8_t i, const char* unit);
 
     /// Persist a Select by its label, for options enumerated fresh each boot.
     void setPersistLabel(uint8_t i, bool persistLabel = true);

@@ -102,7 +102,7 @@ TEST_CASE("an open string lights at the nut, and a struck note flashes at full g
     golden::ScopedTestClock clock(1000);
     AudioService& audio = seat();
     Strings s;
-    s.e.decay = 30;   // pin the short glow this test fades past
+    s.e.decay = 300;   // pin the short glow this test fades past
     play(s, audio, note(45, 200, true), 1000);   // A2 struck: string 1 open, at the nut
     const RGB want = expectedColor(45 - 21, 255);
     CHECK(s.at(nutXOf(64), stringY(1, 32, 6)) == want.r + want.g + want.b);
@@ -158,7 +158,7 @@ TEST_CASE("a note dot shrinks as its glow decays") {
     golden::ScopedTestClock clock(1000);
     AudioService& audio = seat();
     Strings s(128, 128);
-    s.e.decay = 30;
+    s.e.decay = 300;
     play(s, audio, note(45, 200, true), 1000);   // A2 struck: the open-string dot at the nut, (102, 33), radius 2, as wide as the first fret's space allows
     const RGB full = expectedColor(45 - 21, 255);
     CHECK(s.at(102, 35) == full.r + full.g + full.b);   // full glow: the dot reaches 2 px out
@@ -355,7 +355,7 @@ TEST_CASE("under hands a picked string lights cyan from the bridge to its fret, 
     golden::ScopedTestClock clock(1000);
     AudioService& audio = seat();
     Strings s;
-    s.e.decay = 30;                               // a 300 ms glow
+    s.e.decay = 300;                               // a 300 ms glow
     play(s, audio, note(57, 200, true), 1000);    // A3 picked: string 3 at fret 2
     const int y = stringY(3, 32, 6);
     CHECK(s.ch(30, y, 2) > s.ch(30, y, 0));       // cyan between the bridge and the fret

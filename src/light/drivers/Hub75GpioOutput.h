@@ -76,7 +76,8 @@ public:
         controls.addControl("bitDepth", owner_->bitDepth, depthRange().min, depthRange().max);
         controls.addSelect("clockEdge", owner_->clockEdgeSel, Hub75Settings::kEdgeOptions, Hub75Settings::kEdgeCount);
         controls.addControl("carryBits", carryBits, 0, platform::kHub75GpioCarryBitsMax);   // the pattern repeats within 2^bits encodes (hub75_gpio_dither.h)
-        controls.addControl("pwmLsbNs", pwmLsbNs, platform::kHub75GpioPwmLsbMinNs, platform::kHub75GpioPwmLsbMaxNs);   // shorter is faster and thinner at the low end, longer steadies a dim panel; the PWM clock quantizes it (hub75_gpio_pwm.h)
+        controls.addControl("pwmLsb", pwmLsbNs, platform::kHub75GpioPwmLsbMinNs, platform::kHub75GpioPwmLsbMaxNs);   // shorter is faster and thinner at the low end, longer steadies a dim panel; the PWM clock quantizes it (hub75_gpio_pwm.h)
+        controls.setUnit(controls.count() - 1, "ns");
         controls.addSelect("slowdown", slowdownSel, kSlowdownOptions, kSlowdownCount);   // stores the INDEX, not the slowdown (slowdownRequested, the slowdownTrue readout)
         // The slowdown the engine runs, resolved through the seam (auto takes the model's own), since the card stores the select's INDEX.
         controls.addReadOnly("slowdownTrue", slowdownTrueStr_, sizeof(slowdownTrueStr_));
@@ -86,7 +87,7 @@ public:
     /// Every GPIO option but `carryBits` reopens the panels, and the read-only rate does not.
     bool affectsPrepare(const char* name) const override {
         static const char* const kReopen[] = {
-            "lanes", "scan", "multiplexing", "bitDepth", "clockEdge", "pwmLsbNs", "slowdown",
+            "lanes", "scan", "multiplexing", "bitDepth", "clockEdge", "pwmLsb", "slowdown",
         };
         return isOneOf(name, kReopen);
     }

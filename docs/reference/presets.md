@@ -35,6 +35,8 @@ A restore changes the module tree, which pauses rendering while it runs, so a la
 
 ## Arranging the pads
 
+An effects pad carries a second line, how much its preset holds: its layers and the effects and modifiers in them, as `2 layers · 5`, which the device reads from the file. The name is yours, proposed from the first effect when you save.
+
 A pad is a **position, not a list entry**: slot 14 stays slot 14 whether or not anything sits in it, and deleting slot 3 does not shuffle slot 4 into its place.
 
 The order persists, stamped into each preset's own file, so a preset folder copied to another device brings its layout along.

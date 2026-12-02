@@ -142,7 +142,7 @@ public:
             || std::strcmp(name, "ringAuto") == 0     // re-derive (or stop deriving) the geometry
             || std::strcmp(name, "ringRows") == 0     // geometry: buffers are sized and the chain mounted
             || std::strcmp(name, "ringBufs") == 0     // at build time, so a change is a rebuild
-            || std::strcmp(name, "ringPadUs") == 0    // the pad is a mounted DMA node: same rebuild
+            || std::strcmp(name, "ringPad") == 0    // the pad is a mounted DMA node: same rebuild
             || std::strcmp(name, "ringSnapshot") == 0  // the snapshot buffer is (de)allocated at build time
             || std::strcmp(name, "shiftOverclock") == 0; // the peripheral clock is set at bus (re)build
     }

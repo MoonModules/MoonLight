@@ -87,11 +87,14 @@ public:
                             static_cast<uint8_t>(sizeof(kTimingOptions) / sizeof(kTimingOptions[0])));
         // Ranges are the encodable window, not datasheet limits: a user types what theirs says.
         const bool custom = timing == kTimingCustom;
-        controls_.addControl("t0hNs", t0hNs, 50, 4000);
+        controls_.addControl("t0h", t0hNs, 50, 4000);
+        controls_.setUnit(controls_.count() - 1, "ns");
         controls_.setHidden(controls_.count() - 1, !custom);
-        controls_.addControl("t1hNs", t1hNs, 50, 4000);
+        controls_.addControl("t1h", t1hNs, 50, 4000);
+        controls_.setUnit(controls_.count() - 1, "ns");
         controls_.setHidden(controls_.count() - 1, !custom);
-        controls_.addControl("periodNs", periodNs, 200, 8000);
+        controls_.addControl("period", periodNs, 200, 8000);
+        controls_.setUnit(controls_.count() - 1, "ns");
         controls_.setHidden(controls_.count() - 1, !custom);
         controls_.addControl("loopbackTest", loopbackTest);
         controls_.setDeveloper(controls_.count() - 1);   // a bench self-test of the firmware, so the whole cluster is developer-only
@@ -110,8 +113,8 @@ public:
     /// Which controls re-parse and re-init the RMT channels live, through the prepare sweep.
     bool affectsPrepare(const char* name) const override {
         return std::strcmp(name, "pins") == 0 || std::strcmp(name, "ledsPerPin") == 0
-            || std::strcmp(name, "timing") == 0 || std::strcmp(name, "t0hNs") == 0
-            || std::strcmp(name, "t1hNs") == 0 || std::strcmp(name, "periodNs") == 0
+            || std::strcmp(name, "timing") == 0 || std::strcmp(name, "t0h") == 0
+            || std::strcmp(name, "t1h") == 0 || std::strcmp(name, "period") == 0
             // Not to rebuild: only a prepare sweep re-runs defineControls, which shows the pins.
             || std::strcmp(name, "loopbackTest") == 0
             || isWindowControl(name);

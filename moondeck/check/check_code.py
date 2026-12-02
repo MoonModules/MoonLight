@@ -304,7 +304,8 @@ def ui_type_rows(types: set) -> list:
     """Every registered type the browser code names in a string, less the containers the UI is built from."""
     rows = []
     for rel in scoped_files():
-        if not (rel.startswith("src/ui/") and rel.endswith(".js")):
+        # The migration table names a type to scope each rename, which is its job, as it is no one's in spread_rows.
+        if not (rel.startswith("src/ui/") and rel.endswith(".js")) or rel in _NO_ONES_FILES:
             continue
         with open(ROOT / rel, encoding="utf-8", errors="replace") as f:
             for n, line in enumerate(f, 1):

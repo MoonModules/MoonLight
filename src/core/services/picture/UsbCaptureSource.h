@@ -18,7 +18,7 @@ public:
 
     /// Blocks on USB/V4L2 frame capture on PictureService's pinned worker task.
     bool runsInTask() const override { return true; }
-    /// Live capture source whose picture drops after `staleMs` of silence.
+    /// Live capture source whose picture drops after the `stale` time of silence.
     bool isLive() const MM_NONBLOCKING override { return true; }
 
     /// Frames a second asked of a capture device, which streams the nearest rate it offers.

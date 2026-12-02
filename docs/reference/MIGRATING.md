@@ -31,6 +31,24 @@ For a device still on old firmware (no Backup button yet), the [installer page](
 
 ## v7.1.0
 
+### A note's and a hit's glow count milliseconds
+
+**Action: *re-set a control*: `decay` on a Keyboard, Strings, Sheet Music or Drum Kit you tuned.**
+
+`decay` counted tens of milliseconds and now counts milliseconds, with its unit shown after the field: 50 to 1,000 ms on the note effects (default 1,000) and 50 to 2,000 ms on Drum Kit (default 300). A saved value reads ten times shorter, so a tuned glow wants setting again.
+
+### `/api/system` names the unit of its byte fields
+
+**Action: *update a reader* of `/api/system` that reads its memory fields.**
+
+The byte fields carry their unit in their names, as `tickTimeUs` already did: `freeHeap`, `freeInternal`, `maxBlock`, `maxExec`, `allocated` and `allocPeak` are `freeHeapBytes`, `freeInternalBytes`, `maxBlockBytes`, `maxExecBytes`, `allocatedBytes` and `allocPeakBytes`. A reader that serves older firmware too reads the new name first and falls back to the old one.
+
+### A control's unit is drawn after its field, out of its name
+
+**Action: *re-set a control* you had changed among these, or bring the config back through Backup and Restore, which moves each value to its new name.**
+
+Nine controls carried their unit in their name and now carry it as the control's `unit`, which the UI draws after the field: `debounceMs` is `debounce` (Button), `staleMs` is `stale` (Picture), `t0hNs`, `t1hNs` and `periodNs` are `t0h`, `t1h` and `period` (RMT LEDs), `pwmLsbNs` is `pwmLsb` (HUB75 on a Pi 3/4), `ringPadUs` is `ringPad` (Parallel LEDs), and `lowHz` and `highHz` are `low` and `high` (Freq Matrix). A script or an OSC address setting one by its old name takes the new one. The read-only `tickTimeUs` (System) is `tickTime` and `peakHz` (Audio) is `peakFrequency`, each showing its unit in its value; a reader of `/api/state` takes the new names.
+
 ### HUB75 derives panel size and chain length from the layout
 
 **Action: *re-set a control*, on a Raspberry Pi wall with more than one ribbon (`lanes`), or a folded-scan panel (`scan`).**
@@ -262,7 +280,7 @@ Keyboard and Strings gain a `notes` select, `hands` by default: a weak note an o
 
 ### Freq Matrix spreads the pitch over the whole palette
 
-**Action: *re-set a control*: `lowHz` and `highHz` on a Freq Matrix whose `lowBin` or `highBin` you tuned.**
+**Action: *re-set a control*: `lowHz` and `highHz` (now `low` and `high`) on a Freq Matrix whose `lowBin` or `highBin` you tuned.**
 
 Freq Matrix colors each moment by its dominant pitch, now on a log scale from `lowHz` to `highHz`, 50 Hz to 5 kHz by default, so the bass, the voice and the cymbals each take their own part of the palette, where WLED's linear window from 134 Hz to 2 kHz showed mostly its first colors. `lowBin`, `highBin` and `sensitivity` are gone: the level is already scaled to its range, and `fx` sets the brightness alone. `speed` is now a rate, 255 scrolling about 60 rows a second at any frame rate, where it scrolled once a frame.
 

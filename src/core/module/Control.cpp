@@ -187,6 +187,14 @@ void ControlList::setHexField(uint8_t i) {
     if (i < count_) controls_[i].numberField = controls_[i].hex = true;
 }
 
+void ControlList::setUnit(uint8_t i, const char* unit) {
+    if (i >= count_) return;
+    const ControlType t = controls_[i].type;
+    // A numeric leaves aux unused, so its unit fits the descriptor as it is.
+    if (t == ControlType::Uint8 || t == ControlType::Uint16 || t == ControlType::Int16 || t == ControlType::Int32)
+        controls_[i].aux = reinterpret_cast<uintptr_t>(unit);
+}
+
 void ControlList::setPersistLabel(uint8_t i, bool persistLabel) {
     if (i < count_) controls_[i].persistLabel = persistLabel;
 }
@@ -420,6 +428,11 @@ void writeControlMetadata(JsonSink& sink, const ControlDescriptor& c) {
             // A real [min,max]: a slider's range, and for a Pin, which renders as a plain number, the valid GPIO span.
             sink.appendf(",\"min\":%d,\"max\":%d", static_cast<int>(c.min),
                          static_cast<int>(c.max));
+            // The unit setUnit gave it, drawn after the field; setUnit gives a Pin none.
+            if (c.aux) {
+                sink.append(",\"unit\":");
+                sink.writeJsonString(reinterpret_cast<const char*>(c.aux));
+            }
             return;
         case ControlType::ReadOnlyInt: {
             // aux holds a borrowed const char* unit suffix (set via addReadOnlyInt). The UI renders "<value> <unit>" verbatim.
@@ -463,11 +476,14 @@ void writeControlMetadata(JsonSink& sink, const ControlDescriptor& c) {
             writeListDetail(sink, c);
             return;
         }
+        // The longest text the buffer holds, less its terminator: the field takes it as its length and its width.
+        case ControlType::Text:
+        case ControlType::Password:
+            if (c.max > 1) sink.appendf(",\"maxLength\":%d", static_cast<int>(c.max - 1));
+            return;
         // Everything else: no extras.
         case ControlType::Bool:
-        case ControlType::Text:
         case ControlType::TextArea:
-        case ControlType::Password:
         case ControlType::ReadOnly:
         case ControlType::IPv4:
             return;

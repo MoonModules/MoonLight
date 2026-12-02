@@ -277,3 +277,17 @@ TEST_CASE("beside RMT LEDs whose refill owns the interrupt, the receiver says it
     rig.ir->prepare();
     CHECK(std::strcmp(rig.ir->status(), "ready") == 0);
 }
+
+// The receiver can open first at boot; the LEDs then take the interrupt, and the card must not keep saying "ready".
+TEST_CASE("a receiver that opened before the RMT LEDs says it is unavailable on the next tick") {
+    struct Unblock { ~Unblock() { mm::platform::setTestIrBlockedByLedRefill(false); } } unblock;
+    Rig rig;
+    REQUIRE(rig.scheduler.setControl("Ir", "pin", "{\"value\":4}") == Scheduler::SetControlResult::Ok);
+    rig.ir->prepare();
+    REQUIRE(std::strcmp(rig.ir->status(), "ready") == 0);
+    mm::platform::setTestIrBlockedByLedRefill(true);
+    rig.ir->tick();
+    REQUIRE(rig.ir->status() != nullptr);
+    CHECK(std::strstr(rig.ir->status(), "unavailable beside RMT LEDs") != nullptr);
+    CHECK(rig.ir->severity() == MoonModule::Severity::Warning);
+}

@@ -46,7 +46,7 @@ The product owner is the critical success factor. They review every line before 
 
 **A question is answered, not acted on.** Answer it and stop; changes happen after explicit agreement.
 
-**Scope is what was asked, and nothing adjacent.** An agent is useful per response and drifts per session: every answer ending with one more recommendation looks helpful alone, and thirty of them grow a file nobody asked for. Work spotted while working is named in one sentence at the end and left undone; a defect is fixed, as principle 5 says.
+**Scope is exactly what was asked.** An agent is useful per response and drifts per session: every answer ending with one more recommendation looks helpful alone, and thirty of them grow a file nobody asked for. Work spotted while working: a defect or a small change (a rename, a one-file fix, a consistency follow-up) is done in the change at hand and named in its commit, as principle 5 says; a larger piece is named in one sentence at the end and left undone.
 
 **A follow-up is offered once.** Declined or ignored means dropped.
 

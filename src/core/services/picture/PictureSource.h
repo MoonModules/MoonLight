@@ -69,7 +69,7 @@ public:
 
     /// True when the source blocks on I/O or decode and runs on the pinned worker task.
     virtual bool runsInTask() const = 0;
-    /// True for live push sources (USB capture, network streams) whose picture drops after `staleMs` of silence.
+    /// True for live push sources (USB capture, network streams) whose picture drops after the `stale` time of silence.
     virtual bool isLive() const MM_NONBLOCKING = 0;
     /// True when the source sets picture dimensions from its media rather than the service's width and height controls.
     virtual bool ownsCanvasSize() const { return false; }

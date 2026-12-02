@@ -23,7 +23,7 @@ processes:
         say: Save the current state on the pad.
         when: { manual: "Pick its container, keep or change the name it proposes, and press save current state here, or Enter." }
         detail: |
-          The proposed name is the container's first effect, modifier, layout or driver you added, with their count when there are more, as `Planes (3)`.
+          The proposed name is the container's first effect, modifier, layout or driver you added, as `Planes`; an effects pad shows how much it holds on a line of its own, as `2 layers · 5`.
 
           Effects is a look, Layouts a geometry, Drivers a hardware setup, Services a service configuration. One container per save keeps a look portable: an Effects preset applies on any board, since it carries no pins.
 

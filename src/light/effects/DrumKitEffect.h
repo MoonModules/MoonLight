@@ -21,14 +21,15 @@ public:
     /// The kit is drawn on a plane; a cube takes it extruded.
     Dim dimensions() const override { return Dim::D2; }
 
-    /// How long a hit glows, in tens of milliseconds.
-    uint8_t decay = 30;
+    /// How long a hit glows.
+    uint16_t decay = 300;
     /// How bright the kit shows between hits, 0 for dark.
     uint8_t idle = 24;
 
     /// Publish how long a hit glows and how bright the kit rests.
     void defineControls() override {
-        controls_.addControl("decay", decay, 5, 200);
+        controls_.addControl("decay", decay, 50, 2000);
+        controls_.setUnit(controls_.count() - 1, "ms");
         controls_.addControl("idle", idle, 0, 128);
     }
 
@@ -52,7 +53,7 @@ public:
         if (w == 0 || h == 0) return;
         const uint32_t ms = elapsed();
         noteHits(*AudioService::latestFrame(), ms);
-        const uint32_t span = static_cast<uint32_t>(decay) * 10u;
+        const uint32_t span = decay;
         const Palette& pal = *Palettes::active();
         drawDrum(cv, w, h, kKickPlace, colorFromPalette(pal, 0, 255), glow(kKick, ms, span));
         for (uint8_t t = 0; t < kToms; t++)

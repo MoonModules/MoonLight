@@ -136,7 +136,7 @@ const char* const kTwoPanelsWithMaskedOrigin =
     "  }\n"
     "}\n";
 
-std::string readGalleryScript(const char* relPath) {
+std::string readFactoryLayout(const char* relPath) {
     const std::filesystem::path root = std::filesystem::path(__FILE__).parent_path().parent_path().parent_path().parent_path();
     const std::string full = (root / relPath).string();
     FILE* f = std::fopen(full.c_str(), "rb");
@@ -176,10 +176,10 @@ TEST_CASE("MoonLive nextPanel() records panel boundaries, ignores empty runs, an
     group.removeChild(&layout);
 }
 
-TEST_CASE("Gallery scripts stacked128.mll and stacked128_round.mll declare two 128x64 plain-row panels") {
+TEST_CASE("the factory layouts stacked128.mll and stacked128_round.mll declare two 128x64 plain-row panels") {
     for (const char* path : {"moonlive/layouts/stacked128.mll", "moonlive/layouts/stacked128_round.mll"}) {
         CAPTURE(path);
-        const std::string src = readGalleryScript(path);
+        const std::string src = readFactoryLayout(path);
         MoonLiveLayout layout;
         layout.defineControls();
         layout.setScript(mmWriteScript(src.c_str()));

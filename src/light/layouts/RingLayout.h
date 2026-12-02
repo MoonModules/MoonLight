@@ -35,7 +35,9 @@ public:
     void defineControls() override {
         controls_.addControl("nrOfLEDs",    nrOfLEDs,   1, 255);
         controls_.addControl("angleFirst", angleFirst, 0, 359);
+        controls_.setUnit(controls_.count() - 1, "°");
         controls_.addControl("rotation",   rotation,   0, 360);
+        controls_.setUnit(controls_.count() - 1, "°");
         controls_.addControl("clockwise",    clockwise);
         controls_.addControl("scale",       scale,      1, 10);
         controls_.addControl("centerX",     centerX,    0, 255);

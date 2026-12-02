@@ -214,6 +214,7 @@ protected:
         }
         controls.setPersistLabel(static_cast<uint8_t>(controls.count() - 1));
         controls.addControl("speed", knobs_.speed, 10, 400);
+        controls.setUnit(controls.count() - 1, "%");
         controls.addControl("loop", knobs_.loop);
         controls.addControl("paused", knobs_.paused);
     }

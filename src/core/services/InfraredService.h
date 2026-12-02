@@ -30,6 +30,8 @@ namespace mm {
 ///
 /// The status line says "set pin to receive" until a receiver pin is entered, and shows the code of a key no row holds. On some boards the receiver shares its pin with another peripheral through a board switch.
 ///
+/// Beside RMT LEDs on a classic ESP32 or a C3 the receiver is unavailable, and says so: the LEDs come first.
+///
 /// @technical
 ///
 /// **Learned, not shipped.** No firmware can carry a code table for every remote, so a binding is taught: arm a row and the next decoded code binds to it.
@@ -63,11 +65,20 @@ public:
     /// Report whether the receiver opened, not merely that a pin is set.
     void prepare() override { reportReady(); }
 
+    /// Close the receiver, so a disabled service holds no channel and no RMT interrupt.
+    void release() override {
+        platform::irStop();
+        MoonModule::release();
+    }
+
     /// Read one decoded frame, if the receiver has one.
     void tick() MM_NONBLOCKING override {
         if (pin_ < 0) return;
-        // Arming a receiver while RMT LEDs' refill owns the interrupt would leave its events unserved: the status says unavailable, and the channel stays closed.
-        if (platform::irBlockedByLedRefill()) return;
+        // Arming a receiver while RMT LEDs' refill owns the interrupt would leave its events unserved: the channel stays closed, and the status says so the tick the LEDs take it, whichever started first.
+        if (platform::irBlockedByLedRefill()) {
+            if (status() != kBlockedMsg) setStatus(kBlockedMsg, Severity::Warning);
+            return;
+        }
         uint32_t code = 0;
         if (platform::irRead(static_cast<uint16_t>(pin_), code)) processCode(code);
     }
@@ -260,7 +271,7 @@ private:
         // An unset pin releases the channel, which would otherwise stay armed on a cleared pin.
         if (pin_ < 0) { platform::irStop(); setStatus("set pin to receive", Severity::Warning); return; }
         // RMT LEDs' refill owns the interrupt every RMT channel shares, so the receiver's frames reach no handler: said rather than a silent "ready".
-        if (platform::irBlockedByLedRefill()) { platform::irStop(); setStatus("unavailable beside RMT LEDs on this chip: their refill owns the RMT interrupt", Severity::Warning); return; }
+        if (platform::irBlockedByLedRefill()) { platform::irStop(); setStatus(kBlockedMsg, Severity::Warning); return; }
         // A restore that unassigned rows says so rather than "ready", or the warning would last one tick.
         if (platform::irChannelReady(static_cast<uint16_t>(pin_)))
             offSurface_ ? reportOffSurface(*this, statusBuf_, sizeof(statusBuf_), offSurface_) : setStatus("ready");
@@ -269,6 +280,8 @@ private:
 
     /// Codes one device binds, with room for a full handset.
     static constexpr uint8_t kMaxRows = 24;
+    /// The status while RMT LEDs' refill owns the interrupt, one pointer so the tick compares rather than reformats.
+    static constexpr const char* kBlockedMsg = "unavailable beside RMT LEDs on this chip: their refill owns the RMT interrupt";
 
     /// The receiver's GPIO, unset until a board or user enters it.
     int8_t   pin_ = -1;

@@ -23,8 +23,34 @@ const propose = new Function("findModule", "NAMED_ROLES",
     (name) => { const find = (ms) => { for (const m of ms) { if (m.name === name) return m; const f = find(m.children || []); if (f) return f; } return null; }; return find(tree); },
     new Set(["effect", "modifier", "layout", "driver"]));
 
-test("a preset is named after its first effect, with the total of effects and modifiers over every layer", () => {
-    assert.equal(propose("Effects"), "Planes (3)");
+test("a preset is named after its first effect; how much it holds is the pad's own line, not part of the name", () => {
+    assert.equal(propose("Effects"), "Planes");
+});
+
+const holds = new Function(`${fnSource("presetHolds")}; return presetHolds;`)();
+
+test("an effects pad says how many layers its preset holds and how many effects and modifiers in them", () => {
+    assert.equal(holds({ roles: ["effects"], counts: [2, 5] }), "2 layers · 5");
+    assert.equal(holds({ roles: ["effects"], counts: [1, 1] }), "1 layer · 1");
+});
+
+test("a layout or driver pad, and one from firmware that sends no counts, has no such line", () => {
+    assert.equal(holds({ roles: ["layout"], counts: [3, 0] }), "");
+    assert.equal(holds({ roles: ["effects"] }), "");
+});
+
+const title = new Function(`${fnSource("moduleTitle")}; return moduleTitle;`)();
+
+test("a layer with its default name shows its first effect, with the count of its effects and modifiers past one", () => {
+    assert.equal(title({ name: "Layer-2", type: "Layer", role: "layer", children: [{ name: "Rain", role: "effect" }] }), "Rain");
+    assert.equal(title({ name: "Layer", type: "Layer", role: "layer",
+        children: [{ name: "Mirror", role: "modifier" }, { name: "Planes", role: "effect" }, { name: "Blur", role: "modifier" }] }), "Planes (3)");
+});
+
+test("a layer the user named keeps that name, an empty layer its own, and any other module its name", () => {
+    assert.equal(title({ name: "Stage left", type: "Layer", role: "layer", children: [{ name: "Rain", role: "effect" }, { name: "Mirror", role: "modifier" }] }), "Stage left (2)");
+    assert.equal(title({ name: "Layer-3", type: "Layer", role: "layer", children: [] }), "Layer-3");
+    assert.equal(title({ name: "Swirl", type: "SwirlEffect", role: "effect" }), "Swirl");
 });
 
 test("a layout or driver preset is named after its first layout or driver, past modules that are neither and past prewired ones", () => {

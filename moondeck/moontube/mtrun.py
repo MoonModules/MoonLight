@@ -807,12 +807,9 @@ class Driver:
         return False
 
     def _pick(self, wanted: str) -> bool:
-        """Type into the picker's search box, select the row, and commit.
+        """Type into the picker's search box and tap the row, which picks it and closes the picker.
 
-        Three acts, because the widget has three: the search narrows, a row click only
-        SELECTS (it enables the create button, which starts disabled), and the create
-        button is what actually commits. Clicking the row and walking away left the
-        dialog open, and its backdrop then swallowed the next step's click.
+        Two acts: the search narrows, and a tap on a row commits, as a menu does.
         """
         search = self.page.locator(".type-picker-search")
         try:
@@ -840,17 +837,10 @@ class Driver:
             self._dismiss_picker()
             return False
 
-        self.tap(rows.nth(idx))
-        self.page.wait_for_timeout(300)
-
-        create = self.page.locator(".type-picker-actions .create")
-        if not create.count():
-            self._dismiss_picker()
-            return False
-        # The create button is what COMMITS. A tap that misses it leaves the dialog open
-        # with nothing created, and add_module/replace_module only notice via _await_new;
-        # pick_file has no second check at all, so the miss has to be reported here.
-        if not self.tap(create):
+        # The tap is what COMMITS. One that misses leaves the dialog open and the module unpicked, and
+        # add_module/replace_module only notice via _await_new; pick_file has no second check at all,
+        # so the miss is reported here.
+        if not self.tap(rows.nth(idx)):
             self._dismiss_picker()
             return False
         self.page.wait_for_timeout(420)

@@ -133,7 +133,7 @@ public:
         // Dynamic (updated every second)
         controls_.addReadOnly("uptime", uptimeStr_, sizeof(uptimeStr_));
         controls_.addReadOnly("fps", fpsStr_, sizeof(fpsStr_));
-        controls_.addReadOnly("tickTimeUs", tickStr_, sizeof(tickStr_));
+        controls_.addReadOnly("tickTime", tickStr_, sizeof(tickStr_));
         if (totalInternalVal_ > 0) {
             controls_.addProgress("heap", heapUsedVal_, totalInternalVal_);
         }
@@ -222,7 +222,7 @@ public:
         mm::formatTo(fpsStr_, sizeof(fpsStr_), "%u", static_cast<unsigned>(fps));
 
         uint32_t tickUs = scheduler_ ? scheduler_->tickTimeUs() : 0;
-        mm::formatTo(tickStr_, sizeof(tickStr_), "%u", static_cast<unsigned>(tickUs));
+        mm::formatTo(tickStr_, sizeof(tickStr_), "%u µs", static_cast<unsigned>(tickUs));
 
         uint32_t freeTotal = static_cast<uint32_t>(platform::freeHeap());
         uint32_t freeInternal = static_cast<uint32_t>(platform::freeInternalHeap());
@@ -298,7 +298,7 @@ private:
     /// Frames rendered per second.
     char fpsStr_[8] = {};
     /// Microseconds one tick takes.
-    char tickStr_[8] = {};
+    char tickStr_[16] = {};
     /// The largest free internal block, which bounds one allocation.
     char maxBlockStr_[12] = {};
     /// Internal heap in use.

@@ -90,6 +90,7 @@ Each MoonModule renders as a card, with **child cards nested inside their parent
 - **`{ }`** opens a popup holding the card as a state document, with **copy**, **save as preset** where a preset module exists, and **diagnostics**, which opens `GET /api/modules/{name}` in a new tab, that module's live JSON for issue reports (see [Log an issue](../../reference/logging-an-issue.md)). On EVERY card, unlike `✎`/`🗑` (user-editable children only).
 - **Enabled toggle** in the right-hand action cluster mirrors `MoonModule::enabled()`, a styled
   `<button>` (transparent + muted border, 26×26); state shown by the glyph alone (accent **✓** on, muted **○** off; `data-checked` + `aria-pressed`). Toggling fires `onEnabled()`; the Scheduler skips disabled modules whose `respectsEnabled()` returns true (default).
+- **A layer's title** is derived at draw time (`moduleTitle`), on its card and its tab: while it keeps its type's default name (`Layer`, `Layer-2`) it shows its first effect, and its effects and modifiers are counted past one, as `Planes (3)`. A layer you named shows your name with the count. The rename field holds the name alone, which stays the module's address.
 - **Emoji tags** next to the name show the same set the type picker uses: role + dimensional (both
   UI-derived) + the curated `tags()` from `/api/types`. Identical identity across card and picker; the assignments are [the tag emoji legend](../../explanation/architecture/index.md#tag-emoji-legend).
 - **Help** under the title, from `help.json`, which the browser fetches from the docs site and keeps in `mm_help`, so the firmware carries none of it. Each release carries its own copy, so the help names the controls the running firmware has; a release absent from the Pages mirror reads the site's copy. A cached copy shows only for the release it came from. The module's line and summary show; a tap opens its guide, picture, attribution and links to the docs, the source and the tests. The Docs link opens the module's card on the docs site, from `docPath` in `/api/types`. Each control with a line shows it under the field, and a ▸ before the line opens its longer help where it has one. Help is off until the ⓘ in the status bar turns it on. The first time it asks before downloading, since the file comes from the docs site rather than the device. While developing help, `?help=local` reads the file `gen_help` last wrote, which `preview_installer` serves on `localhost:8421`, and `?help=published` returns to the docs site.
@@ -129,6 +130,10 @@ Auto-rendered by `controls[].type`, adding a MoonModule with these types needs n
   The module declares where its files live and which to offer (`addFilePath(name, buf, size, pick)`, a {directory, extension, template} triple), so the UI lists a directory, filters it, and seeds a new file without knowing what kind of file it holds. Saving is all it takes: a written file asks the module tree to re-derive, so whatever was built from that file rebuilds itself, with no second request from the browser.
   Editing is the same code the File Manager's modal editor uses, mounted inline instead of in a `<dialog>`, so both share one set of guards (a binary or truncated file loads read-only rather than risking a lossy re-save).
 
+- **Label.** A control's name reads as words in sentence case (`humanize` in `uikit.js`): `ledsPerPin` is "LEDs per pin", `lfo1Rate` "LFO 1 rate", `snakeP` "Snake (panels)". The name stays the API key, the saved key and the OSC address.
+- **Unit.** A numeric that declares a `unit` (`setUnit`) shows it right after its field: `debounce` reads "30 ms".
+- **Width.** A field is as wide as what it holds, so its width says how much it expects: a number as its widest bound, up to 7 characters, right-aligned so the digits line up; a text or password as its `maxLength`, up to 32 characters; a dropdown as its longest option. A slider and a text area take the row; a slider row keeps the unit's slot even without one, so the sliders in a card are one length. The reset button keeps the row's end.
+
 - **Reset-to-default (↺)** appears next to controls whose default is known (captured from a fresh
   probe instance per type, emitted in `/api/types`); dim when value == default, clicking sends the default.
 - **Hidden controls.** `hidden: true` on a descriptor → the UI skips rendering it (conditional
@@ -147,9 +152,8 @@ One picker serves **add** (`+`) and **replace** (the ✎ button), a modal anchor
   The UI treats `tags` as opaque, splits it into grapheme clusters, one chip each. Toggling narrows with **AND** logic (a type shows only if it carries every active chip).
   The add and replace pickers remember the active chips per role, so a filter set once opens with every later effect switch, and a driver picker keeps its own. While chips filter, a line under them says how many types show of how many and clears the filter in one click.
 - **Search box**: substring match on type name; combines with chips (both must match).
-- **Keyboard nav**: type to filter, ↓ to enter list, ↑↓ to move, Enter to confirm, Esc to cancel.
-- **Confirm / Cancel** at the bottom (confirm reads `create` or `replace`); double-click a row to
-  confirm immediately.
+- **Keyboard nav**: type to filter, ↑↓ to move the highlight, Enter to pick it, Esc to cancel, wherever focus sits in the picker.
+- **One click or tap on a row picks it**, as a menu does; **Cancel** at the bottom is the way out on a touch screen.
 
 ## Styling
 

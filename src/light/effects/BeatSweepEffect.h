@@ -51,6 +51,7 @@ public:
         controls_.addControl("glow", glow, 1, 255);
         controls_.addControl("trail", trail, 0, 255);
         controls_.addControl("tempo", tempo, 40, 200);
+        controls_.setUnit(controls_.count() - 1, "BPM");
         controls_.addControl("downbeat", downbeat);
         controls_.addControl("beatInfo", beatInfo);
     }

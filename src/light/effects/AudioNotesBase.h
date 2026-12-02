@@ -28,8 +28,8 @@ public:
     /// Show the chord being played as a hand's shape.
     /// @guide Tidier, but a guess: the shape lights chord tones nobody played and drops melody notes outside the chord. Leave it off to see what the player plays.
     bool chord = false;
-    /// How long a struck note glows, in tens of milliseconds.
-    uint8_t decay = 100;
+    /// How long a struck note glows.
+    uint16_t decay = 1000;
     /// The strongest pitch classes top left, the key top right.
     bool noteNames = true;
 
@@ -68,7 +68,8 @@ protected:
 
     /// Publish the glow and the note names, after the effect's own controls.
     void addNoteControls() {
-        controls_.addControl("decay", decay, 5, 100);
+        controls_.addControl("decay", decay, 50, 1000);
+        controls_.setUnit(controls_.count() - 1, "ms");
         controls_.addControl("noteNames", noteNames);
     }
 
@@ -86,7 +87,7 @@ protected:
 
     /// The frame's start: the surface filled with `background`, the scene, and the hits refreshed from the frame. The scene reads 0-sized on an empty grid.
     AudioScene beginNotes(RGB background) MM_NONBLOCKING {
-        AudioScene s{canvas(), width(), height(), AudioService::latestFrame(), elapsed(), static_cast<uint32_t>(decay) * 10u, Palettes::active()};
+        AudioScene s{canvas(), width(), height(), AudioService::latestFrame(), elapsed(), static_cast<uint32_t>(decay), Palettes::active()};
         draw::fill(s.cv, background);
         if (s.w == 0 || s.h == 0) return s;
         keep(*s.f, s.ms);

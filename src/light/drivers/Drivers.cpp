@@ -208,6 +208,7 @@ void Drivers::defineControls() {
     if (LivePalettes::isLive(palette)) paletteScriptModule_.publishControls(controls_);
     // Only where it can do something: a rig of LED strips has no aim to hold.
     controls_.addControl("motionHold", motionHold, 0, 240);
+    controls_.setUnit(controls_.count() - 1, "s");
     controls_.setHidden(controls_.count() - 1, !fixtureChannels().movable());
     controls_.addControl("multicore", multicore);   // render↔encode split on/off (see the member's doc)
     controls_.setAdvanced(controls_.count() - 1);   // a tuning knob, not a user setting
