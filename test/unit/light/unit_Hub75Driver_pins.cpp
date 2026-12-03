@@ -169,26 +169,73 @@ TEST_CASE("PinsModule flags a HUB75 board line colliding with an LED lane") {
     CHECK(flagged == 2);
 }
 
+namespace {
+
+// A MatrixPortal S3 driver on a 64-wide grid of `rows`, with `badGpio` unusable while it prepares; the rig owns the layout and layer the driver points at.
+struct MatrixPortalRig {
+    Layouts layouts; GridLayout grid; Layer layer; Hub75Driver d;
+
+    MatrixPortalRig(lengthType rows, uint8_t badGpio, bool inputOnly, const char* scanLabel = nullptr) {
+        platform::GpioCapability cap;
+        if (inputOnly) cap.outputCapable = false;
+        else cap.reserved = true;
+        const ScopedGpioCapability held(badGpio, cap);
+
+        grid.width = 64; grid.height = rows; grid.depth = 1;
+        layouts.addChild(&grid);
+        layer.setLayouts(&layouts);
+        layer.setChannelsPerLight(3);
+        layer.applyState();
+        d.setLayer(&layer);
+        d.defineControls();
+        selectBoard(d, "MatrixPortal S3");   // a=45, b=36, c=48, d=35, e=21
+        if (scanLabel) {
+            const int k = optionIndex(d, "scan", scanLabel);
+            REQUIRE(k >= 0);
+            d.scanSel = static_cast<uint8_t>(k);
+        }
+        layouts.prepare();   // the Layouts container records the panels before any driver reads them, as the tree prepares it first
+        d.prepare();
+    }
+};
+
+void checkRunning(lengthType rows, uint8_t badGpio, bool inputOnly, const char* expectedScan,
+                  const char* scanLabel = nullptr) {
+    MatrixPortalRig rig(rows, badGpio, inputOnly, scanLabel);
+    REQUIRE(rig.d.status() != nullptr);
+    CHECK(rig.d.severity() != MoonModule::Severity::Error);
+    CHECK(std::strstr(rig.d.status(), expectedScan) != nullptr);
+}
+
+void checkRefused(lengthType rows, uint8_t badGpio, const char* expectedRole, const char* extra = nullptr) {
+    MatrixPortalRig rig(rows, badGpio, false);
+    REQUIRE(rig.d.status() != nullptr);
+    CHECK(rig.d.severity() == MoonModule::Severity::Error);
+    CHECK(std::strstr(rig.d.status(), expectedRole) != nullptr);
+    if (extra) CHECK(std::strstr(rig.d.status(), extra) != nullptr);
+}
+
+}  // namespace
+
 // A published map can land a line on a pin THIS module has wired to PSRAM (the MatrixPortal's b, d and b2 on 35-37, the PSRAM bus on an octal part). The LCD bus there resets the chip with no panic, so the driver refuses before init.
 TEST_CASE("Hub75Driver refuses a line on a flash/PSRAM pin and names it, rather than resetting") {
-    platform::GpioCapability psram;
-    psram.reserved = true;
-    const ScopedGpioCapability held(36, psram);   // MatrixPortal's b line
+    checkRefused(64, 36, "b on GPIO 36", "PSRAM");
+}
 
-    Layouts layouts; GridLayout grid; Layer layer; Hub75Driver d;
-    grid.width = 64; grid.height = 64; grid.depth = 1;
-    layouts.addChild(&grid);
-    layer.setLayouts(&layouts);
-    layer.setChannelsPerLight(3);
-    layer.applyState();
-    d.setLayer(&layer);
-    d.defineControls();
-    selectBoard(d, "MatrixPortal S3");
-    layouts.prepare();   // the Layouts container records the panels before any driver reads them, as the tree prepares it first
-    d.prepare();
-
-    REQUIRE(d.status() != nullptr);
-    CHECK(d.severity() == MoonModule::Severity::Error);
-    CHECK(std::strstr(d.status(), "b on GPIO 36") != nullptr);
-    CHECK(std::strstr(d.status(), "PSRAM") != nullptr);
+TEST_CASE("Hub75Driver ignores unused address lines for narrower scans and still refuses active ones") {
+    const PortGuard port;
+    SUBCASE("1/4 scan uses A-B and ignores an unusable C pin") {
+        checkRunning(8, 48, true, "1/4 scan");
+    }
+    SUBCASE("1/8 scan uses A-C, ignores an unusable D pin, and refuses an unusable C pin") {
+        checkRunning(16, 35, false, "1/8 scan");
+        checkRefused(16, 48, "c on GPIO 48");
+    }
+    SUBCASE("1/16 scan uses A-D, ignores an unusable E pin, and refuses an unusable D pin") {
+        checkRunning(32, 21, true, "1/16 scan");
+        checkRefused(32, 35, "d on GPIO 35");
+    }
+    SUBCASE("explicit folded 1/4 scan on a 16-row panel ignores an unusable C pin") {
+        checkRunning(16, 48, false, "1/4 scan", "1/4");
+    }
 }
