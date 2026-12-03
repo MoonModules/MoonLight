@@ -36,7 +36,7 @@ enum class ControlType : uint8_t {
     Text,       ///< a character buffer, rendered as a text input
     TextArea,   ///< a buffer rendered as a resizable multi-line box
     FilePath,   ///< a buffer naming a file, whose contents the UI edits in place
-    Password,   ///< secret text, which the API obfuscates rather than sending in clear
+    Password,   ///< secret text, which the API shows as a fixed mask rather than sending in clear
     ReadOnly,   ///< display-only text
     ReadOnlyInt,///< display-only telemetry, shown with a unit suffix
     Select,     ///< a dropdown over an options array, stored as an index
@@ -72,8 +72,8 @@ struct ListSource {
     virtual ListRow listRowCount() const = 0;
     /// Append one row's summary, the fields a collapsed row shows.
     virtual void writeListRow(JsonSink& sink, ListRow row) const = 0;
-    /// Append one row as the saved file keeps it, which by default is the summary; a source whose collapsed row shows less saves more here.
-    virtual void writeListRowSaved(JsonSink& sink, ListRow row) const { writeListRow(sink, row); }
+    /// Append one row as the saved file keeps it, which by default is the summary; a source whose collapsed row shows less saves more here. `sealed` false writes a password plain, for an in-memory comparison only.
+    virtual void writeListRowSaved(JsonSink& sink, ListRow row, bool /*sealed*/) const { writeListRow(sink, row); }
     /// How many rows the saved file keeps, which may be more than the list shows: a removed row kept as a marker.
     virtual ListRow listSavedRowCount() const { return listRowCount(); }
     /// Append one row's detail, which by default repeats the summary.
@@ -245,7 +245,7 @@ public:
     /// Bind a file-path control with no picker, which is an editor over one fixed path.
     void addFilePath(const char* name, char* var, uint16_t bufSize, bool (*validate)(const char*) = nullptr);
 
-    /// Bind a buffer holding a secret, which the API obfuscates rather than sending in clear, with an optional check on every write.
+    /// Bind a buffer holding a secret, which the API shows as a fixed mask rather than sending in clear, with an optional check on every write.
     void addPassword(const char* name, char* var, uint8_t bufSize = 32, bool (*validate)(const char*) = nullptr);
 
     /// Bind a buffer the UI shows but never edits.
@@ -357,29 +357,20 @@ bool isPersistable(const ControlDescriptor& c);
 /// Whether the types route should emit a default for this type, which a secret declines.
 bool hasDefault(ControlType t);
 
-/// Append the value fragment alone, the caller composing the wrapper around it; `saving` writes the form the saved file keeps.
-void writeControlValue(JsonSink& sink, const ControlDescriptor& c, bool saving = false);
+/// Append the value fragment alone, the caller composing the wrapper around it; `saving` writes the form the saved file keeps, its passwords sealed, or plain with `sealed` false for a comparison that stays in memory.
+void writeControlValue(JsonSink& sink, const ControlDescriptor& c, bool saving = false, bool sealed = true);
 
-/// Append a password as the API shows one, XOR-ed with a fixed key and base64-encoded: obfuscation against reading it at a glance, not a secret.
-void writeObfuscatedPassword(JsonSink& sink, const char* password);
+/// The text a password is shown as: eight asterisks. Written back it means "unchanged".
+inline constexpr char kPasswordMask[] = "********";
+/// Write `secret` as the device's own file keeps it: sealed for `slot` under the device key (SecretSeal.h), `""` when empty, plain and logged where sealing fails.
+void writeSealedSecret(JsonSink& sink, const char* slot, const char* secret);
+/// Read a stored or written secret into `out`: a sealed value opened for `slot` with the device key, plain text as it stands; false when a sealed value fails to open, `out` then empty.
+bool openStoredSecret(const char* slot, const char* value, char* out, size_t cap);
+/// Whether `json`'s `key` holds the mask, which a client writes back for "unchanged": every password write path asks it.
+bool isPasswordMask(const char* json, const char* key);
 
-/// While active, a password is written empty: for a client on the device's own access point, which has not shown it knows the network's password.
-class SecretsHidden {
-public:
-    /// Hide stored passwords for this scope when `hide`, show them when not, and restore what was before on leaving.
-    explicit SecretsHidden(bool hide) MM_NONBLOCKING;
-    /// Restore what was before.
-    ~SecretsHidden() MM_NONBLOCKING;
-    /// Whether passwords are hidden now.
-    static bool active() MM_NONBLOCKING;
-    /// Not copied, since it owns a restore.
-    SecretsHidden(const SecretsHidden&) = delete;
-    /// Not assigned, for the same reason.
-    SecretsHidden& operator=(const SecretsHidden&) = delete;
-
-private:
-    bool prev_;
-};
+/// Append a password as the API shows one: the mask when one is stored, empty when none is, so the state holds the fact that one is set.
+void writePasswordMask(JsonSink& sink, const char* password);
 
 /// Append the per-type extras that ride beside the value, such as bounds or options.
 void writeControlMetadata(JsonSink& sink, const ControlDescriptor& c);

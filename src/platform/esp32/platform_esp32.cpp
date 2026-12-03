@@ -77,6 +77,8 @@
 /// Below that the filter drops unwanted multicast in hardware, at no cost.
 
 #include "platform/platform.h"
+#include "bootloader_random.h"   // bootloader_random_enable: entropy for the device key where no radio runs
+#include "core/util/FirmwareImage.h"   // kSecretKeyNvsNamespace: the key's NVS names, shared with MoonBase
 #include <netinet/tcp.h>   // TCP_NODELAY on an accepted connection
 
 #include "esp_timer.h"
@@ -89,6 +91,7 @@
 #include "esp_chip_info.h"
 #include "esp_cpu.h"       // esp_cpu_get_cycle_count: the cycleCount() seam
 #include "esp_mac.h"
+#include "esp_random.h"   // esp_fill_random: randomBytes
 #include "esp_idf_version.h"
 #include "esp_partition.h"
 #include "esp_ota_ops.h"     // for esp_ota_get_running_partition (sysInfo)
@@ -244,6 +247,48 @@ void reboot() {
 
 void getMacAddress(uint8_t mac[6]) {
     esp_efuse_mac_get_default(mac);
+}
+
+bool randomBytes(uint8_t* out, size_t n) {
+    esp_fill_random(out, n);   // the hardware generator, true random while the radio or the SAR ADC feeds it
+    return true;
+}
+
+// The key from the hardware generator, truly random only beside an entropy source: the radio, else (a P4, Ethernet only) the bootloader's SAR ADC source for this one draw.
+static bool drawKey(uint8_t key[32]) {
+#if defined(MM_NO_WIFI) || !defined(SOC_WIFI_SUPPORTED) || !SOC_WIFI_SUPPORTED
+    const bool radio = false;   // no radio on this chip or in this build
+#else
+    wifi_mode_t mode;
+    const bool radio = esp_wifi_get_mode(&mode) == ESP_OK;
+#endif
+    if (!radio) bootloader_random_enable();
+    const bool ok = randomBytes(key, 32);
+    if (!radio) bootloader_random_disable();
+    return ok;
+}
+
+bool deviceSecretKey(uint8_t out[32]) {
+    // One 32-byte blob in NVS, outside the LittleFS partition the file API serves: made on first use, then cached.
+    static uint8_t key[32];
+    static bool ready = false;
+    static std::mutex lock;
+    std::lock_guard<std::mutex> guard(lock);
+    if (!ready) {
+        nvs_handle_t h;
+        if (nvs_open(firmware::kSecretKeyNvsNamespace, NVS_READWRITE, &h) != ESP_OK) return false;
+        size_t len = sizeof(key);
+        const esp_err_t got = nvs_get_blob(h, firmware::kSecretKeyNvsBlob, key, &len);
+        // Only a missing key is made: any other failure keeps the stored one rather than lose every password sealed under it.
+        if (got == ESP_ERR_NVS_NOT_FOUND)
+            ready = drawKey(key) && nvs_set_blob(h, firmware::kSecretKeyNvsBlob, key, sizeof(key)) == ESP_OK && nvs_commit(h) == ESP_OK;
+        else
+            ready = got == ESP_OK && len == sizeof(key);
+        nvs_close(h);
+        if (!ready) return false;
+    }
+    std::memcpy(out, key, sizeof(key));
+    return true;
 }
 
 bool arpLookup(const uint8_t ip[4], uint8_t mac[6]) {
@@ -1252,6 +1297,15 @@ static std::atomic<bool> scanDone_{false};
 // Why the last join failed, from the disconnect reason, cleared when a join starts.
 static std::atomic<uint8_t> staFailure_{0};
 
+// The shared mapping names the reasons by number, so a host test reads them; the radio's own enum pins each one.
+static_assert(wifireason::kAuthExpire == WIFI_REASON_AUTH_EXPIRE && wifireason::kFourWayTimeout == WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT
+              && wifireason::kBeaconTimeout == WIFI_REASON_BEACON_TIMEOUT && wifireason::kNoApFound == WIFI_REASON_NO_AP_FOUND
+              && wifireason::kAuthFail == WIFI_REASON_AUTH_FAIL && wifireason::kHandshakeTimeout == WIFI_REASON_HANDSHAKE_TIMEOUT
+              && wifireason::kConnectionFail == WIFI_REASON_CONNECTION_FAIL
+              && wifireason::kNoApCompatibleSecurity == WIFI_REASON_NO_AP_FOUND_W_COMPATIBLE_SECURITY
+              && wifireason::kNoApAuthmodeThreshold == WIFI_REASON_NO_AP_FOUND_IN_AUTHMODE_THRESHOLD,
+              "platform/WifiFailure.h's reason numbers follow esp_wifi_types_generic.h");
+
 // WiFi event handler
 static void wifiEventHandler(void* /*arg*/, esp_event_base_t base,
                              int32_t id, void* data) {
@@ -1276,31 +1330,18 @@ static void wifiEventHandler(void* /*arg*/, esp_event_base_t base,
                     ESP_LOGI(NET_TAG, "WiFi STA disconnected");
                     return;
                 }
-                // No network matching the security offered is what a missing or wrong-kind password reads as.
-                const WifiFailure f = (r == WIFI_REASON_AUTH_FAIL || r == WIFI_REASON_HANDSHAKE_TIMEOUT
-                                       || r == WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT
-                                       || r == WIFI_REASON_NO_AP_FOUND_W_COMPATIBLE_SECURITY
-                                       || r == WIFI_REASON_NO_AP_FOUND_IN_AUTHMODE_THRESHOLD) ? WifiFailure::WrongPassword
-                                    : (r == WIFI_REASON_NO_AP_FOUND) ? WifiFailure::NotFound : WifiFailure::Other;
-                staFailure_.store(static_cast<uint8_t>(f), std::memory_order_relaxed);
+                staFailure_.store(static_cast<uint8_t>(wifiFailureFor(r)), std::memory_order_relaxed);
             }
             // The reconnect is ours to make, and unbounded: @xref{the-reconnect-is-ours-to-make-and-unbounded|why}.
             if (!wifiStaStopping_.load(std::memory_order_relaxed)) {
                 // Immediately, and without sleeping to pace it: the pacing is free and blocking here would stall the whole stack. The counter is diagnostic and does not gate the retry.
                 static uint32_t attempts = 0;
                 if (attempts < UINT32_MAX) attempts++;
-                // Log the reason, which the radio already named: the generic formatter does not cover this range, so the number is logged and the common ones named.
+                // The number and the words the card shows, so a log and the UI agree.
                 const auto* ev = static_cast<wifi_event_sta_disconnected_t*>(data);
                 const uint8_t why = ev ? ev->reason : 0;
-                const char* whyText =
-                    why == WIFI_REASON_NO_AP_FOUND        ? " (no AP with that SSID: wrong name, or a 5 GHz-only network: ESP32 is 2.4 GHz)"
-                  : why == WIFI_REASON_AUTH_FAIL          ? " (auth failed: wrong password)"
-                  : why == WIFI_REASON_HANDSHAKE_TIMEOUT  ? " (handshake timeout: usually a wrong password)"
-                  : why == WIFI_REASON_BEACON_TIMEOUT     ? " (beacon timeout: out of range or the AP went away)"
-                  : why == WIFI_REASON_NO_AP_FOUND_W_COMPATIBLE_SECURITY ? " (no AP with matching security: a missing or wrong password)"
-                  : "";
-                ESP_LOGI(NET_TAG, "WiFi STA disconnected, reason %u%s, reconnecting (attempt %u)",
-                         (unsigned)why, whyText, (unsigned)attempts);
+                ESP_LOGI(NET_TAG, "WiFi STA disconnected, reason %u (%s), reconnecting (attempt %u)",
+                         (unsigned)why, wifiFailureText(wifiFailureFor(why)), (unsigned)attempts);
                 esp_wifi_connect();
             } else {
                 ESP_LOGI(NET_TAG, "WiFi STA disconnected");

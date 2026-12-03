@@ -102,14 +102,39 @@ TEST_CASE("Hub75Driver starts a P4 with no pins, and the Waveshare P4-NANO row c
     CHECK(d.oe == 42);
 }
 
-TEST_CASE("Hub75Driver offers 2 to 6 bit planes, though the encoder reaches 8") {
-    // The encoder shifts and weights up to 8 planes, but the ESP32 port stops at 6 until the repeated-planes card lands (the reason is at `kHub75PortMaxBitDepth`), so the control and the port bound the depth rather than valid().
+TEST_CASE("Hub75Driver offers 2 to 8 bit planes on LCD_CAM, which repeats planes, and 2 to 6 on Parlio, which cannot") {
+    // Each backend bounds the depth at `hub75MaxBitDepth`, so the control and the port bound it rather than valid().
+    mm::PortGuard guard(/*parlio=*/true);
     mm::Hub75Driver d;
     d.defineControls();
     const int i = mm::controlIndex(d, "bitDepth");
     REQUIRE(i >= 0);
     CHECK(d.controls()[i].min == 2);
-    CHECK(d.controls()[i].max == 6);
+    CHECK(d.controls()[i].max == 8);
+    d.peripheralSel_ = static_cast<uint8_t>(mm::optionIndex(d, "peripheral", "Parlio"));
+    d.bitDepth = 8;
+    d.onControlChanged("peripheral");   // the card rebuilds for the other peripheral, and the depth moves into its range
+    const int j = mm::controlIndex(d, "bitDepth");
+    REQUIRE(j >= 0);
+    CHECK(d.controls()[j].max == 6);
+    CHECK(d.bitDepth == 6);
+}
+
+TEST_CASE("Hub75Driver shows minRefresh in Hz from 60 to 2,000 on LCD_CAM and hides it where planes cannot repeat") {
+    mm::PortGuard guard(/*parlio=*/true);
+    mm::Hub75Driver d;
+    d.defineControls();
+    const int i = mm::controlIndex(d, "minRefresh");
+    REQUIRE(i >= 0);
+    CHECK(d.minRefresh == 2000);   // the top of the range
+    CHECK(d.controls()[i].min == 60);
+    CHECK(d.controls()[i].max == 2000);
+    CHECK(std::string(reinterpret_cast<const char*>(d.controls()[i].aux)) == "Hz");
+    CHECK(mm::isVisible(d, "minRefresh"));
+    d.peripheralSel_ = static_cast<uint8_t>(mm::optionIndex(d, "peripheral", "Parlio"));
+    d.onControlChanged("peripheral");
+    CHECK(mm::isHidden(d, "minRefresh"));   // hidden stays bound: the value is kept for a LCD_CAM boot
+    CHECK(d.minRefresh == 2000);
 }
 
 TEST_CASE("Hub75Driver reports a published board's lines as fixed pins while their controls hide") {

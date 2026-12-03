@@ -56,7 +56,6 @@ enum class TaskPriority : uint8_t {
     NetworkIo = 7,      ///< mmSend, mmReceive: a packet every few hundred microseconds, the shortest period on core 1, blocking between them
     FleetClock = 7,     ///< mmClock: a stamp is only as good as the wake, and it blocks between rare datagrams
     Audio = 6,          ///< mmAudio: a lost sample is lost for good, a late frame only late; under the encoder a busy core starved it to a third of its samples
-    Hub75Refill = 6,    ///< mmHub75: refills the scan the LCD peripheral clocks out
     OneShotInit = 6,    ///< mmRmtInit: runs at once on the other core and returns
     FrameEncoder = 5,   ///< mmEncode, mmH264: they feed the outputs, which are late when they are
     Install = 5,        ///< urlOta, urlInstall, c6Link: above idle, below the system's critical drivers

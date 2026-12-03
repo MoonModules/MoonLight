@@ -374,8 +374,8 @@ TEST_CASE("NetworkReceiveEffect warns when E1.31 multicast is unavailable, and u
     uint8_t pkt[mm::E131_HEADER_SIZE + 3];
     const uint8_t loopback[4] = {127, 0, 0, 1};
     REQUIRE(tx.sendToAddr(loopback, mm::E131_PORT, pkt, mm::buildE131Packet(pkt, 1, 0, cid, payload, 3)));
-    // Loopback UDP is asynchronous: tick until the status names the sender, bounded at about 100 ms.
-    for (int i = 0; i < 100 && std::strstr(r.fx.status(), "E1.31 from") == nullptr; i++) {
+    // Loopback UDP is asynchronous, and the status can name the sender a tick before the frame reaches the layer: tick until both have arrived, bounded at about 100 ms.
+    for (int i = 0; i < 100 && (std::strstr(r.fx.status(), "E1.31 from") == nullptr || r.layer.buffer().data()[0] != 5); i++) {
         r.layer.tick();
         mm::platform::delayMs(1);
     }

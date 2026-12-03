@@ -3127,10 +3127,10 @@ function createControl(moduleName, moduleType, ctrl, writeTo = (name, value) => 
         }
         case "filepath": return buildFilePathControl(row, label, key, moduleName, ctrl);
         case "password": {
-            // ctrl.value arrives obfuscated (writeObfuscatedPassword); decoded, the input holds the stored password, masked until hold-to-peek.
+            // The state carries a fixed mask for a stored password: it is the placeholder, and the input stays empty until the user types.
             const input = document.createElement("input");
             input.type = "password";
-            input.value = decodePassword(ctrl.value);
+            input.placeholder = ctrl.value || "";
             if (ctrl.maxLength) { input.maxLength = ctrl.maxLength; sizeField(input, Math.min(Math.max(ctrl.maxLength, 6), 32)); }
             input.dataset.mid = moduleName;
             input.dataset.key = ctrl.name;
@@ -4460,7 +4460,7 @@ function buildListEntries(container, rows, details, openSet, opts) {
     }
 }
 
-// The hold-to-peek eye beside a password input, revealing it only while pressed.
+// The hold-to-peek eye beside a password input, showing what was typed only while pressed.
 function peekButton(input) {
     const peek = document.createElement("button");
     peek.className = "peek-btn";
@@ -4693,23 +4693,6 @@ function debounceSend(key, ms, fn) {
 function cancelSend(key) {
     clearTimeout(dragTimers[key]);
     delete pendingSends[key];
-}
-
-// A password, a control's or a list field's, arrives XOR-obfuscated and base64-encoded (writeObfuscatedPassword in Control.cpp), and this reverses it.
-// The key is a fixed shared constant, not a secret: obfuscation against reading it at a glance in /api/state, not encryption.
-const PW_XOR_KEY = 0x5A;
-function decodePassword(encoded) {
-    if (!encoded) return "";
-    try {
-        const bytes = atob(encoded);
-        let out = "";
-        for (let i = 0; i < bytes.length; i++) {
-            out += String.fromCharCode(bytes.charCodeAt(i) ^ PW_XOR_KEY);
-        }
-        return out;
-    } catch {
-        return "";
-    }
 }
 
 // "used / total", each sized by fmtBytes from the unit the device declares; a count unit shows plain numbers.
@@ -5088,10 +5071,9 @@ function updateModuleControls(mod) {
                 break;
             }
             case "password": {
-                // The peek button flips the input to type="text", so match either.
+                // The peek button flips the input to type="text", so match either; the value stays the user's.
                 const input = queryByName(`input[data-mid="${cssEscape(mid)}"][data-key="${k}"]`, "data-mid", mid);
-                const decoded = decodePassword(ctrl.value);
-                if (input && input.value !== decoded) input.value = decoded;
+                if (input) input.placeholder = ctrl.value || "";
                 break;
             }
             case "select": {
@@ -7396,7 +7378,7 @@ function renderFileManager(mod, host) {
     const bakBtn = document.createElement("button");
     bakBtn.className = "fm-tool fm-tool--icon";
     bakBtn.textContent = "⤓";
-    bakBtn.title = "Backup device config, download every file (config, scripts, presets) as one JSON bundle. Keep it private: it contains the WiFi password.";
+    bakBtn.title = "Backup device config, download every file (config, scripts, presets) as one JSON bundle. Passwords are sealed to this device; a restore onto another device asks for the WiFi password.";
     bakBtn.addEventListener("click", async () => {
         bakBtn.disabled = true;
         bakBtn.textContent = "…";   // the walk takes seconds; show work in progress at once
@@ -7705,7 +7687,7 @@ async function fmRestoreConfig(file, refresh) {
     const bundle = JSON.parse(await file.text());
     const clone = await fmAskRestoreOrClone(bundle);
     if (clone === undefined) return;   // canceled
-    const { entries, hasNetwork } = await restoreBundle(bundle, fetch, clone);
+    const { entries, hasNetwork } = await restoreBundle(bundle, fetch, clone, ssid => prompt(`The backup's password for the WiFi network "${ssid}" was sealed by another device. Enter it, or cancel to leave it empty:`));
     fmShowRestoreReport(entries, refresh, hasNetwork);
 }
 

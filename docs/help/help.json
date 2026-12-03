@@ -4635,7 +4635,11 @@
     },
     "bitDepth": {
      "line": "Bit planes per frame: color levels against refresh and memory.",
-     "more": "Depth costs refresh and memory per plane, more on a layout 16 columns or less at 6-bit. Full white lights about a third of the time at 6-bit."
+     "more": "Depth costs refresh and memory per plane; the status line shows the duty."
+    },
+    "minRefresh": {
+     "line": "The lowest refresh the panel may drop to, in Hz.",
+     "more": "Lower repeats the upper bit planes: a brighter wall and smoother fades, at less refresh. The status line shows the result."
     },
     "clockEdge": {
      "line": "The edge the chips sample on; every pixel one column over means the other."
@@ -5969,7 +5973,7 @@
      "line": "The broker login, optional."
     },
     "password": {
-     "line": "The broker password, stored obfuscated like the WiFi one."
+     "line": "The broker password, shown as a fixed mask like the WiFi one."
     },
     "haDiscovery": {
      "line": "Announce a Home Assistant discovery light, opt-in.",
@@ -6233,7 +6237,7 @@
     },
     {
      "title": "Connecting",
-     "text": "Connect joins a network at once. A network picked from those in range is saved only once it joined, and \"incorrect password\" says why when it did not."
+     "text": "Connect joins a network at once. A network picked from those in range is saved only once it joined, and the card says why when it did not: \"incorrect password\", \"network not found\" or \"no answer\"."
     }
    ],
    "image": "https://moonmodules.org/MoonLight/assets/core/WiFiModule.png",
@@ -6325,7 +6329,7 @@
   },
   "AccessPointModule": {
    "line": "The device's own WiFi network, at `4.3.2.1`: joining it opens the UI by itself, as a sign-in screen.",
-   "summary": "A child of Network, which opens and closes it; `http://4.3.2.1` reaches the UI as well.\n\nThe first known WiFi network's password protects it, so it is open only on a first setup or with an open home network. Its clients receive no stored password or config file.",
+   "summary": "A child of Network, which opens and closes it; `http://4.3.2.1` reaches the UI as well.\n\nThe first known WiFi network's password protects it, so it is open only on a first setup or with an open home network. Its clients see stored passwords as the mask, like every client.",
    "guide": [
     {
      "title": "Getting back in",

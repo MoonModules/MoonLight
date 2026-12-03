@@ -11,6 +11,14 @@ namespace mm::platform {
 
 /// The device's MAC address.
 void getMacAddress(uint8_t mac[6]);
+/// Fill out with n bytes from the platform's cryptographic random source; false when it has none.
+bool randomBytes(uint8_t* out, size_t n);
+/// The device's 32-byte secret key, made from randomBytes on first use and kept outside the filesystem the API serves; false when it cannot be made or kept.
+bool deviceSecretKey(uint8_t out[32]);
+#ifndef ESP_PLATFORM   // host-test seam, which no ESP32 code calls
+/// Forget the cached device key so the next deviceSecretKey reads it back from its store, as after a restart.
+void forgetDeviceSecretKey();
+#endif
 /// The MAC as canonical "XX:XX:XX:XX:XX:XX", in a static buffer a ReadOnly control can bind straight to: formatted once, since the MAC is fixed for the device's life.
 inline const char* macString() {
     static char buf[18] = {};

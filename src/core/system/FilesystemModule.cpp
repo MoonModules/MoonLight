@@ -211,6 +211,18 @@ char* FilesystemModule::readWholeFile(const char* path) {
     return buf;
 }
 
+// Whether `text`, the file `m` loaded, holds a password in plain text: fewer sealed values than the module saves, as an older file or a hand-typed one has.
+static bool holdsUnsealedSecret(MoonModule& m, const char* text) {
+    const auto sealedIn = [](const char* t) {
+        size_t n = 0;
+        for (const char* p = std::strstr(t, "\"enc1:"); p; p = std::strstr(p + 1, "\"enc1:")) n++;
+        return n;
+    };
+    JsonSink saved;
+    writeStateMember(saved, m, /*withSecrets=*/true);
+    return sealedIn(saved.data()) > sealedIn(text);
+}
+
 // The file is the module's state document, applied as boot's load: what this build cannot place is skipped and logged.
 void FilesystemModule::loadSubtree(Scheduler& s, MoonModule* m) {
     char path[MAX_PATH];
@@ -230,8 +242,9 @@ void FilesystemModule::loadSubtree(Scheduler& s, MoonModule* m) {
         skippedStr_ = static_cast<char*>(platform::alloc(kSkippedLen));
         if (skippedStr_) std::snprintf(skippedStr_, kSkippedLen, "%s skipped at boot: %s; MIGRATING says what to do, before anything is saved", r.where, r.error);
     }
-    if (flat && r.ok) {
-        std::printf("FilesystemModule: %s converted to a state document\n", path);
+    if (flat && r.ok) std::printf("FilesystemModule: %s converted to a state document\n", path);
+    // A converted file, or one holding a plain-text password, is saved again: as a state document, its passwords sealed.
+    if ((flat || holdsUnsealedSecret(*m, buf)) && r.ok) {
         m->markDirty();
         noteDirty();
     }

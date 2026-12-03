@@ -6,6 +6,8 @@
 #include "core/system/FilesystemModule.h"
 #include "core/util/JsonSink.h"
 #include "core/util/JsonUtil.h"   // restoreList: the recursive reader for the persisted rows
+#include "core/util/SecretSeal.h"   // kSealedChars: a stored password's width
+#include "core/util/FirmwareImage.h"   // kWifiPasswordSlot: the slot MoonBase opens a known network's password with
 #include "platform/platform_clock.h"   // millis
 #include "platform/platform_heap.h"   // free, alloc
 #include "platform/platform_net.h"   // WifiFailure, NetIface, wifiScanStart
@@ -30,7 +32,7 @@ namespace mm {
 ///
 /// ## Connecting
 ///
-/// Connect joins a network at once. A network picked from those in range is saved only once it joined, and "incorrect password" says why when it did not.
+/// Connect joins a network at once. A network picked from those in range is saved only once it joined, and the card says why when it did not: "incorrect password", "network not found" or "no answer".
 class WiFiModule : public MoonModule, public ListSource {
 public:
     /// No networks known yet.
@@ -247,8 +249,7 @@ public:
     }
     /// The join failed, which the card says in words, and the network is not saved.
     void joinFailed(platform::WifiFailure why) {
-        endRequest(why == platform::WifiFailure::WrongPassword ? "incorrect password"
-                 : why == platform::WifiFailure::NotFound ? "network not found" : "could not join");
+        endRequest(wifiFailureText(why));
     }
     /// The join cannot happen now, for the reason given.
     void joinRefused(const char* why) { endRequest(why); }
@@ -284,13 +285,14 @@ public:
     bool listHoldsSecrets() const override { return true; }
 
     /// A row as the saved file keeps it: the name and password first, which is what MoonBase reads.
-    void writeListRowSaved(JsonSink& sink, ListRow row) const override {
+    void writeListRowSaved(JsonSink& sink, ListRow row, bool sealed) const override {
         if (row >= count_) { sink.append("{}"); return; }
         const Row& r = rows_[row];
         sink.appendf("{\"id\":%lu,\"ssid\":", static_cast<unsigned long>(r.id));
         sink.writeJsonString(r.ssid);
         sink.append(",\"password\":");
-        sink.writeJsonString(r.password);
+        if (sealed) writeSealedSecret(sink, firmware::kWifiPasswordSlot, r.password);
+        else sink.writeJsonString(r.password);
         sink.appendf(",\"ipSettings\":%u", static_cast<unsigned>(r.ip.mode));
         for (uint8_t k = 0; k < 4; k++) {
             char q[16];
@@ -312,7 +314,7 @@ public:
         sink.append("{\"fields\":[{\"name\":\"ssid\",\"type\":\"text\",\"value\":");
         sink.writeJsonString(r.ssid);
         sink.append("},{\"name\":\"password\",\"type\":\"password\",\"value\":");
-        writeObfuscatedPassword(sink, r.password);   // as a Password control shows one
+        writePasswordMask(sink, r.password);   // as a Password control shows one
         // Right after what it joins with, the name and password; the IP settings below apply live without it.
         sink.append("},{\"name\":\"connect\",\"type\":\"button\",\"label\":\"Connect\"");
         sink.appendf("},{\"name\":\"ipSettings\",\"type\":\"select\",\"value\":%u,\"default\":%u,\"optionsRef\":\"ipSettings\",\"reshapes\":true}",
@@ -371,7 +373,10 @@ public:
             return true;
         }
         if (std::strcmp(field, "password") == 0) {
-            mm::json::parseString(valueJson, "value", r.password, sizeof(r.password));
+            if (isPasswordMask(valueJson, "value")) return true;   // the mask written back: the stored password stays
+            char value[seal::kSealedChars + 1] = {};
+            mm::json::parseString(valueJson, "value", value, sizeof(value));
+            openStoredSecret(firmware::kWifiPasswordSlot, value, r.password, sizeof(r.password));
             return true;
         }
         return setIpField(r, field, valueJson);
@@ -383,6 +388,10 @@ public:
         if (!mm::json::parse(json, doc)) return false;
         const mm::json::JsonNode* arr = mm::json::member(doc, doc.rootNode(), key);
         if (!arr || arr->type != mm::json::JsonType::Array) return false;
+        // A password the file shows as the mask keeps the one the same network holds now, so the rows are copied before they are replaced.
+        const uint8_t oldCount = count_;
+        Row* old = nullptr;
+        if (!snapshotRows(old)) return false;   // the copy is what keeps a masked row's password, so a refused one leaves the rows as they are
         count_ = 0;
         const int n = mm::json::arraySize(doc, arr);
         for (int k = 0; k < n && k < kMaxKnown; k++) {
@@ -392,7 +401,10 @@ public:
             r = Row{};
             r.id = static_cast<uint32_t>(mm::json::readInt(mm::json::member(doc, el, "id"), 0));
             mm::json::readString(mm::json::member(doc, el, "ssid"), r.ssid, sizeof(r.ssid));
-            mm::json::readString(mm::json::member(doc, el, "password"), r.password, sizeof(r.password));
+            char stored[seal::kSealedChars + 1] = {};
+            mm::json::readString(mm::json::member(doc, el, "password"), stored, sizeof(stored));
+            if (std::strcmp(stored, kPasswordMask) == 0) keepPassword(r, old, oldCount);
+            else openStoredSecret(firmware::kWifiPasswordSlot, stored, r.password, sizeof(r.password));
             r.ip.mode = mm::json::readInt(mm::json::member(doc, el, "ipSettings"), ipsettings::kDhcp) == ipsettings::kStatic ? ipsettings::kStatic : ipsettings::kDhcp;
             for (uint8_t q = 0; q < 4; q++) {
                 char text[16] = {};
@@ -402,6 +414,7 @@ public:
             if (r.id == 0) r.id = nextId_;
             if (r.id >= nextId_) nextId_ = r.id + 1;   // never reissue a saved id
         }
+        platform::free(old);
         return true;
     }
 
@@ -457,6 +470,32 @@ private:
         char password[64] = {};
         IpSettings ip;   ///< DHCP or Static, per network as phones keep it
     };
+
+    /// Keep the password typed for found network `id` until its Connect; the mask written back keeps the typed one.
+    bool setPendingPassword(uint32_t id, const char* valueJson) {
+        if (isPasswordMask(valueJson, "value")) return true;
+        if (!pendingPassword_) pendingPassword_ = static_cast<char*>(platform::alloc(64));
+        if (!pendingPassword_) return false;
+        pendingPassword_[0] = '\0';
+        mm::json::parseString(valueJson, "value", pendingPassword_, 64);
+        pendingId_ = id;
+        return true;
+    }
+
+    /// A heap copy of the rows as they are, null for none; false when the copy is refused.
+    bool snapshotRows(Row*& out) const {
+        if (!count_) return true;
+        out = static_cast<Row*>(platform::alloc(count_ * sizeof(Row)));
+        if (out) std::memcpy(out, rows_, count_ * sizeof(Row));
+        return out != nullptr;
+    }
+
+    /// A password written as the mask becomes the one the same network held in `old`, empty when it held none.
+    static void keepPassword(Row& r, const Row* old, uint8_t oldCount) {
+        r.password[0] = '\0';
+        for (uint8_t o = 0; old && o < oldCount; o++)
+            if (std::strcmp(old[o].ssid, r.ssid) == 0) { std::memcpy(r.password, old[o].password, sizeof(r.password)); return; }
+    }
 
     /// One of a row's IP settings: the mode, or an address, which is refused rather than stored as zero when it does not parse.
     bool setIpField(Row& r, const char* field, const char* valueJson) {
@@ -598,7 +637,7 @@ private:
             if (n.secured && w.indexOfSsid(n.ssid) < 0) {
                 sink.append("{\"name\":\"password\",\"type\":\"password\",\"value\":");
                 const bool mine = w.pendingPassword_ && w.pendingId_ == row + 1u;
-                writeObfuscatedPassword(sink, mine ? w.pendingPassword_ : "");
+                writePasswordMask(sink, mine ? w.pendingPassword_ : "");
                 sink.append("},");
             }
             sink.append("{\"name\":\"connect\",\"type\":\"button\",\"label\":\"Connect\"}");
@@ -610,14 +649,7 @@ private:
         bool setListRowField(uint32_t id, const char* field, const char* valueJson) override {
             if (id == 0 || id > w.foundCount_) return false;
             const platform::WifiNetwork& n = w.found_[id - 1];
-            if (std::strcmp(field, "password") == 0) {
-                if (!w.pendingPassword_) w.pendingPassword_ = static_cast<char*>(platform::alloc(64));
-                if (!w.pendingPassword_) return false;
-                w.pendingPassword_[0] = '\0';
-                mm::json::parseString(valueJson, "value", w.pendingPassword_, 64);
-                w.pendingId_ = id;
-                return true;
-            }
+            if (std::strcmp(field, "password") == 0) return w.setPendingPassword(id, valueJson);
             if (std::strcmp(field, "connect") != 0) return false;
             const int k = w.indexOfSsid(n.ssid);
             if (k >= 0) return w.requestJoin(n.ssid, w.rows_[k].password, w.rows_[k].id);

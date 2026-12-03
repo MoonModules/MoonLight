@@ -15,6 +15,7 @@
 #include "light/layers/Layer.h"           // Layer: the layout's lights and panel record
 #include "light/layouts/Layouts.h"        // Layouts: recorded per-panel geometry from prepare()
 #include "platform/nonblocking.h"         // MM_NONBLOCKING
+#include "platform/Hub75Bus.h"            // kHub75MinRefreshMax: the minRefresh default
 #include "platform/Hub75Pio.h"            // Hub75PioOptions: Pi clock/blanking defaults and kHub75Lanes
 #include "platform/platform_leds.h"       // Hub75Backend
 
@@ -95,8 +96,12 @@ public:
     uint8_t scanSel = kScanAuto;
 
     /// Bit planes per frame: color levels against refresh and memory.
-    /// @guide Depth costs refresh and memory per plane, more on a layout 16 columns or less at 6-bit. Full white lights about a third of the time at 6-bit.
+    /// @guide Depth costs refresh and memory per plane; the status line shows the duty.
     uint8_t bitDepth = 6;
+
+    /// The lowest refresh the panel may drop to, in Hz.
+    /// @guide Lower repeats the upper bit planes: a brighter wall and smoother fades, at less refresh. The status line shows the result.
+    uint16_t minRefresh = kHub75MinRefreshMax;
 
     /// Parallel HUB75 ribbons driven at once.
     uint8_t lanes = 1;
@@ -148,8 +153,8 @@ public:
     /// The planes the driver's one `bitDepth` takes on this output; the driver clamps the depth into it when the output changes.
     virtual DepthRange depthRange() const = 0;
 
-    /// The bytes a frame for a layout of `width` by `height` takes in the platform's buffer, which decides the backends offered; 0 for an unusable layout.
-    virtual size_t frameBytes(uint16_t width, uint16_t height) const = 0;
+    /// The bytes a frame for a layout of `width` by `height` takes in the platform's buffer at the driver's depth capped at `maxDepth`, a backend's own limit, which decides the backends offered; 0 for an unusable layout.
+    virtual size_t frameBytes(uint16_t width, uint16_t height, uint8_t maxDepth) const = 0;
     /// Bring the panel up for a layout of `width` by `height`; null when it runs, else the reason it refused, which the driver shows as an error.
     virtual const char* open(uint16_t width, uint16_t height) = 0;
     /// The status line while the panel runs.

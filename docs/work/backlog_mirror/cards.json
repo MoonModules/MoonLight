@@ -850,16 +850,6 @@
   "number": null
  },
  {
-  "title": "Repeated planes: full top brightness and 8-bit depth",
-  "area": "Drivers",
-  "module": "Hub75Driver",
-  "kind": "Feature",
-  "status": "Backlog",
-  "process": "",
-  "card": "https://github.com/users/MoonModules/projects/5?pane=issue&itemId=287078402",
-  "number": null
- },
- {
   "title": "RMT int_ena read-modify-write race (classic ESP32, level-5 refill)",
   "area": "Drivers",
   "module": "RmtLedDriver",

@@ -52,7 +52,7 @@ TEST_CASE("known networks are added, edited, reordered and forgotten from the ca
 }
 
 // A network with no password is marked open, the warning a phone gives: the device joins any network of that name. The collapsed row never carries the password; the saved file does.
-TEST_CASE("an open known network is marked open, and only the saved file carries passwords") {
+TEST_CASE("an open known network is marked open, and only the saved file carries passwords, sealed") {
     mm::WiFiModule w;
     w.rebuildControls();
     w.remember("cafe", "");
@@ -61,7 +61,9 @@ TEST_CASE("an open known network is marked open, and only the saved file carries
     CHECK(shown.find("\"ssid\":\"cafe\",\"security\":\"open\"") != std::string::npos);
     CHECK(shown.find("secret") == std::string::npos);
     const std::string file = saved(w);
-    CHECK(file.find("\"ssid\":\"home\",\"password\":\"secret\"") != std::string::npos);
+    CHECK(file.find("\"ssid\":\"home\",\"password\":\"enc1:") != std::string::npos);
+    CHECK(file.find("secret") == std::string::npos);
+    CHECK(file.find("\"ssid\":\"cafe\",\"password\":\"\"") != std::string::npos);   // an open network stays empty
 }
 
 // Each network carries its own IP settings, as a phone keeps them: DHCP by default, the static fields only under Static, and an address that does not parse refused.
@@ -357,18 +359,37 @@ TEST_CASE("a scan the radio refuses for a scan's whole time ends with a reason")
     CHECK(std::string(w.status()) == "the radio cannot scan now: press scan to try again");   // the ended request does not start on its own
 }
 
-// The list shows a known network's password as the API shows a Password control's: obfuscated, never as typed, while the saved file keeps it as it is.
-TEST_CASE("a known network's password reaches the page obfuscated") {
-    mm::WiFiModule w;
+namespace {
+// One known network, "workshop" with password "pw1"; its row id.
+uint32_t addWorkshop(mm::WiFiModule& w) {
     w.rebuildControls();
     uint32_t a = 0;
     REQUIRE(w.addListRow(a));
     REQUIRE(w.setListRowField(a, "ssid", "{\"value\":\"workshop\"}"));
     REQUIRE(w.setListRowField(a, "password", "{\"value\":\"pw1\"}"));
+    return a;
+}
+}  // namespace
+
+// The list shows a known network's password as the API shows a Password control's: a fixed mask, while the saved file keeps it sealed.
+TEST_CASE("a known network's password reaches the page as a fixed mask") {
+    mm::WiFiModule w;
+    addWorkshop(w);
     mm::JsonSink detail;
     w.writeListRowDetail(detail, 0);
     const std::string shown(detail.data(), detail.size());
     CHECK(shown.find("pw1") == std::string::npos);
-    CHECK(shown.find("\"type\":\"password\",\"value\":\"Ki1r\"") != std::string::npos);   // "pw1" XOR 0x5A, base64
-    CHECK(saved(w).find("pw1") != std::string::npos);
+    CHECK(shown.find("\"type\":\"password\",\"value\":\"********\"") != std::string::npos);
+    CHECK(saved(w).find("pw1") == std::string::npos);   // sealed in the saved file too
+    CHECK(saved(w).find("\"password\":\"enc1:") != std::string::npos);
+}
+
+// A client reads a row's password as the mask and may send the row back whole, so the mask written to the field keeps the stored password.
+TEST_CASE("the mask written to a known network's password field keeps the stored password") {
+    mm::WiFiModule w;
+    const uint32_t a = addWorkshop(w);
+    CHECK(w.setListRowField(a, "password", "{\"value\":\"********\"}"));
+    CHECK(std::string(w.passwordAt(0)) == "pw1");
+    CHECK(w.setListRowField(a, "password", "{\"value\":\"pw2\"}"));
+    CHECK(std::string(w.passwordAt(0)) == "pw2");
 }

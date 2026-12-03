@@ -33,11 +33,13 @@ namespace mm {
 ///
 /// A panel lights where output-enable, the addressed row and the latched row meet, and the latch holds the row last strobed. So row r's words name row r - 1, the latch word moves the address to r in the dark, and row 0's words name the last row.
 ///
-/// The lit window follows the data in the latch: row 0's words light the last row of the plane before, so they take that plane's window, and plane 0's take the top plane's, where the buffer wraps.
+/// The lit window follows the data in the latch: row 0's words light the last row of the plane before, so a windowed plane's row 0 takes that plane's window, and plane 0's take the top plane's, where the buffer wraps. A repeated plane's row 0 takes its own window, which equals the predecessor's (Hub75Bus.h, Repeated planes).
 ///
 /// ## Brightness is time
 ///
-/// A panel's chips only switch a column on or off, so plane p lights 2^p as long as plane 0 and brightness shortens every plane's window: plane p lights `2^p × brightness × (pass - 1) / (255 × 2^(bitDepth-1))` words of its pass, rounded. The hold words (Hub75Bus.h, Hold words) make the weights exact on a narrow row's stretched pass at full brightness.
+/// A panel's chips only switch a column on or off, so plane p lights 2^p as long as plane 0 and brightness shortens every window: plane p lights `2^p × brightness × (pass - 1) / (255 × 2^(t-1))` words, rounded, t being the transition bit (`bitDepth` when none repeats); planes from t up light the full window, shown 2^(p-t+1) times.
+///
+/// The hold words (Hub75Bus.h, Hold words) make the weights exact on a stretched pass at full brightness.
 ///
 /// The lowest plane rounds to zero below brightness `255 × 2^(bitDepth-2) / (pass - 1)`: a quarter for a 64-word row at 6 bits and a 256-word row at 8 bits (below 64 the picture is 7-bit), half for a stretched row, where the lowest plane is one word at full brightness.
 
@@ -156,17 +158,13 @@ inline size_t hub75EncodeFrame(const uint8_t* rgb, uint8_t* out, const Hub75Geom
     // Only the first `addrBits` are read, so a 1/4 panel uses A-B and a 1/8 panel leaves D and E unread.
     const uint8_t addrBits = hub75AddressBits(geo.scanRate);
     const size_t passWords = geo.rowWords() + holdWords;
-    // Lit words in plane p's window: one division per plane, and one more for row 0's group, which lights the plane before. The numerator is 64-bit: 32 bits overflow above ~131,000 row words at 8 bits.
-    const uint32_t span = 255u << (geo.bitDepth - 1);
-    auto windowWords = [&](uint8_t p) {
-        return static_cast<uint32_t>((static_cast<uint64_t>(passWords - 1) * geo.brightness * (static_cast<uint64_t>(1) << p) + span / 2) / span);
-    };
+    const uint8_t t = geo.transition();
 
     uint8_t* o = out;
     for (uint8_t plane = 0; plane < geo.bitDepth; plane++) {
         // Depth < 8 keeps the HIGH bits: dropping those would dim every bright pixel.
         const uint8_t shift = static_cast<uint8_t>(8 - geo.bitDepth + plane);
-        const uint32_t planeWindow = windowWords(plane);
+        const uint32_t planeWindow = geo.windowWords(plane);
         for (uint16_t r = 0; r < rows; r++) {
             // The row in the LATCH while these words clock in: the previous one, and for row 0 the last row of the previous plane or frame.
             const uint16_t latched = static_cast<uint16_t>((r + rows - 1) % rows);
@@ -174,8 +172,8 @@ inline size_t hub75EncodeFrame(const uint8_t* rgb, uint8_t* out, const Hub75Geom
             const uint16_t darkWord = hub75AddrMask(latched, addrBits);
             const uint16_t litWord = static_cast<uint16_t>(darkWord | (1u << lay.oe));
             const uint16_t latchWord = static_cast<uint16_t>(hub75AddrMask(r, addrBits) | (1u << lay.lat));
-            // The plane whose data the latch holds while these words clock in, the previous one for row 0: its window is the one these words light.
-            const uint32_t litWords = r == 0 ? windowWords(static_cast<uint8_t>((plane + geo.bitDepth - 1) % geo.bitDepth)) : planeWindow;
+            // The plane whose data the latch holds while these words clock in, the previous one for row 0 of a windowed plane: its window is the one these words light. A repeated plane's row 0 lights its own, the same full window.
+            const uint32_t litWords = r == 0 && plane < t ? geo.windowWords(static_cast<uint8_t>((plane + geo.bitDepth - 1) % geo.bitDepth)) : planeWindow;
             // The hold words lead the pass: no data shifts in yet (color 0), the address names the latched row, and OE follows the window like any other word.
             if constexpr (kHold) o = emitHoldWords(holdWords, litWords, litWord, darkWord, o);
             const RowWords rw{litWord, darkWord, latchWord, passWords, litWords, shift};

@@ -1,2 +1,11 @@
 dependencies:
   joltwallet/littlefs: "^1.16.0"
+  # The P4 has no radio of its own: esp_wifi_remote and esp_hosted present the on-board ESP32-C6 over SDIO through the standard esp_wifi_* API, so MoonBase joins WiFi and opens its access point there as on any chip. The versions the app pins (esp32/main/idf_component.yml).
+  espressif/esp_wifi_remote:
+    version: "~1.6.1"
+    rules:
+      - if: "target == esp32p4"
+  espressif/esp_hosted:
+    version: "~2.12.9"
+    rules:
+      - if: "target == esp32p4"
