@@ -313,7 +313,7 @@ public:
         }
         // Resolved ONCE: both single-layer branches need it, and an if-init shadowed the outer one.
         Layer* srcLayer = effects_ ? effects_->firstEnabledLayer() : layer_;
-        // A frame already in wiring order needs one copy and a clear of any gap slots.
+        // A frame already in wiring order, which goes to the output as it is: one copy, on a gapless layout.
         EffectBase* const wired = outputBuffer_.data() && srcLayer ? srcLayer->wiringSource() : nullptr;
         composite(srcLayer, wired);
         wiredLast_ = wired != nullptr;
@@ -337,13 +337,9 @@ public:
             copyChannelsFrom(L.buffer(), outputBuffer_, L.lut(), L.channelsPerLight(), FixtureChannels::kMotionBase);
     }
 
-    /// Fill the shared output from the layers: blended when several, a wiring-order frame with gaps cleared, else the one layer mapped. @xref{the-shared-output-buffer}
+    /// Fill the shared output from the layers: blended when several, a wiring-order frame as it is, else the one layer mapped. @xref{the-shared-output-buffer}
     void composite(Layer* srcLayer, EffectBase* wired) MM_NONBLOCKING {
-        if (!outputBuffer_.data()) {
-            // A direct copy would light masked slots if the shared frame allocation failed.
-            if (srcLayer && srcLayer->masksSlots()) srcLayer->clearBuffer();
-            return;
-        }
+        if (!outputBuffer_.data()) return;   // the drivers read the layer's buffer directly
         if (effects_ && effects_->enabledLayerCount() > 1) {
             // The bottom layer lies over black, faded by its opacity; each one above blends per its own mode and opacity.
             effects_->forEachEnabledLayer([&](Layer* L, bool first) { blendLayer(*L, first); });
@@ -352,7 +348,6 @@ public:
         if (wired) {
             // Whole the first time, since the output held the mapped frame or a fresh allocation.
             wired->copyWiringFrame(outputBuffer_.data(), outputBuffer_.bytes(), !wiredLast_);
-            if (srcLayer->masksSlots()) srcLayer->clearWireGaps(outputBuffer_);
             return;
         }
         // The drivers read this buffer whenever it exists, so it is filled whenever it exists: through the LUT, or copied for the split and for a split a stalled worker dropped to inline.
@@ -451,8 +446,6 @@ private:
     SourceShape sourceShape() const;
     /// Whether the composition needs its own output buffer: several layers composite, or the first one is mapped.
     static bool needsOutput(const SourceShape& shape);
-    /// Drop cached wire-gap tables across bound layers; true if any layer freed memory.
-    bool dropLayerWireGapCaches();
     /// Size the output buffer for `shape` when `want`, free it otherwise, and degrade visibly when the allocation fails.
     void allocateOutput(const SourceShape& shape, bool want);
     /// Engage or drop the core-1 split to match `shouldSplit`, giving an identity layer's buffer back when the inline path needs none.

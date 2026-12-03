@@ -99,8 +99,6 @@ size_t maxExecAllocBlock();
 void setTestMaxAllocBlock(size_t bytes);
 /// Refuse every allocation of at least `bytes`, 0 being none refused, so a test meets out-of-memory on a growing buffer. Host only.
 void setTestAllocRefusedFrom(size_t bytes);
-/// Refuse the next allocation of exactly `bytes`, or clear the refusal when `bytes` is zero. Host only.
-void setTestAllocRefusedOnce(size_t bytes);
 /// Total heap capacity, internal plus PSRAM.
 size_t totalHeap();
 /// Total internal heap capacity.

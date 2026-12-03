@@ -31,11 +31,17 @@ For a device still on old firmware (no Backup button yet), the [installer page](
 
 ## v7.1.0
 
+### Serpentine and `rotateP` count passes from where the data enters
+
+**Action: *re-set a control*, on a Panel or Panels wall entered at the far side of an even count: at the bottom (`Y++` or `Y++P` off) with an even number of rows, or under `wiringOrder` YX at the right (`X++` or `X++P` off) with an even number of columns.**
+
+The first pass runs the way its increment says and stays upright; passes were counted from the top-left corner instead. On such a wall, flip the increment along the passes (`X++`, or `Y++` under YX, and its `P` twin) to keep a serpentine, and with `rotateP` also flip the panel's own `X++` and `Y++`, which turns every panel back 180 degrees. Every other wall keeps its order.
+
 ### Custom C++ layouts override `defineLayoutControls()` instead of `defineControls()`
 
 **Action: *update a file*, for out-of-tree C++ layouts.**
 
-`LayoutBase::defineControls()` is now `final` so every layout automatically appends its shared placement controls (`positionX`, `positionY`, `positionZ`, `rotate`, `mirror`) after its own controls. Custom C++ subclasses rename their `defineControls()` override to `defineLayoutControls()`. Saved configs and MoonLive scripts carry over with no change.
+`LayoutBase::defineControls()` is now `final` so every layout automatically appends its shared placement controls (`positionX`, `positionY`, `positionZ`, `rotate`, `mirror`) after its own controls. Custom C++ subclasses rename their `defineControls()` override to `defineLayoutControls()`. Saved configs carry over with no change. A MoonLive layout script that declares a control under one of those five names is refused with a status naming them: rename the script's control.
 
 ### A note's and a hit's glow count milliseconds
 

@@ -2,7 +2,6 @@
 
 #include "light/util/FixtureChannels.h"   // motion-channel offsets an effect writes through
 #include "light/layers/Buffer.h"
-#include "core/util/ScratchBuffer.h"
 #include "core/util/ClockSync.h"   // FleetTime: the fleet clock effects animate against
 #include "light/layouts/Layouts.h"
 #include "light/effects/EffectBase.h"
@@ -104,8 +103,6 @@ public:
 
     /// Cold path: size the box from the layouts, build the mapping, and clear the buffer.
     void prepare() override;
-    /// Drop the wire-gap mask with the layer's registered resources.
-    void release() override;
 
     /// Apply the frame's fade, then tick each enabled effect into the layer's buffer.
     void tick() MM_NONBLOCKING override {
@@ -247,9 +244,9 @@ public:
     /// The physical box depth.
     lengthType physicalDepth() const { return physicalDepth_; }
 
-    /// The effect whose wiring-order frame goes to the output unmapped, or null: the sole enabled layer, mapped, no enabled modifier, one enabled effect that delivers wiring order.
+    /// The effect whose wiring-order frame goes to the output unmapped, or null: the sole enabled layer, mapped, no gaps, no enabled modifier, one enabled effect that delivers wiring order.
     EffectBase* wiringSource() const MM_NONBLOCKING {
-        if (!lut_.hasLUT() || (masksSlots_ && (lutSkipped_ || !wireGapsComplete_))) return nullptr;
+        if (!lut_.hasLUT() || masksSlots_) return nullptr;   // identity is already one copy; a gap must stay dark through the mapping
         EffectBase* source = soleEffect();
         return source && source->deliversWiringOrder() && soleLayer() ? source : nullptr;
     }
@@ -276,13 +273,6 @@ public:
         return layers == 1;
     }
 
-    /// Clear the layout's gap slots in an already wire-ordered frame.
-    void clearWireGaps(Buffer& output) const MM_NONBLOCKING;
-    /// Release the optional wiring-order cache and use the LUT to keep gaps dark.
-    bool dropWireGapCache();
-    /// Clear the logical buffer and advance its write generation so held-frame effects repaint after recovery.
-    void clearBuffer() MM_NONBLOCKING { buffer_.clear(); bufferGen_++; }
-
     /// Each of the first `cells` cells of `box` gets the light the layout puts there, the first where several share it, `kNoDriver` where none: a layer's logical box, or a screen's face.
     void placeByLayout(nrOfLightsType* out, size_t cells, Coord3D box) const;
 
@@ -291,8 +281,6 @@ public:
 
     /// Whether a mapping was wanted but could not be built, so the layer degraded to identity.
     bool lutSkipped() const { return lutSkipped_; }
-    /// Whether this layer requires a mapping to keep wire slots dark.
-    bool masksSlots() const MM_NONBLOCKING { return masksSlots_; }
 
     /// Fold the box through the static modifiers and build the mapping, on the cold path, once the physical dimensions are set.
     void rebuildLUT();
@@ -336,13 +324,6 @@ private:
     Layouts* layouts_ = nullptr;
     Buffer buffer_;
     MappingLUT lut_;
-    struct WireGapRun { nrOfLightsType first, end; };   ///< half-open range of wire indices
-    ScratchBuffer<WireGapRun> wireGaps_{*this};
-    size_t wireGapCount_ = 0;
-    bool wireGapsComplete_ = true;
-
-    /// Record one gap during the cold layout walk, coalescing adjacent wire indices.
-    void recordWireGap(nrOfLightsType idx);
     uint8_t channelsPerLight_ = 3;
     FixtureChannels fixture_;
     bool lutSkipped_ = false;
@@ -378,14 +359,10 @@ private:
     /// The channel count this layer's fixtures need, or 0 when nothing in the rig moves.
     uint8_t requiredChannels() const;
 
-    /// Degrade cleanly when a folded LUT could not be built for `boxCount` / `driverCount`.
-    void fallbackUnmappedLUT(nrOfLightsType boxCount, nrOfLightsType driverCount);
     /// Allocate the buffer for `count` lights, halving the box until it fits, and say so in the status when it shrank or failed.
     void allocateBuffer(nrOfLightsType count);
     /// Whether the buffer of `count` lights is held or allocated, false when the heap cannot afford it.
     bool tryAllocate(nrOfLightsType count);
-    /// Whether the buffer of `count` lights allocates directly or after dropping the wire-gap cache.
-    bool tryAllocateOrEvict(nrOfLightsType count);
     /// Whether all box dimensions have reached the degradation floor (8).
     bool atMinimumBox() const { return width_ <= 8 && height_ <= 8 && depth_ <= 8; }
     /// Halve each box dimension, down to 1, and return the light count of the smaller box.

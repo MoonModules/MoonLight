@@ -52,12 +52,6 @@ public:
         logicalCount_ = count;
     }
 
-    /// Map no lights and hold no table, used when a masked frame cannot be mapped safely.
-    void setEmpty() {
-        free();
-        identity_ = false;
-    }
-
     /// Allocate a table filled in logical order by `setMapping`, in three tiers: a single block, then pages, then refusal; false only when memory genuinely cannot hold it.
     bool build(nrOfLightsType logicalCount, nrOfLightsType maxDestinations) {
         return beginBuild(logicalCount) && sizeDestinations(maxDestinations);
@@ -149,7 +143,7 @@ public:
         overwrites_ = true;
     }
 
-    /// Whether output uses a mapping instead of the identity fast path. @xref{four-mapping-kinds}
+    /// Whether a table is allocated, rather than the identity fast path. @xref{four-mapping-kinds}
     bool hasLUT() const { return !identity_; }
     /// Whether the destinations are split into pages.
     bool isPaged() const { return paged_; }
@@ -165,14 +159,14 @@ public:
 
     /// The bytes the table uses, which is zero in identity mode.
     size_t memoryUsed() const {
-        if (!offsets_) return 0;
+        if (identity_) return 0;
         return static_cast<size_t>(logicalCount_ + 1) * sizeof(nrOfLightsType)
              + static_cast<size_t>(destinationCount_) * sizeof(nrOfLightsType);
     }
 
     /// The same bytes with the memory type they live in; the pages come from one allocator, so the first one's address tells theirs.
     HeapBytes heap() const {
-        if (!offsets_) return {};
+        if (identity_) return {};
         const size_t offsets = static_cast<size_t>(logicalCount_ + 1) * sizeof(nrOfLightsType);
         return heapOf(offsets_, offsets) + heapOf(paged_ ? pages_[0] : destinations_, memoryUsed() - offsets);
     }
@@ -181,16 +175,6 @@ public:
     static size_t estimateBytes(nrOfLightsType logicalCount, nrOfLightsType maxDest) {
         return static_cast<size_t>(logicalCount + 1) * sizeof(nrOfLightsType)
              + static_cast<size_t>(maxDest) * sizeof(nrOfLightsType);
-    }
-
-    /// The first physical destination of a logical light, or `missing` for an unmapped cell.
-    nrOfLightsType firstDestination(nrOfLightsType logicalIdx, nrOfLightsType missing) const {
-        if (logicalIdx >= logicalCount_) return missing;
-        if (identity_) return logicalIdx;
-        if (!offsets_) return missing;
-        const nrOfLightsType slot = offsets_[logicalIdx];
-        if (slot >= offsets_[logicalIdx + 1]) return missing;
-        return paged_ ? pages_[slot >> kPageShift][slot & kPageMask] : destinations_[slot];
     }
 
     /// Walk the physical destinations of one logical light, on the hot path. @xref{compressed-sparse-row}

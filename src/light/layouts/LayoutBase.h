@@ -9,6 +9,7 @@
 
 #include <cmath>              // sinf/cosf/fmodf, float trig where a layout needs it
 #include <cstdint>          // fixed-width ints
+#include <cstring>          // strcmp, for the placement control names
 #include <limits>          // std::numeric_limits, the lightCount clamp GridLayout uses
 #include <numbers>       // std::numbers::pi_v, portable pi for ring layouts
 
@@ -54,14 +55,11 @@ struct LightEmitter {
     uint32_t limit = std::numeric_limits<uint32_t>::max();
     /// The next physical index, and so the count so far.
     uint32_t idx = 0;
-    /// Whether this run emitted a light or gap.
-    bool hasPanelSlots = false;
     /// Emit the next light, false once the bound is reached.
     bool addLight(lengthType x, lengthType y, lengthType z) {
         if (idx >= limit) return false;
         if (sink) sink->addLight(static_cast<nrOfLightsType>(idx), x, y, z);
         idx++;
-        hasPanelSlots = true;
         return true;
     }
     /// Emit the next light as a gap that stays black, false once the bound is reached.
@@ -69,18 +67,15 @@ struct LightEmitter {
         if (idx >= limit) return false;
         if (sink) sink->addGap(static_cast<nrOfLightsType>(idx), x, y, z);
         idx++;
-        hasPanelSlots = true;
         return true;
     }
-    /// Close a panel only after this emitter has added at least one slot.
+    /// Mark that the lights emitted since the last marker form one physical panel; the recorder ignores an empty run.
     void nextPanel() {
-        if (!hasPanelSlots) return;
-        hasPanelSlots = false;
         if (sink) sink->nextPanel();
     }
     /// Place a whole layout as the next part, shifted by (dx, dy, dz), its numbering continuing this one's and its gaps and panel markers forwarded.
     void place(const LayoutBase& part, lengthType dx = 0, lengthType dy = 0, lengthType dz = 0);
-    /// Place a layout applying its own placement (position, rotation, mirror); untransformed layouts run in one pass, rotated or mirrored ones measure their box first.
+    /// Place a layout applying its own placement (position, rotation, mirror) over its whole counted range; a rotated or mirrored one measures its box first.
     void placePlaced(const LayoutBase& part);
 
 private:
@@ -116,11 +111,24 @@ public:
 
     /// A layout, so the Layouts container accepts it as a child.
     ModuleRole role() const MM_NONBLOCKING override { return ModuleRole::Layout; }
+    /// The placement controls every layout carries, in card order.
+    static constexpr const char* kPlacementControls[] = {"positionX", "positionY", "positionZ", "rotate", "mirror"};
+    /// Whether `name` is a placement control, which a layout's own controls may not reuse.
+    static bool isPlacementControl(const char* name) {
+        for (const char* p : kPlacementControls) if (std::strcmp(p, name) == 0) return true;
+        return false;
+    }
     /// Publish this layout's own controls followed by the expert-mode placement controls.
     void defineControls() final {
         defineLayoutControls();
         const uint8_t first = controls_.count();
-        addPlacementControls();
+        // Literal names, which the help generator reads; the placement-controls test holds them to kPlacementControls.
+        controls_.addControl("positionX", positionX, 0, 3840);
+        controls_.addControl("positionY", positionY, 0, 2160);
+        controls_.addControl("positionZ", positionZ, 0, 2160);
+        for (uint8_t i = first; i < controls_.count(); i++) controls_.setNumberField(i);
+        controls_.addSelect("rotate", rotate, kRotateOptions, kRotateCount);
+        controls_.addSelect("mirror", mirror, kMirrorOptions, kMirrorCount);
         for (uint8_t i = first; i < controls_.count(); i++) controls_.setAdvanced(i);
     }
     /// A layout's own controls, added ahead of placement; this is what each concrete layout overrides.
@@ -145,18 +153,6 @@ public:
         constexpr uint64_t kMax = std::numeric_limits<nrOfLightsType>::max();
         return static_cast<nrOfLightsType>(n > kMax ? kMax : n);
     }
-
-protected:
-    /// Append placement controls after the layout's own controls.
-    virtual void addPlacementControls() {
-        const uint8_t first = controls_.count();
-        controls_.addControl("positionX", positionX, 0, 3840);
-        controls_.addControl("positionY", positionY, 0, 2160);
-        controls_.addControl("positionZ", positionZ, 0, 2160);
-        for (uint8_t i = first; i < controls_.count(); i++) controls_.setNumberField(i);
-        controls_.addSelect("rotate", rotate, kRotateOptions, kRotateCount);
-        controls_.addSelect("mirror", mirror, kMirrorOptions, kMirrorCount);
-    }
 };
 
 inline void LightEmitter::emitPart(const LayoutBase& part, const LayoutBox& box,
@@ -167,7 +163,6 @@ inline void LightEmitter::emitPart(const LayoutBase& part, const LayoutBox& box,
         const BoxTransform& xform;   ///< placement to apply
         lengthType oz;               ///< depth offset
         bool rotated;                ///< whether the child needs a box transform
-        uint32_t panelStart;         ///< downstream index at this child's start or latest marker
 
         /// Forward a slot, keeping invalid coordinates dark.
         void emit(lengthType x, lengthType y, lengthType z, bool gap) const {
@@ -179,7 +174,7 @@ inline void LightEmitter::emitPart(const LayoutBase& part, const LayoutBox& box,
             else out->addLight(x, y, z);
         }
     };
-    Relay relay{this, box, xform, oz, rotated, idx};
+    Relay relay{this, box, xform, oz, rotated};
     part.placeLights(CoordSink{
         [](void* c, nrOfLightsType, lengthType x, lengthType y, lengthType z) {
             static_cast<Relay*>(c)->emit(x, y, z, false);
@@ -189,10 +184,7 @@ inline void LightEmitter::emitPart(const LayoutBase& part, const LayoutBox& box,
         },
         &relay,
         [](void* c) {
-            auto* r = static_cast<Relay*>(c);
-            if (r->panelStart == r->out->idx) return;
-            r->panelStart = r->out->idx;
-            r->out->nextPanel();
+            static_cast<Relay*>(c)->out->nextPanel();
         }});
 }
 
@@ -204,24 +196,22 @@ inline void LightEmitter::place(const LayoutBase& part, lengthType dx, lengthTyp
 }
 
 inline void LightEmitter::placePlaced(const LayoutBase& part) {
-    if (!sink) {
-        const uint64_t rawEnd = static_cast<uint64_t>(idx) + part.lightCount();
-        idx = rawEnd < limit ? static_cast<uint32_t>(rawEnd) : limit;
-        return;
+    const uint64_t rawEnd = static_cast<uint64_t>(idx) + part.lightCount();
+    const uint32_t end = rawEnd < limit ? static_cast<uint32_t>(rawEnd) : limit;
+    if (sink) {
+        const BoxTransform transform{part.rotate, part.mirror, part.positionX, part.positionY};
+        LayoutBox box;
+        if (part.hasPlacementTransform()) {
+            // Pass 1: measure the child's own 2D box (including gaps) so rotation and mirror stay anchored at its corner.
+            part.placeLights(CoordSink{
+                [](void* c, nrOfLightsType, lengthType x, lengthType y, lengthType z) {
+                    if (validLayoutSlot(x, y, z)) static_cast<LayoutBox*>(c)->include(x, y);
+                },
+                nullptr, &box});
+        }
+        emitPart(part, box, transform, part.positionZ, box.any);
     }
-    const BoxTransform transform{part.rotate, part.mirror, part.positionX, part.positionY};
-    if (!part.hasPlacementTransform()) {
-        emitPart(part, LayoutBox{}, transform, part.positionZ, false);
-        return;
-    }
-    // Pass 1: measure the child's own 2D box (including gaps) so rotation and mirror stay anchored at its corner.
-    LayoutBox box;
-    part.placeLights(CoordSink{
-        [](void* c, nrOfLightsType, lengthType x, lengthType y, lengthType z) {
-            if (validLayoutSlot(x, y, z)) static_cast<LayoutBox*>(c)->include(x, y);
-        },
-        nullptr, &box});
-    emitPart(part, box, transform, part.positionZ, box.any);
+    if (idx < end) idx = end;   // a child that emits fewer lights than it counts still takes its whole range, as place() does
 }
 
 } // namespace mm

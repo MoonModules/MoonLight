@@ -776,7 +776,7 @@ TEST_CASE("Hub75Driver on ESP32 refuses unequal panels, unmarked oversized walls
     }
 }
 
-TEST_CASE("Hub75Driver derives clean chains from named PanelsLayout chains with circle shape and from rotated placed panels") {
+TEST_CASE("Hub75Driver derives clean chains from a rotated, circle-shaped Panels wall and from rotated placed panels") {
     mm::PortGuard guard;
     const auto checkOpenChain = [](auto setup) {
         auto rig = makeBusRig(setup);
@@ -786,10 +786,10 @@ TEST_CASE("Hub75Driver derives clean chains from named PanelsLayout chains with 
         return rig;
     };
     {
-        // 1x2 U-loop stack of 16x32 panels with named chain + rotateP + circle shape on Layouts.
+        // 1x2 U-loop stack of 16x32 panels, serpentine from the top left, with rotateP and a circle shape on Layouts.
         mm::PanelsLayout wall;
         wall.horizontalPanels = 1; wall.verticalPanels = 2;
-        wall.chain = mm::PanelsLayout::kChainTopLeftSerpentine;
+        wall.snakeP = true;
         wall.rotateP = true;
         wall.panelWidth = 16; wall.panelHeight = 32; wall.snake = false;
         auto rig = checkOpenChain([&](mm::Layouts& l) { l.shape = mm::kShapeCircle; l.addChild(&wall); });

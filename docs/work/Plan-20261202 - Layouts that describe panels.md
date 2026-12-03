@@ -24,7 +24,7 @@ A layout emits its lights in the order the wire carries them, each with its posi
 
 ## Three tiers
 
-1. **Common shapes, precompiled, simple controls.** SingleRow, Grid, Ring, Cube and the rest stay as they are. **Panel** is one panel; **Panels** is a wall of identical panels with chain patterns (the order panels follow across the wall, and `rotateP` for U-looped stacks, in normal mode). Panel and Panels call `nextPanel()` between panels. A precompiled layout earns its place by being a shape many people build.
+1. **Common shapes, precompiled, simple controls.** SingleRow, Grid, Ring, Cube and the rest stay as they are. **Panel** is one panel; **Panels** is a wall of identical panels, the order they follow across the wall set by the per-axis controls `wiringOrderP`, `X++P`, `Y++P` and `snakeP` (the system Panel and Cube use, which reaches 3D), and `rotateP` for U-looped stacks, in normal mode. Panel and Panels call `nextPanel()` between panels. A precompiled layout earns its place by being a shape many people build.
 2. **Combining different layouts.** Each layout gets placement, in expert mode: a position (x, y, z), a rotation in 90° steps and a mirror. The Layouts container is a node of the same scene graph and gets the same for the whole wall, plus one `shape` select: rectangle, circle or ellipse, inscribed in the wall's box, its outside baked as gaps. No radius or other per-shape controls.
 3. **Exotic shapes are MoonLive layouts**, using the same three calls; a large irregular wall is one script looping over its panels. The common ones ship as factory layouts in `moonlive/layouts/`, offered on every device, and get placement like any layout.
 
@@ -55,14 +55,14 @@ The PanelCard driver is unaffected: the receiving card does its own mapping and 
 
 ## Prior art
 
-mrcodetastic's ESP32-HUB75-MatrixPanel-DMA defines chain types for a virtual matrix (`ESP32-VirtualMatrixPanel-I2S-DMA.h`), one pattern for a whole wall of panels, zigzag variants included (belrik). Panels' chain patterns take the idea, written fresh.
+mrcodetastic's ESP32-HUB75-MatrixPanel-DMA defines chain types for a virtual matrix (`ESP32-VirtualMatrixPanel-I2S-DMA.h`), one pattern for a whole wall of panels, zigzag variants included (belrik). Every pattern in its list is reachable with Panels' per-axis controls, which a test pins pattern by pattern.
 
 ## TheRiderMan's setups
 
 | Setup | How |
 |--|--|
 | Two 128×64 panels stacked, U-looped on one ribbon | one Panels card, `rotateP` on |
-| A wall of identical panels in a pattern | one Panels card, its chain pattern |
+| A wall of identical panels in a pattern | one Panels card, its per-axis panel walk |
 | A few panels at mixed 0°/90°/180°/270° | one Panel layout per panel, each placed and rotated |
 | A large irregular wall | one MoonLive script, `nextPanel()` between panels |
 | A round or elliptical wall | the container's `shape`, or a script such as `stacked128_round.mll` |
@@ -75,9 +75,9 @@ Split where the topics split, not by size: one pull request for panel geometry (
 
 1. ✅ **`nextPanel()` in the builder**: a third `CoordSink` method; Panel and Panels emit it between panels; a MoonLive builtin of the same name; the Layouts container records each panel's light range, row length and rows, with the rules above. Tests: a Panels wall, a script with and without markers, a masked first pixel, a trailing marker.
 2. ✅ **The HUB75 driver reads the layout**, on the ESP32 and the Pi: the panel geometry and chain from the layout's record, `lanes` (hidden on the ESP32) and `scan` (auto) on the driver; `rows`, `cols` and `panelsPerLane` go, with a MIGRATING entry. TheRiderMan's ESP32 chain work lands here. Tests: chains on one and three lanes, unequal panels on a lane, folded scan, a wall without markers.
-3. ⏳ **Placement and the container's whole-wall transform**: position, 90° rotation and mirror on every layout (expert mode), applied in the Layouts walk around each child's own box; the same on the container for the whole wall, plus `shape` (rectangle, circle, ellipse) baked as gaps. Tests: two placed Panels, a rotated Ring, a mirrored wall, a circle mask's gap count, a script placed beside a Grid.
+3. ✅ **Placement and the container's whole-wall transform**: position, 90° rotation and mirror on every layout (expert mode), applied in the Layouts walk around each child's own box; the same on the container for the whole wall, plus `shape` (rectangle, circle, ellipse) baked as gaps. Tests: two placed Panels, a rotated Ring, a mirrored wall, a circle mask's gap count, a script placed beside a Grid.
 4. ✅ **Factory layouts**: TheRiderMan's `stacked128.mll` and `stacked128_round.mll` rewritten on `nextPanel()`, in `moonlive/layouts/`.
-5. ⏳ **Chain patterns on Panels**: the remaining wall patterns after `rotateP`, as one select, checked against mrcodetastic's list for what walls use.
+5. ✅ **Wall patterns on Panels**: every pattern in mrcodetastic's list reached with the per-axis controls, pinned by a test per pattern, and taught on the Panels page by reading the walk off the wall. A named select would be a second way to set the same walk, stopping at 2D.
 
 ## Not in this plan
 

@@ -2,7 +2,6 @@
 
 #include "doctest.h"
 #include "light/layers/Layer.h"
-#include "light/drivers/Drivers.h"
 #include "light/layouts/Layouts.h"
 #include "light/layouts/GridLayout.h"
 #include "light/layouts/PanelLayout.h"
@@ -311,6 +310,7 @@ TEST_CASE("Every layout exposes expert-mode placement controls and Layouts expos
     mm::SingleRowLayout row;
     for (mm::LayoutBase* l : std::initializer_list<mm::LayoutBase*>{&panel, &ring, &row}) {
         l->defineControls();
+        for (const char* name : mm::LayoutBase::kPlacementControls) REQUIRE(findControl(*l, name) != nullptr);   // the names the help reads are the names a script may not take
         for (const char* pos : {"positionX", "positionY", "positionZ"}) {
             const auto* c = findControl(*l, pos);
             REQUIRE(c != nullptr);
@@ -605,40 +605,39 @@ TEST_CASE("Ellipse containment is exact across the full coordinate range") {
     CHECK_FALSE(mm::wallShapeContains(mm::kShapeEllipse, unequal, 0, Limits::max()));
 }
 
-TEST_CASE("A masked layout stays dark when either its mapping or shared output cannot allocate") {
-    struct RestoreAlloc { ~RestoreAlloc() { mm::platform::setTestAllocRefusedFrom(0); } } restore;
+namespace {
+
+// Counts four lights but places two, as a layout whose walk falls short of its count does.
+struct ShortLayout : mm::LayoutBase {
+    mm::nrOfLightsType lightCount() const override { return 4; }
+    void placeLights(const mm::CoordSink& sink) const override {
+        mm::LightEmitter e{&sink, lightCount()};
+        e.addLight(0, 0, 0);
+        e.addLight(1, 0, 0);
+    }
+};
+
+}  // namespace
+
+// A layout's range is what it counts, so the next layout starts at the same index in the counting pass and the emitting pass.
+TEST_CASE("A layout that places fewer lights than it counts still takes its whole range, so the next one keeps its index") {
+    ShortLayout shortOne;
     mm::GridLayout grid;
-    grid.width = grid.height = 16;
-    grid.depth = 1;
+    grid.width = 2; grid.height = 1; grid.depth = 1;
+    shortOne.positionY = 1;
     mm::Layouts layouts;
-    layouts.shape = mm::kShapeCircle;
+    layouts.addChild(&shortOne);
     layouts.addChild(&grid);
-    mm::Layer layer;
-    layer.setLayouts(&layouts);
-    layer.setChannelsPerLight(3);
-
-    mm::platform::setTestAllocRefusedFrom(900);   // the black RGB frame fits, the LUT offsets do not
-    layer.prepare();
-    CHECK(layer.lutSkipped());
-    CHECK(layer.lut().hasLUT());
-    CHECK(layer.lut().memoryUsed() == 0);
-    CHECK(layer.lut().destinationCount() == 0);
-    CHECK(layer.buffer().count() == 256);
-
-    mm::platform::setTestAllocRefusedFrom(0);
-    layer.prepare();
-    CHECK_FALSE(layer.lutSkipped());
-    CHECK(layer.lut().destinationCount() > 0);
-    REQUIRE(layer.buffer().data());
-    std::memset(layer.buffer().data(), 255, layer.buffer().bytes());
-    mm::Drivers drivers;
-    drivers.setLayer(&layer);
-    drivers.multicore = false;
-    mm::platform::setTestAllocRefusedFrom(768);   // the existing layer fits, but a second RGB frame is refused
-    drivers.prepare();
-    drivers.tick();
-    CHECK(std::all_of(layer.buffer().span().begin(), layer.buffer().span().end(), [](uint8_t v) { return v == 0; }));
-    drivers.release();
-    layer.release();
+    REQUIRE(layouts.totalLightCount() == 6);
+    std::vector<mm::nrOfLightsType> gridIdx;
+    struct Ctx { std::vector<mm::nrOfLightsType>* out; } ctx{&gridIdx};
+    layouts.placeLights(mm::CoordSink{
+        [](void* c, mm::nrOfLightsType idx, mm::lengthType, mm::lengthType y, mm::lengthType) {
+            if (y == 0) static_cast<Ctx*>(c)->out->push_back(idx);   // the grid's row; the short layout sits at y 1
+        }, nullptr, &ctx});
+    REQUIRE(gridIdx.size() == 2);
+    CHECK(gridIdx[0] == 4);
+    CHECK(gridIdx[1] == 5);
     layouts.removeChild(&grid);
+    layouts.removeChild(&shortOne);
 }

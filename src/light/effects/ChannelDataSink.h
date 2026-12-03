@@ -34,18 +34,14 @@ public:
 
     /// Size staging by logical cell, or by physical light for a sender-mapped frame. One the layer maps gets a placement by layout position, unless it goes straight to the output.
     void prepare(bool senderMapped) {
-        Layer* layer = owner_.layer();
-        useLutPlacement_ = false;
-        copiedToOutput_ = false;
+        const Layer* layer = owner_.layer();
         // A parentless effect, as a probe is, has no layer to stage for.
         if (!layer) { senderMapped_ = false; staging_.resize(0); placement_.resize(0); return; }
         senderMapped_ = senderMapped;
         const size_t lights = senderMapped_ ? layer->physicalLightCount() : owner_.nrOfLights();
-        resizeOrEvict(staging_, lights * owner_.channelsPerLight(), *layer);
-        const bool mapped = senderMapped_ && layer->lut().hasLUT();
-        useLutPlacement_ = mapped && needsLutPlacement(*layer);
-        const bool placed = mapped && !useLutPlacement_ && layer->wiringSource() != &owner_;
-        resizeOrEvict(placement_, placed ? owner_.nrOfLights() : 0, *layer);
+        staging_.resize(lights * owner_.channelsPerLight());
+        const bool placed = senderMapped_ && layer->lut().hasLUT() && layer->wiringSource() != &owner_;
+        placement_.resize(placed ? owner_.nrOfLights() : 0);
         if (placement_) layer->placeByLayout(placement_.data(), placement_.count(), {layer->width(), layer->height(), layer->depth()});
         dirty_.store(true, std::memory_order_release);   // a resize, or a re-enable, paints the layer from staging once
     }
@@ -68,7 +64,6 @@ public:
     /// Copy staging to the output when a write changed it, or whole when asked; what a writer holds waits for the next frame.
     void copyWiringFrame(uint8_t* out, size_t bytes, bool force) {
         if (!force && !dirty_.load(std::memory_order_acquire)) return;
-        copiedToOutput_ = true;
         const size_t n = staging_.bytes() < bytes ? staging_.bytes() : bytes;
         copyInChunks(n, [&](size_t at, size_t len) { std::memcpy(out + at, staging_.data() + at, len); });
     }
@@ -110,48 +105,23 @@ public:
     size_t bytes() const { return staging_.bytes(); }
 
 private:
-    /// Whether this sole effect can gather sender-mapped cells straight through the layer's LUT without a separate placement table.
-    bool needsLutPlacement(const Layer& layer) const {
-        return layer.masksSlots() && !layer.lutSkipped() && layer.soleEffect() == &owner_ && layer.soleLayer();
-    }
-
-    /// Whether staging must be copied into the layer this tick; advances `lastGen_` when skipping.
-    bool shouldCopy(const Layer* layer, uint32_t gen) {
-        if (copiedToOutput_ || dirty_.load(std::memory_order_acquire) || !layer || gen != lastGen_) return true;
-        lastGen_ = gen + 1;
-        return false;
-    }
-
-    /// Copy staging into `buf` through the LUT, placement table, or direct wire order.
-    void copyToBuffer(const Layer* layer, uint8_t* buf, size_t cpl, size_t bufBytes) {
-        if (useLutPlacement_ && layer) {
-            copyInChunks(bufBytes, [&](size_t at, size_t len) {
-                gatherPlaced(buf, at / cpl, (at + len) / cpl, [&](size_t cell) {
-                    return layer->lut().firstDestination(static_cast<nrOfLightsType>(cell), Layer::kNoDriver);
-                });
-            });
-            return;
-        }
-        if (placement_) {
-            const size_t cells = bufBytes / cpl < placement_.count() ? bufBytes / cpl : placement_.count();
-            copyInChunks(cells * cpl, [&](size_t at, size_t len) {
-                gatherPlaced(buf, at / cpl, (at + len) / cpl, [&](size_t cell) { return placement_[cell]; });
-            });
-            return;
-        }
-        const size_t n = staging_.bytes() < bufBytes ? staging_.bytes() : bufBytes;
-        copyInChunks(n, [&](size_t at, size_t len) { std::memcpy(buf + at, staging_.data() + at, len); });
-    }
-
     /// Copy staging into the layer when it changed or the layer was overwritten, through whichever placement the frame needs.
     void copyIntoLayer(const Layer* layer) {
         uint8_t* buf = owner_.buffer();
         if (!buf || !staging_) return;
         const uint32_t gen = layer ? layer->bufferGen() : 0;
-        if (!shouldCopy(layer, gen)) return;
-        copiedToOutput_ = false;
+        // Staging unchanged and the layer as we left it: our own tick's bump is the next generation, so the copy is skipped.
+        if (!dirty_.load(std::memory_order_acquire) && layer && gen == lastGen_) { lastGen_ = gen + 1; return; }
+        // By the layout's positions for a sender-mapped frame the layer maps, else as it is: row by row, or wiring order on an identity mapping.
         const size_t cpl = owner_.channelsPerLight();
-        copyToBuffer(layer, buf, cpl, static_cast<size_t>(owner_.nrOfLights()) * cpl);
+        const size_t bufBytes = static_cast<size_t>(owner_.nrOfLights()) * cpl;
+        if (placement_) {
+            const size_t cells = bufBytes / cpl < placement_.count() ? bufBytes / cpl : placement_.count();
+            copyInChunks(cells * cpl, [&](size_t at, size_t len) { gatherPlaced(buf, at / cpl, (at + len) / cpl); });
+        } else {
+            const size_t n = staging_.bytes() < bufBytes ? staging_.bytes() : bufBytes;
+            copyInChunks(n, [&](size_t at, size_t len) { std::memcpy(buf + at, staging_.data() + at, len); });
+        }
         lastGen_ = gen + 1;   // the Layer bumps the generation after this tick, for our own copy
     }
 
@@ -169,19 +139,12 @@ private:
         }
     }
 
-    /// Size `buf` to `count`, evicting the layer's optional wire-gap cache once if allocation refuses.
-    template <typename T>
-    static void resizeOrEvict(ScratchBuffer<T>& buf, size_t count, Layer& layer) {
-        if (!buf.resize(count) && count > 0 && layer.dropWireGapCache()) buf.resize(count);
-    }
-
     /// Cells `from` up to `to` take the light the layout places at their position; a cell with none keeps its value.
-    template <typename SourceIndex>
-    void gatherPlaced(uint8_t* buf, size_t from, size_t to, SourceIndex sourceIndex) {
+    void gatherPlaced(uint8_t* buf, size_t from, size_t to) {
         const size_t cpl = owner_.channelsPerLight();
         const size_t physLights = staging_.bytes() / cpl;
         for (size_t cell = from; cell < to; cell++) {
-            const size_t src = sourceIndex(cell);
+            const size_t src = placement_[cell];
             if (src >= physLights) continue;   // kNoDriver, or past a shorter frame
             MappingLUT::copyLight(buf + cell * cpl, staging_.data() + src * cpl, cpl);
         }
@@ -196,8 +159,6 @@ private:
     std::atomic<bool> dirty_{true};                      ///< staging changed since the last copy
     uint32_t lastGen_ = 0;                               ///< the layer's write generation after our last copy
     bool senderMapped_ = false;                          ///< the frame is in wiring order, as prepare was told
-    bool useLutPlacement_ = false;                       ///< mapped fallback can gather from the unmodified layout's LUT
-    bool copiedToOutput_ = false;                        ///< the held frame has been copied to output since the last layer copy
 };
 
 }  // namespace mm
