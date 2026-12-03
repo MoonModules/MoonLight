@@ -27,7 +27,7 @@ public:
     bool reversed = false;
 
     /// The controls a user sets on the card.
-    void defineControls() override {
+    void defineLayoutControls() override {
         // Explicit ranges hold the geometry sane while keeping the bounding box bounded.
         controls_.addControl("nrOfTubes",    nrOfTubes,    1, 64);
         controls_.addControl("ledsPerTube",  ledsPerTube,  1, 255);

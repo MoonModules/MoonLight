@@ -217,3 +217,84 @@ TEST_CASE("PanelsLayout rotateP rotates even-sized serpentine panels 180 degrees
         CHECK(h[8 + k] == Light{static_cast<mm::lengthType>(2 + (1 - h[k].x)), static_cast<mm::lengthType>(3 - h[k].y), 0});
     }
 }
+
+// The per-axis controls reach every wall pattern in mrcodetastic's chain list: the start corner from X++P and Y++P, serpentine or rows from snakeP, and rotateP turning every second pass from the start.
+TEST_CASE("PanelsLayout's per-axis controls walk the eight wall patterns from any corner, serpentine or in rows") {
+    struct Case {
+        const char* pattern;
+        bool incXP, incYP, snakeP;
+        std::vector<std::tuple<int, int>> tiles;   // expected (px, py) tile order on a 2x3 wall
+    };
+    const std::vector<Case> cases = {
+        {"top-left serpentine",     true,  true,  true,  {{0,0},{1,0}, {1,1},{0,1}, {0,2},{1,2}}},
+        {"top-right serpentine",    false, true,  true,  {{1,0},{0,0}, {0,1},{1,1}, {1,2},{0,2}}},
+        {"bottom-left serpentine",  true,  false, true,  {{0,2},{1,2}, {1,1},{0,1}, {0,0},{1,0}}},
+        {"bottom-right serpentine", false, false, true,  {{1,2},{0,2}, {0,1},{1,1}, {1,0},{0,0}}},
+        {"top-left rows",           true,  true,  false, {{0,0},{1,0}, {0,1},{1,1}, {0,2},{1,2}}},
+        {"top-right rows",          false, true,  false, {{1,0},{0,0}, {1,1},{0,1}, {1,2},{0,2}}},
+        {"bottom-left rows",        true,  false, false, {{0,2},{1,2}, {0,1},{1,1}, {0,0},{1,0}}},
+        {"bottom-right rows",       false, false, false, {{1,2},{0,2}, {1,1},{0,1}, {1,0},{0,0}}},
+    };
+    for (const auto& tc : cases) {
+        CAPTURE(tc.pattern);
+        mm::PanelsLayout wall;
+        wall.horizontalPanels = 2; wall.verticalPanels = 3;
+        wall.panelWidth = 4; wall.panelHeight = 2;
+        wall.snake = false;
+        wall.incXP = tc.incXP; wall.incYP = tc.incYP; wall.snakeP = tc.snakeP;
+        wall.rotateP = true;
+        const auto pts = lightsOf(wall);
+        REQUIRE(pts.size() == 48);
+        for (size_t i = 0; i < 6; i++) {
+            const auto [px, py] = tc.tiles[i];
+            const bool oddPass = ((i / 2) & 1) != 0;   // rotateP turns every second pass walked
+            const mm::lengthType ex = static_cast<mm::lengthType>(px * 4 + (oddPass ? 3 : 0));
+            const mm::lengthType ey = static_cast<mm::lengthType>(py * 2 + (oddPass ? 1 : 0));
+            CHECK(pts[i * 8] == Light{ex, ey, 0});
+        }
+    }
+}
+
+// On an even number of rows the first pass still runs the way X++P says and stays upright: the walk counts passes from where the data enters, not rows from the top.
+TEST_CASE("A Panels wall entered at the bottom-left of an even number of rows starts left, upright") {
+    mm::PanelsLayout wall;
+    wall.horizontalPanels = 2; wall.verticalPanels = 2;
+    wall.panelWidth = 4; wall.panelHeight = 2;
+    wall.snake = false;
+    wall.incXP = true; wall.incYP = false; wall.snakeP = true;
+    wall.rotateP = true;
+    const auto pts = lightsOf(wall);
+    REQUIRE(pts.size() == 32);
+    CHECK(pts[0]  == Light{0, 2, 0});   // panel 1: bottom-left, upright, the first pass
+    CHECK(pts[8]  == Light{4, 2, 0});   // panel 2: bottom-right, the same pass
+    CHECK(pts[16] == Light{7, 1, 0});   // panel 3: top-right, the second pass, turned 180 degrees
+    CHECK(pts[24] == Light{3, 1, 0});   // panel 4: top-left, turned
+}
+
+// A serpentine panel walked from the bottom runs its first row the way X++ says, whatever its height.
+TEST_CASE("A serpentine Panel walked from the bottom starts its first row the way X++ says, on an even height") {
+    mm::PanelLayout panel;
+    panel.panelWidth = 4; panel.panelHeight = 2;
+    panel.incX = true; panel.incY = false; panel.snake = true;
+    const auto pts = lightsOf(panel);
+    REQUIRE(pts.size() == 8);
+    CHECK(pts[0] == Light{0, 1, 0});
+    CHECK(pts[3] == Light{3, 1, 0});
+    CHECK(pts[4] == Light{3, 0, 0});   // the second pass comes back
+    CHECK(pts[7] == Light{0, 0, 0});
+}
+
+// Columns first from the right: the first column walked stays upright and the second turns, counted from where the data enters.
+TEST_CASE("A Panels wall walked in columns from the right turns its second pass, not its first") {
+    mm::PanelsLayout wall;
+    wall.horizontalPanels = 2; wall.verticalPanels = 1;
+    wall.panelWidth = 4; wall.panelHeight = 2;
+    wall.snake = false;
+    wall.wiringOrderP = 1; wall.incXP = false;
+    wall.rotateP = true;
+    const auto pts = lightsOf(wall);
+    REQUIRE(pts.size() == 16);
+    CHECK(pts[0] == Light{4, 0, 0});   // panel 1: the right column, upright
+    CHECK(pts[8] == Light{3, 1, 0});   // panel 2: the left column, turned 180 degrees
+}
+

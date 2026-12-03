@@ -607,3 +607,18 @@ TEST_CASE("PreviewDriver keeps a sparse light whose axes share a factor above th
     REQUIRE(cx.keep > 0);
     CHECK(rig.cap.frameCount() == cx.keep);
 }
+
+TEST_CASE("PreviewDriver skips out-of-range invalid layout coordinates") {
+    struct MixedLayout : mm::LayoutBase {
+        mm::nrOfLightsType lightCount() const override { return 3; }
+        void placeLights(const mm::CoordSink& sink) const override {
+            sink.addLight(0, 0, 0, 0);
+            sink.addGap(1, mm::kInvalidLayoutCoord, 0, 0);
+            sink.addLight(2, 2, 0, 0);
+        }
+    } mixed;
+    PreviewRig rig(&mixed);
+    rig.produce();
+    CHECK(rig.cap.coordCount() == 2);
+    CHECK(rig.cap.frameCount() == 2);
+}

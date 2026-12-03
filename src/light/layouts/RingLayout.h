@@ -32,7 +32,7 @@ public:
     lengthType centerY  = 0;
 
     /// The controls a user sets on the card.
-    void defineControls() override {
+    void defineLayoutControls() override {
         controls_.addControl("nrOfLEDs",    nrOfLEDs,   1, 255);
         controls_.addControl("angleFirst", angleFirst, 0, 359);
         controls_.setUnit(controls_.count() - 1, "°");

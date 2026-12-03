@@ -41,6 +41,8 @@ inline constexpr const char* kLayoutPick[3] = {kScriptDir, kLayoutExt, kLayoutTe
 ///
 /// A layout is the one part of the pipeline that differs for every build: a ring, a spiral staircase, a costume sewn last night. A script means the person who hung the lights describes where they went, and sees it at once. Everything the script declares appears as a real control. The language is [MoonLive](https://moonmodules.org/MoonLight/moonmodules/light/moonlive.html).
 ///
+/// positionX, positionY, positionZ, rotate and mirror are reserved for placement: a script declaring one is refused.
+///
 /// @guide
 ///
 /// ## How the light count is known
@@ -66,12 +68,12 @@ public:
     Dim dimensions() const override { return script_.dimensions(); }
 
     /// Publish the script name, and every control the script declares.
-    void defineControls() override {
+    void defineLayoutControls() override {
         // The script's name rather than its text, so a module costs bytes instead of a kilobyte; empty on a fresh card, it places no lights until one is named.
         controls_.addFilePath("script", script_.buffer(), script_.bufferSize(),
                               moonlive::kLayoutPick);
-        // A layout receives no width: the pipeline derives the box from the coordinates placed.
-        script_.publishDeclaredControls(controls_);
+        // A layout receives no width: the pipeline derives the box from the coordinates placed. A script reusing a placement control's name publishes none, and says so.
+        if (!clashingControl()) script_.publishDeclaredControls(controls_);
     }
 
     /// The script's controls appear once prepare has compiled it.
@@ -81,13 +83,15 @@ public:
     void prepare() override {
         compile();
         rebuildControls();
+        if (clashingControl())
+            setStatus("a script control takes a placement control's name (positionX, positionY, positionZ, rotate, mirror): rename it", Severity::Error);
     }
 
     /// Run the script, counting what it places: the Layer sizes its buffer from this before asking for a coordinate.
     nrOfLightsType lightCount() const override {
         compile();
         Counter c{0, false};
-        if (script_.ok()) runScript(&addToCounter, &gapToCounter, nullptr, &c);
+        if (usable()) runScript(&addToCounter, &gapToCounter, nullptr, &c);
         hasGaps_ = c.gaps;   // set once, after the count, so the flag always holds a finished count's answer
         return c.n;
     }
@@ -98,8 +102,8 @@ public:
     /// Run the script again, emitting each light, gap, and panel boundary into the consumer's sink.
     void placeLights(const CoordSink& sink) const override {
         compile();
-        if (!script_.ok()) return;
-        Emitter e{&sink, 0};
+        if (!usable()) return;
+        LightEmitter e{&sink, std::numeric_limits<nrOfLightsType>::max()};
         runScript(&addToSink, &gapToSink, &panelToSink, &e);
     }
 
@@ -125,6 +129,16 @@ public:
     void setScript(const char* name) { script_.setName(name); }
 
 private:
+    /// The first control the script declares under a placement control's name, or null: one name means one thing on every layout.
+    const char* clashingControl() const {
+        uint8_t n = 0;
+        const moonlive::DeclaredControl* decls = script_.engine().declaredControls(n);
+        for (uint8_t i = 0; i < n; i++) if (isPlacementControl(decls[i].name)) return decls[i].name;
+        return nullptr;
+    }
+    /// Whether the script compiled and declares no placement control's name, so it places lights.
+    bool usable() const { return script_.ok() && !clashingControl(); }
+
     /// Compile if the source has changed since the program that is loaded, called from lightCount and placeLights too, because applyState runs parent-first.
     void compile() const {
         // A content hash makes an unchanged call cost a read rather than a recompile.
@@ -132,29 +146,32 @@ private:
         self->script_.sync(moonlive::layoutSysVars(), *self, moonlive::lightBuiltins());
     }
 
-    struct Counter { nrOfLightsType n; bool gaps; };
-    struct Emitter { const CoordSink* sink; nrOfLightsType idx; };
+    struct Counter {
+        nrOfLightsType n;
+        bool gaps;
+        void addSlot() {
+            if (n < std::numeric_limits<nrOfLightsType>::max()) ++n;
+        }
+    };
 
     static void addToCounter(void* ctx, uint16_t, uint16_t, uint16_t) {
-        static_cast<Counter*>(ctx)->n++;
+        static_cast<Counter*>(ctx)->addSlot();
     }
     static void gapToCounter(void* ctx, uint16_t, uint16_t, uint16_t) {
         auto* c = static_cast<Counter*>(ctx);
-        c->n++;   // a gap is a slot the driver clocks, so it counts toward the lights
+        c->addSlot();   // a gap is a slot the driver clocks, so it counts toward the lights
         c->gaps = true;
     }
     static void addToSink(void* ctx, uint16_t x, uint16_t y, uint16_t z) {
-        auto* e = static_cast<Emitter*>(ctx);
-        e->sink->addLight(e->idx++, static_cast<lengthType>(x),
-                       static_cast<lengthType>(y), static_cast<lengthType>(z));
+        static_cast<LightEmitter*>(ctx)->addLight(static_cast<lengthType>(x), static_cast<lengthType>(y),
+                                                 static_cast<lengthType>(z));
     }
     static void gapToSink(void* ctx, uint16_t x, uint16_t y, uint16_t z) {
-        auto* e = static_cast<Emitter*>(ctx);
-        e->sink->addGap(e->idx++, static_cast<lengthType>(x),
-                            static_cast<lengthType>(y), static_cast<lengthType>(z));
+        static_cast<LightEmitter*>(ctx)->addGap(static_cast<lengthType>(x), static_cast<lengthType>(y),
+                                               static_cast<lengthType>(z));
     }
     static void panelToSink(void* ctx) {
-        static_cast<Emitter*>(ctx)->sink->nextPanel();   // the recorder ignores an empty run
+        static_cast<LightEmitter*>(ctx)->nextPanel();   // the recorder ignores an empty run
     }
 
     /// Point addLight, addGap, and nextPanel at callbacks and run the script once, given a single scratch light to satisfy run()'s precondition cleanly.

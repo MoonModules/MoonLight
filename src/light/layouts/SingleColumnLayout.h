@@ -25,7 +25,7 @@ public:
     bool     reversed_order = false;
 
     /// The controls a user sets on the card.
-    void defineControls() override {
+    void defineLayoutControls() override {
         controls_.addControl("starting Y", start_y, 0, 255);
         controls_.addControl("height", height, 1, 1000);
         controls_.addControl("X position", xposition, 0, 255);

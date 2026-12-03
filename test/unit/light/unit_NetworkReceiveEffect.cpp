@@ -2,6 +2,7 @@
 /// @also NetworkSendDriver
 
 #include "doctest.h"
+#include "light/drivers/Drivers.h"
 #include "light/layouts/Layouts.h"
 #include "light/util/ArtNetPacket.h"
 #include "light/effects/NetworkReceiveEffect.h"
@@ -396,6 +397,11 @@ struct OrderRig {
     }
 };
 
+struct OutputProbe : mm::DriverBase {
+    void setSourceBuffer(mm::Buffer* buffer) override { source = buffer; }
+    mm::Buffer* source = nullptr;
+};
+
 }  // namespace
 
 // A sender sending row by row leaves the wiring to this board, so the layer applies the serpentine once and cell (x, y) shows what was sent for it.
@@ -414,7 +420,47 @@ TEST_CASE("NetworkReceiveEffect mapped by the sender reaches each light as sent,
     r.checkLightsAsSent(16);
 }
 
-// The same on a 3D layout, two slices of a serpentine grid, the shape of TouchMyLight's cube in small.
+// A shaped wall has gaps, so the frame takes the layer's positions rather than the one-copy path: the gaps stay black and every lit slot keeps its wire place.
+TEST_CASE("A sender-mapped frame keeps wall gaps black and keeps other slots in wire order") {
+    OrderRig rig(8, 8, 1, mm::NetworkReceiveEffect::kMappedBySender);
+    rig.layouts.shape = mm::kShapeCircle;
+    rig.layer.applyState();
+    CHECK(rig.layer.wiringSource() == nullptr);
+
+    OutputProbe probe;
+    mm::Drivers drivers;
+    drivers.multicore = false;
+    drivers.setLayer(&rig.layer);
+    drivers.addChild(&probe);
+    drivers.applyState();
+
+    rig.sendNumbered(64);
+    for (int frame = 0; frame < 2; ++frame) {
+        rig.layer.tick();
+        drivers.tick();
+        REQUIRE(probe.source);
+        REQUIRE(probe.source->count() == 64);
+        for (size_t i = 0; i < 64; ++i) {
+            const int dx = 2 * static_cast<int>(i % 8) - 7;
+            const int dy = 2 * static_cast<int>(i / 8) - 7;
+            const int red = dx * dx + dy * dy <= 64 ? static_cast<int>(i + 1) : 0;
+            CHECK(probe.source->data()[i * 3] == red);
+        }
+    }
+
+    // A rectangle has no gaps, so the frame goes to the output as it is again.
+    rig.layouts.shape = mm::kShapeRectangle;
+    rig.layer.applyState();
+    drivers.applyState();
+    CHECK(rig.layer.wiringSource() == &rig.fx);
+    rig.sendNumbered(64);
+    drivers.tick();
+    REQUIRE(probe.source);
+    CHECK(probe.source->data()[0] == 1);
+    CHECK(probe.source->data()[63 * 3] == 64);
+    drivers.removeChild(&probe);
+}
+
 TEST_CASE("NetworkReceiveEffect mapped by the sender reaches each light as sent, on a 3D layout") {
     OrderRig r(4, 4, 2, mm::NetworkReceiveEffect::kMappedBySender);
     CHECK(r.layer.wiringSource() == &r.fx);

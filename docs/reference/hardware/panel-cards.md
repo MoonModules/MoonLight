@@ -78,6 +78,17 @@ That is also why this needs none of the physical detail you may have filled in e
 | `wiringOrderP`, `X++P`, `Y++P`, `snakeP` | How the panels themselves are ordered |
 | `rotateP` | Every second pass of panels turned 180°, for a stack U-looped on short ribbons |
 
+**Panel order.** The data's entry panel sets the corner: on the right, `X++P` goes off; at the bottom, `Y++P` goes off. A cable running sideways to panel 2 is rows first (`wiringOrderP` XY), up or down is columns first (YX). A row starting where the last one ended is `snakeP`.
+
+```text
+Panels numbered in chain order:
+
+rows, top-left        rows, top-left, snakeP     columns, bottom-left
+X++P on, Y++P on      X++P on, Y++P on           wiringOrderP YX, Y++P off
+  1 2                   1 2                        2 4
+  3 4                   4 3                        1 3
+```
+
 **Do HUB75 panels snake?** Not in the sense these controls mean. A HUB75 panel is addressed by row and column over the ribbon, so its internal pixel order is fixed by the panel's own driver ICs and is not something a layout re-maps. A *chain* of panels can be arranged in any order, including a serpentine one, but that is configured on the card, not here. So if you are driving panels through a receiving card and every other row looks reversed, the setting to revisit is in LEDVision.
 
 The `interface` control is ignored on an ESP32, which has one MAC. `fps` of 40 is a good start (1-120), and `start` and `count` stay at their defaults unless one picture is split across several controllers. Stay at or below 60: a card takes about 60 frames a second and drops the rest unevenly, so a higher rate judders on the panel while every frame sent is right, and the status warns past 60 (a 5A-75 on a NanoPi R28S, 2026-11-30). A slow link and packets being lost come first on the status, since they explain a stuttering wall sooner; the frame-rate warning shows once the loss stops.

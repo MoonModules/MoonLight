@@ -90,6 +90,8 @@ Positions are computed algorithmically, not stored. Grid is the most commonly us
 
 Multiple layouts can live in one Layouts container. Each layout describes one light type: the model is one light type per layout (LED strips, or par lights), not mixed in a single Layouts.
 
+Every layout carries placement, in expert mode: a position (x, y, z), a quarter-turn rotation and a mirror around its own box, so two layouts sit side by side rather than on top of each other. The Layouts container turns and mirrors the whole wall and gives it a shape (rectangle, circle or ellipse); a light outside the shape stays a gap in its wire place, so a driver still counts it. All of it is applied while the mapping is built, so a frame pays for none of it.
+
 ## Effects and Layer
 
 **Effects** (a MoonModule) is the top-level container for one or more layers. Each layer renders independently into its own buffer, side by side on a computer's spare cores ([parallelism](moonmodule.md#parallelism)); the Drivers container composes those buffers downstream.
@@ -224,7 +226,7 @@ A stream of frames from outside the device ends as an effect in a layer, so it c
 
 **A sender maps its frame one of two ways.** Mapped by the receiver, it arrives row by row and the layer's mapping applies this board's wiring. Mapped by the sender, it arrives in wiring order, as xLights, FSEQ files, Falcon Player and [Network Send](../../moonmodules/light/drivers.md#networksend) send it. Copied into the layer by index, such a frame is mapped twice. Network Receive's `mapped_by` names which; an FSEQ frame is always mapped by the sender. On a plain grid without modifiers the two coincide. A sender-mapped frame takes the cheapest path its layer allows:
 
-- **Alone on its layer**, one effect and no modifier: the drivers take the frame as it is, one copy on any layout (`Layer::wiringSource`).
+- **Alone on its layer**, one effect and no modifier: the drivers take the frame as it is, one copy on a gapless layout (`Layer::wiringSource`). A layout with gaps, a mask or a shape, takes the layer's positions instead, so the gaps stay dark.
 - **Beside another effect or under a modifier**: a table built at prepare (`Layer::placeByLayout`) gives each logical cell the light the layout places at its position. The frame then blends, and a modifier transforms it. The placement reads the layout's positions because inverting the layer's mapping would cancel its static modifiers.
 
 **A stream's consumer is an effect, not a modifier.** The textbook name is inverse mapping: compose every transform into one coordinate function and sample the source once per output pixel, as a GPU fragment shader or OpenCV's `remap` does. Each family builds a small table at prepare and does one gather per new frame into the layer buffer, and the layer's mapping does the rest. So no stage holds a frame of its own, and a stream effect carries no rotate, mirror or scroll: modifiers stay the one home for geometry. The decoded picture is the one full frame, an input the sampler reads.

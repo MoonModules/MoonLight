@@ -298,7 +298,7 @@ public:
             // A gap is a real preview position, drawn dark, so it counts like any other light.
             layouts->placeLights(CoordSink{[](void* c, nrOfLightsType, lengthType x, lengthType y, lengthType z) {
                 auto* p = static_cast<CountCtx*>(c);
-                if (x % p->s == 0 && y % p->s == 0 && z % p->s == 0) p->out++;
+                if (validLayoutSlot(x, y, z) && x % p->s == 0 && y % p->s == 0 && z % p->s == 0) p->out++;
             }, nullptr, &cc});
             coordCount_ = cc.out;
             // Sized to EXACTLY this count before the emit fills it, so the cache cannot truncate.
@@ -346,7 +346,7 @@ public:
             // CACHE the kept indices here: re-walking placeLights per frame measured ~8 ms at 12K.
             layouts->placeLights(CoordSink{[](void* c, nrOfLightsType idx, lengthType x, lengthType y, lengthType z) {
                 auto* p = static_cast<PosCtx*>(c);
-                if (x % p->s != 0 || y % p->s != 0 || z % p->s != 0) return;
+                if (!validLayoutSlot(x, y, z) || x % p->s != 0 || y % p->s != 0 || z % p->s != 0) return;
                 PreviewDriver* self = p->self;
                 if (self->keptIdx_ && self->keptCount_ < self->keptIdxCap_) {
                     // SCALED, as the coord table emits them: past a 255 extent it carries v*255/extent, and the browser runs its modulo over those bytes.
@@ -435,7 +435,7 @@ public:
             struct Skip { AimCtx* aim; nrOfLightsType s; } sk{&aim, s};
             layer_->layouts()->placeLights(CoordSink{[](void* c, nrOfLightsType idx, lengthType x, lengthType y, lengthType z) {
                 auto* p = static_cast<Skip*>(c);
-                if (x % p->s != 0 || y % p->s != 0 || z % p->s != 0) return;
+                if (!validLayoutSlot(x, y, z) || x % p->s != 0 || y % p->s != 0 || z % p->s != 0) return;
                 p->aim->emit(idx);
             }, nullptr, &sk});
         }
@@ -503,7 +503,7 @@ public:
             struct Skip { ColCtx* col; nrOfLightsType s; } sk{&col, s};
             layer_->layouts()->placeLights(CoordSink{[](void* c, nrOfLightsType idx, lengthType x, lengthType y, lengthType z) {
                 auto* p = static_cast<Skip*>(c);
-                if (x % p->s != 0 || y % p->s != 0 || z % p->s != 0) return;
+                if (!validLayoutSlot(x, y, z) || x % p->s != 0 || y % p->s != 0 || z % p->s != 0) return;
                 p->col->emit(idx);
             }, nullptr, &sk});
         }

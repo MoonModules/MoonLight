@@ -244,9 +244,9 @@ public:
     /// The physical box depth.
     lengthType physicalDepth() const { return physicalDepth_; }
 
-    /// The effect whose wiring-order frame goes to the output unmapped, or null: the sole enabled layer, mapped, no enabled modifier, one enabled effect that delivers wiring order.
+    /// The effect whose wiring-order frame goes to the output unmapped, or null: the sole enabled layer, mapped, no gaps, no enabled modifier, one enabled effect that delivers wiring order.
     EffectBase* wiringSource() const MM_NONBLOCKING {
-        if (!lut_.hasLUT()) return nullptr;   // an identity mapping is already one copy
+        if (!lut_.hasLUT() || masksSlots_) return nullptr;   // identity is already one copy; a gap must stay dark through the mapping
         EffectBase* source = soleEffect();
         return source && source->deliversWiringOrder() && soleLayer() ? source : nullptr;
     }
@@ -296,10 +296,15 @@ public:
     /// Build the folded mapping in place as a compressed sparse row: count each cell's lights, turn the counts into runs, then place each light in its cell's run.
     bool buildFoldedLUT(const Coord3D& logical, nrOfLightsType logicalCount, nrOfLightsType driverCount);
 
-    /// How many cells a box holds (the flat light count); 0 on any 0-extent axis.
+    /// Exact cell product in 64 bits; 0 on any non-positive axis.
+    static uint64_t exactCellCount(const Coord3D& box) {
+        if (box.x <= 0 || box.y <= 0 || box.z <= 0) return 0;
+        return static_cast<uint64_t>(box.x) * static_cast<uint64_t>(box.y) * static_cast<uint64_t>(box.z);
+    }
+
+    /// How many cells a box holds (the flat light count), clamped to the index type; 0 on any non-positive axis.
     static nrOfLightsType cellCount(const Coord3D& box) {
-        return static_cast<nrOfLightsType>(box.x) * static_cast<nrOfLightsType>(box.y) *
-               static_cast<nrOfLightsType>(box.z);
+        return LayoutBase::clampedCount(exactCellCount(box));
     }
 
     /// Hold a folded box inside its legal bounds, so a modifier cannot size it away: a zero-width box would blank the layer.
@@ -322,6 +327,7 @@ private:
     uint8_t channelsPerLight_ = 3;
     FixtureChannels fixture_;
     bool lutSkipped_ = false;
+    bool masksSlots_ = false;
     lengthType physicalWidth_ = 0;
     lengthType physicalHeight_ = 0;
     lengthType physicalDepth_ = 0;
@@ -357,6 +363,8 @@ private:
     void allocateBuffer(nrOfLightsType count);
     /// Whether the buffer of `count` lights is held or allocated, false when the heap cannot afford it.
     bool tryAllocate(nrOfLightsType count);
+    /// Whether all box dimensions have reached the degradation floor (8).
+    bool atMinimumBox() const { return width_ <= 8 && height_ <= 8 && depth_ <= 8; }
     /// Halve each box dimension, down to 1, and return the light count of the smaller box.
     nrOfLightsType halveBox();
 };

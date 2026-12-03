@@ -28,7 +28,7 @@ public:
     uint16_t angleFirst = 0;
 
     /// The controls a user sets on the card.
-    void defineControls() override {
+    void defineLayoutControls() override {
         controls_.addControl("scale", scale, 1, 10);
         controls_.addControl("outside in", outside_in);
         controls_.addControl("angleFirst", angleFirst, 0, 359);

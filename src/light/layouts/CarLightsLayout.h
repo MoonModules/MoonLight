@@ -21,7 +21,7 @@ public:
     uint8_t scale = 2;
 
     /// The controls a user sets on the card.
-    void defineControls() override {
+    void defineLayoutControls() override {
         controls_.addControl("scale", scale, 1, 10);
     }
 

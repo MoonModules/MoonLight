@@ -1,13 +1,19 @@
 /// @module Layouts
 
 #include "doctest.h"
+#include "light/layers/Layer.h"
 #include "light/layouts/Layouts.h"
 #include "light/layouts/GridLayout.h"
 #include "light/layouts/PanelLayout.h"
 #include "light/layouts/PanelsLayout.h"
+#include "light/layouts/RingLayout.h"
+#include "light/layouts/SingleRowLayout.h"
 #include "platform/platform_heap.h"
 #include "platform/platform_system.h"   // setTestBootRecord
 
+#include <algorithm>
+#include <cstring>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -25,6 +31,48 @@ void collect(void* ctx, mm::nrOfLightsType idx, mm::lengthType x, mm::lengthType
 }
 
 } // namespace
+
+TEST_CASE("Layouts clamps the combined count before narrowing it to the light index type") {
+    struct MaximumLayout : mm::LayoutBase {
+        mm::nrOfLightsType lightCount() const override {
+            return std::numeric_limits<mm::nrOfLightsType>::max();
+        }
+        void placeLights(const mm::CoordSink&) const override {}
+    } largest;
+    mm::GridLayout one;
+    one.width = one.height = one.depth = 1;
+    mm::Layouts layouts;
+    layouts.addChild(&largest);
+    layouts.addChild(&one);
+    CHECK(layouts.totalLightCount() == mm::Layouts::maxLights());
+}
+
+TEST_CASE("Layer::cellCount clamps oversized boxes and returns zero on non-positive axes") {
+    CHECK(mm::Layer::cellCount({0, 8, 1}) == 0);
+    CHECK(mm::Layer::cellCount({-1, 8, 1}) == 0);
+    CHECK(mm::Layer::cellCount({256, 256, 1}) == mm::LayoutBase::clampedCount(uint64_t{256} * 256));
+    CHECK(mm::Layer::cellCount({2000, 2000, 2000}) == std::numeric_limits<mm::nrOfLightsType>::max());
+}
+
+TEST_CASE("Layer shrinks an oversized sparse box so its dimensions never exceed the allocated buffer") {
+    struct ResetAlloc {
+        ~ResetAlloc() { mm::platform::setTestAllocRefusedFrom(0); }
+    } reset;
+    // Cap allocations so the host test exercises reduction without allocating gigabytes.
+    mm::platform::setTestAllocRefusedFrom(4096);
+    mm::GridLayout corner;
+    corner.width = corner.height = corner.depth = 1;
+    corner.positionX = 3840;
+    corner.positionY = 2160;
+    corner.positionZ = 2160;
+    mm::Layouts layouts;
+    layouts.addChild(&corner);
+    mm::Layer layer;
+    layer.setLayouts(&layouts);
+    layer.applyState();
+    CHECK(layer.lutSkipped());
+    CHECK(mm::Layer::exactCellCount({layer.width(), layer.height(), layer.depth()}) <= layer.buffer().count());
+}
 
 // Disabled layouts contribute nothing; enabled siblings shift down to close the gap (no index holes).
 TEST_CASE("Layouts skips disabled children and shifts indices") {
@@ -214,6 +262,203 @@ TEST_CASE("nextPanel() ignores empty runs and real-coordinate addGap() preserves
     layouts.removeChild(&masked);
 }
 
+namespace {
+
+struct TaggedSample {
+    mm::nrOfLightsType idx;
+    mm::lengthType x, y, z;
+    bool gap;
+};
+
+std::vector<TaggedSample> collectTagged(const mm::Layouts& layouts) {
+    std::vector<TaggedSample> out;
+    layouts.placeLights(mm::CoordSink{
+        [](void* c, mm::nrOfLightsType i, mm::lengthType x, mm::lengthType y, mm::lengthType z) {
+            static_cast<std::vector<TaggedSample>*>(c)->push_back({i, x, y, z, false});
+        },
+        [](void* c, mm::nrOfLightsType i, mm::lengthType x, mm::lengthType y, mm::lengthType z) {
+            static_cast<std::vector<TaggedSample>*>(c)->push_back({i, x, y, z, true});
+        },
+        &out});
+    return out;
+}
+
+const mm::ControlDescriptor* findControl(const mm::MoonModule& m, const char* name) {
+    for (uint8_t i = 0; i < m.controls().count(); i++) {
+        if (std::strcmp(m.controls()[i].name, name) == 0) return &m.controls()[i];
+    }
+    return nullptr;
+}
+
+struct CountingPanelLayout : mm::LayoutBase {
+    mutable int passes = 0;
+    mm::nrOfLightsType lightCount() const override { return 6; }
+    void placeLights(const mm::CoordSink& sink) const override {
+        passes++;
+        mm::LightEmitter e{&sink, 6};
+        for (mm::lengthType y = 0; y < 2; y++)
+            for (mm::lengthType x = 0; x < 3; x++) e.addLight(x, y, 0);
+        e.nextPanel();
+    }
+};
+
+} // namespace
+
+TEST_CASE("Every layout exposes expert-mode placement controls and Layouts exposes normal-mode orientation and shape") {
+    mm::PanelLayout panel;
+    mm::RingLayout ring;
+    mm::SingleRowLayout row;
+    for (mm::LayoutBase* l : std::initializer_list<mm::LayoutBase*>{&panel, &ring, &row}) {
+        l->defineControls();
+        for (const char* name : mm::LayoutBase::kPlacementControls) REQUIRE(findControl(*l, name) != nullptr);   // the names the help reads are the names a script may not take
+        for (const char* pos : {"positionX", "positionY", "positionZ"}) {
+            const auto* c = findControl(*l, pos);
+            REQUIRE(c != nullptr);
+            CHECK(c->minMode == mm::kModeExpert);
+            CHECK(c->numberField);
+        }
+        for (const char* xform : {"rotate", "mirror"}) {
+            const auto* c = findControl(*l, xform);
+            REQUIRE(c != nullptr);
+            CHECK(c->minMode == mm::kModeExpert);
+        }
+    }
+    // RingLayout keeps its own arc-sweep "rotation" control beside placement's "rotate".
+    CHECK(findControl(ring, "rotation") != nullptr);
+
+    mm::Layouts layouts;
+    layouts.defineControls();
+    for (const char* name : {"rotate", "mirror", "shape"}) {
+        const auto* c = findControl(layouts, name);
+        REQUIRE(c != nullptr);
+        CHECK(c->minMode == mm::kModeUser);
+        CHECK(layouts.affectsPrepare(name));
+    }
+    CHECK_FALSE(layouts.affectsPrepare("superSync"));
+    CHECK_FALSE(layouts.affectsPrepare("positionX"));
+}
+
+TEST_CASE("Per-layout placement positions, rotates around the child box, mirrors, and runs one pass when untransformed") {
+    mm::Layouts layouts;
+    CountingPanelLayout a;
+    a.positionX = 2; a.positionY = 3; a.positionZ = 1;
+    CountingPanelLayout b;
+    b.positionX = 6; b.positionY = 3; b.rotate = mm::kRot90;
+    layouts.addChild(&a);
+    layouts.addChild(&b);
+
+    const auto out = collectTagged(layouts);
+    REQUIRE(out.size() == 12);
+    CHECK(a.passes == 1);   // offset only: single pass
+    CHECK(b.passes == 2);   // rotated: pass 1 measures box, pass 2 emits
+    // Child A: 3x2 shifted to (2, 3, 1).
+    CHECK(out[0].x == 2); CHECK(out[0].y == 3); CHECK(out[0].z == 1);
+    CHECK(out[5].x == 4); CHECK(out[5].y == 4); CHECK(out[5].z == 1);
+    // Child B: 3x2 rotated 90 deg CW into 2x3 anchored at (6, 3).
+    CHECK(out[6].x == 7); CHECK(out[6].y == 3); CHECK(out[6].z == 0);
+    CHECK(out[7].x == 7); CHECK(out[7].y == 4);
+    CHECK(out[8].x == 7); CHECK(out[8].y == 5);
+    CHECK(out[9].x == 6); CHECK(out[9].y == 3);
+    CHECK(out[11].x == 6); CHECK(out[11].y == 5);
+
+    // PanelRecorder still infers both 3x2 panels even though panel B is rotated 90 degrees.
+    layouts.prepare();
+    REQUIRE(layouts.panelCount() == 2);
+    CHECK(layouts.panel(0).rowLen == 3); CHECK(layouts.panel(0).rows == 2); CHECK(layouts.panel(0).plainRows);
+    CHECK(layouts.panel(1).rowLen == 3); CHECK(layouts.panel(1).rows == 2); CHECK(layouts.panel(1).plainRows);
+    layouts.removeChild(&b);
+    layouts.removeChild(&a);
+}
+
+TEST_CASE("Per-layout 270-degree rotation, mirror, and strip beside a panel keep child box corners anchored") {
+    mm::Layouts layouts;
+    mm::PanelLayout panel;
+    panel.panelWidth = 4; panel.panelHeight = 2; panel.snake = false;
+    panel.rotate = mm::kRot270;
+    panel.mirror = mm::kMirrorX;
+    mm::SingleRowLayout strip;
+    strip.width = 4; strip.yPosition = 5;
+    strip.positionX = 4;
+    strip.mirror = mm::kMirrorX;
+    layouts.addChild(&panel);
+    layouts.addChild(&strip);
+
+    const auto out = collectTagged(layouts);
+    REQUIRE(out.size() == 12);
+    // 4x2 rotated 270 CW: (0,0) -> (0,3), (3,0) -> (0,0), (0,1) -> (1,3); mirrored X across 2-wide box swaps x=0 and x=1.
+    CHECK(out[0].x == 1); CHECK(out[0].y == 3);
+    CHECK(out[3].x == 1); CHECK(out[3].y == 0);
+    CHECK(out[4].x == 0); CHECK(out[4].y == 3);
+    // SingleRow at yPosition=5, shifted +4 in X and mirrored X around its own [0..3]x[5..5] box stays at y=5.
+    CHECK(out[8].x == 7);  CHECK(out[8].y == 5);
+    CHECK(out[11].x == 4); CHECK(out[11].y == 5);
+    layouts.removeChild(&strip);
+    layouts.removeChild(&panel);
+}
+
+TEST_CASE("Layouts container whole-wall rotate, mirror, and inscribed circle/ellipse mask outside pixels as real-coordinate gaps") {
+    mm::Layouts layouts;
+    mm::PanelsLayout wall;
+    wall.horizontalPanels = 2; wall.verticalPanels = 1;
+    wall.panelWidth = 4; wall.panelHeight = 4; wall.snake = false;
+    layouts.addChild(&wall);
+
+    // Whole-wall 90 deg rotation turns an 8x4 wall into 4x8 while preserving both 4x4 panels.
+    layouts.rotate = mm::kRot90;
+    layouts.prepare();
+    REQUIRE(layouts.panelCount() == 2);
+    CHECK(layouts.panel(0).rowLen == 4); CHECK(layouts.panel(0).rows == 4); CHECK(layouts.panel(0).plainRows);
+    CHECK(layouts.panel(1).rowLen == 4); CHECK(layouts.panel(1).rows == 4); CHECK(layouts.panel(1).plainRows);
+    const auto rotOut = collectTagged(layouts);
+    REQUIRE(rotOut.size() == 32);
+    CHECK(rotOut[0].x == 3); CHECK(rotOut[0].y == 0);    // (0,0) -> (3,0)
+    CHECK(rotOut[16].x == 3); CHECK(rotOut[16].y == 4);  // panel 1's (4,0) -> (3,4)
+
+    layouts.rotate = mm::kRot0;
+    layouts.mirror = mm::kMirrorX;
+    const auto mirrored = collectTagged(layouts);
+    REQUIRE(mirrored.size() == 32);
+    CHECK(mirrored[0].x == 7); CHECK(mirrored[0].y == 0);
+    CHECK(mirrored[16].x == 3); CHECK(mirrored[16].y == 0);
+    layouts.mirror = mm::kMirrorNone;
+
+    // Whole-wall circle inscribed in 8x4 (diameter 4 centered at (4, 2)) masks wings as gaps with real coordinates.
+    layouts.rotate = mm::kRot0;
+    layouts.shape = mm::kShapeCircle;
+    CHECK(layouts.hasGaps());
+    layouts.prepare();
+    REQUIRE(layouts.panelCount() == 2);
+    CHECK(layouts.panel(0).rowLen == 4); CHECK(layouts.panel(0).rows == 4); CHECK(layouts.panel(0).plainRows);
+    const auto circOut = collectTagged(layouts);
+    REQUIRE(circOut.size() == 32);
+    CHECK(std::count_if(circOut.begin(), circOut.end(), [](const TaggedSample& s) { return s.gap; }) == 20);
+    CHECK(circOut[0].gap);   CHECK(circOut[0].x == 0); CHECK(circOut[0].y == 0);   // far left corner masked
+    CHECK_FALSE(circOut[7].gap);  CHECK(circOut[7].x == 3); CHECK(circOut[7].y == 1);  // near center (3,1) lit
+    CHECK_FALSE(circOut[20].gap); CHECK(circOut[20].x == 4); CHECK(circOut[20].y == 1); // near center (4,1) lit
+
+    // Ellipse inscribed in 8x4 lights the left/right midpoints (0,1) and masks corners (0,0).
+    layouts.shape = mm::kShapeEllipse;
+    const auto ellOut = collectTagged(layouts);
+    CHECK(ellOut[0].gap);          // corner (0,0) outside ellipse
+    CHECK_FALSE(ellOut[4].gap);    // (0,1): dx2=-7, dy2=-1 -> 49*16 + 1*64 = 848 <= 1024 -> inside
+    CHECK_FALSE(ellOut[2].gap);    // top midpoint (2,0): dx2=-3, dy2=-3 -> 9*16 + 9*64 = 720 <= 1024 -> inside
+
+    // Layer drops outside gaps in its LUT while preserving the 8x4 physical box.
+    mm::Layer layer;
+    layer.setLayouts(&layouts);
+    layer.prepare();
+    CHECK(layer.width() == 8);
+    CHECK(layer.height() == 4);
+    CHECK(layer.lut().hasLUT());
+    int cornerHits = 0, insideHits = 0;
+    layer.lut().forEachDestination(0, [&](mm::nrOfLightsType) { cornerHits++; });   // (0,0) masked outside ellipse
+    layer.lut().forEachDestination(2, [&](mm::nrOfLightsType) { insideHits++; });   // (2,0) inside ellipse
+    CHECK(cornerHits == 0);
+    CHECK(insideHits == 1);
+    layer.release();
+    layouts.removeChild(&wall);
+}
+
 TEST_CASE("Layouts hides partial panel records after allocation failure and retries on prepare") {
     struct RestoreAlloc { ~RestoreAlloc() { mm::platform::setTestMaxAllocBlock(0); } } restore;
     mm::Layouts layouts;
@@ -306,4 +551,93 @@ TEST_CASE("a Panels stack with rotateP records each rotated panel as its own pan
         CHECK(p.plainRows);
     }
     layouts.removeChild(&stack);
+}
+
+TEST_CASE("Layout placement turns a Ring around its own box and preserves wire order") {
+    mm::RingLayout ring;
+    ring.centerX = 20;
+    ring.centerY = 30;
+    mm::Layouts layouts;
+    layouts.addChild(&ring);
+    const auto original = collectTagged(layouts);
+    REQUIRE(original.size() > 1);
+    const auto x = std::min_element(original.begin(), original.end(), [](auto a, auto b) { return a.x < b.x; })->x;
+    const auto [lowY, highY] = std::minmax_element(original.begin(), original.end(), [](auto a, auto b) { return a.y < b.y; });
+    ring.rotate = mm::kRot90;
+    ring.positionX = 5;
+    const auto rotated = collectTagged(layouts);
+    REQUIRE(rotated.size() == original.size());
+    for (size_t i = 0; i < rotated.size(); i++) {
+        CHECK(rotated[i].idx == original[i].idx);
+        CHECK(rotated[i].x == x + 5 + highY->y - original[i].y);
+        CHECK(rotated[i].y == lowY->y + original[i].x - x);
+    }
+    layouts.removeChild(&ring);
+}
+
+TEST_CASE("Out-of-range placement preserves dark slots and refuses the recorded panel geometry") {
+    mm::SingleRowLayout row;
+    row.width = 4;
+    row.positionX = std::numeric_limits<mm::lengthType>::max() - 2;
+    mm::Layouts layouts;
+    layouts.addChild(&row);
+    layouts.prepare();
+    CHECK_FALSE(layouts.panelPositionsValid());
+    CHECK(layouts.panelCount() == 0);
+    const auto out = collectTagged(layouts);
+    REQUIRE(out.size() == 4);
+    CHECK_FALSE(out[1].gap);
+    CHECK(out[2].gap);
+    CHECK(out[3].gap);
+    CHECK(out[3].idx == 3);
+    layouts.removeChild(&row);
+}
+
+TEST_CASE("Ellipse containment is exact across the full coordinate range") {
+    using Limits = std::numeric_limits<mm::lengthType>;
+    const mm::LayoutBox square{Limits::min(), Limits::min(), Limits::max(), Limits::max(), true};
+    CHECK_FALSE(mm::wallShapeContains(mm::kShapeEllipse, square, Limits::max(), Limits::max()));
+    CHECK(mm::wallShapeContains(mm::kShapeEllipse, square, Limits::max(), 0));
+    auto unequal = square;
+    unequal.maxY--;
+    CHECK_FALSE(mm::wallShapeContains(mm::kShapeEllipse, unequal, Limits::min(), Limits::min()));
+    CHECK(mm::wallShapeContains(mm::kShapeEllipse, unequal, Limits::max(), 0));
+    CHECK_FALSE(mm::wallShapeContains(mm::kShapeEllipse, unequal, 0, Limits::max()));
+}
+
+namespace {
+
+// Counts four lights but places two, as a layout whose walk falls short of its count does.
+struct ShortLayout : mm::LayoutBase {
+    mm::nrOfLightsType lightCount() const override { return 4; }
+    void placeLights(const mm::CoordSink& sink) const override {
+        mm::LightEmitter e{&sink, lightCount()};
+        e.addLight(0, 0, 0);
+        e.addLight(1, 0, 0);
+    }
+};
+
+}  // namespace
+
+// A layout's range is what it counts, so the next layout starts at the same index in the counting pass and the emitting pass.
+TEST_CASE("A layout that places fewer lights than it counts still takes its whole range, so the next one keeps its index") {
+    ShortLayout shortOne;
+    mm::GridLayout grid;
+    grid.width = 2; grid.height = 1; grid.depth = 1;
+    shortOne.positionY = 1;
+    mm::Layouts layouts;
+    layouts.addChild(&shortOne);
+    layouts.addChild(&grid);
+    REQUIRE(layouts.totalLightCount() == 6);
+    std::vector<mm::nrOfLightsType> gridIdx;
+    struct Ctx { std::vector<mm::nrOfLightsType>* out; } ctx{&gridIdx};
+    layouts.placeLights(mm::CoordSink{
+        [](void* c, mm::nrOfLightsType idx, mm::lengthType, mm::lengthType y, mm::lengthType) {
+            if (y == 0) static_cast<Ctx*>(c)->out->push_back(idx);   // the grid's row; the short layout sits at y 1
+        }, nullptr, &ctx});
+    REQUIRE(gridIdx.size() == 2);
+    CHECK(gridIdx[0] == 4);
+    CHECK(gridIdx[1] == 5);
+    layouts.removeChild(&grid);
+    layouts.removeChild(&shortOne);
 }

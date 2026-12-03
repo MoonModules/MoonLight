@@ -8,6 +8,7 @@
 #include "light/moonlive/MoonLiveLayout.h"
 #include "light/layers/Layer.h"
 #include "light/layouts/Layouts.h"
+#include "light/layouts/GridLayout.h"
 
 #include <cstring>
 #include <filesystem>
@@ -193,6 +194,128 @@ TEST_CASE("the factory layouts stacked128.mll and stacked128_round.mll declare t
         checkTwoPanels(group, 128, 64);
         group.removeChild(&layout);
     }
+}
+
+TEST_CASE("MoonLiveLayout takes the same placement controls as every layout and places its rotated slots beside a Grid") {
+    const char* src =
+        "class Strip3x2 {\n"
+        "  byte calls = 0;\n"
+        "  void defineControls() { addControl(\"calls\", calls, 0, 255); }\n"
+        "  void placeLights() { calls = calls + 1;\n"
+        "    for (int y = 0; y < 2; y = y + 1) {\n"
+        "      for (int x = 0; x < 3; x = x + 1) { addLight(x, y, 0); }\n"
+        "    }\n"
+        "    nextPanel();\n"
+        "  }\n"
+        "}\n";
+    MoonLiveLayout layout;
+    layout.defineControls();
+    layout.setScript(mmWriteScript(src));
+    layout.prepare();
+    // Placement controls survive MoonLiveLayout's rebuildControls() at prepare() time.
+    auto find = [&](const char* name) -> const ControlDescriptor* {
+        for (uint8_t i = 0; i < layout.controls().count(); i++)
+            if (std::strcmp(layout.controls()[i].name, name) == 0) return &layout.controls()[i];
+        return nullptr;
+    };
+    for (const char* name : LayoutBase::kPlacementControls) {
+        const auto* c = find(name);
+        REQUIRE(c);
+        CHECK(c->minMode == mm::kModeExpert);
+    }
+    const auto* calls = find("calls");
+    REQUIRE(calls);
+    CHECK(find("rotate")->ptr == &layout.rotate);
+    CHECK(find("positionX")->ptr == &layout.positionX);
+    auto& count = *static_cast<uint8_t*>(calls->ptr);
+    const CoordSink sink{[](void*, nrOfLightsType, lengthType, lengthType, lengthType) {}, nullptr, nullptr};
+    layout.positionX = 10;
+    count = 0;
+    LightEmitter{&sink}.placePlaced(layout);
+    CHECK(count == 2);   // the count that sizes its range, then the emit
+    layout.rotate = kRot90;
+    count = 0;
+    LightEmitter{&sink}.placePlaced(layout);
+    CHECK(count == 3);   // a rotated layout measures its box first
+
+    layout.positionY = 5;
+    Layouts group;
+    GridLayout grid;
+    grid.width = 2;
+    grid.height = 2;
+    group.addChild(&layout);
+    group.addChild(&grid);
+    group.prepare();
+    REQUIRE(group.panelCount() == 2);
+    CHECK(group.panel(0).rowLen == 3);
+    CHECK(group.panel(0).rows == 2);
+    CHECK(group.panel(0).plainRows);
+    CHECK(group.panel(1).start == 6);
+    struct Pt { mm::lengthType x, y; };
+    std::vector<Pt> pts;
+    group.placeLights(mm::CoordSink{
+        [](void* c, mm::nrOfLightsType, mm::lengthType x, mm::lengthType y, mm::lengthType) {
+            static_cast<std::vector<Pt>*>(c)->push_back({x, y});
+        }, nullptr, &pts});
+    REQUIRE(pts.size() == 10);
+    CHECK(pts[6].x == 0); CHECK(pts[6].y == 0);
+    CHECK(pts[0].x == 11); CHECK(pts[0].y == 5);   // (0,0) rotated 90 CW in 3x2 -> (1,0) + (10,5)
+    CHECK(pts[2].x == 11); CHECK(pts[2].y == 7);   // (2,0) -> (1,2) + (10,5)
+    CHECK(pts[3].x == 10); CHECK(pts[3].y == 5);   // (0,1) -> (0,0) + (10,5)
+    group.removeChild(&grid);
+    group.removeChild(&layout);
+}
+
+// A placement control's name means one thing on every layout, so a script that declares one is refused rather than given a second name.
+TEST_CASE("A MoonLive layout that declares a placement control's name is refused and places no lights") {
+    MoonLiveLayout layout;
+    layout.defineControls();
+    layout.setScript(mmWriteScript(
+        "class Clash { byte rotate = 2; byte cols = 4; "
+        "void defineControls() { addControl(\"rotate\", rotate, 0, 3); addControl(\"cols\", cols, 1, 8); } "
+        "void placeLights() { addLight(0, 0, 0); } }"));
+    layout.prepare();
+    REQUIRE(layout.status() != nullptr);
+    CHECK(layout.severity() == MoonModule::Severity::Error);
+    CHECK(std::strstr(layout.status(), "placement control's name") != nullptr);
+    CHECK(layout.lightCount() == 0);
+    unsigned placed = 0;
+    layout.placeLights(CoordSink{[](void* c, nrOfLightsType, lengthType, lengthType, lengthType) { ++*static_cast<unsigned*>(c); },
+                                 nullptr, &placed});
+    CHECK(placed == 0);
+    unsigned rotates = 0, cols = 0;
+    for (uint8_t i = 0; i < layout.controls().count(); i++) {
+        if (std::strcmp(layout.controls()[i].name, "rotate") == 0) rotates++;
+        if (std::strcmp(layout.controls()[i].name, "cols") == 0) cols++;
+    }
+    CHECK(rotates == 1);   // only the placement control
+    CHECK(cols == 0);      // none of the refused script's controls
+}
+
+// A marker closes the lights since the previous one, so a script that starts with nextPanel() closes the Grid before it as its own panel.
+TEST_CASE("A leading MoonLive panel marker closes the previous layout's lights as their own panel") {
+    GridLayout grid;
+    grid.width = grid.height = 8;
+    MoonLiveLayout script;
+    script.positionY = 8;
+    script.defineControls();
+    script.setScript(mmWriteScript(
+        "class BottomHalf { void placeLights() { nextPanel(); "
+        "for (int y = 0; y < 8; y = y + 1) { "
+        "for (int x = 0; x < 8; x = x + 1) { addLight(x, y, 0); } } "
+        "nextPanel(); nextPanel(); } }"));
+    script.prepare();
+
+    Layouts group;
+    group.addChild(&grid);
+    group.addChild(&script);
+    group.prepare();
+    REQUIRE(group.panelCount() == 2);   // the empty run after the last marker records nothing
+    CHECK(group.panel(0).count == 64);
+    CHECK(group.panel(0).rowLen == 8);
+    CHECK(group.panel(1).start == 64);
+    CHECK(group.panel(1).count == 64);
+    CHECK(group.panel(1).rows == 8);
 }
 
 #endif  // MM_MOONLIVE_HAS_HOST_JIT

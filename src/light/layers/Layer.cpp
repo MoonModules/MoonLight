@@ -2,6 +2,7 @@
 
 #include "light/layers/Layer.h"
 
+#include <algorithm>  // std::max
 #include <cstdint>  // INT32_MAX: the bound on the warp's 16.16 steps
 #include <cstdio>
 #include <cstring>  // std::memcpy, std::memset
@@ -38,19 +39,32 @@ void Layer::prepare() {
         setDynamicBytes({});
         // Clear the status string AND the flag: a stale flag reports a LUT already freed.
         lutSkipped_ = false;
+        masksSlots_ = false;
         clearStatus();
         return;   // applyState() recurses to the effects next
     }
 
-    // A gap counts toward the box, occupying a real position, so one callback handles both.
-    struct DimCtx { lengthType maxX, maxY, maxZ; };
-    DimCtx dctx{0, 0, 0};
-    layouts_->placeLights(CoordSink{[](void* ctx, nrOfLightsType, lengthType x, lengthType y, lengthType z) {
-        auto* d = static_cast<DimCtx*>(ctx);
-        if (x > d->maxX) d->maxX = x;
-        if (y > d->maxY) d->maxY = y;
-        if (z > d->maxZ) d->maxZ = z;
-    }, nullptr, &dctx});
+    // Both lights and gaps count toward the box, each at its real position; a placement out of range carries none.
+    struct DimCtx {
+        lengthType maxX = 0, maxY = 0, maxZ = 0;
+        bool hasGaps = false;
+        void include(lengthType x, lengthType y, lengthType z) {
+            if (!validLayoutSlot(x, y, z)) return;
+            maxX = std::max(maxX, x);
+            maxY = std::max(maxY, y);
+            maxZ = std::max(maxZ, z);
+        }
+    } dctx;
+    layouts_->placeLights(CoordSink{
+        [](void* ctx, nrOfLightsType, lengthType x, lengthType y, lengthType z) {
+            static_cast<DimCtx*>(ctx)->include(x, y, z);
+        },
+        [](void* ctx, nrOfLightsType, lengthType x, lengthType y, lengthType z) {
+            auto* d = static_cast<DimCtx*>(ctx);
+            d->hasGaps = true;
+            d->include(x, y, z);
+        }, &dctx});
+    masksSlots_ = dctx.hasGaps || layouts_->hasGaps();
     physicalWidth_ = dctx.maxX + 1;
     physicalHeight_ = dctx.maxY + 1;
     physicalDepth_ = dctx.maxZ + 1;
@@ -246,22 +260,23 @@ void Layer::rebuildLUT() {
     width_ = logical.x; height_ = logical.y; depth_ = logical.z;
 
     const Coord3D phys{physicalWidth_, physicalHeight_, physicalDepth_};
-    const nrOfLightsType boxCount    = cellCount(phys);
-    const nrOfLightsType logicalCount = cellCount(logical);
-    const nrOfLightsType driverCount = physicalLightCount();   // == Layouts::totalLightCount()
-    const bool dense = (driverCount == boxCount);
-    // A gap fills a cell but must not receive its color, so the identity map is wrong here.
-    const bool anyGap = layouts_ && layouts_->hasGaps();
+    const uint64_t physCells    = exactCellCount(phys);
+    const uint64_t logicalCells = exactCellCount(logical);
+    constexpr uint64_t kMaxCells = std::numeric_limits<nrOfLightsType>::max();
+    const nrOfLightsType boxCount     = LayoutBase::clampedCount(physCells);
+    const nrOfLightsType logicalCount = LayoutBase::clampedCount(logicalCells);
+    const nrOfLightsType driverCount  = physicalLightCount();   // == Layouts::totalLightCount()
+    const bool dense = (physCells == driverCount);
 
-    // The frame-rate floor for the common case: box cell i is driver light i. Keep it first.
-    if (staticCount_ == 0 && dense && !anyGap && isNaturalOrder()) {
+    // Dense wire-order layouts can copy directly. A gap must stay dark through a mapping.
+    if (staticCount_ == 0 && dense && !masksSlots_ && isNaturalOrder()) {
         lut_.setIdentity(boxCount);
         allocateBuffer(boxCount);
         return;
     }
 
     // Each physical light contributes at most one destination, so driverCount is the ceiling.
-    if (!buildFoldedLUT(logical, logicalCount, driverCount)) {
+    if (logicalCells > kMaxCells || !buildFoldedLUT(logical, logicalCount, driverCount)) {
         // Degrade to identity rather than crashing, at the cost of lighting a gapped layout.
         lutSkipped_ = true;
         setStatus("modifier mapping skipped: not enough memory", Severity::Warning);
@@ -353,6 +368,7 @@ uint8_t Layer::requiredChannels() const {
 }
 
 bool Layer::tryAllocate(nrOfLightsType count) {
+    if (channelsPerLight_ == 0 || static_cast<size_t>(count) > std::numeric_limits<size_t>::max() / channelsPerLight_) return false;
     if (!buffer_.holds(count, channelsPerLight_) && !canAllocate(static_cast<size_t>(count) * channelsPerLight_)) return false;
     if (buffer_.allocate(count, channelsPerLight_)) return true;
     // allocate refused despite the canAllocate check, so degrade
@@ -367,15 +383,16 @@ nrOfLightsType Layer::halveBox() {
     depth_ = depth_ > 1 ? depth_ / 2 : 1;
     std::printf("  DEGRADE  buffer too large, reducing to %dx%dx%d\n",
                 static_cast<int>(width_), static_cast<int>(height_), static_cast<int>(depth_));
-    return static_cast<nrOfLightsType>(width_) * height_ * depth_;
+    return cellCount({width_, height_, depth_});
 }
 
 void Layer::allocateBuffer(nrOfLightsType count) {
     // Widened before the allocation: changing the width afterwards resizes it under its holder.
     if (const uint8_t need = requiredChannels(); need > channelsPerLight_) channelsPerLight_ = need;
 
-    // Try to allocate buffer, halve dimensions if needed
     bool reduced = false;
+    constexpr uint64_t kMaxCells = std::numeric_limits<nrOfLightsType>::max();
+    while (exactCellCount({width_, height_, depth_}) > kMaxCells) { count = halveBox(); reduced = true; }
     while (count > 0) {
         if (tryAllocate(count)) {
             setDynamicBytes(buffer_.heap() + lut_.heap());
@@ -384,11 +401,10 @@ void Layer::allocateBuffer(nrOfLightsType count) {
         }
         count = halveBox();
         reduced = true;
-        if (width_ <= 8 && height_ <= 8) break; // minimum
+        if (atMinimumBox()) break; // minimum
     }
     if (!buffer_.allocate(count, channelsPerLight_)) {
-        std::printf("  DEGRADE  buffer_.allocate failed at minimum size %u\n",
-                    static_cast<unsigned>(count));
+        std::printf("  DEGRADE  buffer_.allocate failed at minimum size %u\n", static_cast<unsigned>(count));
         setStatus("buffer allocation failed: not enough memory", Severity::Error);
     } else if (reduced) {
         setStatus("buffer reduced: not enough memory", Severity::Warning);

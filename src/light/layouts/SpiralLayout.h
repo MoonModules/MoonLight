@@ -27,7 +27,7 @@ public:
     lengthType height = 25;
 
     /// The controls a user sets on the card.
-    void defineControls() override {
+    void defineLayoutControls() override {
         controls_.addControl("ledCount",     ledCount,     1, 2048);
         controls_.addControl("bottomRadius", bottomRadius, 1, 100);
         controls_.addControl("height",       height,       1, 200);

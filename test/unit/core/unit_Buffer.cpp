@@ -100,3 +100,11 @@ TEST_CASE("Buffer allocate with zero returns false") {
     CHECK(buf.count() == 0);
     CHECK(buf.channelsPerLight() == 0);
 }
+
+// A light of zero channels has no bytes to send, so the buffer refuses it rather than allocating an empty frame.
+TEST_CASE("Buffer refuses zero channels per light and holds no frame") {
+    mm::Buffer buf;
+    CHECK_FALSE(buf.allocate(16, 0));
+    CHECK(buf.data() == nullptr);
+    CHECK(buf.bytes() == 0);
+}

@@ -12,6 +12,12 @@ namespace mm {
 ///
 /// @attribution Boustrophedon
 ///
+/// @guide
+///
+/// ## Reading the panel order off your wall
+///
+/// Where the data enters sets the start corner: on the right `X++P` goes off, at the bottom `Y++P` goes off. A cable going sideways to the second panel is rows first. A row starting where the last one ended is `snakeP`. `rotateP` turns every second pass of panels 180 degrees.
+///
 /// @technical
 ///
 /// Both walks are @ref PanelLayout objects: one over the grid of panels, and at each cell one offset by its tile. The panels tile edge to edge into one matrix.
@@ -46,7 +52,7 @@ public:
     bool       snake       = true;
 
     /// The controls a user sets on the card.
-    void defineControls() override {
+    void defineLayoutControls() override {
         // The panel grid, the outer walk.
         controls_.addControl("horizontalPanels", horizontalPanels, 1, 32);
         controls_.addControl("verticalPanels",   verticalPanels,   1, 32);
@@ -96,19 +102,26 @@ public:
         panel.incX = incX;
         panel.incY = incY;
         panel.snake = snake;
-        // Each cell of the grid walk places one whole panel at its tile; odd passes rotate 180 degrees when rotateP is set.
+        // Each cell of the grid walk places one whole panel at its tile; every second pass, counted from where the chain starts, turns 180 degrees when rotateP is set.
         struct Tiler {
             LightEmitter* e;
             const PanelLayout* panel;
             lengthType w, h;
             bool rotate, yx;
+            lengthType passesX, passesY;   ///< panels across and down, to count passes from the start corner
+            bool incX, incY;
+            bool rotated(lengthType px, lengthType py) const {
+                const lengthType pass = yx ? (incX ? px : static_cast<lengthType>(passesX - 1 - px))
+                                           : (incY ? py : static_cast<lengthType>(passesY - 1 - py));
+                return rotate && (pass & 1);
+            }
         };
-        Tiler tiler{&e, &panel, panelWidth, panelHeight, rotateP, wiringOrderP == 1};
+        Tiler tiler{&e, &panel, panelWidth, panelHeight, rotateP, wiringOrderP == 1, horizontalPanels, verticalPanels, incXP, incYP};
         grid.placeLights(CoordSink{[](void* c, nrOfLightsType, lengthType px, lengthType py, lengthType) {
             auto* t = static_cast<Tiler*>(c);
             const lengthType ox = static_cast<lengthType>(px * t->w);
             const lengthType oy = static_cast<lengthType>(py * t->h);
-            if (!t->rotate || (((t->yx ? px : py) & 1) == 0)) {
+            if (!t->rotated(px, py)) {
                 t->e->place(*t->panel, ox, oy);
                 return;
             }

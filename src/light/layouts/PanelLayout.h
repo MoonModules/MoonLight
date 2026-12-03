@@ -13,7 +13,7 @@ namespace mm {
 ///
 /// @technical
 ///
-/// The outer walk never snakes; the inner one reverses on an odd outer value when snake is on, as a grid's serpentine does.
+/// The outer walk runs straight; the inner one reverses on every second pass when snake is on, so the first pass runs the way its increment says, as a grid's serpentine does.
 class PanelLayout : public LayoutBase {
 public:
     /// The panel's width in lights.
@@ -33,7 +33,7 @@ public:
     bool snake = true;
 
     /// The controls a user sets on the card.
-    void defineControls() override {
+    void defineLayoutControls() override {
         // Geometry only, its ranges clamped to what the coordinate type holds.
         controls_.addControl("panelWidth",  panelWidth,  1, 512);
         controls_.addControl("panelHeight", panelHeight, 1, 512);
@@ -68,7 +68,7 @@ public:
     }
 
 private:
-    /// Visit every cell in wiring order until `visit` returns false. `wiringOrder` picks rows or columns first, the increments the direction per axis, and the outer walk never snakes while the inner one reverses on an odd outer value.
+    /// Visit every cell in wiring order until `visit` returns false. `wiringOrder` picks rows or columns first, the increments the direction per axis, and the outer walk runs straight while the inner one reverses on every second pass.
     template <typename Visit>
     static void forEachCell(lengthType width, lengthType height, uint8_t wiringOrder, bool incX, bool incY, bool snake, Visit&& visit) {
         // axes[0] is the outer axis and axes[1] the inner: "XY" walks y outer and x inner, "YX" the other way round.
@@ -82,8 +82,8 @@ private:
         const lengthType innerN = extent[innerAxis];
         for (lengthType oi = 0; oi < outerN; oi++) {
             const lengthType outerVal = inc[outerAxis] ? oi : static_cast<lengthType>(outerN - 1 - oi);
-            // The inner walk reverses when snaking on an odd outer value: reverse flips the increment.
-            const bool innerForward = inc[innerAxis] != (snake && (outerVal & 1));
+            // The inner walk reverses on every second pass when snaking, counted from where the walk starts, so the first pass follows its increment.
+            const bool innerForward = inc[innerAxis] != (snake && (oi & 1));
             for (lengthType ii = 0; ii < innerN; ii++) {
                 lengthType coord[2] = {0, 0};
                 coord[outerAxis] = outerVal;

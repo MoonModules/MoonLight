@@ -110,7 +110,7 @@ private:
         uint8_t* buf = owner_.buffer();
         if (!buf || !staging_) return;
         const uint32_t gen = layer ? layer->bufferGen() : 0;
-        // Nothing new and nobody else wrote the layer: our own tick's bump is the next generation, not someone else's write.
+        // Staging unchanged and the layer as we left it: our own tick's bump is the next generation, so the copy is skipped.
         if (!dirty_.load(std::memory_order_acquire) && layer && gen == lastGen_) { lastGen_ = gen + 1; return; }
         // By the layout's positions for a sender-mapped frame the layer maps, else as it is: row by row, or wiring order on an identity mapping.
         const size_t cpl = owner_.channelsPerLight();

@@ -313,7 +313,7 @@ public:
         }
         // Resolved ONCE: both single-layer branches need it, and an if-init shadowed the outer one.
         Layer* srcLayer = effects_ ? effects_->firstEnabledLayer() : layer_;
-        // A frame already in wiring order, which goes to the output as it is: one copy, whatever the layout.
+        // A frame already in wiring order, which goes to the output as it is: one copy, on a gapless layout.
         EffectBase* const wired = outputBuffer_.data() && srcLayer ? srcLayer->wiringSource() : nullptr;
         composite(srcLayer, wired);
         wiredLast_ = wired != nullptr;
