@@ -312,9 +312,11 @@ private:
     // One HUB75 line as wired: the GPIO and the ribbon name it carries.
     struct Line { int8_t gpio; const char* role; };
     static constexpr uint8_t kLineCount = 14;
+    static constexpr uint8_t kFirstAddrLine = 6;   ///< a, the first of the five address lines in ribbon order
+    static constexpr uint8_t kAddrLines = 5;       ///< a to e
 
     /// The set lines in ribbon order: the one home for which GPIOs this output holds, bounded to `addrBits` address lines.
-    uint8_t lines(Line* out, uint8_t addrBits = 5) const {
+    uint8_t lines(Line* out, uint8_t addrBits = kAddrLines) const {
         const Hub75Settings& settings = *owner_;
         const Line all[kLineCount] = {
             {settings.r1, "r1"}, {settings.g1, "g1"}, {settings.b1, "b1"},
@@ -324,8 +326,8 @@ private:
             {settings.clk, "clk"}, {settings.lat, "lat"}, {settings.oe, "oe"}};
         uint8_t n = 0;
         for (uint8_t i = 0; i < kLineCount; i++) {
-            const bool isAddr = (i >= 6 && i <= 10);
-            if (isAddr && (i - 6) >= addrBits) continue;
+            const bool unusedAddr = i >= kFirstAddrLine + addrBits && i < kFirstAddrLine + kAddrLines;
+            if (unusedAddr) continue;
             if (all[i].gpio >= 0) out[n++] = all[i];
         }
         return n;

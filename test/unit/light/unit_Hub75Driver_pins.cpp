@@ -171,47 +171,48 @@ TEST_CASE("PinsModule flags a HUB75 board line colliding with an LED lane") {
 
 namespace {
 
-void prepareMatrixPortal(lengthType rows, uint8_t badGpio, bool inputOnly, Hub75Driver& d,
-                         const char* scanLabel = nullptr) {
-    platform::GpioCapability cap;
-    if (inputOnly) cap.outputCapable = false;
-    else cap.reserved = true;
-    const ScopedGpioCapability held(badGpio, cap);
+// A MatrixPortal S3 driver on a 64-wide grid of `rows`, with `badGpio` unusable while it prepares; the rig owns the layout and layer the driver points at.
+struct MatrixPortalRig {
+    Layouts layouts; GridLayout grid; Layer layer; Hub75Driver d;
 
-    Layouts layouts; GridLayout grid; Layer layer;
-    grid.width = 64; grid.height = rows; grid.depth = 1;
-    layouts.addChild(&grid);
-    layer.setLayouts(&layouts);
-    layer.setChannelsPerLight(3);
-    layer.applyState();
-    d.setLayer(&layer);
-    d.defineControls();
-    selectBoard(d, "MatrixPortal S3");   // a=45, b=36, c=48, d=35, e=21
-    if (scanLabel) {
-        const int k = optionIndex(d, "scan", scanLabel);
-        REQUIRE(k >= 0);
-        d.scanSel = static_cast<uint8_t>(k);
+    MatrixPortalRig(lengthType rows, uint8_t badGpio, bool inputOnly, const char* scanLabel = nullptr) {
+        platform::GpioCapability cap;
+        if (inputOnly) cap.outputCapable = false;
+        else cap.reserved = true;
+        const ScopedGpioCapability held(badGpio, cap);
+
+        grid.width = 64; grid.height = rows; grid.depth = 1;
+        layouts.addChild(&grid);
+        layer.setLayouts(&layouts);
+        layer.setChannelsPerLight(3);
+        layer.applyState();
+        d.setLayer(&layer);
+        d.defineControls();
+        selectBoard(d, "MatrixPortal S3");   // a=45, b=36, c=48, d=35, e=21
+        if (scanLabel) {
+            const int k = optionIndex(d, "scan", scanLabel);
+            REQUIRE(k >= 0);
+            d.scanSel = static_cast<uint8_t>(k);
+        }
+        layouts.prepare();   // the Layouts container records the panels before any driver reads them, as the tree prepares it first
+        d.prepare();
     }
-    layouts.prepare();   // the Layouts container records the panels before any driver reads them, as the tree prepares it first
-    d.prepare();
-}
+};
 
 void checkRunning(lengthType rows, uint8_t badGpio, bool inputOnly, const char* expectedScan,
                   const char* scanLabel = nullptr) {
-    Hub75Driver d;
-    prepareMatrixPortal(rows, badGpio, inputOnly, d, scanLabel);
-    REQUIRE(d.status() != nullptr);
-    CHECK(d.severity() != MoonModule::Severity::Error);
-    CHECK(std::strstr(d.status(), expectedScan) != nullptr);
+    MatrixPortalRig rig(rows, badGpio, inputOnly, scanLabel);
+    REQUIRE(rig.d.status() != nullptr);
+    CHECK(rig.d.severity() != MoonModule::Severity::Error);
+    CHECK(std::strstr(rig.d.status(), expectedScan) != nullptr);
 }
 
 void checkRefused(lengthType rows, uint8_t badGpio, const char* expectedRole, const char* extra = nullptr) {
-    Hub75Driver d;
-    prepareMatrixPortal(rows, badGpio, false, d);
-    REQUIRE(d.status() != nullptr);
-    CHECK(d.severity() == MoonModule::Severity::Error);
-    CHECK(std::strstr(d.status(), expectedRole) != nullptr);
-    if (extra) CHECK(std::strstr(d.status(), extra) != nullptr);
+    MatrixPortalRig rig(rows, badGpio, false);
+    REQUIRE(rig.d.status() != nullptr);
+    CHECK(rig.d.severity() == MoonModule::Severity::Error);
+    CHECK(std::strstr(rig.d.status(), expectedRole) != nullptr);
+    if (extra) CHECK(std::strstr(rig.d.status(), extra) != nullptr);
 }
 
 }  // namespace
