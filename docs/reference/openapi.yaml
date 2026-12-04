@@ -803,7 +803,7 @@ components:
       properties:
         name: { type: string }
         type: { type: string }
-        value: { description: The current value; a stored password is the fixed mask `********`, an empty one `""`. }
+        value: { description: "The current value; a stored password is the fixed mask `********`, an empty one `\"\"`." }
         readonly: { type: boolean }
         hidden: { type: boolean }
         unit: { type: string, description: "A numeric's unit, such as ms or Hz, which a UI draws after the field; a read-only integer's suffix." }

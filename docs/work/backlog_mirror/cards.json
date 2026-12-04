@@ -30,6 +30,16 @@
   "number": null
  },
  {
+  "title": "Windows host: the device key file owner-only",
+  "area": "",
+  "module": "",
+  "kind": "",
+  "status": "",
+  "process": "",
+  "card": "https://github.com/users/MoonModules/projects/5?pane=issue&itemId=328645302",
+  "number": null
+ },
+ {
   "title": "`applyControlValue` should say whether the value changed (2026-10-03)",
   "area": "Core",
   "module": "",

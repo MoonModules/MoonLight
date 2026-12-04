@@ -84,7 +84,9 @@ TEST_CASE("the app's saved config carries every key MoonBase reads") {
     CHECK(mm::seal::isSealed(stored));
     uint8_t key[32];
     REQUIRE(mm::platform::deviceSecretKey(key));
-    REQUIRE(mm::seal::open(key, mm::firmware::kWifiPasswordSlot, stored, password, sizeof(password)));
+    char slot[mm::seal::kMaxSlotChars];
+    mm::firmware::wifiPasswordSlot(ssid, slot, sizeof(slot));
+    REQUIRE(mm::seal::open(key, slot, stored, password, sizeof(password)));
     CHECK(std::string(password) == "bench-password");
     int tx = 0;
     mm::configscrape::findInt(content.c_str(), "txPowerSetting", &tx);

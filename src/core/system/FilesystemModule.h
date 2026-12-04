@@ -90,6 +90,9 @@ public:
     /// Apply a written config file onto the running tree, so a restored backup needs no reboot.
     bool applyConfigFile(const char* path);
 
+    /// Seal in place every plain password config file `path` holds, walking it beside its module, before anything reads it: a written or older file then holds its passwords sealed. True when it rewrote the file.
+    bool sealWrittenConfig(const char* path);
+
     /// Queue a written config file, which the next tick applies on the render task.
     bool requestConfigApply(const char* path);
 
@@ -101,7 +104,9 @@ private:
     Scheduler* scheduler_ = nullptr;
     bool mounted_ = false;
     bool dirtyPending_ = false;
-    /// Which top-level module a config path names, or a negative number for none.
+    /// The scheduler index of the top-level module whose saved file `path` is, live-applied or not; -1 for any other path.
+    int typeIndexForConfigPath(const char* path);
+    /// Which top-level module a config path names when it applies a written file live, or a negative number for none.
     int moduleIndexForConfigPath(const char* path);
     std::atomic<uint32_t> pendingApplyMask_{0};   ///< one bit per module; the web task sets, the render tick consumes
     bool everSaved_ = false;       ///< false until the first successful save

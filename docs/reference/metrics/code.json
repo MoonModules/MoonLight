@@ -1,9 +1,9 @@
 {
  "#define used as a constant": 1,
  "(duplicated lines)": 3408,
- "(total)": 1604,
+ "(total)": 1603,
  "blocking call on the render path": 200,
- "complex function": 265,
+ "complex function": 264,
  "deeply nested": 97,
  "duplicated block": 784,
  "large file": 23,

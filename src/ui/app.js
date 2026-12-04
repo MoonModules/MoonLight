@@ -3127,10 +3127,10 @@ function createControl(moduleName, moduleType, ctrl, writeTo = (name, value) => 
         }
         case "filepath": return buildFilePathControl(row, label, key, moduleName, ctrl);
         case "password": {
-            // The state carries a fixed mask for a stored password: it is the placeholder, and the input stays empty until the user types.
+            // The placeholder says only whether a password is stored, the fixed mask; the input stays empty until the user types, and typed text stays in the input.
             const input = document.createElement("input");
             input.type = "password";
-            input.placeholder = ctrl.value || "";
+            input.placeholder = passwordPlaceholder(ctrl.value);
             if (ctrl.maxLength) { input.maxLength = ctrl.maxLength; sizeField(input, Math.min(Math.max(ctrl.maxLength, 6), 32)); }
             input.dataset.mid = moduleName;
             input.dataset.key = ctrl.name;
@@ -4460,6 +4460,9 @@ function buildListEntries(container, rows, details, openSet, opts) {
     }
 }
 
+// The mask when a password is stored, else empty: a value the page set itself after a send is the typed text, which stays out of the placeholder.
+function passwordPlaceholder(value) { return value ? "********" : ""; }
+
 // The hold-to-peek eye beside a password input, showing what was typed only while pressed.
 function peekButton(input) {
     const peek = document.createElement("button");
@@ -5073,7 +5076,7 @@ function updateModuleControls(mod) {
             case "password": {
                 // The peek button flips the input to type="text", so match either; the value stays the user's.
                 const input = queryByName(`input[data-mid="${cssEscape(mid)}"][data-key="${k}"]`, "data-mid", mid);
-                if (input) input.placeholder = ctrl.value || "";
+                if (input) input.placeholder = passwordPlaceholder(ctrl.value);
                 break;
             }
             case "select": {

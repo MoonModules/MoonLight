@@ -169,6 +169,8 @@
 #include <netioapi.h>   // MIB_IF_ROW2: sees a NIC a Hyper-V vSwitch hides from GetAdaptersAddresses
 #include <winhttp.h>    // https POST: Windows' own TLS, so the .exe needs no bundled library
 #include <bcrypt.h>     // BCryptGenRandom: randomBytes
+#include <fcntl.h>      // _O_EXCL: the device key created exclusively
+#include <sys/stat.h>   // _S_IREAD, _S_IWRITE
 #else
 #include <sys/socket.h>
 #include <sys/select.h>   // select: a receive task's wait over its UDP sockets
@@ -1888,14 +1890,22 @@ static bool readKeyFile(const std::filesystem::path& file, uint8_t out[32]) {
     return whole;
 }
 
-// A new key from the OS generator, written owner-only.
+// A new key from the OS generator, created exclusively and owner-only, so a second process starting on the same data folder reads the first one's key rather than replacing it.
 static bool makeKeyFile(const std::filesystem::path& file, uint8_t out[32]) {
     if (!randomBytes(out, 32)) return false;
-    FILE* f = openOwnerOnly(file.string().c_str());
-    if (!f) return false;
-    const bool ok = std::fwrite(out, 1, 32, f) == 32;
-    if (std::fclose(f) != 0 || !ok) { std::error_code rm; std::filesystem::remove(file, rm); return false; }
-    return true;
+#ifdef _WIN32
+    const int fd = _open(file.string().c_str(), _O_WRONLY | _O_CREAT | _O_EXCL | _O_BINARY, _S_IREAD | _S_IWRITE);
+#else
+    const int fd = ::open(file.string().c_str(), O_WRONLY | O_CREAT | O_EXCL, 0600);
+#endif
+    if (fd < 0) return errno == EEXIST && readKeyFile(file, out);
+#ifdef _WIN32
+    const bool ok = _write(fd, out, 32) == 32 && _close(fd) == 0;
+#else
+    const bool ok = ::write(fd, out, 32) == 32 && ::close(fd) == 0;
+#endif
+    if (!ok) { std::error_code rm; std::filesystem::remove(file, rm); }
+    return ok;
 }
 
 bool deviceSecretKey(uint8_t out[32]) {

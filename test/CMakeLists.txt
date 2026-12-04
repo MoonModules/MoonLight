@@ -331,7 +331,7 @@ add_executable(mm_tests
     unit/light/unit_Hub75Driver_output.cpp
     unit/light/unit_Hub75Driver_pins.cpp
     unit/light/unit_Hub75Encode.cpp
-    unit/light/unit_Hub75Drive.cpp
+    unit/light/unit_Hub75Driver_drive.cpp
     unit/light/unit_Hub75Canvas.cpp
     unit/light/unit_Hub75PiOutput.cpp
     unit/light/unit_Hub75PioOutput.cpp

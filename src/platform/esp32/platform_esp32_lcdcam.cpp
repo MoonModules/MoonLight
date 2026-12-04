@@ -25,7 +25,7 @@
 #include "hal/lcd_ll.h"                // the LCD_CAM low-level register API
 #include "hal/lcd_periph.h"            // soc_lcd_i80_signals: the GPIO-matrix signal indices
 #include "esp_private/gpio.h"          // gpio_func_sel: the IO-MUX select esp_lcd's GPIO setup uses
-#include "esp_private/periph_ctrl.h"   // PERIPH_RCC_ACQUIRE_ATOMIC / PERIPH_RCC_ATOMIC
+#include "esp_private/periph_ctrl.h"   // PERIPH_RCC_ACQUIRE_ATOMIC / PERIPH_RCC_RELEASE_ATOMIC / PERIPH_RCC_ATOMIC
 #include "esp_private/esp_clk_tree_common.h"  // esp_clk_tree_enable_src: power the LCD clock source
 
 namespace mm::platform::lcdcam {
@@ -243,7 +243,7 @@ void destroy(Core& c) {
     }
     // Release the bus-clock reference taken in initPeripheral: the peripheral powers down when the last holder, this core or an esp_lcd bus, lets go. Mirrors esp_lcd_del_i80_bus, esp_lcd_panel_io_i80.c:305.
     if (c.clockAcquired) {
-        PERIPH_RCC_ACQUIRE_ATOMIC(soc_lcd_i80_signals[kBusId].module, ref_count) {
+        PERIPH_RCC_RELEASE_ATOMIC(soc_lcd_i80_signals[kBusId].module, ref_count) {
             if (ref_count == 0) lcd_ll_enable_bus_clock(kBusId, false);
         }
         c.clockAcquired = false;

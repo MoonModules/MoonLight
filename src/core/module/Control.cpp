@@ -296,15 +296,29 @@ bool hasDefault(ControlType t) {
     return t != ControlType::Password;
 }
 
+// One home of the seal step: the device key, a fresh nonce, then the seal.
+static bool sealWithDeviceKey(const char* slot, const char* secret, char* out, size_t cap) {
+    uint8_t key[32], nonce[12];
+    const bool ok = platform::deviceSecretKey(key) && platform::randomBytes(nonce, sizeof(nonce))
+                    && seal::seal(key, nonce, slot, secret, out, cap);
+    seal::detail::wipe(key, sizeof(key));
+    return ok;
+}
+
+bool sealPlainSecret(const char* slot, const char* value, char* out, size_t cap) {
+    if (!value || !value[0] || std::strcmp(value, kPasswordMask) == 0 || seal::isSealed(value)) return false;
+    return sealWithDeviceKey(slot, value, out, cap);
+}
+
 void writeSealedSecret(JsonSink& sink, const char* slot, const char* secret) {
     if (!secret[0]) { sink.append("\"\""); return; }
-    uint8_t key[32], nonce[12];
     char sealed[seal::kSealedChars + 1];
-    const bool ok = platform::deviceSecretKey(key) && platform::randomBytes(nonce, sizeof(nonce))
-                    && seal::seal(key, nonce, slot, secret, sealed, sizeof(sealed));
-    seal::detail::wipe(key, sizeof(key));
-    if (!ok) std::printf("the password for %s could not be sealed (no device key, no random source, or over %u bytes): it is saved as typed\n", slot, static_cast<unsigned>(seal::kMaxSecretBytes));
-    sink.writeJsonString(ok ? sealed : secret);
+    const bool ok = sealWithDeviceKey(slot, secret, sealed, sizeof(sealed));
+    if (ok) { sink.writeJsonString(sealed); return; }
+    // Fail closed: the document is marked incomplete, so the save keeps the file it has and retries, and the password stays off the disk in plain text.
+    std::printf("the password for %s could not be sealed (no device key, no random source, or over %u bytes): the save waits\n", slot, static_cast<unsigned>(seal::kMaxSecretBytes));
+    sink.writeJsonString("");
+    sink.markIncomplete();
 }
 
 bool openStoredSecret(const char* slot, const char* value, char* out, size_t cap) {
@@ -312,10 +326,11 @@ bool openStoredSecret(const char* slot, const char* value, char* out, size_t cap
     uint8_t key[32];
     const bool keyed = platform::deviceSecretKey(key);
     const bool ok = keyed && seal::open(key, slot, value, out, cap);
+    const bool mine = keyed && seal::sealedFor(key, value);   // decided while the key is still in hand
     seal::detail::wipe(key, sizeof(key));
     if (ok) return true;
     if (cap) out[0] = '\0';
-    const char* why = !keyed ? "the device key cannot be read" : seal::sealedFor(key, value) ? "it was changed or belongs to another place" : "it was sealed by another device";
+    const char* why = !keyed ? "the device key cannot be read" : mine ? "it was changed or belongs to another place" : "it was sealed by another device";
     std::printf("the stored password for %s reads as none: %s\n", slot, why);
     return false;
 }
@@ -327,14 +342,14 @@ bool isPasswordMask(const char* json, const char* key) {
     return std::strcmp(probe, kPasswordMask) == 0;
 }
 
-// A Password written as the mask keeps the stored one; a sealed value opens for this control, plain text stands, and a validator sees the plain value before the write.
+// A Password written as the mask keeps the stored one; a sealed value opens for this control or is refused, plain text stands, and a validator sees the plain value before the write.
 static ApplyResult applyPassword(const ControlDescriptor& c, const char* json, const char* key) {
     if (isPasswordMask(json, key)) return ApplyResult::Ok;   // "unchanged"
     char value[seal::kSealedChars + 1] = {};
     mm::json::parseString(json, key, value, sizeof(value));
     char plain[seal::kMaxSecretBytes + 1] = {};
-    openStoredSecret(c.name, value, plain, sizeof(plain));
-    const bool valid = !c.validate || c.validate(plain);   // a rejected value leaves the stored one untouched
+    // A sealed value that fails to open is refused like any malformed value: the stored password stays.
+    const bool valid = openStoredSecret(c.name, value, plain, sizeof(plain)) && (!c.validate || c.validate(plain));
     if (valid) std::snprintf(static_cast<char*>(c.ptr), static_cast<size_t>(c.max > 0 ? c.max : 16), "%s", plain);
     seal::detail::wipe(plain, sizeof(plain));
     return valid ? ApplyResult::Ok : ApplyResult::Malformed;

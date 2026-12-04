@@ -100,7 +100,7 @@ public:
     uint8_t bitDepth = 6;
 
     /// The lowest refresh the panel may drop to, in Hz.
-    /// @guide Lower repeats the upper bit planes: a brighter wall and smoother fades, at less refresh. The status line shows the result.
+    /// @guide Lower repeats the upper planes, brighter with smoother fades; the default, and a setting no drive reaches, take the fastest drive.
     uint16_t minRefresh = kHub75MinRefreshMax;
 
     /// Parallel HUB75 ribbons driven at once.

@@ -680,7 +680,7 @@ export function cloneIdentity(files, targetFiles) {
     return { files: out, report };
 }
 
-const kSealed = /^enc1:([0-9a-f]{8}):/;   // a stored password sealed under a device key, its key check value first
+const kSealed = /^enc1:([0-9a-f]{8}):[A-Za-z0-9+/]{142}==$/;   // a stored password sealed under a device key (SecretSeal.h): its key check value, then 144 base64 characters
 
 /// The sealed passwords a parsed config file holds, each by its place and its key check value; a saved network's row named by its ssid.
 function sealedPasswords(node, at = "", out = []) {
@@ -699,6 +699,9 @@ function sealedPasswords(node, at = "", out = []) {
 async function restorePasswords(files, fetchFn, askPassword) {
     let keyCheck = "";
     try { keyCheck = (await (await fetchFn("/api/system")).json()).secretsKeyCheck || ""; } catch (_) {}
+    // Every sealed password would read as another device's and be emptied: stop before writing anything.
+    const anySealed = Object.entries(files).some(([p, c]) => p.startsWith("/.config/") && c.includes("enc1:"));
+    if (anySealed && !keyCheck) throw new Error("the device did not say which passwords it can open (/api/system): nothing was written, try the restore again");
     const entries = [];
     for (const [path, content] of Object.entries(files)) {
         if (!path.startsWith("/.config/") || !content.includes("enc1:")) continue;

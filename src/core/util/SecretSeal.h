@@ -15,6 +15,7 @@
 
 #include "core/system/Base64.h"
 
+#include <cctype>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -23,12 +24,14 @@ namespace mm::seal {
 
 constexpr size_t kMaxSecretBytes = 79;   ///< past WPA2's 64-character hex key, one byte short of the padded plaintext so a zero byte always ends it
 constexpr size_t kSealedChars = 158;     ///< "enc1:" + 8 hex + ":" + 144 base64
-constexpr size_t kMaxSlotChars = 32;     ///< the longest slot name the associated data carries
+constexpr size_t kMaxSlotChars = 64;     ///< the longest slot name the associated data carries: room for `WiFi.password|` and a 32-byte network name
 
 namespace detail {
 
 constexpr size_t kPlainBytes = 80;
-constexpr size_t kSealedBytes = 12 + kPlainBytes + 16;   // nonce, ciphertext, tag
+constexpr size_t kNonceBytes = 12;
+constexpr size_t kTagAt = kNonceBytes + kPlainBytes;       // nonce, then ciphertext, then the tag
+constexpr size_t kSealedBytes = kTagAt + 16;
 constexpr char kPrefix[] = "enc1:";
 /// The associated data for `slot`: "enc1|" and the slot's name, its length in `len`.
 inline void slotAad(const char* slot, uint8_t aad[5 + kMaxSlotChars], size_t& len) {
@@ -229,14 +232,21 @@ inline bool aeadDecrypt(const uint8_t key[32], const uint8_t nonce[12], const ui
 
 /// Whether `value` is in the sealed form, by its prefix alone.
 inline bool isSealed(const char* value) {
-    return value && std::strncmp(value, detail::kPrefix, sizeof(detail::kPrefix) - 1) == 0;
+    // The whole shape, so a plain password that happens to start with the prefix stays a plain password.
+    if (!value || std::strlen(value) != kSealedChars || std::strncmp(value, detail::kPrefix, sizeof(detail::kPrefix) - 1) != 0 || value[13] != ':') return false;
+    for (size_t i = 5; i < 13; i++)
+        if (!std::isxdigit(static_cast<unsigned char>(value[i]))) return false;
+    for (size_t i = 14; i < kSealedChars; i++)
+        if (base64Value(value[i]) < 0 && value[i] != '=') return false;
+    return true;
 }
 
 /// The key check value of `key` as 8 lowercase hex characters and a terminator.
 inline void keyCheck(const uint8_t key[32], char out[9]) {
-    const uint8_t zeroNonce[12] = {};
+    // Its own labeled nonce, apart from any sealing nonce, so the published bytes are no Poly1305 key a seal uses (domain separation).
+    static constexpr uint8_t kLabel[12] = {'k', 'e', 'y', ' ', 'c', 'h', 'e', 'c', 'k', ' ', 'v', '1'};
     uint8_t block[64];
-    detail::chachaBlock(key, 0, zeroNonce, block);
+    detail::chachaBlock(key, 0, kLabel, block);
     static constexpr char hex[] = "0123456789abcdef";
     for (int i = 0; i < 4; i++) { out[2 * i] = hex[block[i] >> 4]; out[2 * i + 1] = hex[block[i] & 15]; }
     out[8] = 0;
@@ -258,11 +268,11 @@ inline bool seal(const uint8_t key[32], const uint8_t nonce[12], const char* slo
     uint8_t plain[detail::kPlainBytes] = {};
     std::memcpy(plain, secret, len);
     uint8_t raw[detail::kSealedBytes];
-    std::memcpy(raw, nonce, 12);
+    std::memcpy(raw, nonce, detail::kNonceBytes);
     uint8_t aad[5 + kMaxSlotChars];
     size_t aadLen = 0;
     detail::slotAad(slot, aad, aadLen);
-    detail::aeadEncrypt(key, nonce, aad, aadLen, plain, sizeof(plain), raw + 12, raw + 12 + sizeof(plain));
+    detail::aeadEncrypt(key, nonce, aad, aadLen, plain, detail::kPlainBytes, raw + detail::kNonceBytes, raw + detail::kTagAt);
     detail::wipe(plain, sizeof(plain));
     std::memcpy(out, detail::kPrefix, 5);
     keyCheck(key, out + 5);
@@ -281,7 +291,7 @@ inline bool open(const uint8_t key[32], const char* slot, const char* value, cha
     uint8_t aad[5 + kMaxSlotChars];
     size_t aadLen = 0;
     detail::slotAad(slot, aad, aadLen);
-    if (!detail::aeadDecrypt(key, raw, aad, aadLen, raw + 12, sizeof(plain), raw + 12 + sizeof(plain), plain)) return false;
+    if (!detail::aeadDecrypt(key, raw, aad, aadLen, raw + detail::kNonceBytes, detail::kPlainBytes, raw + detail::kTagAt, plain)) return false;
     size_t len = 0;
     while (len < sizeof(plain) && plain[len]) len++;
     const bool fits = len < cap;

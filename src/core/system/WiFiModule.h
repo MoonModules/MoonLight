@@ -32,7 +32,7 @@ namespace mm {
 ///
 /// ## Connecting
 ///
-/// Connect joins a network at once. A network picked from those in range is saved only once it joined, and the card says why when it did not: "incorrect password", "network not found" or "no answer".
+/// Connect joins a network at once. A network picked from those in range is saved only once it joined, and the card says why when it did not: "password refused", "network not found" or "no answer".
 class WiFiModule : public MoonModule, public ListSource {
 public:
     /// No networks known yet.
@@ -283,6 +283,18 @@ public:
 
     /// Each saved row carries its network's password.
     bool listHoldsSecrets() const override { return true; }
+    /// A saved row's plain password sealed for its own network's slot.
+    bool sealSavedRow(mm::json::JsonDoc& doc, const char* rowPointer, const mm::json::JsonNode* row) const override {
+        // Read in place from the parsed nodes, so the frame holds only the slot, the sealed value and its pointer.
+        const mm::json::JsonNode* ssid = mm::json::member(doc, row, "ssid");
+        const mm::json::JsonNode* password = mm::json::member(doc, row, "password");
+        if (!password || password->type != mm::json::JsonType::String) return false;
+        char slot[seal::kMaxSlotChars], sealed[seal::kSealedChars + 1], pointer[96];
+        firmware::wifiPasswordSlot(ssid && ssid->type == mm::json::JsonType::String ? ssid->str : "", slot, sizeof(slot));
+        if (!sealPlainSecret(slot, password->str, sealed, sizeof(sealed))) return false;
+        std::snprintf(pointer, sizeof(pointer), "%s/password", rowPointer);
+        return mm::json::setString(doc, pointer, sealed);
+    }
 
     /// A row as the saved file keeps it: the name and password first, which is what MoonBase reads.
     void writeListRowSaved(JsonSink& sink, ListRow row, bool sealed) const override {
@@ -291,7 +303,9 @@ public:
         sink.appendf("{\"id\":%lu,\"ssid\":", static_cast<unsigned long>(r.id));
         sink.writeJsonString(r.ssid);
         sink.append(",\"password\":");
-        if (sealed) writeSealedSecret(sink, firmware::kWifiPasswordSlot, r.password);
+        char slot[seal::kMaxSlotChars];
+        firmware::wifiPasswordSlot(r.ssid, slot, sizeof(slot));
+        if (sealed) writeSealedSecret(sink, slot, r.password);
         else sink.writeJsonString(r.password);
         sink.appendf(",\"ipSettings\":%u", static_cast<unsigned>(r.ip.mode));
         for (uint8_t k = 0; k < 4; k++) {
@@ -374,9 +388,11 @@ public:
         }
         if (std::strcmp(field, "password") == 0) {
             if (isPasswordMask(valueJson, "value")) return true;   // the mask written back: the stored password stays
-            char value[seal::kSealedChars + 1] = {};
+            char value[seal::kSealedChars + 1] = {}, slot[seal::kMaxSlotChars], plain[sizeof(r.password)] = {};
             mm::json::parseString(valueJson, "value", value, sizeof(value));
-            openStoredSecret(firmware::kWifiPasswordSlot, value, r.password, sizeof(r.password));
+            firmware::wifiPasswordSlot(r.ssid, slot, sizeof(slot));
+            if (!openStoredSecret(slot, value, plain, sizeof(plain))) return false;   // a value that does not open here leaves the stored password
+            std::memcpy(r.password, plain, sizeof(plain));
             return true;
         }
         return setIpField(r, field, valueJson);
@@ -395,28 +411,18 @@ public:
         count_ = 0;
         const int n = mm::json::arraySize(doc, arr);
         for (int k = 0; k < n && k < kMaxKnown; k++) {
-            if (!grow()) break;
-            const mm::json::JsonNode* el = mm::json::element(doc, arr, k);
-            Row& r = rows_[count_ - 1];
-            r = Row{};
-            r.id = static_cast<uint32_t>(mm::json::readInt(mm::json::member(doc, el, "id"), 0));
-            mm::json::readString(mm::json::member(doc, el, "ssid"), r.ssid, sizeof(r.ssid));
-            char stored[seal::kSealedChars + 1] = {};
-            mm::json::readString(mm::json::member(doc, el, "password"), stored, sizeof(stored));
-            if (std::strcmp(stored, kPasswordMask) == 0) keepPassword(r, old, oldCount);
-            else openStoredSecret(firmware::kWifiPasswordSlot, stored, r.password, sizeof(r.password));
-            r.ip.mode = mm::json::readInt(mm::json::member(doc, el, "ipSettings"), ipsettings::kDhcp) == ipsettings::kStatic ? ipsettings::kStatic : ipsettings::kDhcp;
-            for (uint8_t q = 0; q < 4; q++) {
-                char text[16] = {};
-                mm::json::readString(mm::json::member(doc, el, ipsettings::kFields[q]), text, sizeof(text));
-                if (text[0]) parseDottedQuad(text, r.ip.address(q));
+            if (!grow()) {   // the whole list or none of it: the rows as they were, and a failure the caller sees
+                if (old) std::memcpy(rows_, old, oldCount * sizeof(Row));
+                count_ = oldCount;
+                platform::free(old);
+                return false;
             }
-            if (r.id == 0) r.id = nextId_;
-            if (r.id >= nextId_) nextId_ = r.id + 1;   // never reissue a saved id
+            readRow(doc, mm::json::element(doc, arr, k), rows_[count_ - 1], old, oldCount);
         }
         platform::free(old);
         return true;
     }
+
 
     /// Run a requested scan and keep its age on the card, without blocking: the scan's results arrive on a later tick.
     void tick1s() MM_NONBLOCKING override {
@@ -482,6 +488,32 @@ private:
         return true;
     }
 
+    /// One saved row from the file into `r`; a masked password keeps the one `old` holds for the same row.
+    void readRow(const mm::json::JsonDoc& doc, const mm::json::JsonNode* el, Row& r, const Row* old, uint8_t oldCount) {
+        r = Row{};
+        r.id = static_cast<uint32_t>(mm::json::readInt(mm::json::member(doc, el, "id"), 0));
+        mm::json::readString(mm::json::member(doc, el, "ssid"), r.ssid, sizeof(r.ssid));
+        char stored[seal::kSealedChars + 1] = {};
+        mm::json::readString(mm::json::member(doc, el, "password"), stored, sizeof(stored));
+        if (std::strcmp(stored, kPasswordMask) == 0) keepPassword(r, old, oldCount);
+        else openRowPassword(r, stored);
+        r.ip.mode = mm::json::readInt(mm::json::member(doc, el, "ipSettings"), ipsettings::kDhcp) == ipsettings::kStatic ? ipsettings::kStatic : ipsettings::kDhcp;
+        for (uint8_t q = 0; q < 4; q++) {
+            char text[16] = {};
+            mm::json::readString(mm::json::member(doc, el, ipsettings::kFields[q]), text, sizeof(text));
+            if (text[0]) parseDottedQuad(text, r.ip.address(q));
+        }
+        if (r.id == 0) r.id = nextId_;
+        if (r.id >= nextId_) nextId_ = r.id + 1;   // a saved id stays unique
+    }
+
+    /// Open a stored row password for its own network's slot; one that fails to open leaves the row's password empty.
+    static void openRowPassword(Row& r, const char* stored) {
+        char slot[seal::kMaxSlotChars];
+        firmware::wifiPasswordSlot(r.ssid, slot, sizeof(slot));
+        openStoredSecret(slot, stored, r.password, sizeof(r.password));
+    }
+
     /// A heap copy of the rows as they are, null for none; false when the copy is refused.
     bool snapshotRows(Row*& out) const {
         if (!count_) return true;
@@ -493,8 +525,16 @@ private:
     /// A password written as the mask becomes the one the same network held in `old`, empty when it held none.
     static void keepPassword(Row& r, const Row* old, uint8_t oldCount) {
         r.password[0] = '\0';
-        for (uint8_t o = 0; old && o < oldCount; o++)
-            if (std::strcmp(old[o].ssid, r.ssid) == 0) { std::memcpy(r.password, old[o].password, sizeof(r.password)); return; }
+        // The same row first, by its id and name, so two rows of one name keep their own passwords; else the one row of that name.
+        const Row* match = nullptr;
+        uint8_t byName = 0;
+        for (uint8_t o = 0; old && o < oldCount; o++) {
+            if (std::strcmp(old[o].ssid, r.ssid) != 0) continue;
+            if (r.id && old[o].id == r.id) { match = &old[o]; break; }
+            byName++;
+            if (!match) match = &old[o];
+        }
+        if (match && (match->id == r.id || byName == 1)) std::memcpy(r.password, match->password, sizeof(r.password));
     }
 
     /// One of a row's IP settings: the mode, or an address, which is refused rather than stored as zero when it does not parse.

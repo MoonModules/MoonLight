@@ -58,6 +58,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 
 namespace mm::firmware {
@@ -138,8 +139,10 @@ inline constexpr const char* kMigratedNetworkKey  = "net";
 /// Where the device keeps its secret key, which the app makes and MoonBase reads to open the sealed WiFi passwords (SecretSeal.h): the NVS namespace and its blob.
 inline constexpr const char* kSecretKeyNvsNamespace = "mm_secret";
 inline constexpr const char* kSecretKeyNvsBlob      = "key";
-/// The slot a known network's password is sealed for (SecretSeal.h), which MoonBase opens it with.
+/// The slot a known network's password is sealed for (SecretSeal.h), with its network's name, so a value copied to another network's row opens nowhere; MoonBase opens it the same way.
 inline constexpr const char* kWifiPasswordSlot      = "WiFi.password";
+/// The slot for network `ssid`: `WiFi.password|<ssid>`, into `out` of `n` bytes.
+inline void wifiPasswordSlot(const char* ssid, char* out, size_t n) { std::snprintf(out, n, "%s|%s", kWifiPasswordSlot, ssid ? ssid : ""); }
 /// Marks the handoff record, so only a record reads as a version, not the bytes after an older image's descriptor: "MMHO" read little-endian.
 inline constexpr uint32_t kHandoffMagic = 0x4F484D4D;
 /// The record MoonBase carries in `.rodata_custom_desc`.

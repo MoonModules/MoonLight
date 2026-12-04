@@ -69,7 +69,7 @@ The ceiling for the same chain is 1 / (32 × 11 × 15.96 µs) ≈ 178 Hz. At the
 | Driver | What it holds fixed | What follows | Its highest rate |
 |---|---|---|---|
 | `rpi-rgb-led-matrix` | The LSB time, `--led-pwm-lsb-nanoseconds` | The refresh rate, from the formula | The formula's f, at up to 11 bit planes, `--led-pwm-bits` |
-| HUB75 driver, on an ESP32 | One shift per plane: S = the pass × 50 ns at its 20 MHz pixel clock, the latch riding the last pixel, where the pass is `rowWords()`, W words a color pass, or 2^(P−1) + 1 where hold words stretch a narrow row | The LSB, S ÷ 2^(P−1), shortened by brightness | The ceiling, at up to 8 bit planes on LCD_CAM and 6 on Parlio, `bitDepth` |
+| HUB75 driver, on an ESP32, windowed drive (repeated planes: [`minRefresh`](hub75-panels.md#steady-or-bright-minrefresh)) | One shift per plane: S = the pass × 50 ns at its 20 MHz pixel clock, the latch riding the last pixel, where the pass is `rowWords()`, W words a color pass, or 2^(P−1) + 1 where hold words stretch a narrow row | The LSB, S ÷ 2^(P−1), shortened by brightness | The ceiling, at up to 8 bit planes on LCD_CAM and 6 on Parlio, `bitDepth` |
 | SmartMatrix | The refresh rate, 240 Hz by default | The LSB, shrunk until every plane fits the row's time | The ceiling, with planes shorter than S padded up to it |
 
 The ESP32 driver's ceiling for one 64×64 panel at 1/32 scan and 4 bits is 1 / (32 × 4 × 3.2 µs) ≈ 2,441 Hz; the bench reading is in [Depth, refresh and brightness](hub75-panels.md#depth-refresh-and-brightness).

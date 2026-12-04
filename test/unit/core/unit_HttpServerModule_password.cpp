@@ -9,6 +9,7 @@
 #include "core/system/HttpServerModule.h"
 #include "core/system/WiFiModule.h"
 #include "core/util/JsonSink.h"
+#include "core/util/SecretSeal.h"
 #include "http_loopback.h"
 #include "platform/platform_fs.h"
 #include "unit/system_temp_dir.h"
@@ -236,4 +237,28 @@ TEST_CASE("a config file applied with the passwords it already holds changes no 
         CHECK(r.ok);
         CHECK(r.changes == 0);
     }
+}
+
+// A value that fails to open here, sealed by another device or for another place, is refused like a malformed one: the stored password stays.
+TEST_CASE("a Password write that fails to open keeps the stored password") {
+    PasswordServer d;
+    char foreign[mm::seal::kSealedChars + 1];
+    uint8_t otherKey[32] = {1, 2, 3}, nonce[12] = {};
+    REQUIRE(mm::seal::seal(otherKey, nonce, "key", "intruder", foreign, sizeof(foreign)));
+    const std::string doc = std::string("{\"Vault\":{\"key\":\"") + foreign + "\"}}";
+    mm::applyStateDocument(d.s, doc.c_str(), mm::StateSource::Request);
+    CHECK(std::string(d.vault->key) == "vault-secret");
+}
+
+// A file written through the file API is sealed before anything reads it back, so a restore's typed WiFi password, or a hand-edited one, is plain on disk only for the write.
+TEST_CASE("a config file written with plain passwords lands sealed") {
+    PasswordServer d;
+    REQUIRE(d.post("/.config/WiFi.json", PasswordServer::wifiDoc("workshop", "typed-secret")).find("200") != std::string::npos);
+    const std::string wifi = PasswordServer::stored("/.config/WiFi.json");
+    CHECK(wifi.find("typed-secret") == std::string::npos);
+    CHECK(wifi.find("\"password\":\"enc1:") != std::string::npos);
+    CHECK(std::string(d.wifi->passwordAt(0)) == "typed-secret");
+    REQUIRE(d.post("/.config/Vault.json", "{\"Vault\":{\"key\":\"typed-key\"}}").find("200") != std::string::npos);
+    CHECK(PasswordServer::stored("/.config/Vault.json").find("typed-key") == std::string::npos);
+    CHECK(std::string(d.vault->key) == "typed-key");
 }

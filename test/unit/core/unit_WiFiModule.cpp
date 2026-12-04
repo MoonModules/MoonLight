@@ -11,6 +11,8 @@
 #include <cstring>
 #include <string>
 
+#include "core/util/SecretSeal.h"
+
 namespace {
 /// The list as the device saves it (`saving`) or as the collapsed card shows it, `{"known":[...]}`.
 std::string known(mm::WiFiModule& w, bool saving) {
@@ -62,7 +64,7 @@ TEST_CASE("an open known network is marked open, and only the saved file carries
     CHECK(shown.find("secret") == std::string::npos);
     const std::string file = saved(w);
     CHECK(file.find("\"ssid\":\"home\",\"password\":\"enc1:") != std::string::npos);
-    CHECK(file.find("secret") == std::string::npos);
+    CHECK(file.find("\"secret\"") == std::string::npos);   // the quoted value: base64 carries the letters but no quote
     CHECK(file.find("\"ssid\":\"cafe\",\"password\":\"\"") != std::string::npos);   // an open network stays empty
 }
 
@@ -380,7 +382,7 @@ TEST_CASE("a known network's password reaches the page as a fixed mask") {
     const std::string shown(detail.data(), detail.size());
     CHECK(shown.find("pw1") == std::string::npos);
     CHECK(shown.find("\"type\":\"password\",\"value\":\"********\"") != std::string::npos);
-    CHECK(saved(w).find("pw1") == std::string::npos);   // sealed in the saved file too
+    CHECK(saved(w).find("\"pw1\"") == std::string::npos);   // sealed in the saved file too: the quoted value, since base64 carries the letters but no quote
     CHECK(saved(w).find("\"password\":\"enc1:") != std::string::npos);
 }
 
@@ -392,4 +394,21 @@ TEST_CASE("the mask written to a known network's password field keeps the stored
     CHECK(std::string(w.passwordAt(0)) == "pw1");
     CHECK(w.setListRowField(a, "password", "{\"value\":\"pw2\"}"));
     CHECK(std::string(w.passwordAt(0)) == "pw2");
+}
+
+// The slot names the network, so a password sealed for one row and written into another row opens nowhere.
+TEST_CASE("a known network's sealed password opens only in its own network's row") {
+    mm::WiFiModule w;
+    const uint32_t a = addWorkshop(w);
+    uint32_t b = 0;
+    REQUIRE(w.addListRow(b));
+    REQUIRE(w.setListRowField(b, "ssid", "{\"value\":\"guest\"}"));
+    const std::string file = saved(w);
+    const size_t at = file.find("\"password\":\"enc1:");
+    REQUIRE(at != std::string::npos);
+    const std::string sealedValue = file.substr(at + 12, mm::seal::kSealedChars);
+    CHECK_FALSE(w.setListRowField(b, "password", ("{\"value\":\"" + sealedValue + "\"}").c_str()));
+    CHECK(std::string(w.passwordAt(1)).empty());
+    CHECK(w.setListRowField(a, "password", ("{\"value\":\"" + sealedValue + "\"}").c_str()));
+    CHECK(std::string(w.passwordAt(0)) == "pw1");
 }

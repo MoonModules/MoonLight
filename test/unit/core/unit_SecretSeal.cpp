@@ -201,9 +201,12 @@ TEST_CASE("a sealed value is for the key that sealed it and for no other") {
     CHECK_FALSE(sealedFor(k.a, "plain text"));
 }
 
-TEST_CASE("only a value starting with enc1: counts as sealed") {
-    CHECK(isSealed("enc1:abcdef01:AAAA"));
-    CHECK_FALSE(isSealed("enc2:abcdef01:AAAA"));
+TEST_CASE("only the whole sealed shape counts as sealed: enc1, eight hex, a colon and 144 base64 characters") {
+    const std::string body(142, 'A');
+    CHECK(isSealed(("enc1:abcdef01:" + body + "==").c_str()));
+    CHECK_FALSE(isSealed(("enc2:abcdef01:" + body + "==").c_str()));
+    CHECK_FALSE(isSealed(("enc1:abcdefzz:" + body + "==").c_str()));
+    CHECK_FALSE(isSealed("enc1:abcdef01:AAAA"));
     CHECK_FALSE(isSealed("hunter2"));
     CHECK_FALSE(isSealed(""));
     CHECK_FALSE(isSealed(nullptr));
@@ -225,4 +228,14 @@ TEST_CASE("a 64-character WPA2 key in hex seals and opens whole") {
     REQUIRE(seal(k.a, k.nonce, "WiFi.password", psk.c_str(), sealed, sizeof(sealed)));
     REQUIRE(open(k.a, "WiFi.password", sealed, back, sizeof(back)));
     CHECK(std::string(back) == psk);
+}
+
+// A WiFi password that happened to start with the prefix before sealing existed stays a plain password: only the whole sealed shape counts.
+TEST_CASE("a plain value that only starts like a sealed one is plain") {
+    CHECK_FALSE(isSealed("enc1:office-wifi"));
+    CHECK_FALSE(isSealed("enc1:0a1b2c3d:short"));
+    Keys k;
+    char sealed[kSealedChars + 1];
+    REQUIRE(seal(k.a, k.nonce, "slot", "pw", sealed, sizeof(sealed)));
+    CHECK(isSealed(sealed));
 }

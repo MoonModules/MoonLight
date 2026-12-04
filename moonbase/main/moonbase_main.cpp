@@ -127,7 +127,7 @@ struct {
 mm::configscrape::SavedIp ethIp_;
 
 // A sealed password opens with the device key the app made in NVS, plain text stands as it is; a key MoonBase cannot read leaves the network's password empty.
-void openNetworkPassword(const char* stored, char* out, size_t cap) {
+void openNetworkPassword(const char* ssid, const char* stored, char* out, size_t cap) {
     if (!mm::seal::isSealed(stored)) {   // plain text, cut to the field as the app's buffer cuts it
         const size_t n = std::min(std::strlen(stored), cap - 1);
         std::memcpy(out, stored, n);
@@ -142,7 +142,9 @@ void openNetworkPassword(const char* stored, char* out, size_t cap) {
         ok = nvs_get_blob(h, mm::firmware::kSecretKeyNvsBlob, key, &len) == ESP_OK && len == sizeof(key);
         nvs_close(h);
     }
-    if (!ok || !mm::seal::open(key, mm::firmware::kWifiPasswordSlot, stored, out, cap)) out[0] = '\0';
+    char slot[mm::seal::kMaxSlotChars];
+    mm::firmware::wifiPasswordSlot(ssid, slot, sizeof(slot));
+    if (!ok || !mm::seal::open(key, slot, stored, out, cap)) out[0] = '\0';
     mm::seal::detail::wipe(key, sizeof(key));
 }
 
@@ -254,7 +256,10 @@ void loadCredentials() {
         while (networkCount_ < kMaxNetworks
                && mm::configscrape::findNetwork(buf, networkCount_, networks_[networkCount_].ssid, sizeof(Network::ssid),
                                                 stored, sizeof(stored)))
-            openNetworkPassword(stored, networks_[networkCount_++].password, sizeof(Network::password));
+        {
+            openNetworkPassword(networks_[networkCount_].ssid, stored, networks_[networkCount_].password, sizeof(Network::password));
+            networkCount_++;
+        }
         for (uint8_t k = 0; k < networkCount_; k++) networks_[k].ip = mm::configscrape::findNetworkIp(buf, k);
         ethIp_ = mm::configscrape::findChildIp(buf, "EthernetModule");
         mm::configscrape::findInt(buf, "ethType",       &ethCfg_.type);

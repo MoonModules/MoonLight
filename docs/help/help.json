@@ -4639,7 +4639,7 @@
     },
     "minRefresh": {
      "line": "The lowest refresh the panel may drop to, in Hz.",
-     "more": "Lower repeats the upper bit planes: a brighter wall and smoother fades, at less refresh. The status line shows the result."
+     "more": "Lower repeats the upper planes, brighter with smoother fades; the default, and a setting no drive reaches, take the fastest drive."
     },
     "clockEdge": {
      "line": "The edge the chips sample on; every pixel one column over means the other."
@@ -6237,7 +6237,7 @@
     },
     {
      "title": "Connecting",
-     "text": "Connect joins a network at once. A network picked from those in range is saved only once it joined, and the card says why when it did not: \"incorrect password\", \"network not found\" or \"no answer\"."
+     "text": "Connect joins a network at once. A network picked from those in range is saved only once it joined, and the card says why when it did not: \"password refused\", \"network not found\" or \"no answer\"."
     }
    ],
    "image": "https://moonmodules.org/MoonLight/assets/core/WiFiModule.png",

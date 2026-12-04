@@ -408,7 +408,8 @@ bool hub75Start(Hub75Handle& h) {
 #endif
     } else {
 #if MM_HUB75_LCDCAM
-        // The chain loops by itself from here: the panel scans until teardown.
+        // The zeroed frame written back before the first scan, since a cached buffer's memory still holds what was there; then the chain loops by itself until teardown.
+        hub75Commit(h);
         lcdcam::prepare(st->lcd);
         ok = lcdcam::start(st->lcd);
 #endif

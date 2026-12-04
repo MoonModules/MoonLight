@@ -250,12 +250,7 @@ void getMacAddress(uint8_t mac[6]) {
 }
 
 bool randomBytes(uint8_t* out, size_t n) {
-    esp_fill_random(out, n);   // the hardware generator, true random while the radio or the SAR ADC feeds it
-    return true;
-}
-
-// The key from the hardware generator, truly random only beside an entropy source: the radio, else (a P4, Ethernet only) the bootloader's SAR ADC source for this one draw.
-static bool drawKey(uint8_t key[32]) {
+    // True random only beside an entropy source: the radio, else (a P4, Ethernet only, before WiFi starts) the bootloader's SAR ADC source for this one draw, so a nonce repeats across reboots no more than the key does.
 #if defined(MM_NO_WIFI) || !defined(SOC_WIFI_SUPPORTED) || !SOC_WIFI_SUPPORTED
     const bool radio = false;   // no radio on this chip or in this build
 #else
@@ -263,9 +258,9 @@ static bool drawKey(uint8_t key[32]) {
     const bool radio = esp_wifi_get_mode(&mode) == ESP_OK;
 #endif
     if (!radio) bootloader_random_enable();
-    const bool ok = randomBytes(key, 32);
+    esp_fill_random(out, n);
     if (!radio) bootloader_random_disable();
-    return ok;
+    return true;
 }
 
 bool deviceSecretKey(uint8_t out[32]) {
@@ -281,7 +276,7 @@ bool deviceSecretKey(uint8_t out[32]) {
         const esp_err_t got = nvs_get_blob(h, firmware::kSecretKeyNvsBlob, key, &len);
         // Only a missing key is made: any other failure keeps the stored one rather than lose every password sealed under it.
         if (got == ESP_ERR_NVS_NOT_FOUND)
-            ready = drawKey(key) && nvs_set_blob(h, firmware::kSecretKeyNvsBlob, key, sizeof(key)) == ESP_OK && nvs_commit(h) == ESP_OK;
+            ready = randomBytes(key, sizeof(key)) && nvs_set_blob(h, firmware::kSecretKeyNvsBlob, key, sizeof(key)) == ESP_OK && nvs_commit(h) == ESP_OK;
         else
             ready = got == ESP_OK && len == sizeof(key);
         nvs_close(h);

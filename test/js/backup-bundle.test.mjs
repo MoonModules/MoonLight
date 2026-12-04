@@ -264,7 +264,7 @@ test("a clone whose read of the target's identity fails stops before writing any
 
 const bundleOf = (files) => ({ format: "MoonLight-config-backup", version: 1, files });
 // A stored password as the device seals it: the key check value first, then the nonce, ciphertext and tag (SecretSeal.h).
-const sealed = (keyCheck) => `enc1:${keyCheck}:${"A".repeat(144)}`;
+const sealed = (keyCheck) => `enc1:${keyCheck}:${"A".repeat(142)}==`;
 const wifiFile = (password) => JSON.stringify({ Network: { WiFi: { known: [{ id: 1, ssid: "home", password }] }, MQTT: { password } } });
 
 test("a restore onto the device that sealed the backup's passwords uploads them as they are and asks for none", async () => {
@@ -300,4 +300,17 @@ test("a backup with plain-text passwords, from before sealing, restores them as 
     const file = wifiFile("plain-secret");
     await restoreBundle(bundleOf({ "/.config/NetworkModule.json": file }), deviceFetch(written, undefined, "0a1b2c3d"), false, () => "x");
     assert.equal(written["/.config/NetworkModule.json"], file);   // the device seals them at its next save
+});
+
+test("a restore whose target does not report its key check stops before writing, rather than emptying every password", async () => {
+    const written = {};
+    await assert.rejects(restoreBundle(bundleOf({ "/.config/NetworkModule.json": wifiFile(sealed("0a1b2c3d")) }), deviceFetch(written, undefined, ""), false, () => "x"), /nothing was written/);
+    assert.deepEqual(written, {});
+});
+
+test("a text value that only starts like a sealed one is left as it is", async () => {
+    const written = {};
+    const file = JSON.stringify({ Network: { Notes: { text: "enc1:deadbeef:notes" } } });
+    await restoreBundle(bundleOf({ "/.config/NetworkModule.json": file }), deviceFetch(written, undefined, "99999999"), false, () => "x");
+    assert.equal(written["/.config/NetworkModule.json"], file);
 });

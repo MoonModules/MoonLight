@@ -1019,8 +1019,8 @@ void HttpServerModule::handleWriteFile(platform::TcpConnection& conn, const char
 
 // See the header for WHY this exists and why it is whole-tree. Here is only the how.
 void HttpServerModule::applyFileChanged(const char* path) {
-    // A written /.config/<Type>.json applies live, queued for the render task: setup() here crashed the ESP32 and a network apply could cut the socket before the response.
-    if (auto* fs = FilesystemModule::instance()) fs->requestConfigApply(path);
+    // A written /.config/<Type>.json is sealed before anything reads it back, then applies live, queued for the render task: setup() here crashed the ESP32.
+    if (auto* fs = FilesystemModule::instance()) { fs->sealWrittenConfig(path); fs->requestConfigApply(path); }
     // A user script of a name the firmware also ships is a fork; record its origin here, where every writer passes, so the binding can flag an updated shipped copy.
     moonlive::noteForkedFrom(path);
     // A script that landed leaves the missing list here, not at a compile that may never come.

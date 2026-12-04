@@ -1,19 +1,19 @@
 {
-  "commit": "a13170ae5",
+  "commit": "be3338c3d",
   "flash": {
-    "esp32": 2571408,
+    "esp32": 2574112,
     "esp32s31": 2887824,
     "qemu": 1383648,
-    "host-macos": 3096928,
+    "host-macos": 3098096,
     "host-windows": 1925120,
     "esp32c3": 2542752,
     "host-linux": 2548000,
-    "teensy41": 1486820,
+    "teensy41": 1487844,
     "esp32-ethonly": 2128832,
     "esp32-lite": 2444384,
     "esp32-rev1-lite": 2441664,
-    "esp32p4rev1": 3043632,
-    "esp32s3-opi": 2668800,
+    "esp32p4rev1": 3044960,
+    "esp32s3-opi": 2671312,
     "esp32s3-opi-oflash": 2667376,
     "esp32s3-qspi": 2656240,
     "esp32s3-qspi-lite": 2437136,
@@ -758,8 +758,8 @@
       }
     },
     "host-macos": {
-      "tick_us": 18,
-      "fps": 55555,
+      "tick_us": 35,
+      "fps": 28571,
       "scenario_p50": {
         "Effects_pipeline_builds_and_renders": {
           "p50": 7,
@@ -799,16 +799,16 @@
     }
   },
   "loc": {
-    "core": 46042,
+    "core": 46203,
     "light": 42217,
-    "platform": 36310,
-    "ui": 16182,
-    "test": 112020,
+    "platform": 36277,
+    "ui": 16188,
+    "test": 112079,
     "moondeck": 37119
   },
   "comments": {
     "core": {
-      "lines": 8351,
+      "lines": 8374,
       "ratio": 0.202
     },
     "light": {
@@ -820,11 +820,11 @@
       "ratio": 0.202
     },
     "ui": {
-      "lines": 3872,
+      "lines": 3874,
       "ratio": 0.254
     },
     "test": {
-      "lines": 9145,
+      "lines": 9149,
       "ratio": 0.093
     },
     "moondeck": {
@@ -833,21 +833,21 @@
     }
   },
   "tests": {
-    "cases": 4297,
+    "cases": 4301,
     "scenarios": 37
   },
   "docs": {
     "md_files": 138,
-    "md_lines": 22106,
+    "md_lines": 22114,
     "plans_files": 21,
-    "backlog_lines": 3133,
+    "backlog_lines": 3139,
     "lessons_lines": 464,
     "claude_md_lines": 139,
     "moonwalk_kb": 51
   },
   "complexity": {
-    "functions": 8336,
-    "over_threshold": 312,
+    "functions": 8349,
+    "over_threshold": 311,
     "worst_ccn": 130
   }
 }
