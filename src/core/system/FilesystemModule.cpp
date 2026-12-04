@@ -3,6 +3,7 @@
 #include "core/system/FilesystemModule.h"
 
 #include "core/module/Control.h"
+#include "core/util/SecretSeal.h"   // kSealedChars: a sealed password's width
 #include "core/util/JsonSink.h"   // the growable sink the save and the boot conversion write into
 #include "core/util/JsonUtil.h"
 #include "core/util/ModuleFactory.h"
@@ -211,10 +212,12 @@ char* FilesystemModule::readWholeFile(const char* path) {
     return buf;
 }
 
+
 // The file is the module's state document, applied as boot's load: what this build cannot place is skipped and logged.
 void FilesystemModule::loadSubtree(Scheduler& s, MoonModule* m) {
     char path[MAX_PATH];
     if (!pathFor(m, path, sizeof(path))) return;
+    sealWrittenConfig(path);   // a file from before sealing, or typed by hand, holds its passwords sealed from here on
     char* buf = readWholeFile(path);
     if (!buf) return;
     // Temporary, see MIGRATING: a file in the flat format of builds before 2026-10-08 is read as the document it describes, and saved as one.
@@ -230,8 +233,9 @@ void FilesystemModule::loadSubtree(Scheduler& s, MoonModule* m) {
         skippedStr_ = static_cast<char*>(platform::alloc(kSkippedLen));
         if (skippedStr_) std::snprintf(skippedStr_, kSkippedLen, "%s skipped at boot: %s; MIGRATING says what to do, before anything is saved", r.where, r.error);
     }
+    if (flat && r.ok) std::printf("FilesystemModule: %s converted to a state document\n", path);
+    // A converted file is saved again, as a state document.
     if (flat && r.ok) {
-        std::printf("FilesystemModule: %s converted to a state document\n", path);
         m->markDirty();
         noteDirty();
     }
@@ -239,7 +243,7 @@ void FilesystemModule::loadSubtree(Scheduler& s, MoonModule* m) {
 }
 
 // The shared resolution. "/.config/<Type>.json", one level deep, to the scheduler index of the live top-level module of that type. -1 when the path is not a config file or no module matches.
-int FilesystemModule::moduleIndexForConfigPath(const char* path) {
+int FilesystemModule::typeIndexForConfigPath(const char* path) {
     if (!scheduler_ || !path) return -1;
     constexpr const char* kPrefix = "/.config/";
     constexpr size_t kPrefixLen = 9;
@@ -256,11 +260,100 @@ int FilesystemModule::moduleIndexForConfigPath(const char* path) {
     type[typeLen] = '\0';
     for (uint8_t i = 0; i < scheduler_->moduleCount(); i++) {
         MoonModule* m = scheduler_->module(i);
-        // m != this: the engine itself has no controls and never persists a file, same exclusion the flush loop makes.
-        if (m && m != this && std::strcmp(m->typeName(), type) == 0)
-            return m->appliesConfigLive() ? i : -1;   // opted out: the file applies at next boot
+        // m != this: the engine itself has no controls and persists no file, same exclusion the flush loop makes.
+        if (m && m != this && std::strcmp(m->typeName(), type) == 0) return i;
     }
     return -1;   // no module of this type (a foreign file named like one): leave the tree alone
+}
+
+int FilesystemModule::moduleIndexForConfigPath(const char* path) {
+    const int i = typeIndexForConfigPath(path);
+    return i >= 0 && scheduler_->module(static_cast<uint8_t>(i))->appliesConfigLive() ? i : -1;   // opted out: the file applies at next boot
+}
+
+// A key as a JSON Pointer reference token (RFC 6901): "~" as "~0", "/" as "~1".
+static void appendPointerToken(char* out, size_t cap, const char* key) {
+    size_t n = std::strlen(out);
+    for (const char* c = key; *c && n + 3 < cap; c++) {
+        if (*c == '~' || *c == '/') { out[n++] = '~'; out[n++] = *c == '~' ? '0' : '1'; }
+        else out[n++] = *c;
+    }
+    out[n] = '\0';
+}
+
+static bool sealObject(json::JsonDoc& doc, const json::JsonNode* node, const char* pointer, MoonModule& m);
+
+// The control of `m` named `key`, or null.
+static const ControlDescriptor* controlOf(MoonModule& m, const char* key) {
+    for (uint8_t i = 0; i < m.controls().count(); i++)
+        if (std::strcmp(m.controls()[i].name, key) == 0) return &m.controls()[i];
+    return nullptr;
+}
+
+// The child of `m` named `name`, or null.
+static MoonModule* childNamed(MoonModule& m, const char* name) {
+    for (uint8_t i = 0; i < m.childCount(); i++)
+        if (m.child(i) && std::strcmp(m.child(i)->name(), name) == 0) return m.child(i);
+    return nullptr;
+}
+
+// A Password control's plain value at `at`, sealed for the control's name.
+static bool sealPassword(json::JsonDoc& doc, const json::JsonNode* v, const char* at, const char* slot) {
+    char sealed[seal::kSealedChars + 1];
+    return sealPlainSecret(slot, v->str, sealed, sizeof(sealed)) && json::setString(doc, at, sealed);
+}
+
+// A secret-holding list's rows, each sealed by the list, which knows its rows' slots.
+static bool sealRows(json::JsonDoc& doc, const json::JsonNode* arr, const char* at, const ListSource& list) {
+    bool changed = false;
+    int idx = 0;
+    for (int r = arr->firstChild; list.listHoldsSecrets() && r >= 0; r = doc.nodes[r].next, idx++) {
+        char row[176];
+        std::snprintf(row, sizeof(row), "%s/%d", at, idx);
+        changed |= list.sealSavedRow(doc, row, &doc.nodes[r]);
+    }
+    return changed;
+}
+
+// One member of module `m`'s object: a Password control's plain value, a list's rows, or a child module's object.
+static bool sealMember(json::JsonDoc& doc, const json::JsonNode* v, const char* at, MoonModule& m) {
+    const ControlDescriptor* c = controlOf(m, v->key);
+    if (c && c->type == ControlType::Password) return v->type == json::JsonType::String && sealPassword(doc, v, at, c->name);
+    if (c && c->type == ControlType::List) return v->type == json::JsonType::Array && c->ptr && sealRows(doc, v, at, *static_cast<const ListSource*>(c->ptr));
+    MoonModule* child = v->type == json::JsonType::Object ? childNamed(m, v->key) : nullptr;
+    return child && sealObject(doc, v, at, *child);
+}
+
+// Seal the plain passwords in object `node` of `doc`, at `pointer`, whose module is `m`, member by member.
+static bool sealObject(json::JsonDoc& doc, const json::JsonNode* node, const char* pointer, MoonModule& m) {
+    bool changed = false;
+    for (int k = node->firstChild; k >= 0; k = doc.nodes[k].next) {
+        char at[160];
+        std::snprintf(at, sizeof(at), "%s/", pointer);
+        appendPointerToken(at, sizeof(at), doc.nodes[k].key);
+        changed |= sealMember(doc, &doc.nodes[k], at, m);
+    }
+    return changed;
+}
+
+bool FilesystemModule::sealWrittenConfig(const char* path) {
+    const int idx = typeIndexForConfigPath(path);
+    if (idx < 0) return false;
+    MoonModule& m = *scheduler_->module(static_cast<uint8_t>(idx));
+    char* text = readWholeFile(path);
+    if (!text) return false;
+    json::JsonDoc doc;
+    const bool parsed = json::parse(text, doc);
+    platform::free(text);
+    if (!parsed || doc.root < 0 || doc.nodes[doc.root].type != json::JsonType::Object) return false;
+    // The file's root holds the module under its name, as the saved state document writes it.
+    const json::JsonNode* top = json::member(doc, &doc.nodes[doc.root], m.name());
+    char pointer[80] = "/";
+    appendPointerToken(pointer, sizeof(pointer), m.name());
+    if (!top || top->type != json::JsonType::Object || !sealObject(doc, top, pointer, m)) return false;
+    JsonSink sink;
+    json::write(sink, doc, &doc.nodes[doc.root]);
+    return !sink.overflowed() && platform::fsWriteAtomic(path, sink.data(), sink.size());
 }
 
 // See the header. The path names the module: the filename stem IS the top-level typeName (the same contract pathFor writes with).
@@ -307,7 +400,7 @@ bool FilesystemModule::saveSubtree(MoonModule* m) {
     writeStateMember(sink, *m, /*withSecrets=*/true);
     sink.append("}");
     if (sink.overflowed()) {
-        std::printf("FilesystemModule: out of memory serializing %s\n", path);
+        std::printf("FilesystemModule: %s not saved: the document is incomplete (out of memory, or a password that could not be sealed)\n", path);
         return false;
     }
     if (platform::fsWriteAtomic(path, sink.data(), sink.size())) {

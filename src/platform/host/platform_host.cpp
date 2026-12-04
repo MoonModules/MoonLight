@@ -168,6 +168,9 @@
 #include <iphlpapi.h>   // GetIfTable2: real link state + negotiated speed (ethLinkUp)
 #include <netioapi.h>   // MIB_IF_ROW2: sees a NIC a Hyper-V vSwitch hides from GetAdaptersAddresses
 #include <winhttp.h>    // https POST: Windows' own TLS, so the .exe needs no bundled library
+#include <bcrypt.h>     // BCryptGenRandom: randomBytes
+#include <fcntl.h>      // _O_EXCL: the device key created exclusively
+#include <sys/stat.h>   // _S_IREAD, _S_IWRITE
 #else
 #include <sys/socket.h>
 #include <sys/select.h>   // select: a receive task's wait over its UDP sockets
@@ -183,6 +186,9 @@ extern char** environ;   // posix_spawnp wants the environment explicitly
 #include <sys/mman.h>   // mmap/munmap for allocExec (executable pages)
 #include <net/if.h>     // if_nametoindex / ifreq: naming the NIC for raw L2 send
 #include <ifaddrs.h>    // getifaddrs: the raw-interface Select enumerates the host NICs
+#if defined(__linux__) && !defined(__ANDROID__)
+#include <sys/random.h> // getrandom: randomBytes
+#endif
 #ifdef __linux__
 #include <netpacket/packet.h>   // sockaddr_ll: AF_PACKET raw frames (ethSendRaw)
 #include <net/ethernet.h>       // ETH_P_ALL
@@ -1841,6 +1847,86 @@ bool arpLookup(const uint8_t ip[4], uint8_t mac[6]) {
     return osArpLookup(ip, mac);
 }
 
+bool randomBytes(uint8_t* out, size_t n) {
+#if defined(_WIN32)
+    return BCryptGenRandom(nullptr, out, static_cast<ULONG>(n), BCRYPT_USE_SYSTEM_PREFERRED_RNG) >= 0;
+#elif defined(__APPLE__) || defined(__ANDROID__)
+    arc4random_buf(out, n);   // the kernel's CSPRNG, which cannot fail
+    return true;
+#else
+    while (n) {
+        const ssize_t got = getrandom(out, n, 0);
+        if (got < 0) { if (errno == EINTR) continue; return false; }
+        out += got;
+        n -= static_cast<size_t>(got);
+    }
+    return true;
+#endif
+}
+
+namespace {
+// The device key, cached per root like the identity: the root is settable and a stale cache would open another install's values.
+std::filesystem::path secretKeyFor;
+uint8_t secretKey[32];
+bool secretKeyReady = false;
+std::mutex secretKeyMutex;
+
+// "<data folder>.key" beside the served root, named after it so each install has its own and no path the file API names reaches it; empty for a root with no name ("/").
+std::filesystem::path secretKeyFile() {
+    std::error_code ec;
+    std::filesystem::path root = std::filesystem::absolute(fsRoot_, ec).lexically_normal();
+    if (!root.has_filename()) root = root.parent_path();   // "/a/b/" reads as "/a/b"
+    if (root.filename().empty()) return {};
+    return root.parent_path() / (root.filename().string() + ".key");
+}
+}  // namespace
+
+// The key a file holds, 32 bytes; false for a shorter or unreadable one, which stays as it is rather than losing every password sealed under it.
+static bool readKeyFile(const std::filesystem::path& file, uint8_t out[32]) {
+    FILE* f = std::fopen(file.string().c_str(), "rb");
+    if (!f) return false;
+    const bool whole = std::fread(out, 1, 32, f) == 32;
+    std::fclose(f);
+    return whole;
+}
+
+// A new key from the OS generator, created exclusively and owner-only, so a second process starting on the same data folder reads the first one's key rather than replacing it.
+static bool makeKeyFile(const std::filesystem::path& file, uint8_t out[32]) {
+    if (!randomBytes(out, 32)) return false;
+#ifdef _WIN32
+    const int fd = _open(file.string().c_str(), _O_WRONLY | _O_CREAT | _O_EXCL | _O_BINARY, _S_IREAD | _S_IWRITE);
+#else
+    const int fd = ::open(file.string().c_str(), O_WRONLY | O_CREAT | O_EXCL, 0600);
+#endif
+    if (fd < 0) return errno == EEXIST && readKeyFile(file, out);
+#ifdef _WIN32
+    const bool ok = _write(fd, out, 32) == 32 && _close(fd) == 0;
+#else
+    const bool ok = ::write(fd, out, 32) == 32 && ::close(fd) == 0;
+#endif
+    if (!ok) { std::error_code rm; std::filesystem::remove(file, rm); }
+    return ok;
+}
+
+bool deviceSecretKey(uint8_t out[32]) {
+    std::lock_guard<std::mutex> lock(secretKeyMutex);
+    const std::filesystem::path file = secretKeyFile();
+    if (file.empty()) return false;
+    if (!secretKeyReady || secretKeyFor != file) {
+        std::error_code ec;
+        secretKeyReady = std::filesystem::exists(file, ec) ? readKeyFile(file, secretKey) : makeKeyFile(file, secretKey);
+        if (!secretKeyReady) return false;
+        secretKeyFor = file;
+    }
+    std::memcpy(out, secretKey, 32);
+    return true;
+}
+
+void forgetDeviceSecretKey() {
+    std::lock_guard<std::mutex> lock(secretKeyMutex);
+    secretKeyReady = false;
+}
+
 void getMacAddress(uint8_t mac[6]) {
     // A stored identity, generated once and kept beside the config: @xref{the-identity-is-stored-not-read-from-a-nic|why}. Cached per ROOT rather than per process, since the root is settable and a stale cache would describe the wrong install.
     static std::filesystem::path resolvedFor;
@@ -3082,11 +3168,6 @@ RmtLoopbackResult moonI80Ws2812Loopback(const uint16_t* /*dataPins*/, uint8_t /*
                                         bool /*useRing*/) {
     return {};   // not supported off LCD_CAM
 }
-RmtLoopbackResult moonI80Ws2812LoopbackRide(uint16_t /*rxGpio*/, const uint8_t* /*sent*/,
-                                            uint8_t /*sentLen*/, size_t /*dataBytes*/,
-                                            uint8_t /*rowBits*/, uint8_t /*clockMultiplier*/) {
-    return {};   // not supported off LCD_CAM
-}
 
 // The same memory-backed bus again: no silicon here, but the driver runs and its sizing is pinned by tests.
 bool parlioWs2812Init(ParlioWs2812Handle& h, const uint16_t* /*dataPins*/,
@@ -3171,24 +3252,24 @@ bool hub75BackendAvailable(Hub75Backend backend, size_t frameBytes) {
     hub75TestPort_.offeredBytes = frameBytes;
     return hub75TestOpen_ && (backend == Hub75Backend::LcdCam || hub75TestParlio_);
 }
-bool hub75Init(Hub75Handle& /*h*/, Hub75Backend backend, const Hub75Pins& pins,
-               uint16_t width, uint16_t height, uint8_t scanRate, uint8_t bitDepth) {
+size_t hub75DescriptorBytes(Hub75Backend backend) { return backend == Hub75Backend::LcdCam ? 12 : 0; }   // the S3's item size, as the ESP32 port prices it
+bool hub75Init(Hub75Handle& /*h*/, Hub75Backend backend, const Hub75Pins& pins, const Hub75Geometry& geometry) {
     hub75TestPort_.backend = backend;
     hub75TestPort_.pins = pins;
+    hub75TestPort_.bitDepth = geometry.bitDepth;
+    hub75TestPort_.transitionBit = geometry.transitionBit;
     hub75TestFrame_.clear();   // closed first, as the ESP32 port deinits first, so a refused re-init leaves no frame behind
     if (!hub75TestOpen_) return false;
-    Hub75Geometry geo;
-    geo.width = width;
-    geo.height = height;
-    geo.scanRate = scanRate;
-    geo.bitDepth = bitDepth;
-    if (bitDepth > kHub75PortMaxBitDepth || !geo.valid()) return false;   // the ESP32 port's refusal, so a test reaches it
+    Hub75Geometry geo = geometry;
+    if (backend != Hub75Backend::LcdCam) geo.transitionBit = 0;   // as the ESP32 port: only LCD_CAM repeats planes
+    if (geo.bitDepth > hub75MaxBitDepth(backend) || !geo.valid()) return false;   // the ESP32 port's refusal, so a test reaches it
     hub75TestFrame_.assign(geo.frameBytes(), 0);
     return true;
 }
 uint8_t* hub75Buffer(const Hub75Handle& /*h*/) MM_NONBLOCKING {
     return hub75TestFrame_.empty() ? nullptr : hub75TestFrame_.data();
 }
+void hub75Commit(Hub75Handle& /*h*/) MM_NONBLOCKING {}
 bool hub75Start(Hub75Handle& /*h*/) { return !hub75TestFrame_.empty() && !hub75TestStartFails_; }
 uint16_t hub75RefreshHz(const Hub75Handle& /*h*/) MM_NONBLOCKING { return hub75TestFrame_.empty() ? 0 : hub75TestRefreshHz_; }
 const char* hub75Backend(const Hub75Handle& /*h*/) {

@@ -244,7 +244,7 @@ TEST_CASE("a scanned network that does not join says why and is not remembered")
     mm::platform::setTestNowMs(1000 + 11000);   // past the grace
     s.net.tick1s();
     REQUIRE(s.wifi.status() != nullptr);
-    CHECK(std::string(s.wifi.status()) == "incorrect password");
+    CHECK(std::string(s.wifi.status()) == "password refused: check it and the network's security");
     CHECK(s.wifi.knownCount() == 1);
     CHECK(std::strcmp(mm::platform::testLastStaSsid(), "home") == 0);
 }
@@ -277,7 +277,9 @@ TEST_CASE("a failed join keeps the typed password for a retry") {
     s.net.tick1s();
     mm::JsonSink sink;
     avail->writeListRowDetail(sink, 0);
-    CHECK(std::string(sink.data(), sink.size()).find("\"LiMqNQ==\"") != std::string::npos);   // "typo", obfuscated as every password on the page
+    const std::string shown(sink.data(), sink.size());
+    CHECK(shown.find("\"value\":\"********\"") != std::string::npos);   // "typo" is pending, shown as the mask like every password on the page
+    CHECK(shown.find("typo") == std::string::npos);
 }
 
 // A known network the card asked for that fails counts as tried, so the round goes on to the others and does not try it again at once.

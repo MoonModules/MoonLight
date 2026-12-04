@@ -122,6 +122,12 @@ add_executable(mm_tests
     unit/core/unit_MoonModule_movechild.cpp
     unit/core/unit_MoonModule_replacechild.cpp
     unit/core/unit_MoonBaseContract.cpp
+    unit/core/unit_WifiFailure.cpp
+    unit/core/unit_HttpServerModule_password.cpp
+    unit/core/unit_SecretSeal.cpp
+    unit/core/unit_Base64.cpp
+    unit/core/unit_Random.cpp
+    unit/core/unit_DeviceSecretKey.cpp
     unit/core/unit_WledNetworks.cpp
     unit/core/unit_Mdns.cpp
     unit/core/unit_EsphomeOta.cpp
@@ -325,6 +331,7 @@ add_executable(mm_tests
     unit/light/unit_Hub75Driver_output.cpp
     unit/light/unit_Hub75Driver_pins.cpp
     unit/light/unit_Hub75Encode.cpp
+    unit/light/unit_Hub75Driver_drive.cpp
     unit/light/unit_Hub75Canvas.cpp
     unit/light/unit_Hub75PiOutput.cpp
     unit/light/unit_Hub75PioOutput.cpp

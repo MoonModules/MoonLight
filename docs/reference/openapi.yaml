@@ -403,14 +403,13 @@ paths:
     get:
       tags: [Files]
       operationId: readFile
-      summary: One file's contents; `/.config` answers 403 to a client on the access point.
+      summary: One file's contents as stored; a module's `/.config` file holds its passwords sealed under the device key.
       responses:
         "200":
           description: The file's bytes.
           content:
             text/plain: {}
         "400": { $ref: "#/components/responses/Error" }
-        "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "500": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
@@ -418,7 +417,7 @@ paths:
     post:
       tags: [Files]
       operationId: writeFile
-      summary: Writes a file atomically, as large as the destination has room for, up to 4 GiB; a written `/.config` file applies live.
+      summary: Writes a file atomically, as large as the destination has room for, up to 4 GiB; a written `/.config` file applies live, a module that applies at boot (Network, Ethernet) at the next boot; write passwords as the file holds them, sealed, or as text.
       requestBody:
         required: true
         content:
@@ -804,7 +803,7 @@ components:
       properties:
         name: { type: string }
         type: { type: string }
-        value: { description: The current value; a password is obfuscated. }
+        value: { description: "The current value; a stored password is the fixed mask `********`, an empty one `\"\"`." }
         readonly: { type: boolean }
         hidden: { type: boolean }
         unit: { type: string, description: "A numeric's unit, such as ms or Hz, which a UI draws after the field; a read-only integer's suffix." }
@@ -816,6 +815,7 @@ components:
         version: { type: string, description: The firmware version. }
         build: { type: string, description: The build id. }
         firmware: { type: string, description: "The firmware variant, which names its image firmware-<firmware>-v<version>.bin: a board's variant, or a host's host-<os>-<arch>." }
+        secretsKeyCheck: { type: string, description: "The device key's check value, 8 hex characters, which a sealed password carries too: a restore keeps the passwords whose value matches and asks for the others." }
         update:
           type: string
           enum: [self, container, manual]

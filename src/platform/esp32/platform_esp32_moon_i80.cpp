@@ -1,6 +1,6 @@
 /// Parallel WS2812 output over the S3 and P4 LCD_CAM i80 peripheral, sequenced by our own DMA.
 ///
-/// This file owns the peripheral alone: the registers, the GDMA channel and its descriptor chain, the frame buffers, transmit and wait. The driver above it does the domain work, and the esp_lcd sibling beside it is the behavioral reference this matches function for function.
+/// This file owns the WS2812 half: the frame buffers, the chain shape, transmit and wait. The peripheral, its pins and the GDMA channel sit on the shared LCD_CAM core (platform_esp32_lcdcam.h). The driver above it does the domain work, and the esp_lcd sibling beside it is the behavioral reference this matches function for function.
 ///
 /// @technical
 ///
@@ -127,34 +127,23 @@
 
 #include "esp_attr.h"
 #include "esp_cache.h"
-#include "esp_private/cache_utils.h"   // spi_flash_cache_enabled — the cache-safe ISR's defer guard
-#include "esp_clk_tree.h"
+#include "esp_private/cache_utils.h"   // spi_flash_cache_enabled: the cache-safe ISR's defer guard
 #include "esp_heap_caps.h"
 #include "platform/esp32/platform_esp32_heap.h"   // allocCaps, freeCaps: MoonLight's blocks, counted
+#include "platform/esp32/platform_esp32_lcdcam.h"  // the shared LCD_CAM core this backend sits on
 #include "esp_log.h"
 #include "esp_memory_utils.h"
-#include "esp_rom_gpio.h"
-#include "soc/gpio_sig_map.h"   // SIG_GPIO_OUT_IDX — detaches a matrix route (destroyState)
-#include "esp_rom_sys.h"     // esp_rom_delay_us — the DMA-to-FIFO settle before lcd_ll_start
-#include "esp_timer.h"       // esp_timer_get_time — ISR-safe wire-time stamp
+#include "esp_rom_sys.h"     // esp_rom_delay_us: the DMA-to-FIFO settle before lcd_ll_start
+#include "esp_timer.h"       // esp_timer_get_time: ISR-safe wire-time stamp
 #include "esp_cpu.h"         // esp_cpu_get_core_id: which core the refill interrupt runs on
-#include "driver/gpio.h"
-#include "soc/io_mux_reg.h"  // PIN_FUNC_GPIO — the IO-MUX function the matrix routes through
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 
-#include "hal/gdma_channel.h"          // SOC_GDMA_TRIG_PERIPH_LCD0 / _BUS (the GDMA_MAKE_TRIGGER operands)
-#include "hal/lcd_hal.h"               // lcd_hal_context_t / lcd_hal_init
-#include "hal/lcd_ll.h"                // the LCD_CAM low-level register API
-#include "hal/lcd_periph.h"            // soc_lcd_i80_signals — the GPIO-matrix signal indices
-#include "esp_private/gdma.h"          // channel alloc / connect / strategy / transfer / start
-#include "esp_private/gdma_link.h"     // the descriptor link list (esp_lcd uses exactly this)
+#include "hal/lcd_ll.h"                // LCD_LL_PCLK_DIV_MAX: the divider bound
+#include "esp_private/gdma_link.h"     // gdma_link_mount_buffers / _concat on the core's link list
 #include "esp_private/esp_dma_utils.h" // esp_dma_calculate_node_count
-#include "esp_private/gpio.h"          // gpio_func_sel — the IO-MUX select esp_lcd's GPIO setup uses
-#include "esp_private/periph_ctrl.h"   // PERIPH_RCC_ACQUIRE_ATOMIC / PERIPH_RCC_ATOMIC
-#include "esp_private/esp_clk_tree_common.h"  // esp_clk_tree_enable_src — power the LCD clock source
 
-#include <atomic>      // std::atomic_thread_fence — orders the frontier splice's two descriptor writes
+#include <atomic>      // std::atomic_thread_fence: orders the frontier splice's two descriptor writes
 #include <cstring>
 #include <functional>  // the transmit callback passed to the shared frame loopback
 #include <new>         // std::nothrow
@@ -173,7 +162,7 @@ constexpr uint32_t kPclkHz = 2'666'666;
 
 /// The pixel clock with an expander fitted: @xref{the-shift-clock-window|the window and its three wall verdicts}.
 constexpr uint8_t  kShiftClockDivDefault = 4;   // 80 MHz / 4 = 20 MHz
-constexpr uint32_t kShiftBusResolutionHz = 80'000'000;   // PLL160M / kClockPreScale — the prescale base
+constexpr uint32_t kShiftBusResolutionHz = 80'000'000;   // PLL160M / 2 (the core's group prescale), the prescale base
 // The live shift-clock prescale, a file-static because it is one global tuning knob rather than a per-call parameter.
 uint8_t g_shiftClockDiv = kShiftClockDivDefault;
 
@@ -183,16 +172,9 @@ constexpr int64_t kResetLowUs = 350;
 // Flush slices past the close slice; file-scope so the completion and the backstop agree on the frame's last one.
 constexpr uint32_t kTailBufs = 1;
 
-// The group divider, restated rather than included because its header is private; kept identical to the sibling's so both produce the same waveform.
-constexpr uint32_t kClockPreScale = 2;
-// The LCD_CAM group the clock calls name: the chips carry one.
-constexpr int kLcdGroup = 0;
 
 // Max bytes one descriptor carries, so a full frame's chain costs a few hundred bytes: the chain is free.
 constexpr size_t kDmaNodeMaxBytes = kRingNodeMaxBytes;
-
-// The bus index; both chips have exactly one, and this backend owns it for the frame's duration.
-constexpr int kBusId = 0;
 
 // Ring mode: a closed chain over a few small internal buffers refilled as the DMA drains them, so it never reads external memory at the shift clock. That is the bound the whole-frame path hits once a frame no longer fits internally. See platform.h.
 
@@ -203,21 +185,12 @@ constexpr uint32_t kWireFreeTimeoutMs = 200;
 
 // Two buffers for the deferred-wait double buffer (the second null when memory is short), each with its own done signal; a two-slot queue of started indices routes each in-order completion. A second transmit in flight is a caller error.
 struct MoonI80State : platform::InternalRamObject {
-    lcd_hal_context_t hal = {};
-    gdma_channel_handle_t dma = nullptr;
-    gdma_link_list_handle_t link = nullptr;
+    lcdcam::Core lcd;           // the peripheral, its pins, the GDMA channel and its link list
     SemaphoreHandle_t done[2] = {nullptr, nullptr};
     // Signals the wire is free, kept separate from the per-buffer ones the driver waits on: one producer and one consumer, so a binary semaphore fits exactly.
     SemaphoreHandle_t wireFree = nullptr;
     uint8_t* buf[2] = {nullptr, nullptr};
     size_t cap = 0;             // shared per-buffer capacity (both buffers equal)
-    size_t busWidth = 8;        // 8 or 16 data lines
-    uint32_t prescale = 1;      // pixel-clock prescale off the 80 MHz bus resolution
-    bool clockAcquired = false; // the PERIPH_RCC bus-clock reference this state holds
-    // The routes established at setup, kept so teardown can undo them: a deleted driver must leave no signal pointing at a freed peripheral.
-    uint16_t routedPins[16] = {};   // data GPIOs routed to the bus (first `routedPinCount`)
-    uint8_t  routedPinCount = 0;
-    int32_t  routedWrGpio = -1;      // WR GPIO if routed (shift mode), else -1
     // In-order completion queue of started buffer indices, pushed by the transmit and popped by the interrupt; never more than one entry per buffer.
     volatile uint8_t fifo[2] = {0, 0};
     volatile uint8_t fifoHead = 0;   // next write slot (mod 2)
@@ -233,10 +206,10 @@ struct MoonI80State : platform::InternalRamObject {
     bool isRing = false;
     uint8_t* ring[kRingBufsMax] = {};   // the internal-RAM slice buffers the DMA loops over (first `ringBufs` used)
     size_t   ringStride = 0;             // one ring buffer's bytes as allocated, rounded to the DMA alignment
-    uint8_t  ringBufs = 0;           // pool depth in use — the live count; kRingBufsMax is only the array bound
+    uint8_t  ringBufs = 0;           // pool depth in use: the live count; kRingBufsMax is only the array bound
     uint32_t rowsPerBuf = 0;         // rows one ring buffer holds (the last SLICE may be shorter)
-    uint32_t totalRows = 0;          // strand length in rows — the frame ends after this many
-    size_t   linkItemCap = 0;        // descriptor-pool capacity — the mount loop must not exceed it (IDF wraps silently)
+    uint32_t totalRows = 0;          // strand length in rows: the frame ends after this many
+    size_t   linkItemCap = 0;        // descriptor-pool capacity: the mount loop must not exceed it (IDF wraps silently)
     uint32_t consumedItems = 0;      // descriptor items the mount loop actually used (diagnostic; == linkItemCap when sized right)
     // Descriptor nodes per buffer, since one larger than a node's maximum spans several.
     uint8_t  itemsPerBuf = 1;
@@ -250,7 +223,7 @@ struct MoonI80State : platform::InternalRamObject {
     MoonI80EncodeFn   encode = nullptr;   // the domain's slice encoder (platform.h seam)
     void*             encodeUser = nullptr;
     // The clock oracle: the drain position is a function of TIME rather than interrupt arrivals, since the DMA free-runs at the bus rate and two interrupts coalesce into one firing; a refill target from elapsed time changes only when work happens.
-    volatile int64_t  armUs = 0;          // esp_timer time at gdma_start — the oracle's epoch, per frame
+    volatile int64_t  armUs = 0;          // esp_timer time at gdma_start: the oracle's epoch, per frame
     uint32_t          sliceNs = 0;        // one slice's wire duration incl. the pad (bytes × 37.5 ns + padUs)
     // The refill cursor as a slice index, the mount order fixing which buffer each slice lives in; advanced in batches toward the writable window.
     volatile uint32_t lastWrittenSlice = 0;   // highest slice index already encoded (or zero-filled) this frame
@@ -279,7 +252,7 @@ struct MoonI80State : platform::InternalRamObject {
     // The average is the pace number and the maximum above is the jitter one; conflating them cost a day. Divided at readout, so the interrupt does no division.
     volatile uint32_t dbgEncSumUs = 0;
     volatile uint32_t dbgEncCount = 0;
-    volatile uint32_t dbgEncAvgUs = 0;   // LAST FRAME's average, latched at frame end — the readout target
+    volatile uint32_t dbgEncAvgUs = 0;   // LAST FRAME's average, latched at frame end: the readout target
                                          // (reading sum/count mid-frame races the per-frame reset: the 1 s KPI tick correlates with the frame cycle and kept landing in the freshly-reset window, reading a false 0)
     volatile uint32_t dbgMaxIsrGapUs = 0;
     volatile int64_t  dbgLastEofUs = 0;     // the previous interrupt within this frame, the arm before the first
@@ -368,10 +341,10 @@ bool IRAM_ATTR moonI80EofCb(gdma_channel_handle_t, gdma_event_data_t*, void* use
                     st->dbgEncCount = st->dbgEncCount + 1u;
                 }
                 // The moving terminator: the chain ends at the last written slice, the new frontier terminated first and the old one then extended into it with a fence between, so the chain ends at written data and a stalled refill halts at the frontier.
-                gdma_link_concat(st->link, ringTailNode(st, static_cast<uint8_t>(slot)), nullptr, 0);
+                gdma_link_concat(st->lcd.link, ringTailNode(st, static_cast<uint8_t>(slot)), nullptr, 0);
                 std::atomic_thread_fence(std::memory_order_release);
-                gdma_link_concat(st->link, ringTailNode(st, static_cast<uint8_t>((s - 1u) % st->ringBufs)),
-                                 st->link, st->bufLastNode[slot]);
+                gdma_link_concat(st->lcd.link, ringTailNode(st, static_cast<uint8_t>((s - 1u) % st->ringBufs)),
+                                 st->lcd.link, st->bufLastNode[slot]);
                 st->lastWrittenSlice = s;
             }
 
@@ -421,31 +394,7 @@ bool IRAM_ATTR moonI80EofCb(gdma_channel_handle_t, gdma_event_data_t*, void* use
 
 void destroyState(MoonI80State* st) {
     if (!st) return;
-    // GDMA teardown FIRST: the refill runs in the EOF ISR, so stopping and deleting the channel (gdma_stop, gdma_del_channel detaches the ISR) guarantees no refill fires into a buffer about to be freed.
-    if (st->dma) {
-        gdma_stop(st->dma);
-        gdma_disconnect(st->dma);
-        gdma_del_channel(st->dma);
-    }
-    if (st->link) gdma_del_link_list(st->link);
-    // Detach the GPIO-matrix routes configureGpio established, so a deleted driver leaves no signal pointing at this torn-down peripheral: each route goes back to plain GPIO (SIG_GPIO_OUT_IDX), after the GDMA barrier; a route left unmade is skipped.
-    for (uint8_t i = 0; i < st->routedPinCount; i++)
-        esp_rom_gpio_connect_out_signal(st->routedPins[i], SIG_GPIO_OUT_IDX, false, false);
-    if (st->routedWrGpio >= 0)
-        esp_rom_gpio_connect_out_signal(static_cast<uint16_t>(st->routedWrGpio), SIG_GPIO_OUT_IDX,
-                                        false, false);
-    if (st->hal.dev) {
-        lcd_ll_stop(st->hal.dev);
-        PERIPH_RCC_ATOMIC() {
-            lcd_ll_enable_clock(st->hal.dev, false);
-        }
-    }
-    // Release the bus-clock reference taken in createState (the peripheral powers down when the last holder, us or an esp_lcd bus, lets go). Mirrors esp_lcd_del_i80_bus, esp_lcd_panel_io_i80.c:305.
-    if (st->clockAcquired) {
-        PERIPH_RCC_ACQUIRE_ATOMIC(soc_lcd_i80_signals[kBusId].module, ref_count) {
-            if (ref_count == 0) lcd_ll_enable_bus_clock(kBusId, false);
-        }
-    }
+    lcdcam::destroy(st->lcd);   // channel first, so no refill fires into the buffers freed below
     for (auto* b : st->buf) if (b) freeCaps(b);
     for (auto* b : st->ring) if (b) freeCaps(b);   // ring buffers (null on a whole-frame handle)
     if (st->zeroPad) freeCaps(st->zeroPad);        // the shared inter-buffer pad block
@@ -454,150 +403,26 @@ void destroyState(MoonI80State* st) {
     delete st;
 }
 
-// Bring the peripheral up for a pure data phase, replicating the sibling's bus creation and clock selection minus what a strand frame leaves unused: the peripheral interrupt, transaction queue, format buffer, power lock and sleep retention.
-bool initPeripheral(MoonI80State* st, uint32_t pclkHz) {
-    // Bus resolution = source clock / the group prescale. Ask the clock tree rather than assuming 160 MHz, so a future default-source change can't silently retune the WS2812 waveform.
-    uint32_t srcHz = 0;
-    if (esp_clk_tree_enable_src(static_cast<soc_module_clk_t>(LCD_CLK_SRC_DEFAULT), true) != ESP_OK)
-        return false;
-    if (esp_clk_tree_src_get_freq_hz(static_cast<soc_module_clk_t>(LCD_CLK_SRC_DEFAULT),
-                                     ESP_CLK_TREE_SRC_FREQ_PRECISION_CACHED, &srcHz) != ESP_OK)
-        return false;
-    const uint32_t resolutionHz = srcHz / kClockPreScale;   // 80 MHz with the PLL160M default
-    const uint32_t prescale = resolutionHz / pclkHz;
-    // The prescale is an integer register field: an inexact pclk rounds DOWN into a LONGER slot, and a too-long zero pulse reads as a one (the max-white washout). Both supported rates divide 80 MHz exactly, so any other rate is rejected.
-    if (prescale == 0 || prescale > LCD_LL_PCLK_DIV_MAX) return false;
-    st->prescale = prescale;
-
-    // Power the peripheral's APB/bus clock. Reference-counted: esp_lcd may hold the same peripheral for the sibling driver, so the reset only fires for the first holder.
-    PERIPH_RCC_ACQUIRE_ATOMIC(soc_lcd_i80_signals[kBusId].module, ref_count) {
-        if (ref_count == 0) {
-            lcd_ll_enable_bus_clock(kBusId, true);
-            lcd_ll_reset_register(kBusId);
-        }
-    }
-    st->clockAcquired = true;
-
-    lcd_hal_init(&st->hal, kBusId);
-    lcd_cam_dev_t* dev = st->hal.dev;
-
-    PERIPH_RCC_ATOMIC() {
-        lcd_ll_enable_clock(dev, true);
-        lcd_ll_select_clk_src(kLcdGroup, LCD_CLK_SRC_DEFAULT);
-        // Integer division only (0/0 for the fractional part), a fractional group divider adds clock jitter, which on a self-clocked WS2812 stream is bit error.
-        lcd_ll_set_group_clock_coeff(kLcdGroup, static_cast<int>(kClockPreScale), 0, 0);
-    }
-
-    lcd_ll_reset(dev);
-    lcd_ll_fifo_reset(dev);
-
-    // Install no LCD interrupt: esp_lcd needs one for its transaction queue, and the GDMA EOF is this driver's completion event. Mask the peripheral's interrupts and clear leftovers, so a stale TRANS_DONE cannot fire into a foreign ISR.
-    PERIPH_RCC_ATOMIC() {
-        lcd_ll_enable_interrupt(dev, LCD_LL_EVENT_I80, false);
-    }
-    lcd_ll_clear_interrupt_status(dev, UINT32_MAX);
-
-    lcd_ll_enable_rgb_mode(dev, false);        // i80 (command/data) mode, not RGB timing mode
-    lcd_ll_enable_color_convert(dev, false);   // no RGB/YUV conversion — the frame is raw slot words
-    lcd_ll_set_dma_read_stride(dev, st->busWidth);   // bytes the FIFO pulls per bus word
-    lcd_ll_set_data_wire_width(dev, st->busWidth);   // data lines actually driven
-    // "output always on" is what makes the data-phase length come from the DMA chain rather than a cycle count, the property this whole backend is built on (esp_lcd_panel_io_i80.c:226).
-    lcd_ll_enable_output_always_on(dev, true);
-    lcd_ll_set_swizzle_mode(dev, LCD_LL_SWIZZLE_AB2BA);  // mode select only; the swizzle stays OFF below
-    lcd_ll_enable_swizzle(dev, false);              // byte order as encoded — ParallelSlots writes bus words directly
-    lcd_ll_reverse_dma_data_bit_order(dev, false);  // bit L of the word IS data line L (the encoder's contract)
-    lcd_ll_swap_dma_data_byte_order(dev, false);
-
-    lcd_ll_set_pixel_clock_prescale(dev, prescale);
-    lcd_ll_set_clock_idle_level(dev, false);   // WR rests LOW, like the data lines (pclk_idle_low)
-    lcd_ll_set_pixel_clock_edge(dev, false);   // data latched on the rising edge
-    // DC is a peripheral-mandated line the strands ignore; park it LOW in every phase so it cannot toggle a neighboring strand if a board wires it to one.
-    lcd_ll_set_dc_level(dev, /*idle=*/false, /*cmd=*/false, /*dummy=*/false, /*data=*/false);
-    return true;
-}
-
-// Route the peripheral's signals onto real pins: @xref{only-the-data-lines-reach-a-pad|why the control lines and spare lanes cost none}. So the data-command line is never routed, and the strobe only when an expander needs it on a pin.
-void configureGpio(MoonI80State* st, const uint16_t* dataPins, uint8_t laneCount, uint16_t wrGpio,
-                   bool routeWr) {
+// A strand bus: one data signal per lane, WR only as an expander's shift clock, DC inside. @xref{only-the-data-lines-reach-a-pad|why the control lines and spare lanes cost none}.
+lcdcam::PinMap strandPins(const uint16_t* dataPins, uint8_t laneCount, uint16_t wrGpio, bool routeWr) {
+    lcdcam::PinMap pins;
     const uint8_t n = laneCount < 16 ? laneCount : 16;
-    for (size_t i = 0; i < laneCount; i++) gpioTake(dataPins[i]);
-    if (routeWr) gpioTake(wrGpio);
-    for (size_t i = 0; i < laneCount; i++) {
-        gpio_func_sel(static_cast<gpio_num_t>(dataPins[i]), PIN_FUNC_GPIO);
-        esp_rom_gpio_connect_out_signal(dataPins[i], soc_lcd_i80_signals[kBusId].data_sigs[i],
-                                        false, false);
-        // Maximum drive strength on every routed pin, data and the expander's latch alike: strong pads give sharp edges, which the register needs to sample cleanly over real strand wiring, and marginal strands gain the most.
-        gpio_set_drive_capability(static_cast<gpio_num_t>(dataPins[i]), GPIO_DRIVE_CAP_3);
-        if (i < n) st->routedPins[i] = dataPins[i];   // recorded for teardown (see destroyState)
-    }
-    st->routedPinCount = n;
-    if (routeWr) {
-        gpio_func_sel(static_cast<gpio_num_t>(wrGpio), PIN_FUNC_GPIO);
-        esp_rom_gpio_connect_out_signal(wrGpio, soc_lcd_i80_signals[kBusId].wr_sig, false, false);
-        gpio_set_drive_capability(static_cast<gpio_num_t>(wrGpio), GPIO_DRIVE_CAP_3);   // SRCLK edge
-        st->routedWrGpio = wrGpio;
-    }
+    for (uint8_t i = 0; i < n; i++) pins.data[i] = static_cast<int16_t>(dataPins[i]);
+    if (routeWr) pins.wr = static_cast<int16_t>(wrGpio);
+    return pins;
 }
 
-// The channel's buffer alignment for internal and for external memory, the external one being the encrypted-PSRAM worst case ESP-IDF names as the safe default.
-bool dmaAlignment(MoonI80State* st, size_t& intAlign, size_t& extAlign) {
-    gdma_channel_alignment_info_t info = {};
-    if (gdma_get_channel_alignment_constraints(st->dma, &info) != ESP_OK) return false;
-    intAlign = info.int_mem_alignment;
-    extAlign = info.ext_enc_mem_alignment;
-    return true;
-}
-
+// The whole-frame channel: write-back on, the frame usually in PSRAM, default priority; the chain is sized from the frame, the buffer alignment being the larger of internal and external.
 bool initDma(MoonI80State* st, size_t bufferBytes) {
-    gdma_channel_alloc_config_t chanCfg = {};
-    // The S3's LCD hangs off the AHB GDMA, the P4's off the AXI one, with a bus-dependent descriptor alignment. This is esp_lcd's selection (esp_lcd_panel_io_i80.c:19-27) with its `defined(...) &&` guard, since an absent AXI symbol compares as 0.
-#if defined(SOC_GDMA_BUS_AXI) && (SOC_GDMA_TRIG_PERIPH_LCD0_BUS == SOC_GDMA_BUS_AXI)
-    constexpr size_t kDescAlign = 8;
-    if (gdma_new_axi_channel(&chanCfg, &st->dma, nullptr) != ESP_OK) return false;
-#else
-    constexpr size_t kDescAlign = 4;
-    if (gdma_new_ahb_channel(&chanCfg, &st->dma, nullptr) != ESP_OK) return false;
-#endif
-    if (gdma_connect(st->dma, GDMA_MAKE_TRIGGER(GDMA_TRIG_PERIPH_LCD, 0)) != ESP_OK) return false;
-
-    gdma_strategy_config_t strategy = {};
-    strategy.auto_update_desc = true;
-    strategy.owner_check = false;   // see (1) above — we own the chain
-    if (gdma_apply_strategy(st->dma, &strategy) != ESP_OK) return false;
-
-    gdma_transfer_config_t transfer = {};
-    transfer.max_data_burst_size = 64;   // the burst esp_lcd's callers ask for; keeps PSRAM reads efficient
-    transfer.access_ext_mem = true;      // the frame usually lives in PSRAM (LCD_CAM GDMA reaches it)
-    if (gdma_config_transfer(st->dma, &transfer) != ESP_OK) return false;
-
+    lcdcam::ChannelConfig ch;
+    ch.writeBack = true;
+    ch.onEof = moonI80EofCb;
+    ch.user = st;
+    if (!lcdcam::openChannel(st->lcd, ch)) return false;
     size_t intAlign = 0, extAlign = 0;
-    if (!dmaAlignment(st, intAlign, extAlign)) return false;
+    if (!lcdcam::dmaAlignment(st->lcd, intAlign, extAlign)) return false;
     const size_t bufAlign = intAlign > extAlign ? intAlign : extAlign;
-
-    gdma_link_list_config_t linkCfg = {};
-    linkCfg.item_alignment = kDescAlign;
-    linkCfg.num_items = esp_dma_calculate_node_count(bufferBytes, bufAlign, kDmaNodeMaxBytes);
-    linkCfg.flags.check_owner = false;   // see (1)
-    if (gdma_new_link_list(&linkCfg, &st->link) != ESP_OK) return false;
-
-    gdma_tx_event_callbacks_t cbs = {};
-    cbs.on_trans_eof = moonI80EofCb;
-    return gdma_register_tx_event_callbacks(st->dma, &cbs, st) == ESP_OK;
-}
-
-// `bytes` rounded up to the DMA alignment, which the mount checks the length against as well as the address.
-size_t roundToDma(size_t bytes, size_t align) { return align > 1 ? ((bytes + align - 1) / align) * align : bytes; }
-
-// Allocate one DMA-capable frame buffer, honoring the GDMA's alignment constraints (both the address and the length must be a cache-line multiple on the P4 / on PSRAM, or the cache write-back before a transfer would touch neighboring allocations).
-uint8_t* allocFrame(MoonI80State* st, size_t bufferBytes, bool psram) {
-
-    size_t intAlign = 0, extAlign = 0;
-    dmaAlignment(st, intAlign, extAlign);
-    const size_t align = psram ? extAlign : intAlign;
-    const uint32_t caps = MALLOC_CAP_8BIT | MALLOC_CAP_DMA
-                        | (psram ? MALLOC_CAP_SPIRAM : MALLOC_CAP_INTERNAL);
-    // Round the size up to the alignment too, since gdma_link_mount_buffers checks the LENGTH against the same constraint and a short tail fails the mount; the zeroed pad extends the frame's trailing latch gap, where the lines already idle LOW.
-    return static_cast<uint8_t*>(callocCaps(roundToDma(bufferBytes, align), caps, align ? align : 4));
+    return lcdcam::newLinkList(st->lcd, esp_dma_calculate_node_count(bufferBytes, bufAlign, kDmaNodeMaxBytes));
 }
 
 // One peripheral + GDMA chain + frame buffer(s). `wantSecond` allocates the double-buffer's second frame buffer (best effort, null when memory is short). Shared by the runtime init and the loopback (one transfer).
@@ -607,17 +432,16 @@ MoonI80State* createState(const uint16_t* dataPins, uint8_t laneCount,
     auto* st = new (std::nothrow) MoonI80State();
     if (!st) return nullptr;
 
-    // Bus width is power-of-two only (8 or 16), derived from the lane count: ≤8 → 8, 9..16 → 16.
-    st->busWidth = laneCount <= 8 ? 8 : 16;
 
     // An expander shifts each slot out over several bus words, so the bus clocks proportionally faster to keep the slot inside its window: the shift clock is the bus resolution over the runtime divider, and init recomputes the exact prescale.
     const uint32_t pclkHz = (clockMultiplier > 1) ? (kShiftBusResolutionHz / g_shiftClockDiv) : kPclkHz;
-    if (!initPeripheral(st, pclkHz) || !initDma(st, bufferBytes)) {
+    // Bus width is power-of-two only (8 or 16), derived from the lane count: ≤8 → 8, 9..16 → 16. The rising edge latches the data.
+    if (!lcdcam::initPeripheral(st->lcd, {static_cast<uint8_t>(laneCount <= 8 ? 8 : 16), pclkHz, /*clkFalling=*/false})
+        || !initDma(st, bufferBytes)) {
         destroyState(st);
         return nullptr;
     }
-    // WR reaches a pad only when a '595 needs it as the shift clock; a direct-mode strand ignores it, and DC never reaches a pad at all. See configureGpio.
-    configureGpio(st, dataPins, laneCount, wrGpio, /*routeWr=*/clockMultiplier > 1);
+    lcdcam::configureGpio(st->lcd, strandPins(dataPins, laneCount, wrGpio, /*routeWr=*/clockMultiplier > 1));
 
     st->done[0] = xSemaphoreCreateBinary();
     st->wireFree = xSemaphoreCreateBinary();
@@ -628,8 +452,8 @@ MoonI80State* createState(const uint16_t* dataPins, uint8_t laneCount,
 
     // The pixel clock sets the frame's home: @xref{where-the-frame-lives-is-decided-by-the-pixel-clock|the measurement}. The reserve guard covers the optional second buffer only: @xref{only-the-optional-allocation-is-reserve-guarded|why}.
     const bool pinExpanderMode = clockMultiplier > 1;
-    st->buf[0] = allocFrame(st, bufferBytes, /*psram=*/!pinExpanderMode);
-    if (!st->buf[0] && !pinExpanderMode) st->buf[0] = allocFrame(st, bufferBytes, /*psram=*/false);
+    st->buf[0] = lcdcam::allocFrame(st->lcd, bufferBytes, /*psram=*/!pinExpanderMode);
+    if (!st->buf[0] && !pinExpanderMode) st->buf[0] = lcdcam::allocFrame(st->lcd, bufferBytes, /*psram=*/false);
     if (!st->buf[0]) {
         destroyState(st);
         return nullptr;
@@ -644,9 +468,9 @@ MoonI80State* createState(const uint16_t* dataPins, uint8_t laneCount,
                 if (!psram
                     && heap_caps_get_free_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL)
                            < bufferBytes + HEAP_RESERVE) {
-                    return nullptr;   // internal, and it would eat the reserve — refuse
+                    return nullptr;   // internal, and it would eat the reserve: refuse
                 }
-                return allocFrame(st, bufferBytes, psram);
+                return lcdcam::allocFrame(st->lcd, bufferBytes, psram);
             };
             // Same rule as buf[0]: with a pin expander it is internal-only, since a PSRAM buf[1] makes tickAsync alternate a working internal buf[0] with one that stalls (one frame at boot, then ~207 ms per tick); a null buf[1] reads as single-buffered.
             st->buf[1] = tryAlloc(/*psram=*/!pinExpanderMode);
@@ -662,13 +486,8 @@ MoonI80State* createState(const uint16_t* dataPins, uint8_t laneCount,
 
 // Program the chain and start the ONE gapless transaction. This is the whole point of the backend: esp_lcd's per-transaction reset happens exactly once here, at the START of the single transfer that carries the entire frame, never between chunks of it.
 bool startTransfer(MoonI80State* st, uint8_t buffer, size_t bytes) {
-    lcd_cam_dev_t* dev = st->hal.dev;
-
     // Write the encoded frame back from cache to physical memory, the GDMA reads DRAM/PSRAM, not the CPU's cache. (esp_lcd does this inside tx_color, esp_lcd_panel_io_i80.c:576.)
-    if (esp_cache_get_line_size_by_addr(st->buf[buffer]) > 0) {
-        esp_cache_msync(st->buf[buffer], bytes,
-                        ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_UNALIGNED);
-    }
+    if (lcdcam::isCached(st->buf[buffer])) lcdcam::writeBackToDma(st->buf[buffer], bytes);
 
     // Mount the WHOLE frame in ONE call: the link list splits it across 4095-byte nodes and chains them; mark_eof fires our completion callback on the last node and mark_final NULLs its next-pointer so the DMA stops there.
     gdma_buffer_mount_config_t mount = {};
@@ -676,19 +495,10 @@ bool startTransfer(MoonI80State* st, uint8_t buffer, size_t bytes) {
     mount.length = bytes;
     mount.flags.mark_eof = true;
     mount.flags.mark_final = GDMA_FINAL_LINK_TO_NULL;
-    if (gdma_link_mount_buffers(st->link, 0, &mount, 1, nullptr) != ESP_OK) return false;
+    if (gdma_link_mount_buffers(st->lcd.link, 0, &mount, 1, nullptr) != ESP_OK) return false;
 
-    // Data phase only: no command or dummy cycles; `data_cycles = 1` is a boolean ENABLE, and the peripheral clocks whatever the DMA chain feeds it and stops when the chain ends (esp_lcd_panel_io_i80.c:778).
-    lcd_ll_set_phase_cycles(dev, /*cmd=*/0, /*dummy=*/0, /*data=*/1);
-    lcd_ll_set_blank_cycles(dev, 1, 1);
-    lcd_ll_reset(dev);
-    lcd_ll_fifo_reset(dev);   // discard any FIFO residue from the previous frame
-
-    // Start the transfer engine first, so the peripheral consumes once data has reached its queue. The settle is the sibling's, shortened: at these clocks the queue fills far faster than one word period, which keeps the inter-frame gap short.
-    if (gdma_start(st->dma, gdma_link_get_head_addr(st->link)) != ESP_OK) return false;
-    esp_rom_delay_us(1);
-    lcd_ll_start(dev);
-    return true;
+    lcdcam::prepare(st->lcd);
+    return lcdcam::start(st->lcd);
 }
 
 // --- Ring mode ---------------------------------------------------------------------------------------
@@ -700,10 +510,7 @@ void IRAM_ATTR encodeRingSlice(MoonI80State* st, uint8_t slot, uint32_t firstRow
     st->bufNeedsPrefill[slot] = false;
     st->encode(st->encodeUser, st->ring[slot], firstRow, count, /*closeFrame=*/false, needsPrefill);
     // ringCacheLine is a per-pool constant hoisted to createRingState: the per-refill line-size query was a flash call inside the ISR (illegal on a cache-safe channel, and a needless icache miss before).
-    if (st->ringCacheLine > 0) {
-        esp_cache_msync(st->ring[slot], static_cast<size_t>(count) * st->ringRowBytes,
-                        ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_UNALIGNED);
-    }
+    if (st->ringCacheLine > 0) lcdcam::writeBackToDma(st->ring[slot], static_cast<size_t>(count) * st->ringRowBytes);
 }
 
 // The one place the slice-fill rule lives (prime and refill): a real slice gets its rows encoded, one past the frame is zeroed, and the first past-frame buffer carries the closing latch word. Returns true for a real encode, which the interrupt times.
@@ -750,7 +557,6 @@ void primeRingRange(MoonI80State* st, uint8_t bufLo, uint8_t bufHi) {
 
 // Arm the primed ring: peripheral setup, the timed WS2812-reset guard, the oracle epoch, gdma_start. Every buffer is primed before this runs.
 bool armRingTransfer(MoonI80State* st) {
-    lcd_cam_dev_t* dev = st->hal.dev;
     st->drainCount = 0;
     st->busy = true;
     // Priming wrote slices 0..ringBufs-1 (real ones encoded, the rest zero-filled), the batch refill's cursor continues from there.
@@ -759,16 +565,13 @@ bool armRingTransfer(MoonI80State* st) {
     // When the frame laps, rebuild the chain linear and terminate it at the prime frontier before every arm, so it ends where written data ends; re-linking each frame lets the terminator travel. A chain that stays within the pool self-terminates at mount.
     if (st->nSlices > st->ringBufs) {
         // The previous frame's DMA halted itself at the frontier NULL; force it fully stopped before rewriting its descriptors, so no in-flight prefetch reads a half-edited link; gdma_start(head) below re-arms from the head.
-        gdma_stop(st->dma);
+        lcdcam::stopDma(st->lcd);
         for (uint8_t b = 0; b + 1u < st->ringBufs; b++)
-            gdma_link_concat(st->link, ringTailNode(st, b), st->link, st->bufLastNode[b + 1u]);
-        gdma_link_concat(st->link, ringTailNode(st, st->ringBufs - 1u), nullptr, 0);   // frontier NULL
+            gdma_link_concat(st->lcd.link, ringTailNode(st, b), st->lcd.link, st->bufLastNode[b + 1u]);
+        gdma_link_concat(st->lcd.link, ringTailNode(st, st->ringBufs - 1u), nullptr, 0);   // frontier NULL
     }
 
-    lcd_ll_set_phase_cycles(dev, /*cmd=*/0, /*dummy=*/0, /*data=*/1);
-    lcd_ll_set_blank_cycles(dev, 1, 1);
-    lcd_ll_reset(dev);
-    lcd_ll_fifo_reset(dev);
+    lcdcam::prepare(st->lcd);
 
     // Guarantee the reset by holding the arm until the strand has idled long enough since the last frame stopped; the render loop's own gap normally exceeds it, so only back-to-back frames busy-wait. Sizing by TIME lets a small pool render.
     if (st->lastStopUs != 0) {
@@ -779,12 +582,10 @@ bool armRingTransfer(MoonI80State* st) {
     st->txStartUs[0] = esp_timer_get_time();
     st->armUs = st->txStartUs[0];   // the clock oracle's epoch: drain position = (now − armUs) / sliceNs
     st->dbgLastEofUs = st->armUs;   // the frame's first refill gap is measured from the arm
-    if (gdma_start(st->dma, gdma_link_get_head_addr(st->link)) != ESP_OK) {
+    if (!lcdcam::start(st->lcd)) {
         st->busy = false;
         return false;
     }
-    esp_rom_delay_us(1);
-    lcd_ll_start(dev);
     return true;
 }
 
@@ -795,34 +596,21 @@ bool startRingTransfer(MoonI80State* st) {
 }
 
 
-// GDMA channel + the link list the ring circulates. Mirrors initDma (channel alloc / connect / strategy / transfer / EOF callback); the chain itself is described where it is mounted, in createRingState.
+// GDMA channel + the link list the ring circulates; the chain itself is described where it is mounted, in createRingState.
 bool initRingDma(MoonI80State* st) {
-    gdma_channel_alloc_config_t chanCfg = {};
-    // The deadline race runs at interrupt-dispatch granularity, so this interrupt takes a priority above any render-thread interrupt and a cache-safe registration, which a handler chain resident in instruction memory makes legal.
-    chanCfg.intr_priority = 3;
-    chanCfg.flags.isr_cache_safe = true;
-#if defined(SOC_GDMA_BUS_AXI) && (SOC_GDMA_TRIG_PERIPH_LCD0_BUS == SOC_GDMA_BUS_AXI)
-    constexpr size_t kDescAlign = 8;
-    if (gdma_new_axi_channel(&chanCfg, &st->dma, nullptr) != ESP_OK) return false;
-#else
-    constexpr size_t kDescAlign = 4;
-    if (gdma_new_ahb_channel(&chanCfg, &st->dma, nullptr) != ESP_OK) return false;
-#endif
-    if (gdma_connect(st->dma, GDMA_MAKE_TRIGGER(GDMA_TRIG_PERIPH_LCD, 0)) != ESP_OK) return false;
-
-    gdma_strategy_config_t strategy = {};
-    // Descriptor write-back stays off: @xref{descriptor-write-back-stays-off|the polite halt it otherwise causes}. The owner check stays off too, since an owner gate is never wanted here at all.
-    strategy.auto_update_desc = false;
-    strategy.owner_check = false;
-    if (gdma_apply_strategy(st->dma, &strategy) != ESP_OK) return false;
-
-    gdma_transfer_config_t transfer = {};
-    transfer.max_data_burst_size = 64;
-    transfer.access_ext_mem = false;   // ring buffers are INTERNAL — the whole point (no PSRAM at the shift clock)
-    if (gdma_config_transfer(st->dma, &transfer) != ESP_OK) return false;
+    // A priority above render-thread interrupts and a cache-safe handler win the deadline race; write-back off (@xref{descriptor-write-back-stays-off|why}); buffers internal; refill on core 0.
+    lcdcam::ChannelConfig ch;
+    ch.writeBack = false;
+    ch.internalOnly = true;
+    ch.intrPriority = 3;
+    ch.cacheSafeIsr = true;
+    ch.onEof = moonI80EofCb;
+    ch.onDescErr = moonI80DescErrCb;   // B1-DISCRIMINATOR (diagnostic): catch the silent descriptor-fetch halt
+    ch.user = st;
+    if (!lcdcam::openChannel(st->lcd, ch)) return false;
 
     size_t intAlign = 0, extAlign = 0;
-    if (!dmaAlignment(st, intAlign, extAlign)) return false;
+    if (!lcdcam::dmaAlignment(st->lcd, intAlign, extAlign)) return false;
 
     st->nSlices = (st->totalRows + st->rowsPerBuf - 1) / st->rowsPerBuf;
 
@@ -836,26 +624,16 @@ bool initRingDma(MoonI80State* st) {
 
     st->linkItemCap = numItems;
 
-    gdma_link_list_config_t linkCfg = {};
-    linkCfg.item_alignment = kDescAlign;
-    linkCfg.num_items = numItems;
-    linkCfg.flags.check_owner = false;
-    if (gdma_new_link_list(&linkCfg, &st->link) != ESP_OK) return false;
-
-    gdma_tx_event_callbacks_t cbs = {};
-    cbs.on_trans_eof = moonI80EofCb;
-    cbs.on_descr_err = moonI80DescErrCb;   // B1-DISCRIMINATOR (diagnostic): catch the silent descriptor-fetch halt
-    // The refill interrupt runs on the core that registers it, core 0: on core 1 it faulted when a flash write on core 0 switched the cache off mid-refill.
-    return gdma_register_tx_event_callbacks(st->dma, &cbs, st) == ESP_OK;
+    return lcdcam::newLinkList(st->lcd, numItems);
 }
 
 // The ring's buffers as separate blocks, which fit the free space's holes: one block of all of them measured a 48 KB largest free block on an S3 against 76 KB.
 bool allocRing(MoonI80State* st, size_t bufBytes) {
     size_t intAlign = 0, extAlign = 0;
-    dmaAlignment(st, intAlign, extAlign);
-    st->ringStride = roundToDma(bufBytes, intAlign);
+    lcdcam::dmaAlignment(st->lcd, intAlign, extAlign);
+    st->ringStride = lcdcam::roundToDma(bufBytes, intAlign);
     for (uint8_t i = 0; i < st->ringBufs; i++) {
-        st->ring[i] = allocFrame(st, bufBytes, /*psram=*/false);
+        st->ring[i] = lcdcam::allocFrame(st->lcd, bufBytes, /*psram=*/false);
         if (!st->ring[i]) {
             ESP_LOGE(MOON_I80_TAG, "ring init failed: buffer %u/%u alloc (%u B, free DMA %u B)", (unsigned)i, (unsigned)st->ringBufs,
                      (unsigned)bufBytes, (unsigned)heap_caps_get_free_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
@@ -874,7 +652,7 @@ MoonI80State* createRingState(const uint16_t* dataPins, uint8_t laneCount, uint1
     auto* st = new (std::nothrow) MoonI80State();
     if (!st) return nullptr;
     st->isRing = true;
-    st->busWidth = laneCount <= 8 ? 8 : 16;
+    const uint8_t busWidth = laneCount <= 8 ? 8 : 16;
     st->ringRowBytes = rowBytes;
     st->totalRows = totalRows;
     st->padUs = padUs;
@@ -888,22 +666,22 @@ MoonI80State* createRingState(const uint16_t* dataPins, uint8_t laneCount, uint1
 
     st->encode = encode;
     st->encodeUser = user;
-    st->cap = st->rowsPerBuf * rowBytes;   // reported buffer capacity (one ring buffer — ROWS ONLY, no pad)
+    st->cap = st->rowsPerBuf * rowBytes;   // reported buffer capacity (one ring buffer: ROWS ONLY, no pad)
 
     // Shift mode: the '595 SRCLK is the 80 MHz bus resolution over the runtime shiftClockDiv (default 4, 20 MHz); initPeripheral recomputes the exact prescale from the clock tree. Direct mode uses kPclkHz.
     const uint32_t pclkHz = (clockMultiplier > 1) ? (kShiftBusResolutionHz / g_shiftClockDiv) : kPclkHz;
     // The clock oracle's tick: one slice's exact wire duration in ns, bytes x 8e9 / (busWidth x pclkHz) since the bus clocks busWidth/8 bytes per pclk, plus padUs per inter-buffer pad; exact integer math leaves esp_timer resolution (us) as the only error.
     const uint64_t sliceWireNs = (static_cast<uint64_t>(st->rowsPerBuf) * rowBytes * 8u * 1'000'000'000ull)
-                                 / (static_cast<uint64_t>(st->busWidth) * pclkHz);
+                                 / (static_cast<uint64_t>(busWidth) * pclkHz);
     st->sliceNs = static_cast<uint32_t>(sliceWireNs);   // + the pad below, once it is actually mounted
     // The geometry initRingDma sizes the pool from, computed here too because the pad decision needs it.
     st->nSlices = (st->totalRows + st->rowsPerBuf - 1u) / st->rowsPerBuf;
     // The shared pad block, used where a refill deadline needs stretching: one block every pad node references, sized in bus time and aligned. Zeros on the expander bus read as a strand-level pause, and the bound keeps it far under the latch threshold.
     if (padUs > 0 && st->nSlices > st->ringBufs) {
-        const uint64_t padBytes64 = (static_cast<uint64_t>(padUs) * pclkHz * st->busWidth) / (8u * 1'000'000ull);
+        const uint64_t padBytes64 = (static_cast<uint64_t>(padUs) * pclkHz * busWidth) / (8u * 1'000'000ull);
         st->zeroPadBytes = static_cast<size_t>(padBytes64) & ~size_t{7};
         if (st->zeroPadBytes > 0) {
-            st->zeroPad = allocFrame(st, st->zeroPadBytes, /*psram=*/false);
+            st->zeroPad = lcdcam::allocFrame(st->lcd, st->zeroPadBytes, /*psram=*/false);
             if (!st->zeroPad) {   // pad requested but unfittable: fail loud, caller falls back
                 ESP_LOGE(MOON_I80_TAG, "ring init failed: zero-pad alloc (%u B)", (unsigned)st->zeroPadBytes);
                 destroyState(st);
@@ -912,12 +690,12 @@ MoonI80State* createRingState(const uint16_t* dataPins, uint8_t laneCount, uint1
             // The oracle's tick includes the pad's EXACT wire time (the mounted bytes, not the requested µs, they differ by the alignment round-down).
             st->sliceNs += static_cast<uint32_t>(
                 (static_cast<uint64_t>(st->zeroPadBytes) * 8u * 1'000'000'000ull)
-                / (static_cast<uint64_t>(st->busWidth) * pclkHz));
+                / (static_cast<uint64_t>(busWidth) * pclkHz));
         } else {
             st->zeroPadBytes = 0;
         }
     }
-    if (!initPeripheral(st, pclkHz)) {
+    if (!lcdcam::initPeripheral(st->lcd, {busWidth, pclkHz, /*clkFalling=*/false})) {
         ESP_LOGE(MOON_I80_TAG, "ring init failed: peripheral (LCD_CAM) setup");
         destroyState(st);
         return nullptr;
@@ -927,7 +705,7 @@ MoonI80State* createRingState(const uint16_t* dataPins, uint8_t laneCount, uint1
         destroyState(st);
         return nullptr;
     }
-    configureGpio(st, dataPins, laneCount, wrGpio, /*routeWr=*/clockMultiplier > 1);
+    lcdcam::configureGpio(st->lcd, strandPins(dataPins, laneCount, wrGpio, /*routeWr=*/clockMultiplier > 1));
 
     st->done[0] = xSemaphoreCreateBinary();   // the render thread's frame-complete wait (given on the last slice)
     if (!st->done[0]) {
@@ -961,14 +739,14 @@ MoonI80State* createRingState(const uint16_t* dataPins, uint8_t laneCount, uint1
         const bool last = (b == mountCount - 1);
         gdma_buffer_mount_config_t mount = {};
         mount.buffer = st->ring[b];
-        mount.length = rowsOnly;   // rows only — continuous stream, no inter-buffer LOW gap (see initRingDma)
+        mount.length = rowsOnly;   // rows only: continuous stream, no inter-buffer LOW gap (see initRingDma)
         // When the whole frame is primed before arming, the interrupt fires ONCE per frame, on the terminator alone, since per-buffer counting undercounts when two latched firings coalesce. A lapping geometry keeps per-buffer interrupts.
         mount.flags.mark_eof = primeOnly ? (b == termBuf) : true;
         // Prime-only: the reset-tail buffer self-terminates (NULL), every other node links to next. Lapping: every node links to next, armRingTransfer re-links the chain linear and plants the frontier NULL at the prime edge, and the ISR advances it.
         mount.flags.mark_final = (b == termBuf) ? GDMA_FINAL_LINK_TO_NULL : GDMA_FINAL_LINK_TO_DEFAULT;
         int endIdx = 0;
         if (idx >= static_cast<int>(st->linkItemCap)) mountOk = false;
-        else if (gdma_link_mount_buffers(st->link, idx, &mount, 1, &endIdx) != ESP_OK) mountOk = false;
+        else if (gdma_link_mount_buffers(st->lcd.link, idx, &mount, 1, &endIdx) != ESP_OK) mountOk = false;
         else st->bufLastNode[b] = endIdx;   // buffer b's real last node (kept for the lapping ISR splice)
         idx = endIdx + 1;
         if (padded && mountOk) {
@@ -981,7 +759,7 @@ MoonI80State* createRingState(const uint16_t* dataPins, uint8_t laneCount, uint1
             (void)last;
             int padEnd = 0;
             if (idx >= static_cast<int>(st->linkItemCap)) mountOk = false;
-            else if (gdma_link_mount_buffers(st->link, idx, &pad, 1, &padEnd) != ESP_OK) mountOk = false;
+            else if (gdma_link_mount_buffers(st->lcd.link, idx, &pad, 1, &padEnd) != ESP_OK) mountOk = false;
             idx = padEnd + 1;
         }
     }
@@ -996,8 +774,7 @@ MoonI80State* createRingState(const uint16_t* dataPins, uint8_t laneCount, uint1
 
 // Abandon the in-flight transfer and return the peripheral to idle, the one recovery both backstops share: stop the peripheral and engine, clear the busy flag a lost interrupt leaves stuck, and mark the strand idling to hold the next reset window.
 void finalizeStalledTransfer(MoonI80State* st) {
-    lcd_ll_stop(st->hal.dev);
-    gdma_stop(st->dma);
+    lcdcam::abort(st->lcd);
     st->busy = false;
     st->lastStopUs = esp_timer_get_time();
     st->dbgStallAbandons = st->dbgStallAbandons + 1u;
@@ -1321,12 +1098,12 @@ RmtLoopbackResult moonI80Ws2812Loopback(const uint16_t* dataPins, uint8_t laneCo
 
 } // namespace mm::platform
 
-#else  // !SOC_LCDCAM_I80_LCD_SUPPORTED — inert stubs so a chip without LCD_CAM links
+#else  // !SOC_LCDCAM_I80_LCD_SUPPORTED: inert stubs, so every chip links
 
 namespace mm::platform {
 
-bool moonI80Ws2812Init(MoonI80Ws2812Handle&, const uint16_t*, uint8_t, uint16_t, uint16_t,
-                       size_t, bool, uint8_t) {
+bool moonI80Ws2812Init(MoonI80Ws2812Handle&, const uint16_t*, uint8_t, uint16_t, size_t,
+                       bool, uint8_t) {
     return false;
 }
 bool moonI80Ws2812InitRing(MoonI80Ws2812Handle&, const uint16_t*, uint8_t, uint16_t, size_t,
@@ -1346,8 +1123,8 @@ uint32_t moonI80Ws2812LastTransmitUs(const MoonI80Ws2812Handle&) { return 0; }
 MoonI80RingStats moonI80Ws2812RingStats(const MoonI80Ws2812Handle&) { return {}; }
 void moonI80Ws2812Deinit(MoonI80Ws2812Handle&) {}
 RmtLoopbackResult moonI80Ws2812Loopback(const uint16_t*, uint8_t, uint16_t, uint16_t,
-                                        uint16_t, const uint8_t*, size_t, size_t, uint8_t,
-                                        uint8_t, uint32_t, uint32_t, bool) {
+                                        const uint8_t*, size_t, size_t, uint8_t, uint8_t,
+                                        uint32_t, uint32_t, bool) {
     return {};
 }
 

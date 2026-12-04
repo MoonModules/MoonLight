@@ -6,6 +6,8 @@
 #include "doctest.h"
 #include "unit/source_tree.h"
 #include "core/util/ConfigScrape.h"
+#include "core/util/SecretSeal.h"   // open: the saved WiFi password, as MoonBase opens it
+#include "platform/platform_system.h"   // deviceSecretKey
 #include "core/util/FirmwareImage.h"   // kHandoffVersion and the NVS names: the contract's number and its one shared part
 #include "network_device.h"
 #include "unit/system_temp_dir.h"   // mm::systemTempDir: the system temp folder, which Android and Windows place elsewhere than /tmp
@@ -75,9 +77,16 @@ TEST_CASE("the app's saved config carries every key MoonBase reads") {
     };
     const std::string content = readFile("NetworkModule.json");
 
-    char ssid[64] = {}, password[64] = {};
-    REQUIRE(mm::configscrape::findNetwork(content.c_str(), 0, ssid, sizeof(ssid), password, sizeof(password)));
+    // The password is sealed under the device key, which MoonBase reads from the same NVS blob the app made it in.
+    char ssid[64] = {}, stored[mm::seal::kSealedChars + 1] = {}, password[64] = {};
+    REQUIRE(mm::configscrape::findNetwork(content.c_str(), 0, ssid, sizeof(ssid), stored, sizeof(stored)));
     CHECK(std::string(ssid) == "bench-ssid");
+    CHECK(mm::seal::isSealed(stored));
+    uint8_t key[32];
+    REQUIRE(mm::platform::deviceSecretKey(key));
+    char slot[mm::seal::kMaxSlotChars];
+    mm::firmware::wifiPasswordSlot(ssid, slot, sizeof(slot));
+    REQUIRE(mm::seal::open(key, slot, stored, password, sizeof(password)));
     CHECK(std::string(password) == "bench-password");
     int tx = 0;
     mm::configscrape::findInt(content.c_str(), "txPowerSetting", &tx);
@@ -311,18 +320,22 @@ TEST_CASE("the handoff contract is pinned to its version" * doctest::skip(!mm::s
                                            "ethPhyAddr", "ethRstGpio", "ethType", "firmware", "hardware", "txPowerSetting"};
     const std::set<std::string> pinnedFiles{"NetworkModule.json", "SystemModule.json"};
     const char* bump = "the handoff contract changed: raise kHandoffVersion in FirmwareImage.h and update this pin with it";
-    CHECK_MESSAGE(mm::firmware::kHandoffVersion == 2, bump);
+    CHECK_MESSAGE(mm::firmware::kHandoffVersion == 3, bump);
     CHECK_MESSAGE(routes == pinnedRoutes, bump);
     CHECK_MESSAGE(keys == pinnedKeys, bump);
     CHECK_MESSAGE(files == pinnedFiles, bump);
     CHECK_MESSAGE(std::string(mm::firmware::kHandoffNvsNamespace) == "moonbase", bump);
     CHECK_MESSAGE(std::string(mm::firmware::kHandoffUrlKey) == "url", bump);
     CHECK_MESSAGE(std::string(mm::firmware::kHandoffTriesKey) == "tries", bump);
+    CHECK_MESSAGE(std::string(mm::firmware::kSecretKeyNvsNamespace) == "mm_secret", bump);
+    CHECK_MESSAGE(std::string(mm::firmware::kSecretKeyNvsBlob) == "key", bump);
+    CHECK_MESSAGE(std::string(mm::firmware::kWifiPasswordSlot) == "WiFi.password", bump);
 
     // The NVS names have one home, which both images read, so neither keeps a copy that could drift from the pin.
-    const std::string ota = read("src/platform/esp32/platform_esp32_ota.cpp");
+    const std::string ota = read("src/platform/esp32/platform_esp32_ota.cpp") + read("src/platform/esp32/platform_esp32.cpp");
     for (const std::string* image : {&moonbase, &ota}) {
         CHECK_MESSAGE(image->find("nvs_open(\"moonbase\"") == std::string::npos, "an image opens the handoff namespace by a literal");
         CHECK_MESSAGE(image->find(", \"tries\"") == std::string::npos, "an image names the tries key by a literal");
+        CHECK_MESSAGE(image->find("\"mm_secret\"") == std::string::npos, "an image names the secret key's namespace by a literal");
     }
 }

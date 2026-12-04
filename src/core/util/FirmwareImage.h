@@ -58,6 +58,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 
 namespace mm::firmware {
@@ -128,13 +129,20 @@ inline constexpr const char* kMoonBaseImageNames[] = {"MoonLight-moonbase", "pro
 inline constexpr const char* kMigrateImageNames[]  = {"MoonLight-migrate"};
 
 /// The version of the contract between the app and MoonBase: @xref{the-handoff-version}.
-inline constexpr uint32_t kHandoffVersion = 2;
+inline constexpr uint32_t kHandoffVersion = 3;
 /// Where the app stages an install for MoonBase: the NVS namespace, the URL to install, and MoonBase's count of the installs that URL started, which a new URL resets.
 inline constexpr const char* kHandoffNvsNamespace = "moonbase";
 inline constexpr const char* kHandoffUrlKey       = "url";
 inline constexpr const char* kHandoffTriesKey     = "tries";
 /// Where the migration image leaves a board's NetworkModule.json, in that namespace, when the new layout's filesystem overlaps the image as it runs; MoonBase writes it into the volume it formats at its first boot.
 inline constexpr const char* kMigratedNetworkKey  = "net";
+/// Where the device keeps its secret key, which the app makes and MoonBase reads to open the sealed WiFi passwords (SecretSeal.h): the NVS namespace and its blob.
+inline constexpr const char* kSecretKeyNvsNamespace = "mm_secret";
+inline constexpr const char* kSecretKeyNvsBlob      = "key";
+/// The slot a known network's password is sealed for (SecretSeal.h), with its network's name, so a value copied to another network's row opens nowhere; MoonBase opens it the same way.
+inline constexpr const char* kWifiPasswordSlot      = "WiFi.password";
+/// The slot for network `ssid`: `WiFi.password|<ssid>`, into `out` of `n` bytes.
+inline void wifiPasswordSlot(const char* ssid, char* out, size_t n) { std::snprintf(out, n, "%s|%s", kWifiPasswordSlot, ssid ? ssid : ""); }
 /// Marks the handoff record, so only a record reads as a version, not the bytes after an older image's descriptor: "MMHO" read little-endian.
 inline constexpr uint32_t kHandoffMagic = 0x4F484D4D;
 /// The record MoonBase carries in `.rodata_custom_desc`.

@@ -40,6 +40,14 @@ A symptom rather than a question belongs in [Troubleshooting](troubleshooting.md
 ## Network
 
 - **Ethernet and WiFi fight.** Pick one in the [Network module](../moonmodules/core/system.md#network)'s `mode`, because both leaves two default routes.
+- **Reaching it from outside home.** MoonLight serves plain HTTP on your own network, as WLED, Tasmota and ESPHome do, so keep it off the internet and come in through a VPN: install [Tailscale](https://tailscale.com) on one computer at home, run `tailscale up --advertise-routes=192.168.1.0/24` (your network's range), and open the device's address from anywhere.
+- **HTTPS with a trusted certificate.** Put [Caddy](https://caddyserver.com) in front as a reverse proxy: it fetches a certificate by itself, and on a home network `tls internal` makes Caddy its own certificate authority. The live WebSocket passes through. The encryption ends at Caddy: the hop from Caddy to the device stays plain HTTP, so Caddy runs on the same trusted network as the device.
+
+    ```text
+    moonlight.example.com {
+        reverse_proxy 192.168.1.50:80
+    }
+    ```
 
 ## Developing
 

@@ -93,6 +93,13 @@ test("a config backup names its device from the state the page holds, without fe
     assert.ok(backup.includes("state && state.modules"));
 });
 
+test("the backup fetches every file through the plain file request, and the restore asks for a WiFi password it lacks", () => {
+    const backup = fnSource("fmBackupConfig");
+    assert.ok(backup.includes('fetch("/api/file?path=" + encodeURIComponent(path))'));
+    assert.ok(!/backup=|raw=/.test(backup));
+    assert.ok(fnSource("fmRestoreConfig").includes("prompt("));
+});
+
 // Every module type the page names is either always subscribed or read where it is already whole, each with its reason.
 // A new name fails here until someone decides which: a read of another root's controls that is not subscribed finds an outline, without them.
 const READ_WHERE_WHOLE = {

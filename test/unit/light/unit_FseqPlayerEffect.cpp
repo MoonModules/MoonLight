@@ -327,6 +327,17 @@ void playRamp(Scene& s, uint16_t fadeSteps, uint8_t loopMode) {
     REQUIRE(e.stateForTest() == FseqPlayerEffect::PlayState::Playing);
 }
 
+// Play a.fseq then b.fseq, the two files on the card, as one playlist from its start.
+void playTwoTracks(FseqPlayerEffect& e) {
+    e.setup();
+    e.prepare();
+    uint32_t ids[2] = {};
+    for (uint32_t& id : ids) REQUIRE(e.addListRow(id));
+    REQUIRE(e.setListRowField(ids[0], "file", "{\"value\":0}"));
+    REQUIRE(e.setListRowField(ids[1], "file", "{\"value\":1}"));
+    e.onControlChanged("play");
+}
+
 // The first byte of each of `steps` frames the player shows, after priming its one-step-ahead read.
 std::vector<int> showFrames(Scene& s, int steps) {
     auto& e = s.effect;
@@ -363,13 +374,7 @@ TEST_CASE("a track that follows one of another frame rate shows the old track's 
     sd.writeFseq("/sd/b.fseq", makeFseqV1Bytes(/*channelCount=*/48, /*frameCount=*/2, /*stepTimeMs=*/25));
     Scene s;
     auto& e = s.effect;
-    e.setup();
-    e.prepare();
-    uint32_t ids[2] = {};
-    for (uint32_t& id : ids) REQUIRE(e.addListRow(id));
-    REQUIRE(e.setListRowField(ids[0], "file", "{\"value\":0}"));
-    REQUIRE(e.setListRowField(ids[1], "file", "{\"value\":1}"));
-    e.onControlChanged("play");
+    playTwoTracks(e);
     REQUIRE(e.effectiveStepMsForTest() == 50);
     e.decodeOneFrameForTest();   // primes frame 0
     e.decodeOneFrameForTest();   // shows frame 0
@@ -377,6 +382,33 @@ TEST_CASE("a track that follows one of another frame rate shows the old track's 
     e.decodeOneFrameForTest();   // shows frame 1, the last, and loads b in the same step
     REQUIRE(e.effectiveStepMsForTest() == 25);
     CHECK(e.nextDueForTest() == oldStepEnds);   // b's first frame waits out a's 50 ms, not b's 25
+}
+
+// A track of fewer channels than the one before writes only its own: the old track's extra lights go dark rather than holding their last color.
+TEST_CASE("a track with fewer channels than the last darkens the last track's extra lights") {
+    SdFixture sd;
+    std::vector<uint8_t> wide = makeFseqV1Bytes(/*channelCount=*/48, /*frameCount=*/2);
+    std::vector<uint8_t> narrow = makeFseqV1Bytes(/*channelCount=*/12, /*frameCount=*/2);
+    std::fill(wide.begin() + 32, wide.end(), 200);
+    std::fill(narrow.begin() + 32, narrow.end(), 50);
+    sd.writeFseq("/sd/a.fseq", wide);
+    sd.writeFseq("/sd/b.fseq", narrow);
+    Scene s;
+    auto& e = s.effect;
+    playTwoTracks(e);
+    std::vector<uint8_t> buf(static_cast<size_t>(s.layer.physicalLightCount()) * 3);
+    REQUIRE(buf.size() == 48);
+    e.decodeOneFrameForTest();   // primes a's first frame
+    for (int step = 0; step < 3; step++) {   // a's two frames, then b's first
+        e.decodeOneFrameForTest();
+        e.tick();
+        e.copyWiringFrame(buf.data(), buf.size(), /*force=*/true);
+        if (step == 1) CHECK(buf[47] == 200);   // a lights every channel
+    }
+    CHECK(buf[0] == 50);
+    CHECK(buf[11] == 50);
+    CHECK(buf[12] == 0);   // past b's channels: dark, not a's 200
+    CHECK(buf[47] == 0);
 }
 
 // A crossfade blends a track's last frame into the frames that follow, its share falling a third each step over a three-step fade: 120 into 0 shows 80, then 120 into 60 shows 80.

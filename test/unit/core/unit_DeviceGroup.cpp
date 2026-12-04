@@ -181,7 +181,7 @@ TEST_CASE("DeviceGroup: the members survive a save and a restore, the name kept 
     pickFirst(*b.group);
     JsonSink saved;
     saved.append("{\"members\":[");
-    b.group->writeListRowSaved(saved, 0);
+    b.group->writeListRowSaved(saved, 0, true);
     saved.append("]}");
     DeviceGroup restored;
     CHECK(restored.restoreList(saved.data(), "members"));

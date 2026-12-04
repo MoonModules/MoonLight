@@ -6,7 +6,7 @@
 ///
 /// ## The same one-transfer design, on a simpler peripheral
 ///
-/// The whole frame is pre-encoded into one buffer and sent as one autonomous transfer, so the processor is idle from start until the completion callback. The peripheral takes the data pins directly and generates the pixel clock internally, so the bus is always eight lanes wide and an unused lane stays undriven.
+/// The whole frame is pre-encoded into one buffer and sent as one autonomous transfer, so the processor is idle from start until the completion callback. The peripheral takes the data pins directly and generates the pixel clock internally, so the bus is 8 bits wide up to 8 lanes and 16 bits for 9 to 16, and an unused lane stays undriven.
 ///
 /// ## One transaction means a hard frame ceiling
 ///

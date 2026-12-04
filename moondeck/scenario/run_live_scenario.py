@@ -420,7 +420,7 @@ def _remember_control(prior: dict, client, mod_id: str, key: str) -> None:
 
     Only the first write counts: a later one would record the scenario's own value.
     A control that cannot be read is left out, and the scenario's value then stays.
-    A password is left out too: the module read returns it obfuscated, and writing that back would set the obfuscated text as the password.
+    A password is left out too: the module read returns it masked, and the mask written back keeps the stored one, so it needs no restoring.
     """
     if (mod_id, key) in prior:
         return

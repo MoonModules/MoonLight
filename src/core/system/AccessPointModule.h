@@ -19,7 +19,7 @@ namespace mm {
 ///
 /// A child of Network, which opens and closes it; `http://4.3.2.1` reaches the UI as well.
 ///
-/// The first known WiFi network's password protects it, so it is open only on a first setup or with an open home network. Its clients receive no stored password or config file.
+/// The first known WiFi network's password protects it, so it is open only on a first setup or with an open home network. Its clients see stored passwords as the mask, like every client.
 ///
 /// @guide
 ///

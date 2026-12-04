@@ -200,7 +200,7 @@ void DeviceGroup::writeListRow(JsonSink& sink, ListRow row) const {
     sink.appendf(",\"status\":\"%s\"}", discovery && discovery->present(m.mac) ? "present" : "missing");
 }
 
-void DeviceGroup::writeListRowSaved(JsonSink& sink, ListRow row) const {
+void DeviceGroup::writeListRowSaved(JsonSink& sink, ListRow row, bool /*sealed*/) const {
     if (row >= count_) { sink.append("{}"); return; }
     const Member& m = members_[row];
     char stamp[40];

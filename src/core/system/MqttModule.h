@@ -140,7 +140,7 @@ private:
     uint16_t port_         = 1883;
     /// The broker login, optional.
     char     username_[48] = "";
-    /// The broker password, stored obfuscated like the WiFi one.
+    /// The broker password, shown as a fixed mask like the WiFi one.
     char     password_[48] = "";
     /// Announce a Home Assistant discovery light, opt-in.
     /// @guide Off by default: Home Assistant already finds the device over the WLED integration, and both would list it twice. Turn it on for broker-only or cross-subnet setups. The firmware update entity follows the same switch.

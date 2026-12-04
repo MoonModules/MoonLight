@@ -243,10 +243,10 @@ The shared output buffer is necessary when blend+map writes to arbitrary physica
 
 Each driver (a MoonModule) speaks one protocol:
 
-- **LED drivers**: WS2812 over RMT for multi-pin output, plus one DMA-driven parallel driver, [ParallelLedDriver](../../moonmodules/light/drivers.md#parallelled). Its `peripheral` control picks the backend the chip supports: the `i80` bus, our own-GDMA MoonI80, or the P4's Parlio. The `i80` bus is LCD_CAM on the S3, P4 and S31, and the classic ESP32's I2S peripheral in i80 mode, which is that chip's only route past 8 lanes; IDF's `esp_lcd` picks the backend per chip. MoonI80 adds the streaming ring and the 74HCT595 expander. All are DMA-driven and behind the platform boundary; the driver rounds an i80 bus up around whatever pin count is configured (any count from 1) and parks unused lanes on a pin already driven.
+- **LED drivers**: WS2812 over RMT for a few strands, plus one DMA-driven parallel driver, [ParallelLedDriver](../../moonmodules/light/drivers.md#parallelled). Its `peripheral` control picks the backend the chip supports: `LCD-IDF` (esp_lcd on LCD_CAM, on the S3, P4 and S31) or `I2S-IDF` (the classic ESP32's I2S in i80 mode, its only route past 8 lanes), `LCD-MM` (our own GDMA chain on the shared LCD_CAM core, with the streaming ring for the 74HCT595 expander), `Parlio` (P4, S31), `SPI`, and `GPIO-DMA` on the Teensy. All are DMA-driven and behind the platform boundary. Which runs where: [Light outputs per platform](../../reference/hardware/light-outputs.md).
 - **DMX / ArtNet**: sends DMX over UDP. Supports addressable LEDs and conventional DMX fixtures (pars, moving heads, dimmers).
 - **Preview**: streams light data to the web UI via WebSocket.
-- **Host output**: SDL2 or terminal for visual preview. The host also serves as a high-speed processing node, driving lights via ArtNet/DDP over the network.
+- **Host output**: a computer drives lights over the network (Art-Net, sACN, DDP), receiving cards over raw Ethernet, a screen over HDMI or a window, and streams over HLS, RTSP or NDI.
 
 Each driver child reads from the Drivers container's output buffer. Everything before the Drivers container is platform-independent.
 

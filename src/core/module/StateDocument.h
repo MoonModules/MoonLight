@@ -42,7 +42,7 @@ void writeStateResult(JsonSink& sink, const StateDocumentResult& r);
 /// Apply `body`, the members of `m`'s own object, as a document reaching `m` from the top level, for a caller holding the module rather than its path.
 StateDocumentResult applyStateAt(Scheduler& scheduler, MoonModule& m, const char* body, StateSource source = StateSource::Request);
 
-/// Write `m` as one root member, its path from the top level around it, which applied gives back exactly this subtree; `withSecrets` for the device's own config file.
+/// Write `m` as one root member, its path from the top level around it, which applied gives back exactly this subtree; `withSecrets` for the device's own config file, its passwords sealed.
 void writeStateMember(JsonSink& sink, MoonModule& m, bool withSecrets = false);
 
 /// Temporary until the release after 2026-10-08 (see MIGRATING): write an older build's flat config file as the state document of `top`, false when the text is not one.
