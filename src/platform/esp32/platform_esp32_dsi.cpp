@@ -293,7 +293,7 @@ void show() {
     op.rotation_angle = angleOf(g.turn.load(std::memory_order_relaxed));
     op.scale_x = place.scaleX;
     op.scale_y = place.scaleY;
-    op.rgb_swap = wide();   // RGB888 in the framebuffer is byte-swapped, as the HDMI path swaps it
+    op.rgb_swap = true;   // the frame is R, G, B in memory; the panel framebuffer is B, G, R in both depths
     op.mode = PPA_TRANS_MODE_BLOCKING;
     if (ppa_do_scale_rotate_mirror(g.ppa, &op) != ESP_OK) { ESP_LOGW(TAG, "scale failed"); return; }
     // One row points the DMA at this buffer. The pixels are already in PSRAM; a full-glass write-back would walk the two megabytes the scan is about to read.
