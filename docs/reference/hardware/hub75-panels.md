@@ -6,7 +6,7 @@ A HUB75 LED panel can be driven straight from the board's pins with the [HUB75 d
 
 A receiving card earns its place above roughly **16,384 pixels**. Below that, a card is a Windows tool to configure and a dedicated Ethernet link to run, for a panel the board could drive itself. The HUB75 driver is the small end of that split; for a card, see [Driving LED panels with a receiving card](panel-cards.md).
 
-A [MoonHub75](https://moonmodules.org/projects/hardware/#moonhub75-pcb) drives a 64x64 1/32-scan panel at 6-bit and 1,508 Hz. Larger walls and other panel families wait on reports: the `refresh` reading plus your geometry makes one useful.
+A [MoonHub75](https://moonmodules.org/projects/hardware/#moonhub75-pcb) drives a 64x64 1/32-scan panel at 6-bit and about 1,600 Hz. Larger walls and other panel families wait on reports: the `refresh` reading plus your geometry makes one useful.
 
 ## Which board
 
@@ -40,9 +40,20 @@ Steps: [Set up a driver or service for the hardware](../../moonwalk.md#driver-se
 
 ## Depth, refresh and brightness
 
-Every bit plane is a full scan, so `bitDepth` costs refresh and memory in proportion to the planes on a wider row. A row of 2^(`bitDepth`−2) clocks or fewer, 16 at 6-bit, is stretched with hold words, which cost more of both ([hold words](hub75-refresh.md#plane-weights-and-hold-words)). One 64x64 panel at 1/32 scan is 16,384 bytes a frame at 4-bit and 24,576 at 6-bit. Brightness on a HUB75 panel is time, not amplitude, so lowering it shortens each plane's lit time and keeps every color level. The price is top brightness: full white lights about a third of the time at 6-bit. The [Pi 3/4 GPIO output](#raspberry-pi-34-pi-gpio) scales the codes instead and dithers what the scaling drops.
+Every bit plane is a full scan, so `bitDepth` costs refresh and memory in proportion to the planes on a wider row. A windowed plane on a narrow row is stretched with hold words, which cost more of both ([hold words](hub75-refresh.md#plane-weights-and-hold-words)); on LCD_CAM the default drive takes the transition bit that runs fastest, which from 6-bit up repeats a row of 16 clocks or fewer's upper planes with no hold words; at 4-bit it stays the plain drive, and Parlio, which cannot repeat planes, stretches them. When the frame and its descriptors leave too little internal RAM, the transition bit rises and then the depth falls until they fit; the status shows the drive that runs. One 64x64 panel at 1/32 scan is 16,384 bytes a frame at 4-bit and 24,576 at 6-bit. Brightness on a HUB75 panel is time, not amplitude, so lowering it shortens each plane's lit time and keeps every color level. The [Pi 3/4 GPIO output](#raspberry-pi-34-pi-gpio) scales the codes instead and dithers what the scaling drops.
 
-On the bench (2026-10-06, the MoonHub75's panel on LCD_CAM) 4-bit refreshes at 2,157 Hz, against the 2,441 Hz [ceiling](hub75-refresh.md#how-drivers-set-the-lsb) its shift clock predicts. What a longer chain or deeper color costs: [HUB75 refresh rates](hub75-refresh.md). 6-bit costs about 2 ms more render tick, about 57 against 64 fps.
+At 4-bit the plain drive runs at the 2,441 Hz [ceiling](hub75-refresh.md#how-drivers-set-the-lsb) its shift clock predicts. What a longer chain or deeper color costs: [HUB75 refresh rates](hub75-refresh.md). 6-bit costs about 2 ms more render tick, about 57 against 64 fps.
+
+### Steady or bright: `minRefresh`
+
+On LCD_CAM the driver offers a dial between two drives. At its default, the top of its range (2,000 Hz), and at any setting no drive reaches, it takes the fastest drive, steady to the eye and on video: on a wide row the plain drive, each plane lit for a share of its pass, about a third of full white at 6-bit; on a narrow row, or at 8-bit, a drive repeating the top planes, which the plain drive's hold words make faster, and brighter too. Lowered, the driver repeats the upper planes instead of shortening them, which lights the panel most of the time and opens 8-bit color: brighter, with smooth dark fades, at a lower refresh. The driver picks the brightest drive whose refresh meets `minRefresh`, and the status shows the refresh and duty reached.
+
+| 64x64, 1/32 scan (bench 2026-12-03) | `minRefresh` 2,000 | 1,000 | 600 | 300 | 60 |
+|---|---|---|---|---|---|
+| 6-bit | 1,627 Hz, 33% duty | 1,395 Hz, 56% | 976 Hz, 78% | 305 Hz, 97% | 155 Hz, 98% |
+| 8-bit | 1,085 Hz, 44% | 1,085 Hz, 44% | 813 Hz, 65% | 513 Hz, 83% | 76 Hz, 98% |
+
+Lower it for a bright room or daylight, for dark fades that show steps at 6-bit, and on one to four panels, where refresh has room to spend. Leave it at the top for a filmed wall, a long chain and fast motion close by. The measured `refresh` matches the computed one; the 8-bit row's first three columns are computed, the plain drive having measured 605 Hz at 25%. One frame buffer serves both ends, so a frame drawn while the panel scans can tear. 8-bit costs about 3 ms more render tick than 6-bit. Parlio and the Raspberry Pi outputs drive the windowed planes only.
 
 On an ESP32 a panel opens at the `bitDepth` the card sets when its frame fits above the internal RAM floor, and one plane shallower at a time until it does. The card's status names the depth it runs. A Raspberry Pi has no such floor, so its panel runs the depth the card sets.
 

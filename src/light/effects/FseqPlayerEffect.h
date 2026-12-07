@@ -355,6 +355,7 @@ private:
     ScratchBuffer<uint8_t> fadeFrom_{*this};   ///< the frame a track change blends from, held only while a crossfade is set
     uint16_t fadeStep_ = 0;    ///< frames written since the change
     uint16_t fadeSteps_ = 0;   ///< the frames the blend takes, 0 while none runs
+    size_t lastWritten_ = 0;   ///< the bytes the last frame wrote, so a track of fewer channels darkens the rest
     uint8_t  fpsSource_ = kFpsFromFile;   ///< where the rate comes from: the file's step time, or fps_
     uint8_t  fps_ = 30;   ///< the manual playback rate; 1000/fps milliseconds per frame
 
@@ -727,6 +728,8 @@ private:
         }
         blendFromLastTrack(frame, bytes);
         sink_.write(0, frame, bytes);
+        if (bytes < lastWritten_) writeZeros(bytes, lastWritten_);   // a track of fewer channels darkens the last one's extra lights, once
+        lastWritten_ = bytes;
     }
 
     /// Hold the last frame written, the one the next track blends from, over the channels the layout shows; a cut holds none and frees the buffer.
@@ -762,13 +765,17 @@ private:
         for (size_t i = 0; i < n; i++) frame[i] = static_cast<uint8_t>((from[i] * (256u - in) + frame[i] * in) >> 8);
     }
 
-    /// Write one all-zero frame into the sink, through a small static chunk: the stop transition's one-time black-out.
+    /// Write one all-zero frame into the sink: the stop transition's one-time black-out.
     void writeBlackFrame() {
+        writeZeros(0, sink_.bytes());
+        lastWritten_ = 0;
+    }
+
+    /// Zero the sink's bytes from `from` up to `to`, through a small static chunk.
+    void writeZeros(size_t from, size_t to) {
         static constexpr uint8_t kZero[256] = {};
-        for (size_t off = 0; off < sink_.bytes(); off += sizeof(kZero)) {
-            const size_t n = sink_.bytes() - off < sizeof(kZero) ? sink_.bytes() - off : sizeof(kZero);
-            sink_.write(off, kZero, n);
-        }
+        to = std::min(to, sink_.bytes());
+        for (size_t off = from; off < to; off += sizeof(kZero)) sink_.write(off, kZero, std::min(to - off, sizeof(kZero)));
     }
 
     /// The raw bytes for `frameIndex` out of the current (or a freshly loaded) compression block, or null with `why` naming what failed.

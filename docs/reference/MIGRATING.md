@@ -31,6 +31,24 @@ For a device still on old firmware (no Backup button yet), the [installer page](
 
 ## v7.1.0
 
+### A password reaches the page as a fixed mask
+
+**Action: *none*.**
+
+The state carries a stored password as `"********"` whatever its length, and `""` when none is stored, so the page and an API client see whether one is set while its content stays on the device. The page shows the mask as the field's placeholder and keeps the field empty until you type; the hold-to-peek eye shows what you typed. A password of exactly eight asterisks reads as the mask, so the device keeps the one it holds. A browser on the device's access point sees the mask like any other, so the password fields of browsers at home stay as they are while it is connected.
+
+### HUB75 runs its fastest drive by default, up to 8-bit on LCD_CAM
+
+**Action: *none*.**
+
+The `minRefresh` dial picks the drive, and its default, the top, takes the fastest one: a narrow row or an 8-bit panel runs faster and brighter with no setting changed (a 16x32 panel at 6-bit goes from 6,313 Hz at 32% duty to 11,160 Hz at 54%), and a 64x64 panel at 6-bit keeps its drive. `bitDepth` reaches 8 on LCD_CAM; Parlio clamps a saved 8 to 6. The status line adds the refresh and the lit duty, so a script matching the old text reads the new one.
+
+### The WiFi card says why a join failed in new words
+
+**Action: *none*.**
+
+"incorrect password" reads "check the password, security and signal", "network not found" adds "(2.4 GHz only)", and "no answer: weak signal, or lower the TX power" is new. The log and MoonBase's access point page use the same words.
+
 ### Serpentine and `rotateP` count passes from where the data enters
 
 **Action: *re-set a control*, on a Panel or Panels wall entered at the far side of an even count: at the bottom (`Y++` or `Y++P` off) with an even number of rows, or under `wiringOrder` YX at the right (`X++` or `X++P` off) with an even number of columns.**
@@ -428,8 +446,7 @@ The Access Point card's `password` is gone, and a saved one is ignored.
 The access point carries the first known WiFi network's password, so only someone who knows the home WiFi joins it.
 It broadcasts as `MM-` and four MAC digits rather than the device name, shown as `name` on its card.
 It is open only on a first setup or with an open home network.
-A client on the access point never receives a stored password, and the config files are not served to it, so make backups from the home network.
-While a browser is open through the access point, the password fields of browsers at home are empty too, since one live update serves them all.
+A client on the access point sees a stored password as the mask and is refused the config files, so make backups from the home network.
 MoonBase follows the same rule.
 
 ### `never` is `first setup only`, and switching on and off opens the access point

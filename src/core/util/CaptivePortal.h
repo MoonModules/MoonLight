@@ -63,6 +63,9 @@ inline bool throughAccessPoint(const uint8_t localIp[4]) { return std::memcmp(lo
 /// Whether a client at `peerIp` is on the access point, whose DHCP alone hands out addresses in its /24. The stack takes a packet for any of the device's addresses on any interface, so only a client's own address says so.
 inline bool fromAccessPoint(const uint8_t peerIp[4]) { return std::memcmp(peerIp, kAddress, 3) == 0; }
 
+/// Whether file `path` is refused to a client at `peerIp`: a config file holds the home network's passwords, which a client on the access point has not shown it knows.
+inline bool refusesConfigFile(const char* path, const uint8_t peerIp[4]) { return std::strstr(path, "/.config") != nullptr && fromAccessPoint(peerIp); }
+
 /// Whether a request at `localIp` for `host` and `path` is sent to the UI: a page asked for through the access point under another name. The API answers as itself.
 inline bool redirects(const uint8_t localIp[4], const char* host, const char* path) {
     if (!throughAccessPoint(localIp)) return false;

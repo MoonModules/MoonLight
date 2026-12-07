@@ -20,6 +20,7 @@
 ///   3. serve one page: install by upload, or install from a URL
 ///   4. write the application slot, point the bootloader at it, reboot
 
+#include <algorithm>          // clamp: the TX power cap into the radio's range
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -37,6 +38,7 @@
 #include "core/util/DeviceName.h"     // defaultDeviceName: the name the app gives a board that never saved one
 #include "core/util/EthPresets.h"     // the P4's wiring, which the app's Ethernet card defaults a P4 to
 #include "core/util/HttpHead.h"       // the request head reads, shared with the app's server
+#include "platform/WifiFailure.h"    // why a join failed, in the words the app's WiFi card uses
 #include "core/system/WledPacket.h"   // the presence packet the app's Devices map lists a board by, marked as MoonBase
 #include "esp_app_desc.h"    // esp_app_get_description: this image's own version
 #include "esp_https_ota.h"
@@ -89,6 +91,8 @@ constexpr uint8_t kMaxNetworks = 8;
 struct Network { char ssid[33]; char password[65]; mm::configscrape::SavedIp ip; };
 Network networks_[kMaxNetworks] = {};
 uint8_t networkCount_ = 0;
+// Each network's last join failure, so the access point's page says why none was joined.
+mm::WifiFailure joinFailures_[kMaxNetworks] = {};
 // The app's own access point, named after the device and protected as the user set it, so a phone on it stays on through the restart into this image.
 char status_[96] = "idle";
 
@@ -309,7 +313,19 @@ void presenceTask(void*) {
     }
 }
 
-void onWifiEvent(void*, esp_event_base_t, int32_t id, void*) {
+// The stored power cap, pushed once the radio has started and before it transmits, as the app does: a board that garbles at full power needs it to authenticate at all. Nonzero only, since a zero push boot-loops a device.
+void applyTxCap() {
+    // Clamped into the radio's 2 to 21 dBm as the app clamps it, so a stored 1 caps here too.
+    if (txPowerDbm_ >= 1) esp_wifi_set_max_tx_power(static_cast<int8_t>(std::clamp(txPowerDbm_, 2, 21) * 4));
+}
+
+void onWifiEvent(void*, esp_event_base_t, int32_t id, void* data) {
+    if (id == WIFI_EVENT_STA_START) applyTxCap();
+    // The radio's verdict on a network; the drop MoonBase asks for when moving on is its own and stays out.
+    if (id == WIFI_EVENT_STA_DISCONNECTED && !switchingNetwork_ && staCurrent_ >= 0 && data) {
+        const mm::WifiFailure f = mm::wifiFailureFor(static_cast<wifi_event_sta_disconnected_t*>(data)->reason);
+        if (f != mm::WifiFailure::None) joinFailures_[staCurrent_] = f;   // a stop of its own keeps the network's verdict
+    }
     // Static has no lease to announce it, so the connection is the moment it is online.
     if (id == WIFI_EVENT_STA_CONNECTED && staCurrent_ >= 0) {
         const bool pinned = pinStatic(staNetif_, networks_[staCurrent_].ip);
@@ -430,10 +446,6 @@ bool wifiStation(uint32_t waitMs) {
     if (bits & kNetGotIp) {
         // Modem power save (the default, re-armed at association) throttles receive throughput to tens of KB/s. Disabled AFTER the connection is up so nothing re-enables it; MoonBase runs for minutes on a powered board, full RX beats the milliwatts.
         esp_wifi_set_ps(WIFI_PS_NONE);
-        // The cap only once connected and only nonzero, since otherwise it hangs a classic ESP32; the access point skips it for that reason.
-        if (txPowerDbm_ >= 1 && txPowerDbm_ <= 21) {
-            esp_wifi_set_max_tx_power(static_cast<int8_t>(txPowerDbm_ * 4));
-        }
         return true;
     }
     esp_wifi_stop();
@@ -502,6 +514,7 @@ bool wifiAccessPoint() {
     esp_wifi_set_mode(WIFI_MODE_AP);
     esp_wifi_set_config(WIFI_IF_AP, &cfg);
     if (esp_wifi_start() != ESP_OK) return false;
+    applyTxCap();
     xTaskCreate(captiveDnsTask, "mb_dns", 3072, nullptr, 4, nullptr);   // without it the user still reaches 4.3.2.1 by typing it
     return true;
 }
@@ -1156,6 +1169,13 @@ extern "C" void app_main() {
             mm::defaultDeviceName(mac, g_deviceName, sizeof(g_deviceName));
         }
         xTaskCreate(presenceTask, "mb_presence", 3072, nullptr, 3, nullptr);
+    }
+    if (!online && networkCount_ && std::strcmp(status_, "idle") == 0) {
+        // The network that tells most: the first one found, since a network out of range is the expected case for all but one; the first network when none was.
+        uint8_t k = 0;
+        for (uint8_t i = 0; i < networkCount_; i++)
+            if (joinFailures_[i] != mm::WifiFailure::NotFound) { k = i; break; }
+        std::snprintf(status_, sizeof(status_), "WiFi %s: %s", networks_[k].ssid, mm::wifiFailureText(joinFailures_[k]));
     }
     if (!online) online = wifiAccessPoint();
 

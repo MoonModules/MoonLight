@@ -47,7 +47,7 @@ inline Hub75Output* asHub75Output(NoPiOutput& /*output*/) { return nullptr; }
 ///
 /// **Outputs.** The driver corrects the layout into one 3-channel frame for a Hub75Output, in light order and the fixture profile's color order. The bus output reads a row-major raster; a Pi output's canvas stacks lanes of panels, so it places its lights first (Hub75Canvas.h). All three are held by value, so the driver's memory readout counts them; the Pi outputs are empty off a Pi.
 ///
-/// **Continuous output.** A HUB75 panel is lit only while clocked, so on an ESP32 the platform re-sends one buffer forever and the bus output writes the next frame into it between scans, while tick() starts no transfer; a Pi output hands each frame to its seam, which hands it to the engine's threads.
+/// **Continuous output.** A HUB75 panel is lit only while clocked, so on an ESP32 the platform re-sends one buffer forever and the bus output writes the next frame into it while it scans, a tear lasting at most one scan, while tick() starts no transfer; a Pi output hands each frame to its seam, which hands it to the engine's threads.
 ///
 /// **Brightness.** Binary coded modulation lights plane `p` for 2^p time units. Each plane is stored once, not 2^p times: `Hub75Geometry::frameSlots()` has the sizes.
 ///
@@ -115,10 +115,10 @@ public:
         output_->addControls(controls_);
     }
 
-    /// Rebuild the card when the output says a change altered it, such as a board writing its pins.
+    /// Rebuild the card when a change altered it: the output says so (a board writing its pins), or another peripheral changes the depth range and which controls apply.
     void onControlChanged(const char* name) override {
         // rebuildControls CLEARS first; a bare defineControls would append the rows again.
-        if (name && output_->onControlChanged(name)) rebuildControls();
+        if (name && (std::strcmp(name, "peripheral") == 0 || output_->onControlChanged(name))) rebuildControls();
         DriverBase::onControlChanged(name);
     }
 
@@ -244,11 +244,12 @@ private:
     /// Point the driver at the output the selected backend drives, when that is not the one it holds; LCD_CAM and Parlio share the bus output, which keeps its state across them.
     void selectOutput() {
         Hub75Output* want = outputFor(selectedBackend());
-        if (want == output_) return;
-        MoonModule::notifyQuiesceRender();   // the encode worker reads output_ in tick()
-        stopScan();
-        output_ = want;
-        // The depth is one setting for both outputs, so it moves into the new output's range.
+        if (want != output_) {
+            MoonModule::notifyQuiesceRender();   // the encode worker reads output_ in tick()
+            stopScan();
+            output_ = want;
+        }
+        // The depth is one setting for every output and backend, so it moves into the range of the one selected.
         const DepthRange range = output_->depthRange();
         bitDepth = std::clamp(bitDepth, range.min, range.max);
     }
@@ -301,13 +302,13 @@ private:
 
     /// Offer the bus backends this silicon has and that can carry this geometry, or "(none)" when there are none (a host, a classic ESP32).
     void offerBus() {
-        // Zero while the layer is unknown, which asks only whether the silicon exists.
-        const size_t bytes = layer_
-            ? output_->frameBytes(static_cast<uint16_t>(layer_->physicalWidth()),
-                                  static_cast<uint16_t>(layer_->physicalHeight()))
-            : 0;
         for (uint8_t i = 0; i < kBackendCount; i++) {
             const auto b = static_cast<platform::Hub75Backend>(i);
+            // Each backend priced at the depth it takes; zero while the layer is unknown, which asks only whether the silicon exists.
+            const size_t bytes = layer_
+                ? output_->frameBytes(static_cast<uint16_t>(layer_->physicalWidth()),
+                                      static_cast<uint16_t>(layer_->physicalHeight()), platform::hub75MaxBitDepth(b))
+                : 0;
             if (platform::hub75BackendAvailable(b, bytes)) offer(b);
         }
         if (backendOptionCount_ == 0) {

@@ -670,6 +670,16 @@
   "number": null
  },
  {
+  "title": "HUB75 on a P4's LCD_CAM: the first bench run",
+  "area": "Drivers",
+  "module": "",
+  "kind": "",
+  "status": "Backlog",
+  "process": "",
+  "card": "https://github.com/users/MoonModules/projects/5?pane=issue&itemId=332237504",
+  "number": null
+ },
+ {
   "title": "Migrate HueDriver's name buffers to ScratchBuffer (finish the ScratchBuffer sweep)",
   "area": "Drivers",
   "module": "HueDriver",
@@ -840,6 +850,16 @@
   "number": null
  },
  {
+  "title": "Rename MoonI80 to LCD-MM in the code",
+  "area": "Drivers",
+  "module": "",
+  "kind": "",
+  "status": "Backlog",
+  "process": "",
+  "card": "https://github.com/users/MoonModules/projects/5?pane=issue&itemId=332164624",
+  "number": null
+ },
+ {
   "title": "Repaint only what changed",
   "area": "Drivers",
   "module": "Hub75Driver",
@@ -847,16 +867,6 @@
   "status": "Backlog",
   "process": "",
   "card": "https://github.com/users/MoonModules/projects/5?pane=issue&itemId=287078195",
-  "number": null
- },
- {
-  "title": "Repeated planes: full top brightness and 8-bit depth",
-  "area": "Drivers",
-  "module": "Hub75Driver",
-  "kind": "Feature",
-  "status": "Backlog",
-  "process": "",
-  "card": "https://github.com/users/MoonModules/projects/5?pane=issue&itemId=287078402",
   "number": null
  },
  {

@@ -78,8 +78,8 @@ std::vector<uint8_t> onePixel(uint16_t x, uint16_t y, uint8_t r, uint8_t g, uint
     return rgb;
 }
 
-// Where the frame the driver packed first differs from the encoder's frame for `rgb`, a `kWidth`-wide image, at the scan, depth and brightness given, or -1 where they match.
-long firstDifference(const std::vector<uint8_t>& rgb, uint8_t scanRate = 16, uint8_t bitDepth = 6, uint8_t brightness = 255) {
+// Where the frame the driver packed first differs from the encoder's frame for `rgb`, a `kWidth`-wide image, at the scan, depth and brightness given, or -1 where they match; transition bit 0 is the default drive's.
+long firstDifference(const std::vector<uint8_t>& rgb, uint8_t scanRate = 16, uint8_t bitDepth = 6, uint8_t brightness = 255, uint8_t transitionBit = 0) {
     size_t bytes = 0;
     const uint8_t* frame = mm::platform::hub75TestFrame(&bytes);
     if (!frame) return -2;
@@ -89,6 +89,7 @@ long firstDifference(const std::vector<uint8_t>& rgb, uint8_t scanRate = 16, uin
     geo.scanRate = scanRate;
     geo.bitDepth = bitDepth;
     geo.brightness = brightness;
+    geo.transitionBit = transitionBit ? transitionBit : mm::hub75TransitionFor(geo, mm::kHub75PclkHz, mm::kHub75MinRefreshMax);
     std::vector<uint8_t> want(geo.frameBytes(), 0);
     if (bytes != want.size()) return -3;
     mm::hub75Encode(rgb.data(), want.data(), geo);
@@ -120,13 +121,22 @@ TEST_CASE("Hub75Driver on a host refuses with the cause, as on a chip without th
     CHECK(mm::platform::hub75TestFrame(nullptr) == nullptr);
 }
 
-TEST_CASE("The HUB75 port opens at 6 bit planes and refuses 7, though the encoder reaches 8") {
-    // The port holds to its maximum depth: the encoder's range is wider, and the reason is at `kHub75PortMaxBitDepth`.
-    mm::PortGuard guard;
+TEST_CASE("The HUB75 port opens LCD_CAM at 8 bit planes, which repeat, and Parlio at 6 and refuses 7") {
+    // Each backend holds to its own maximum depth, `hub75MaxBitDepth`: LCD_CAM repeats planes and reaches the encoder's 8, Parlio cannot and keeps 6.
+    mm::PortGuard guard(/*parlio=*/true);
+    using mm::platform::Hub75Backend;
     mm::platform::Hub75Handle handle;
     mm::platform::Hub75Pins pins;
-    CHECK(mm::platform::hub75Init(handle, mm::platform::Hub75Backend::LcdCam, pins, 64, 64, 32, mm::kHub75PortMaxBitDepth));
-    CHECK_FALSE(mm::platform::hub75Init(handle, mm::platform::Hub75Backend::LcdCam, pins, 64, 64, 32, mm::kHub75PortMaxBitDepth + 1));
+    CHECK(mm::platform::hub75MaxBitDepth(Hub75Backend::LcdCam) == 8);
+    CHECK(mm::platform::hub75MaxBitDepth(Hub75Backend::Parlio) == 6);
+    mm::Hub75Geometry geo;
+    geo.width = 64; geo.height = 64; geo.scanRate = 32;
+    geo.bitDepth = 8;
+    CHECK(mm::platform::hub75Init(handle, Hub75Backend::LcdCam, pins, geo));
+    geo.bitDepth = 6;
+    CHECK(mm::platform::hub75Init(handle, Hub75Backend::Parlio, pins, geo));
+    geo.bitDepth = 7;
+    CHECK_FALSE(mm::platform::hub75Init(handle, Hub75Backend::Parlio, pins, geo));
     // A refused re-init leaves the port closed, its buffer and its scan released, where the port had held the earlier frame.
     CHECK(mm::platform::hub75Buffer(handle) == nullptr);
     CHECK_FALSE(mm::platform::hub75Start(handle));
@@ -237,7 +247,7 @@ TEST_CASE("Hub75Driver packs the frame the encoder makes at 1/4, 1/8, 1/16 and 1
     };
     const uint8_t brightnesses[] = {255, 100, 1};
     for (const Pass& pass : passes) {
-        for (uint8_t depth = 2; depth <= mm::kHub75PortMaxBitDepth; depth++) {
+        for (uint8_t depth = 2; depth <= mm::platform::hub75MaxBitDepth(mm::platform::Hub75Backend::LcdCam); depth++) {
             for (uint8_t brightness : brightnesses) {
                 CAPTURE(pass.scanRate);
                 CAPTURE(depth);
@@ -260,6 +270,53 @@ TEST_CASE("Hub75Driver packs the frame the encoder makes at 1/4, 1/8, 1/16 and 1
             }
         }
     }
+}
+
+TEST_CASE("Hub75Driver hands the port the transition bit its minimum refresh picks, and packs the frame the encoder makes at it") {
+    mm::PortGuard guard;
+    const mm::platform::Hub75TestPort& port = mm::platform::hub75TestPort();
+    auto r = rig();
+    r->open();
+    CHECK(port.bitDepth == 6);
+    mm::Hub75Geometry plain;
+    plain.width = kWidth; plain.height = kHeight; plain.scanRate = 16; plain.bitDepth = 6;
+    CHECK(port.transitionBit == mm::hub75TransitionFor(plain, mm::kHub75PclkHz, mm::kHub75MinRefreshMax));   // the default, the top, is the fastest drive
+    // A setting that picks another drive applies on the next prepare, as every HUB75 control does.
+    r->driver.minRefresh = 600;
+    CHECK(r->driver.affectsPrepare("minRefresh"));
+    r->driver.prepare();
+    mm::Hub75Geometry geo;
+    geo.width = kWidth; geo.height = kHeight; geo.scanRate = 16; geo.bitDepth = 6;
+    const uint8_t t = mm::hub75TransitionFor(geo, mm::kHub75PclkHz, 600);
+    REQUIRE(t < 6);
+    CHECK(port.bitDepth == 6);
+    CHECK(port.transitionBit == t);
+    r->paint(0, 200, 100, 50);
+    r->driver.tick();
+    CHECK(firstDifference(onePixel(0, 0, 200, 100, 50), 16, 6, 255, t) == -1);
+    geo.transitionBit = t;
+    CHECK(geo.refreshHz(mm::kHub75PclkHz) >= 600);
+    CHECK(std::string(r->driver.status()) == "16x32, 1/16 scan, 6-bit, 1,240 Hz, 94% duty (LCD_CAM)");   // the refresh and duty the drive reaches, the thousands comma in place
+}
+
+TEST_CASE("Hub75Driver's status separates the thousands of the refresh and shows the duty, and a panel on Parlio runs the plain drive whatever minRefresh says") {
+    mm::PortGuard guard(/*parlio=*/true);
+    const mm::platform::Hub75TestPort& port = mm::platform::hub75TestPort();
+    auto r = rig();
+    r->driver.minRefresh = 60;
+    r->driver.applyState();
+    r->driver.defineControls();
+    r->open();
+    CHECK(port.transitionBit < 6);   // LCD_CAM repeats planes down to the setting
+    const std::string lcd = r->driver.status();
+    CHECK(lcd.find(" Hz, ") != std::string::npos);
+    CHECK(lcd.find("% duty (LCD_CAM)") != std::string::npos);
+    r->driver.peripheralSel_ = static_cast<uint8_t>(mm::optionIndex(r->driver, "peripheral", "Parlio"));
+    r->driver.prepare();
+    CHECK(port.backend == mm::platform::Hub75Backend::Parlio);
+    CHECK(port.bitDepth == 6);
+    CHECK(port.transitionBit == 6);
+    CHECK(std::string(r->driver.status()) == "16x32, 1/16 scan, 6-bit, 6,313 Hz, 32% duty (Parlio)");
 }
 
 // A HUB75 panel's lines carry red, green and blue in that order unless its profile says otherwise, so a new driver starts there.

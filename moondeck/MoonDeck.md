@@ -862,7 +862,7 @@ uv run moondeck/scenario/run_live_scenario.py --host 192.168.1.158 --board sende
 
 Executes scenario steps (apply_state documents, set_control, measure) via the REST API. Collects per-step FPS and heap measurements and checks each against the step's per-target contract. Use the dropdown to run a single scenario or leave it on **all** to run the full suite.
 
-A run leaves the device as it found it. Modules a scenario cleared come back, a replaced module is swapped back to its type under its own name, and every control it wrote is put back, `enabled` included. Passwords are the exception, because the device returns them obfuscated.
+A run leaves the device as it found it. Modules a scenario cleared come back, a replaced module is swapped back to its type under its own name, and every control it wrote is put back, `enabled` included. Passwords are the exception, because the device returns them masked.
 
 For a full description of each scenario, see the [test page](https://moonmodules.org/MoonLight/reference/tests.html), auto-generated from the JSON files.
 

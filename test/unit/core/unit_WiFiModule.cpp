@@ -11,6 +11,9 @@
 #include <cstring>
 #include <string>
 
+#include "platform/platform_heap.h"   // setTestAllocRefusedFrom
+
+
 namespace {
 /// The list as the device saves it (`saving`) or as the collapsed card shows it, `{"known":[...]}`.
 std::string known(mm::WiFiModule& w, bool saving) {
@@ -62,6 +65,7 @@ TEST_CASE("an open known network is marked open, and only the saved file carries
     CHECK(shown.find("secret") == std::string::npos);
     const std::string file = saved(w);
     CHECK(file.find("\"ssid\":\"home\",\"password\":\"secret\"") != std::string::npos);
+    CHECK(file.find("\"ssid\":\"cafe\",\"password\":\"\"") != std::string::npos);   // an open network stays empty
 }
 
 // Each network carries its own IP settings, as a phone keeps them: DHCP by default, the static fields only under Static, and an address that does not parse refused.
@@ -357,18 +361,50 @@ TEST_CASE("a scan the radio refuses for a scan's whole time ends with a reason")
     CHECK(std::string(w.status()) == "the radio cannot scan now: press scan to try again");   // the ended request does not start on its own
 }
 
-// The list shows a known network's password as the API shows a Password control's: obfuscated, never as typed, while the saved file keeps it as it is.
-TEST_CASE("a known network's password reaches the page obfuscated") {
-    mm::WiFiModule w;
+namespace {
+// One known network, "workshop" with password "pw1"; its row id.
+uint32_t addWorkshop(mm::WiFiModule& w) {
     w.rebuildControls();
     uint32_t a = 0;
     REQUIRE(w.addListRow(a));
     REQUIRE(w.setListRowField(a, "ssid", "{\"value\":\"workshop\"}"));
     REQUIRE(w.setListRowField(a, "password", "{\"value\":\"pw1\"}"));
+    return a;
+}
+}  // namespace
+
+// The list shows a known network's password as the API shows a Password control's: a fixed mask, while the saved file keeps it as typed.
+TEST_CASE("a known network's password reaches the page as a fixed mask") {
+    mm::WiFiModule w;
+    addWorkshop(w);
     mm::JsonSink detail;
     w.writeListRowDetail(detail, 0);
     const std::string shown(detail.data(), detail.size());
     CHECK(shown.find("pw1") == std::string::npos);
-    CHECK(shown.find("\"type\":\"password\",\"value\":\"Ki1r\"") != std::string::npos);   // "pw1" XOR 0x5A, base64
-    CHECK(saved(w).find("pw1") != std::string::npos);
+    CHECK(shown.find("\"type\":\"password\",\"value\":\"********\"") != std::string::npos);
+    CHECK(saved(w).find("\"password\":\"pw1\"") != std::string::npos);
+}
+
+// A client reads a row's password as the mask and may send the row back whole, so the mask written to the field keeps the stored password.
+TEST_CASE("the mask written to a known network's password field keeps the stored password") {
+    mm::WiFiModule w;
+    const uint32_t a = addWorkshop(w);
+    CHECK(w.setListRowField(a, "password", "{\"value\":\"********\"}"));
+    CHECK(std::string(w.passwordAt(0)) == "pw1");
+    CHECK(w.setListRowField(a, "password", "{\"value\":\"pw2\"}"));
+    CHECK(std::string(w.passwordAt(0)) == "pw2");
+}
+
+// The restored rows take one allocation; when it is refused the list is the one it was, whole, and the restore reports the failure.
+TEST_CASE("a restore that runs out of memory keeps the known networks it had and says so") {
+    mm::WiFiModule w;
+    addWorkshop(w);
+    struct Refuse { ~Refuse() { mm::platform::setTestAllocRefusedFrom(0); } } refuse;
+    mm::platform::setTestAllocRefusedFrom(2 * w.rowBytes());   // the two rows' allocation is refused, the parse's smaller ones pass
+    const char* file = "{\"known\":[{\"id\":7,\"ssid\":\"a\",\"password\":\"\"},{\"id\":8,\"ssid\":\"b\",\"password\":\"\"}]}";
+    CHECK_FALSE(w.restoreList(file, "known"));
+    mm::platform::setTestAllocRefusedFrom(0);
+    REQUIRE(w.knownCount() == 1);
+    CHECK(std::string(w.ssidAt(0)) == "workshop");
+    CHECK(std::string(w.passwordAt(0)) == "pw1");
 }

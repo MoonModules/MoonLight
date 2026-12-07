@@ -115,7 +115,6 @@ void HttpServerModule::tick20ms() MM_NONBLOCKING {
     pollUplinks();
     // A pending full resync is served here, not on the 1 s tick, so a connect reaches its first preview within tens of ms; the flag gates the expensive serialize.
     if (fullResyncPending_ || anyClientResync() || soonCount_) {
-        const SecretsHidden hide(anyWsClientOnAccessPoint());   // one patch serves every client; a stream hides per client
         if (fullResyncPending_ || anyClientResync()) pushStateToWebSockets();
         // A module that asked goes out now rather than on the next second.
         if (soonCount_) pushSoonPatch();
@@ -320,7 +319,6 @@ void HttpServerModule::tick1s() MM_NONBLOCKING {
     // The listener follows `port`, and a port the system refused is tried again, so a busy port at boot does not leave the server dark, as HttpServerModule.h's served port says.
     ensureListener();
     if (platform::millis() - apiMinuteAt_ >= 60000) closeApiMinute();
-    const SecretsHidden hide(anyWsClientOnAccessPoint());   // one push serves every client
     pushStateToWebSockets();
 }
 
@@ -367,17 +365,6 @@ void HttpServerModule::reportNetworkUse(NetworkUse& use) const {
         const ApiClient& c = apiClients_[i];
         use.flow("WLED API", false, c.ip, c.perMinute, "/m", c.name);
     }
-}
-
-bool HttpServerModule::onAccessPoint(const platform::TcpConnection& conn) {
-    uint8_t peer[4] = {};
-    return conn.peerIPv4(peer) && captive::fromAccessPoint(peer);
-}
-
-bool HttpServerModule::anyWsClientOnAccessPoint() const MM_NONBLOCKING {
-    for (int i = 0; i < kMaxWsClients; i++)
-        if (wsOnAccessPoint_[i] && wsClients_[i].valid()) return true;
-    return false;
 }
 
 // Whether the request line is `prefix`, the method and the state path, ending there or going on with a query.
@@ -512,8 +499,6 @@ static bool isBundledName(const char* path) {
 
 // One request of `len` bytes, its body whole or, for an upload, its first part: the method and path pick the handler.
 void HttpServerModule::routeRequest(platform::TcpConnection& conn, char* req, size_t len) {
-    // A client on the device's own access point has not shown it knows the network's password, so it sees no stored one.
-    const SecretsHidden hide(onAccessPoint(conn));
     uint8_t local[4] = {};
     conn.localIPv4(local);   // the address it reached, which the captive redirect decides by
     auto* headerEnd = std::strstr(req, "\r\n\r\n");
@@ -762,7 +747,20 @@ void HttpServerModule::sendError(platform::TcpConnection& conn, int status, cons
 
 // The /api/file endpoints: a file body is not a control value; parseFilePath vets the `path=<rel>` query (rejects "..", roots at the mount), the one traversal guard every filesystem entry shares.
 
-// Copy the `path=` query value into `out` (decoding %XX and '+'), rooted at the mount; false on a missing path or a ".." traversal.
+// A ".." traversal is refused, and a "." segment or a backslash is a second spelling the filesystems resolve, which would pass the per-file rules under a name they miss.
+static bool oneSpelling(const char* path) {
+    if (std::strstr(path, "..") || std::strchr(path, '\\')) return false;
+    for (const char* seg = path; *seg; ) {
+        const char* end = std::strchr(seg, '/');
+        const size_t len = end ? static_cast<size_t>(end - seg) : std::strlen(seg);
+        if (len == 1 && seg[0] == '.') return false;
+        if (!end) break;
+        seg = end + 1;
+    }
+    return true;
+}
+
+// Copy the `path=` query value into `out` (decoding %XX and '+'), rooted at the mount; false on a missing path, a ".." traversal or a second spelling.
 bool HttpServerModule::parseFilePath(const char* query, char* out, size_t cap) {
     const char* p = query ? http::queryValue(query, "path") : nullptr;
     if (!p) return false;
@@ -782,7 +780,7 @@ bool HttpServerModule::parseFilePath(const char* query, char* out, size_t cap) {
     // Reject an overlong path rather than route on a truncated prefix: if the loop stopped because the buffer filled, the decoded value is incomplete.
     if (*p && *p != '&') return false;
     out[i] = 0;
-    if (i == 0 || std::strstr(out, "..")) return false;   // empty or traversal → reject
+    if (i == 0 || !oneSpelling(out)) return false;   // empty, a traversal or a second spelling → reject
     // One spelling per file: the filesystems read "//a" as "/a", so a repeated slash collapses and two spellings never pass as two files.
     size_t w = 0;
     for (size_t r = 0; out[r]; r++)
@@ -873,8 +871,8 @@ void HttpServerModule::handleRemoveEntry(platform::TcpConnection& conn, const ch
 // A download resumes in a send slot a chunk per tick, NUL-safe. The slot is claimed and the file opened before the header. A busy slot, a missing buffer or a failed open answers 503, 507 or 500, never a 200 with no body.
 void HttpServerModule::streamFsFile(platform::TcpConnection& conn, const char* path,
                                     const char* mime, const char* extraHeaders) {
-    // The saved config holds the WiFi passwords in plain text, which a client on the access point does not see.
-    if (SecretsHidden::active() && std::strstr(path, "/.config")) {
+    uint8_t peer[4] = {};
+    if (conn.peerIPv4(peer) && captive::refusesConfigFile(path, peer)) {
         sendResponse(conn, 403, "application/json", "{\"error\":\"config files are not served through the access point\"}");
         return;
     }
@@ -2247,7 +2245,6 @@ void HttpServerModule::handleWebSocketUpgrade(platform::TcpConnection& conn, con
     // Store connection as WebSocket client.
     for (int i = 0; i < kMaxWsClients; i++) {
         if (!wsClients_[i].valid()) {
-            wsOnAccessPoint_[i] = onAccessPoint(conn);   // read once: a socket's peer does not change
             wsClients_[i] = std::move(conn);
             // A fresh slot: no stream, no frame its last client left half read, and no state until the client subscribes, which requests the resync its first document answers.
             endSendSlot(controlSends_[i]);
@@ -2456,7 +2453,7 @@ HttpServerModule::Send* HttpServerModule::claimSend(platform::TcpConnection& con
     return nullptr;
 }
 
-bool HttpServerModule::startTree(Send& s, const Subscription* sub, bool ws, bool hide, uint32_t answers) {
+bool HttpServerModule::startTree(Send& s, const Subscription* sub, bool ws, uint32_t answers) {
     auto* t = static_cast<TreeSource*>(platform::alloc(sizeof(TreeSource)));
     if (!t) return false;
     new (t) TreeSource;
@@ -2466,7 +2463,6 @@ bool HttpServerModule::startTree(Send& s, const Subscription* sub, bool ws, bool
     }
     t->cursor.answers = answers;
     t->ws = ws;
-    t->hide = hide;
     s.block = t;
     s.source = Send::Source::Tree;
     s.busy = true;
@@ -2600,12 +2596,7 @@ HttpServerModule::Refill HttpServerModule::refill(Send& s) {
         auto* t = static_cast<TreeSource*>(s.block);
         if (t->last) return Refill::End;
         JsonSink sink;
-        bool done;
-        {
-            // Per reader: one on the device's own access point gets its passwords empty, the others as stored.
-            const SecretsHidden hide(t->hide);
-            done = writeTreeFragment(sink, t->cursor, fragmentBytes());
-        }
+        const bool done = writeTreeFragment(sink, t->cursor, fragmentBytes());
         // A truncated fragment would end the document in invalid JSON.
         if (sink.overflowed()) { refuseFragment(); return Refill::Failed; }
         s.bodyLeft = sink.size();

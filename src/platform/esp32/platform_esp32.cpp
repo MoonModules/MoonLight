@@ -1252,6 +1252,15 @@ static std::atomic<bool> scanDone_{false};
 // Why the last join failed, from the disconnect reason, cleared when a join starts.
 static std::atomic<uint8_t> staFailure_{0};
 
+// The shared mapping names the reasons by number, so a host test reads them; the radio's own enum pins each one.
+static_assert(wifireason::kAuthExpire == WIFI_REASON_AUTH_EXPIRE && wifireason::kAssocLeave == WIFI_REASON_ASSOC_LEAVE && wifireason::kFourWayTimeout == WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT
+              && wifireason::kBeaconTimeout == WIFI_REASON_BEACON_TIMEOUT && wifireason::kNoApFound == WIFI_REASON_NO_AP_FOUND
+              && wifireason::kAuthFail == WIFI_REASON_AUTH_FAIL && wifireason::kHandshakeTimeout == WIFI_REASON_HANDSHAKE_TIMEOUT
+              && wifireason::kConnectionFail == WIFI_REASON_CONNECTION_FAIL
+              && wifireason::kNoApCompatibleSecurity == WIFI_REASON_NO_AP_FOUND_W_COMPATIBLE_SECURITY
+              && wifireason::kNoApAuthmodeThreshold == WIFI_REASON_NO_AP_FOUND_IN_AUTHMODE_THRESHOLD,
+              "platform/WifiFailure.h's reason numbers follow esp_wifi_types_generic.h");
+
 // WiFi event handler
 static void wifiEventHandler(void* /*arg*/, esp_event_base_t base,
                              int32_t id, void* data) {
@@ -1272,35 +1281,22 @@ static void wifiEventHandler(void* /*arg*/, esp_event_base_t base,
                 const auto* dev = static_cast<wifi_event_sta_disconnected_t*>(data);
                 const uint8_t r = dev ? dev->reason : 0;
                 // The device left on purpose: no failure and no reconnect, even when this lands after the next join began.
-                if (r == WIFI_REASON_ASSOC_LEAVE) {
+                if (wifiFailureFor(r) == WifiFailure::None) {
                     ESP_LOGI(NET_TAG, "WiFi STA disconnected");
                     return;
                 }
-                // No network matching the security offered is what a missing or wrong-kind password reads as.
-                const WifiFailure f = (r == WIFI_REASON_AUTH_FAIL || r == WIFI_REASON_HANDSHAKE_TIMEOUT
-                                       || r == WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT
-                                       || r == WIFI_REASON_NO_AP_FOUND_W_COMPATIBLE_SECURITY
-                                       || r == WIFI_REASON_NO_AP_FOUND_IN_AUTHMODE_THRESHOLD) ? WifiFailure::WrongPassword
-                                    : (r == WIFI_REASON_NO_AP_FOUND) ? WifiFailure::NotFound : WifiFailure::Other;
-                staFailure_.store(static_cast<uint8_t>(f), std::memory_order_relaxed);
+                staFailure_.store(static_cast<uint8_t>(wifiFailureFor(r)), std::memory_order_relaxed);
             }
             // The reconnect is ours to make, and unbounded: @xref{the-reconnect-is-ours-to-make-and-unbounded|why}.
             if (!wifiStaStopping_.load(std::memory_order_relaxed)) {
                 // Immediately, and without sleeping to pace it: the pacing is free and blocking here would stall the whole stack. The counter is diagnostic and does not gate the retry.
                 static uint32_t attempts = 0;
                 if (attempts < UINT32_MAX) attempts++;
-                // Log the reason, which the radio already named: the generic formatter does not cover this range, so the number is logged and the common ones named.
+                // The number and the words the card shows, so a log and the UI agree.
                 const auto* ev = static_cast<wifi_event_sta_disconnected_t*>(data);
                 const uint8_t why = ev ? ev->reason : 0;
-                const char* whyText =
-                    why == WIFI_REASON_NO_AP_FOUND        ? " (no AP with that SSID: wrong name, or a 5 GHz-only network: ESP32 is 2.4 GHz)"
-                  : why == WIFI_REASON_AUTH_FAIL          ? " (auth failed: wrong password)"
-                  : why == WIFI_REASON_HANDSHAKE_TIMEOUT  ? " (handshake timeout: usually a wrong password)"
-                  : why == WIFI_REASON_BEACON_TIMEOUT     ? " (beacon timeout: out of range or the AP went away)"
-                  : why == WIFI_REASON_NO_AP_FOUND_W_COMPATIBLE_SECURITY ? " (no AP with matching security: a missing or wrong password)"
-                  : "";
-                ESP_LOGI(NET_TAG, "WiFi STA disconnected, reason %u%s, reconnecting (attempt %u)",
-                         (unsigned)why, whyText, (unsigned)attempts);
+                ESP_LOGI(NET_TAG, "WiFi STA disconnected, reason %u (%s), reconnecting (attempt %u)",
+                         (unsigned)why, wifiFailureText(wifiFailureFor(why)), (unsigned)attempts);
                 esp_wifi_connect();
             } else {
                 ESP_LOGI(NET_TAG, "WiFi STA disconnected");

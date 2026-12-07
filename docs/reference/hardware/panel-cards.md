@@ -49,7 +49,7 @@ The cards can also be picky about negotiating a gigabit link with a 100 Mbit con
 | Board | Link | Verdict |
 |---|---|---|
 | **ESP32-S31** (Function-CoreBoard-1) | **1 Gbit** (YT8531) | The right board. On-chip EMAC at gigabit is exactly what these cards want. |
-| **ESP32-P4** (Waveshare P4-NANO) | 100 Mbit (IP101) | Works for a small wall. A gigabit switch in between is reported to help. Use the **`-eth-wifi`** firmware: the Ethernet port is carrying panel data, so WiFi is how you reach the UI. |
+| **ESP32-P4** (Waveshare P4-NANO) | 100 Mbit (IP101) | Works for a small wall. A gigabit switch in between is reported to help. The Ethernet port is carrying panel data, so WiFi is how you reach the UI; the P4 firmwares carry both. |
 | **ESP32-S3** (DevKitC-1, N16R8 or N8R8) | 100 Mbit over SPI (W5500 module) | The board most people already own, and a real way to try a small panel before buying an S31. The slowest of the three: budget for a gigabit switch in between. |
 
 Other ESP32 variants do not ship panel-card support: their Ethernet is 100 Mbit at best, and most have none at all.
@@ -103,7 +103,7 @@ HUB75 panels draw far less than a naive count suggests, and the reason is **mult
 
 The failure when you do run short is not a clean one: the 5 V rail sags, and a sagging rail shows up as flicker, color shifts, or the controller resetting mid-frame. None of those look like a power problem, which is why they cost an evening. A wall that is stable at 30% brightness and misbehaves at 100% is telling you this is the problem, not the network.
 
-**That is also how you reach the UI.** The board's Ethernet port is now carrying panel data, so WiFi is what serves the web interface. Leave WiFi configured as normal; it is unrelated to the panel link and the two do not interfere. On the P4 this decides which firmware to flash, because the `-eth` variant has no WiFi compiled in at all: use `-eth-wifi`. The S31 and S3 firmwares carry both already.
+**That is also how you reach the UI.** The board's Ethernet port is now carrying panel data, so WiFi is what serves the web interface. Leave WiFi configured as normal; it is unrelated to the panel link and the two do not interfere. The P4, S31 and S3 firmwares carry both.
 
 **The status line** tells you what the wire is doing:
 

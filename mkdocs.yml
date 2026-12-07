@@ -267,6 +267,7 @@ nav:
           - Light fixtures and DMX nodes: reference/hardware/light-fixtures.md
           - MoonCube: reference/hardware/mooncube.md
           - Control surfaces: reference/hardware/control-surfaces.md
+          - Light outputs per platform: reference/hardware/light-outputs.md
           - LED drivers: reference/hardware/led-drivers.md
           - HUB75 panels: reference/hardware/hub75-panels.md
           - HUB75 refresh rates: reference/hardware/hub75-refresh.md

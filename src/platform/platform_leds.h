@@ -12,6 +12,7 @@
 /// The streaming ring loops a small pool of internal buffers instead, and the CPU encodes the next slice into each as it drains.
 ///
 
+#include "platform/Hub75Bus.h"      // Hub75Geometry, and the depth limits hub75MaxBitDepth picks from
 #include "platform/platform_base.h"   // target flags, MM_NONBLOCKING and the compiler macros
 
 namespace mm::platform {
@@ -388,9 +389,16 @@ inline const char* hub75BackendLabel(Hub75Backend backend) {
     return backend == Hub75Backend::Gpio ? "Pi GPIO" : backend == Hub75Backend::Pio ? "Pi PIO" : backend == Hub75Backend::Parlio ? "Parlio" : "LCD_CAM";
 }
 
-/// Bring up a HUB75 port on `backend` and allocate its frame buffer.
-bool hub75Init(Hub75Handle& h, Hub75Backend backend, const Hub75Pins& pins,
-               uint16_t width, uint16_t height, uint8_t scanRate, uint8_t bitDepth);
+/// The deepest `bitDepth` an ESP32 bus backend takes, the one home of the limit: LCD_CAM repeats planes and reaches the encoder's depth, Parlio keeps `kHub75ParlioMaxBitDepth`; the Pi outputs declare their own range.
+constexpr uint8_t hub75MaxBitDepth(Hub75Backend backend) {
+    return backend == Hub75Backend::LcdCam ? kHub75EncodeMaxBitDepth : kHub75ParlioMaxBitDepth;
+}
+
+/// Bytes one DMA descriptor of the backend's chain takes, which the driver prices into the frame's budget: the chip's item size on LCD_CAM, 12 on the S3 and 16 on the P4; 0 where the backend builds no chain of ours.
+size_t hub75DescriptorBytes(Hub75Backend backend);
+
+/// Bring up a HUB75 port on `backend` for `geometry`, allocating its frame; its transition bit is the drive LCD_CAM mounts, and a backend that cannot repeat planes takes the plain drive.
+bool hub75Init(Hub75Handle& h, Hub75Backend backend, const Hub75Pins& pins, const Hub75Geometry& geometry);
 
 /// Why the last hub75Init failed, or null when it did not.
 const char* hub75LastError();
@@ -398,11 +406,14 @@ const char* hub75LastError();
 /// The DMA frame buffer the driver encodes into; null before a successful init.
 uint8_t* hub75Buffer(const Hub75Handle& h) MM_NONBLOCKING;
 
+/// Make the encoded frame visible to the scan: writes it back from the cache where the buffer is cached, a no-op everywhere else.
+void hub75Commit(Hub75Handle& h) MM_NONBLOCKING;
+
 /// Arm the scan, which then runs forever from the same buffer.
 bool hub75Start(Hub75Handle& h);
 
 /// Measured refresh in Hz from the completed-scan counter; 0 before the first scan.
-uint16_t hub75RefreshHz(const Hub75Handle& h) MM_NONBLOCKING;
+uint32_t hub75RefreshHz(const Hub75Handle& h) MM_NONBLOCKING;
 
 /// Which backend this handle runs, for the status line; null before a successful init.
 const char* hub75Backend(const Hub75Handle& h);
@@ -414,7 +425,7 @@ void hub75Deinit(Hub75Handle& h);
 /// Open the host's HUB75 port on LCD_CAM, and on Parlio too when `parlio`, with a frame of the geometry's size; off, the port refuses as on a chip without the silicon. Each call resets what hub75TestPort() holds and the two answers below.
 void setTestHub75(bool on, bool parlio = false);
 /// What hub75RefreshHz answers while the test port is open.
-void setTestHub75RefreshHz(uint16_t hz);
+void setTestHub75RefreshHz(uint32_t hz);
 /// Make hub75Start refuse while the test port is open, as a bus that will not arm.
 void setTestHub75StartFails(bool fails);
 /// What the test port was handed, which a test reads.
@@ -422,6 +433,8 @@ struct Hub75TestPort {
     Hub75Backend backend = Hub75Backend::LcdCam;   ///< the backend the last hub75Init asked for
     Hub75Pins pins;                                ///< the pins the last hub75Init was handed, the clock edge among them
     size_t offeredBytes = 0;                       ///< the frame bytes the last hub75BackendAvailable asked about
+    uint8_t bitDepth = 0;                          ///< the bit planes the last hub75Init was handed
+    uint8_t transitionBit = 0;                     ///< the transition bit the last hub75Init was handed
     uint32_t deinits = 0;                          ///< the hub75Deinit calls so far
 };
 /// The test port's record of what the driver handed it.

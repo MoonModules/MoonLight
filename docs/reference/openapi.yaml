@@ -418,7 +418,7 @@ paths:
     post:
       tags: [Files]
       operationId: writeFile
-      summary: Writes a file atomically, as large as the destination has room for, up to 4 GiB; a written `/.config` file applies live.
+      summary: Writes a file atomically, as large as the destination has room for, up to 4 GiB; a written `/.config` file applies live, a module that applies at boot (Network, Ethernet) at the next boot.
       requestBody:
         required: true
         content:
@@ -804,7 +804,7 @@ components:
       properties:
         name: { type: string }
         type: { type: string }
-        value: { description: The current value; a password is obfuscated. }
+        value: { description: "The current value; a stored password is the fixed mask `********`, an empty one `\"\"`." }
         readonly: { type: boolean }
         hidden: { type: boolean }
         unit: { type: string, description: "A numeric's unit, such as ms or Hz, which a UI draws after the field; a read-only integer's suffix." }

@@ -79,7 +79,7 @@ A MIPI-DSI driver in `Drivers` sends the rendered grid to the panel through a `p
 
 - **Discovery count:** 30 retained discovery topics per device with `haDesk` on (the light, the update, 24 desk slots and 4 text slots), re-announced on connect, as the light already is. Each retract is a known empty retained payload.
 - **The 512-byte inbound cap** is ample for one text slot (at most 255 characters). The plan keeps the cap and documents it next to the topic.
-- **The broker:** HA runs MQTT for Zigbee2MQTT. Step 3 needs the broker's address and a login for the panel, which MqttModule already keeps: its `username`, and its `password` stored obfuscated like the WiFi one.
+- **The broker:** HA runs MQTT for Zigbee2MQTT. Step 3 needs the broker's address and a login for the panel, which MqttModule already keeps: its `username`, and its `password` shown as a fixed mask like the WiFi one.
 - **Tab5:** its panel is portrait natively (720×1280), so the driver needs a rotation, and the DSI timing comes from M5Stack's BSP.
 
 ## Estimate

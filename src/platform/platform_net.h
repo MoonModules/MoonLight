@@ -17,6 +17,7 @@
 #include "platform/platform_base.h"   // target flags, MM_NONBLOCKING and the compiler macros
 #include <atomic>   // the sockets' counters and Improv's readiness flags
 #include "platform/platform_clock.h"   // millis, which the sockets' timeouts read
+#include "platform/WifiFailure.h"     // WifiFailure: why a join failed
 
 namespace mm::platform {
 
@@ -182,8 +183,7 @@ uint32_t testMdnsInitCount();
 void setTestMdnsFailure(const char* why);
 #endif
 
-/// Why the station's last join attempt failed, so the card can say "incorrect password".
-enum class WifiFailure : uint8_t { None, WrongPassword, NotFound, Other };
+using mm::WifiFailure;   // shared with MoonBase, so the card and the recovery page say the same thing
 /// The last failure since the station started, None while it is joining or joined.
 WifiFailure wifiStaLastFailure();
 #ifndef ESP_PLATFORM   // host-test seams, which no ESP32 code calls

@@ -60,7 +60,7 @@ public:
     DepthRange depthRange() const override { return DepthRange{2, kHub75EncodeMaxBitDepth}; }
 
     /// A Pi output's canvas size follows its layout, not a frame size the platform sizes.
-    size_t frameBytes(uint16_t /*width*/, uint16_t /*height*/) const override { return 0; }
+    size_t frameBytes(uint16_t /*width*/, uint16_t /*height*/, uint8_t /*maxDepth*/) const override { return 0; }
 
     /// No line has a visible pin control to claim: the wiring is fixed and unlisted.
     uint8_t fixedPins(MoonModule::FixedPin* /*out*/, uint8_t /*max*/) const override { return 0; }

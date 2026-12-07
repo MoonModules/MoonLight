@@ -2,12 +2,13 @@
 
 #include "core/util/format.h"   // formatTo: nonblocking formatting into a fixed buffer
 #include "light/drivers/Hub75Output.h"
-#include "platform/Hub75Bus.h"      // Hub75Geometry, kHub75PortMaxBitDepth
+#include "platform/Hub75Bus.h"      // Hub75Geometry, hub75DriveFitting, hub75TransitionFor
 #include "platform/Hub75Encode.h"   // hub75Encode: the frame's wire format
 #include "platform/platform_leds.h"   // Hub75Pins, hub75Init, hub75LastError
 #include "platform/platform_heap.h"   // freeInternalHeap, maxInternalAllocBlock, internalFreeFloor: the frame's budget
 #include "platform/platform_io.h"   // gpioRefusal, gpioCapability
 
+#include <algorithm>   // min: the probe's depth capped at the backend's
 #include <cstdio>
 #include <cstring>
 
@@ -45,11 +46,15 @@ public:
         }
     }
 
-    /// The scan rate, bit depth, clock edge and measured refresh, below the peripheral select.
+    /// The scan rate, bit depth, minimum refresh, clock edge and measured refresh, below the peripheral select.
     void addControls(ControlList& controls) override {
         controls.addSelect("scan", owner_->scanSel, Hub75Settings::kScanOptions, Hub75Settings::kScanCount);
         controls.setPersistLabel(controls.count() - 1);
         controls.addControl("bitDepth", owner_->bitDepth, depthRange().min, depthRange().max);
+        // Only LCD_CAM repeats planes, so the dial exists there; hidden stays bound, so a saved value survives a Parlio boot.
+        controls.addControl("minRefresh", owner_->minRefresh, kHub75MinRefreshMin, kHub75MinRefreshMax);
+        controls.setUnit(controls.count() - 1, "Hz");
+        controls.setHidden(controls.count() - 1, !repeatsPlanes());
         // The one knob a chip family changes. WLED exposes the same flag as its bus "reversed" box.
         controls.addSelect("clockEdge", owner_->clockEdgeSel, Hub75Settings::kEdgeOptions, Hub75Settings::kEdgeCount);
 
@@ -64,31 +69,33 @@ public:
         return true;
     }
 
-    /// The wire format and the scan need the bus reopened.
+    /// The wire format and the scan need the bus reopened; `minRefresh` only when it picks another drive, so a dragged dial rebuilds the peripheral a few times, not per value.
     bool affectsPrepare(const char* name) const override {
         static const char* const kReopen[] = {
             "r1", "g1", "b1", "r2", "g2", "b2", "a", "b", "c", "d", "e",
             "clk", "lat", "oe", "scan", "bitDepth", "board", "clockEdge",
         };
+        if (std::strcmp(name, "minRefresh") == 0) return !askedGeo_.valid() || pickedTransitions() != openedPicks_;
         return isOneOf(name, kReopen);
     }
 
-    /// The planes the ESP32 port takes, which the control bounds.
-    DepthRange depthRange() const override { return DepthRange{2, kHub75PortMaxBitDepth}; }
+    /// The planes the selected backend takes, which the control bounds.
+    DepthRange depthRange() const override { return DepthRange{2, platform::hub75MaxBitDepth(owner_->selectedBackend())}; }
 
     /// The bytes the bit planes take for this layout at the selected scan and depth; 0 for an unusable layout.
-    size_t frameBytes(uint16_t width, uint16_t height) const override {
+    size_t frameBytes(uint16_t width, uint16_t height, uint8_t maxDepth) const override {
         DerivedWall wall;
+        Hub75Geometry probe;
         // A probe needs the verdict only, so the refusal text goes nowhere (snprintf's length query).
         if (resolveWall(wall, 1, 1, "ESP32 HUB75", nullptr, 0)) {
-            const Hub75Geometry probe = geometry(wall);
-            return isSupportedScan(probe.scanRate) && probe.valid() ? probe.frameBytes() : 0;
+            probe = geometry(wall);
+        } else {
+            probe.width = width;
+            probe.height = height;
+            probe.scanRate = owner_->resolvedScan(height);
+            probe.bitDepth = owner_->bitDepth;
         }
-        Hub75Geometry probe;
-        probe.width = width;
-        probe.height = height;
-        probe.scanRate = owner_->resolvedScan(height);
-        probe.bitDepth = owner_->bitDepth;
+        probe.bitDepth = std::min(probe.bitDepth, maxDepth);
         return isSupportedScan(probe.scanRate) && probe.valid() ? probe.frameBytes() : 0;
     }
 
@@ -105,14 +112,21 @@ public:
             return status_;
         }
         if (const char* why = checkPins()) return why;
-        // The frame takes internal RAM down to the floor WiFi and the web UI need, at the deepest depth that fits: @xref{the-frame-steps-its-depth-down-to-fit}.
+        // The frame and its descriptors take internal RAM down to the floor WiFi and the web UI need: @xref{the-frame-steps-its-depth-down-to-fit}. The transition bit is the lowest that meets `minRefresh`, raised to fit the chain.
         const uint8_t asked = geo_.bitDepth;
-        const uint8_t fits = hub75DepthFitting(geo_, frameBudget(static_cast<size_t>(geo_.width) * geo_.height * 3));
+        askedGeo_ = geo_;
+        const platform::Hub75Backend backend = owner_->selectedBackend();
+        const Hub75Drive drive = hub75DriveFitting(geo_, frameBudget(static_cast<size_t>(geo_.width) * geo_.height * 3),
+                                                   platform::hub75DescriptorBytes(backend),
+                                                   repeatsPlanes() ? kHub75PclkHz : 0, owner_->minRefresh);
+        const uint8_t fits = drive.bitDepth;
         if (fits == 0) {
             std::snprintf(status_, sizeof(status_), "%ux%u: internal RAM too short even at 2-bit", geo_.width, geo_.height);
             return status_;
         }
         geo_.bitDepth = fits;
+        geo_.transitionBit = drive.transitionBit;
+        openedPicks_ = pickedTransitions();
         if (const char* why = startBus()) return why;
         formatStatus(wall, fits, asked);
         dmaBytes_ = geo_.frameBytes();   // the encoded frame the scan's DMA reads
@@ -125,7 +139,7 @@ public:
     const char* describe() const MM_NONBLOCKING override { return status_; }
     /// The measured refresh over the 100 Hz below which a panel's PWM flickers visibly, as a share of the refresh: 0 at or under it.
     std::optional<uint8_t> headroom() const override {
-        if (lastRefresh_ == 0xFFFF || lastRefresh_ == 0) return std::nullopt;
+        if (lastRefresh_ == kNoRefresh || lastRefresh_ == 0) return std::nullopt;
         return static_cast<uint8_t>(lastRefresh_ <= kFlickerHz ? 0 : (lastRefresh_ - kFlickerHz) * 100u / lastRefresh_);
     }
 
@@ -140,20 +154,21 @@ public:
     /// Pack the frame into the bit planes, brightness being the planes' lit time.
     void show(const uint8_t* rgb, uint8_t brightness) MM_NONBLOCKING override {
         geo_.brightness = brightness;
-        // One buffer: a one-pass tear beats a second 256 KB frame, invisible at 300+ Hz.
+        // One buffer: a frame drawn mid-scan can tear, which a second 256 KB frame would cost to avoid.
         hub75Encode(rgb, platform::hub75Buffer(hub_), geo_);   // a null buffer, as with no bus open, makes hub75Encode return 0
+        platform::hub75Commit(hub_);
     }
 
     /// Publish the measured refresh rate.
     void tick1s() MM_NONBLOCKING override {
-        const uint16_t hz = platform::hub75RefreshHz(hub_);
+        const uint32_t hz = platform::hub75RefreshHz(hub_);
         if (hz == lastRefresh_) return;      // a changed value alone re-serializes on the 1 Hz tick
         lastRefresh_ = hz;
-        mm::formatTo(refreshStr_, sizeof(refreshStr_), "%u Hz", hz);
+        mm::formatTo(refreshStr_, sizeof(refreshStr_), "%lu Hz", static_cast<unsigned long>(hz));
     }
 
     /// Stop the scan and release the panel's peripheral.
-    void close() override { platform::hub75Deinit(hub_); dmaBytes_ = 0; lastRefresh_ = 0xFFFF; warning_[0] = '\0'; }   // a stopped panel measures no refresh
+    void close() override { platform::hub75Deinit(hub_); dmaBytes_ = 0; lastRefresh_ = kNoRefresh; warning_[0] = '\0'; askedGeo_ = {}; }   // a stopped panel measures no refresh
 
     /// The block the selected backend drives, as the select names it, since claiming the wrong one frees a live block and holds a free one.
     LedHwBlock hwBlock() const override {
@@ -215,8 +230,7 @@ private:
         pins.clk = toPin(settings.clk); pins.lat = toPin(settings.lat); pins.oe = toPin(settings.oe);
         pins.clkFalling = settings.clockEdgeSel == Hub75Settings::kEdgeFalling;
 
-        if (!platform::hub75Init(hub_, settings.selectedBackend(), pins, geo_.width, geo_.height,
-                                 geo_.scanRate, geo_.bitDepth)) {
+        if (!platform::hub75Init(hub_, settings.selectedBackend(), pins, geo_)) {
             const char* why = platform::hub75LastError();
             return why ? why : "HUB75 init failed";
         }
@@ -228,17 +242,20 @@ private:
         return nullptr;
     }
 
-    /// Populate running status and warnings (stepped-down depth and non-plain-row panels).
+    /// Populate running status and warnings (stepped-down depth and non-plain-row panels). The status keeps the wall's form and adds the refresh the drive computes and the duty it lights, so `64x64, 1/32 scan, 8-bit, 1,085 Hz, 44% duty (LCD_CAM)`.
     void formatStatus(const DerivedWall& wall, uint8_t fits, uint8_t asked) {
-        if (wall.panelsPerLane > 1) {
-            std::snprintf(status_, sizeof(status_), "%ux%u (%ux %ux%u), 1/%u scan, %u-bit (%s)",
-                          geo_.width, geo_.height, static_cast<unsigned>(wall.panelsPerLane),
-                          static_cast<unsigned>(wall.cols), static_cast<unsigned>(wall.rows),
-                          geo_.scanRate, geo_.bitDepth, platform::hub75Backend(hub_));
-        } else {
-            std::snprintf(status_, sizeof(status_), "%ux%u, 1/%u scan, %u-bit (%s)",
-                          geo_.width, geo_.height, geo_.scanRate, geo_.bitDepth, platform::hub75Backend(hub_));
-        }
+        detail::Text s{status_, sizeof(status_)};
+        if (wall.panelsPerLane > 1)
+            s.add("%ux%u (%ux %ux%u)", geo_.width, geo_.height, static_cast<unsigned>(wall.panelsPerLane),
+                  static_cast<unsigned>(wall.cols), static_cast<unsigned>(wall.rows));
+        else
+            s.add("%ux%u", geo_.width, geo_.height);
+        const uint32_t hz = geo_.refreshHz(kHub75PclkHz);
+        char hzText[16];
+        if (hz >= 1000) std::snprintf(hzText, sizeof(hzText), "%u,%03u", static_cast<unsigned>(hz / 1000), static_cast<unsigned>(hz % 1000));
+        else std::snprintf(hzText, sizeof(hzText), "%u", static_cast<unsigned>(hz));
+        s.add(", 1/%u scan, %u-bit, %s Hz, %u%% duty (%s)", geo_.scanRate, geo_.bitDepth, hzText,
+              static_cast<unsigned>(geo_.dutyPercent()), platform::hub75Backend(hub_));
         warning_[0] = '\0';
         detail::Text t{warning_, sizeof(warning_)};
         if (fits < asked)
@@ -375,6 +392,18 @@ private:
     uint8_t boardOptionCount_ = 0;
     bool prefilled_ = false;   // the board map is written once, at the first card
 
+    /// Whether the selected backend repeats planes, which gives `minRefresh` its meaning: LCD_CAM does, Parlio cannot.
+    bool repeatsPlanes() const { return owner_->selectedBackend() == platform::Hub75Backend::LcdCam; }
+
+    /// The transition bit `minRefresh` picks at each depth the fit walked, from the asked one down to the one that fit, four bits each: the fit starts from these picks, so the same picks fit to the same drive. 0 while none is open.
+    uint32_t pickedTransitions() const {
+        uint32_t picks = 0;
+        Hub75Geometry g = askedGeo_;
+        for (; askedGeo_.valid() && g.bitDepth >= 2 && g.bitDepth >= geo_.bitDepth; g.bitDepth--)
+            picks = (picks << 4) | hub75TransitionFor(g, repeatsPlanes() ? kHub75PclkHz : 0, owner_->minRefresh);
+        return picks;
+    }
+
     /// Convert a Pin control's value to the platform seam's pin type; -1 for unset becomes 0xFFFF, since a P4 GPIO number can exceed int8_t's range.
     static uint16_t toPin(int8_t p) {
         return p < 0 ? 0xFFFF : static_cast<uint16_t>(p);
@@ -382,9 +411,12 @@ private:
 
     platform::Hub75Handle hub_{};
     Hub75Geometry geo_{};
+    Hub75Geometry askedGeo_{};   ///< the wall at the asked depth, which the dial's pick reads
+    uint32_t openedPicks_ = 0;   ///< the dial's picks the bus opened with
     size_t dmaBytes_ = 0;                          ///< the open frame's bytes, 0 while closed
     static constexpr uint16_t kFlickerHz = 100;   ///< the refresh under which an LED's PWM reads as flicker to the eye
-    uint16_t lastRefresh_ = 0xFFFF;      // 0xFFFF, so the first real 0 still publishes
+    static constexpr uint32_t kNoRefresh = UINT32_MAX;
+    uint32_t lastRefresh_ = kNoRefresh;  // none measured, so the first real 0 still publishes
     char status_[256] = {};
     char warning_[256] = {};        ///< stepped-down depth and/or walk warning, empty when healthy
     char refreshStr_[16] = {};

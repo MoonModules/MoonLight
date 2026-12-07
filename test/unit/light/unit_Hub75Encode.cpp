@@ -15,6 +15,7 @@
 
 #include "doctest.h"
 #include "platform/Hub75Encode.h"
+#include "unit/light/hub75_test_frames.h"
 #include "platform/Hub75Gpio.h"
 #include "platform/rpi/hub75_pio_options.h"
 
@@ -24,20 +25,13 @@
 
 namespace {
 
-/// The layout the encoder writes: each test reads a line's bit from it, so a test pins where a line sits in the word.
-constexpr mm::Hub75Layout kLayout{};
+using hub75test::kLayout;
+using hub75test::encodeFilled;
+using hub75test::slot;
 
 // A frame of `w * h` lights, every channel zero, so a test sets only what it means.
 std::vector<uint8_t> blackFrame(uint16_t w, uint16_t h) {
     return std::vector<uint8_t>(static_cast<size_t>(w) * h * 3, 0);
-}
-
-// Every channel of every light at `value`, encoded, its encode checked to fill the geometry's bytes: black for a test that reads only the control bits, white for the lit-window vectors.
-std::vector<uint8_t> encodeFilled(const mm::Hub75Geometry& geo, uint8_t value) {
-    std::vector<uint8_t> rgb(static_cast<size_t>(geo.width) * geo.height * 3, value);
-    std::vector<uint8_t> out(geo.frameBytes(), 0);
-    REQUIRE(mm::hub75Encode(rgb.data(), out.data(), geo) == geo.frameBytes());
-    return out;
 }
 
 void setPixel(std::vector<uint8_t>& f, uint16_t w, uint16_t x, uint16_t y,
@@ -46,10 +40,6 @@ void setPixel(std::vector<uint8_t>& f, uint16_t w, uint16_t x, uint16_t y,
     f[i + 0] = r; f[i + 1] = g; f[i + 2] = b;
 }
 
-/// Slot `n` as the 16-bit little-endian bus word, so no check tests one byte and misses the lines above bit 7.
-uint16_t slot(const std::vector<uint8_t>& out, size_t n) {
-    return static_cast<uint16_t>(out[n * 2] | (out[n * 2 + 1] << 8));
-}
 
 /// The first slot of the row that lights plane p's first row: the one after it latches, since a row is lit while the next one clocks in, and the buffer wraps. The stride is the pass, hold words included.
 size_t litRowBase(const mm::Hub75Geometry& geo, uint8_t p) {

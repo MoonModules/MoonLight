@@ -3127,10 +3127,10 @@ function createControl(moduleName, moduleType, ctrl, writeTo = (name, value) => 
         }
         case "filepath": return buildFilePathControl(row, label, key, moduleName, ctrl);
         case "password": {
-            // ctrl.value arrives obfuscated (writeObfuscatedPassword); decoded, the input holds the stored password, masked until hold-to-peek.
+            // The placeholder says only whether a password is stored, the fixed mask; the input stays empty until the user types, and typed text stays in the input.
             const input = document.createElement("input");
             input.type = "password";
-            input.value = decodePassword(ctrl.value);
+            input.placeholder = passwordPlaceholder(ctrl.value);
             if (ctrl.maxLength) { input.maxLength = ctrl.maxLength; sizeField(input, Math.min(Math.max(ctrl.maxLength, 6), 32)); }
             input.dataset.mid = moduleName;
             input.dataset.key = ctrl.name;
@@ -4460,7 +4460,10 @@ function buildListEntries(container, rows, details, openSet, opts) {
     }
 }
 
-// The hold-to-peek eye beside a password input, revealing it only while pressed.
+// The mask when a password is stored, else empty: a value the page set itself after a send is the typed text, which stays out of the placeholder.
+function passwordPlaceholder(value) { return value ? "********" : ""; }
+
+// The hold-to-peek eye beside a password input, showing what was typed only while pressed.
 function peekButton(input) {
     const peek = document.createElement("button");
     peek.className = "peek-btn";
@@ -4693,23 +4696,6 @@ function debounceSend(key, ms, fn) {
 function cancelSend(key) {
     clearTimeout(dragTimers[key]);
     delete pendingSends[key];
-}
-
-// A password, a control's or a list field's, arrives XOR-obfuscated and base64-encoded (writeObfuscatedPassword in Control.cpp), and this reverses it.
-// The key is a fixed shared constant, not a secret: obfuscation against reading it at a glance in /api/state, not encryption.
-const PW_XOR_KEY = 0x5A;
-function decodePassword(encoded) {
-    if (!encoded) return "";
-    try {
-        const bytes = atob(encoded);
-        let out = "";
-        for (let i = 0; i < bytes.length; i++) {
-            out += String.fromCharCode(bytes.charCodeAt(i) ^ PW_XOR_KEY);
-        }
-        return out;
-    } catch {
-        return "";
-    }
 }
 
 // "used / total", each sized by fmtBytes from the unit the device declares; a count unit shows plain numbers.
@@ -5088,10 +5074,9 @@ function updateModuleControls(mod) {
                 break;
             }
             case "password": {
-                // The peek button flips the input to type="text", so match either.
+                // The peek button flips the input to type="text", so match either; the value stays the user's.
                 const input = queryByName(`input[data-mid="${cssEscape(mid)}"][data-key="${k}"]`, "data-mid", mid);
-                const decoded = decodePassword(ctrl.value);
-                if (input && input.value !== decoded) input.value = decoded;
+                if (input) input.placeholder = passwordPlaceholder(ctrl.value);
                 break;
             }
             case "select": {
@@ -5206,7 +5191,8 @@ function updateModuleControls(mod) {
                 const held = new Map();
                 for (const el of list.querySelectorAll("[data-dragkey]")) {
                     const ts = dragTs[el.dataset.dragkey] || 0;
-                    if (Date.now() - ts < 1000) held.set(el.dataset.dragkey, el.value);
+                    // The field with focus keeps its draft past the cooldown too: a pause in typing is no commit.
+                    if (Date.now() - ts < 1000 || el === document.activeElement) held.set(el.dataset.dragkey, el.value);
                 }
                 // Which field had focus, so typing can continue into the rebuilt one rather than
                 // into nothing: the rebuild replaces the node, and focus goes with it.

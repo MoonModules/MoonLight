@@ -1,3 +1,11 @@
 # The P4 boards WLED-MM and MoonLight's esp32p4rev1 variants run are revision 1.x, which an image built for 3.x does not boot on.
 CONFIG_ESP32P4_SELECTS_REV_LESS_V3=y
 CONFIG_ESP32P4_REV_MIN_100=y
+
+# WiFi through the on-board ESP32-C6 over SDIO, as the app reaches it (esp32/sdkconfig.defaults.esp32p4-wifi): without it a P4 off its Ethernet cable has neither WiFi nor its access point in MoonBase.
+CONFIG_SLAVE_IDF_TARGET_ESP32C6=y
+CONFIG_ESP_HOSTED_CP_TARGET_ESP32C6=y
+CONFIG_ESP_HOSTED_P4_DEV_BOARD_FUNC_BOARD=y
+
+# Clock gating off, as the app's P4 WiFi build has it (esp32/sdkconfig.defaults.esp32p4-wifi): its sleep allocation crash-loops a P4 at boot with esp_hosted. The app's other guard, transport buffers in PSRAM, has no PSRAM to take here.
+CONFIG_PM_SLEEP_CLK_ICG_ENABLE=n

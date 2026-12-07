@@ -14,7 +14,7 @@
 #include "light/layouts/PanelLayout.h"
 #include "light/layouts/PanelsLayout.h"
 #include "light/layouts/RingLayout.h"
-#include "platform/Hub75Bus.h"   // kHub75PortMaxBitDepth
+#include "platform/Hub75Bus.h"   // kHub75ParlioMaxBitDepth
 #include "platform/platform_heap.h"   // alloc
 #include "platform/platform_leds.h"   // setTestHub75RefreshHz, Hub75TestPort, hub75TestPort
 #include "wall_fixture.h"
@@ -58,7 +58,7 @@ struct CountingOutput : mm::Hub75Output {
     bool onControlChanged(const char*) override { return false; }
     bool affectsPrepare(const char*) const override { return false; }
     mm::DepthRange depthRange() const override { return {2, 6}; }
-    size_t frameBytes(uint16_t, uint16_t) const override { return 0; }
+    size_t frameBytes(uint16_t, uint16_t, uint8_t) const override { return 0; }
     const char* open(uint16_t, uint16_t) override { return nullptr; }
     const char* describe() const MM_NONBLOCKING override { return "counting"; }
     const char* warning() const MM_NONBLOCKING override { return warn; }
@@ -90,7 +90,7 @@ struct CountedDriver {
 };
 
 // The status a healthy 16x32 panel shows on the bus.
-const char* const kHealthyStatus = "16x32, 1/16 scan, 6-bit (LCD_CAM)";
+const char* const kHealthyStatus = "16x32, 1/16 scan, 6-bit, 11,160 Hz, 54% duty (LCD_CAM)";
 // A driver on the bus in that layout, opened.
 std::unique_ptr<WiredDriver> runningWiredDriver() {
     auto w = std::make_unique<WiredDriver>();
@@ -119,15 +119,15 @@ const char* const kPinNames[] = {"r1", "g1", "b1", "r2", "g2", "b2", "a", "b", "
 
 }  // namespace
 
-TEST_CASE("Hub75Driver's card lists the board, the fourteen pins, the peripheral, the scan rate, the depth, the clock edge and the refresh, each bound to its own member") {
+TEST_CASE("Hub75Driver's card lists the board, the fourteen pins, the peripheral, the scan rate, the depth, the minimum refresh, the clock edge and the refresh, each bound to its own member") {
     // A saved config reads the card by name and writes through the bound member, so the order, the ranges and the binding stay as they are.
     auto d = std::make_unique<mm::Hub75Driver>();
     d->defineControls();
     const char* const expected[] = {"board", "r1", "g1", "b1", "r2", "g2", "b2", "a", "b", "c", "d", "e",
-                                    "clk", "lat", "oe", "peripheral", "scan", "bitDepth", "clockEdge", "refresh"};
+                                    "clk", "lat", "oe", "peripheral", "scan", "bitDepth", "minRefresh", "clockEdge", "refresh"};
     const void* const bound[] = {&d->boardSel, &d->r1, &d->g1, &d->b1, &d->r2, &d->g2, &d->b2, &d->addrA, &d->addrB,
                                  &d->addrC, &d->addrD, &d->addrE, &d->clk, &d->lat, &d->oe, &d->peripheralSel_,
-                                 &d->scanSel, &d->bitDepth, &d->clockEdgeSel, nullptr};   // the refresh readout binds a text buffer
+                                 &d->scanSel, &d->bitDepth, &d->minRefresh, &d->clockEdgeSel, nullptr};   // the refresh readout binds a text buffer
     const size_t count = sizeof(expected) / sizeof(expected[0]);
     // The driver's own controls follow the base's, so the card's tail is Hub75Driver's, from its board on.
     const uint8_t total = d->controls().count();
@@ -141,10 +141,10 @@ TEST_CASE("Hub75Driver's card lists the board, the fourteen pins, the peripheral
     }
     const auto& depth = d->controls()[static_cast<uint8_t>(first + 17)];
     CHECK(depth.min == 2);
-    CHECK(depth.max == mm::kHub75PortMaxBitDepth);
+    CHECK(depth.max == mm::platform::hub75MaxBitDepth(mm::platform::Hub75Backend::LcdCam));
     CHECK(d->controls()[static_cast<uint8_t>(first + 16)].max == 5);   // auto, 1/4, 1/8, 1/16, 1/32
-    CHECK(d->controls()[static_cast<uint8_t>(first + 18)].max == 2);   // rising, falling
-    CHECK(d->controls()[static_cast<uint8_t>(first + 19)].type == mm::ControlType::ReadOnly);
+    CHECK(d->controls()[static_cast<uint8_t>(first + 19)].max == 2);   // rising, falling
+    CHECK(d->controls()[static_cast<uint8_t>(first + 20)].type == mm::ControlType::ReadOnly);
     CHECK(d->scanSel == mm::Hub75Driver::kScanAuto);
     CHECK(d->bitDepth == 6);
     CHECK(d->clockEdgeSel == mm::Hub75Driver::kEdgeRising);
@@ -154,17 +154,18 @@ TEST_CASE("Hub75Driver's status names the geometry, the scan, the depth and the 
     mm::PortGuard guard;
     auto w = std::make_unique<WiredDriver>();
     CHECK(w->driver.severity() == mm::MoonModule::Severity::Status);
-    CHECK(std::string(w->driver.status()) == "16x32, 1/16 scan, 6-bit (LCD_CAM)");
+    CHECK(std::string(w->driver.status()) == "16x32, 1/16 scan, 6-bit, 11,160 Hz, 54% duty (LCD_CAM)");
 }
 
 TEST_CASE("A HUB75 frame takes the deepest bit depth whose planes fit the budget, none when even two planes exceed it") {
     mm::Hub75Geometry g;
     g.width = 16; g.height = 32; g.scanRate = 16; g.bitDepth = 6;   // 6336 bytes at 6-bit, 2560 at 5, 1024 at 2
-    CHECK(mm::hub75DepthFitting(g, SIZE_MAX) == 6);
-    CHECK(mm::hub75DepthFitting(g, 6336) == 6);
-    CHECK(mm::hub75DepthFitting(g, 6335) == 5);
-    CHECK(mm::hub75DepthFitting(g, 1024) == 2);
-    CHECK(mm::hub75DepthFitting(g, 1023) == 0);
+    auto depth = [&](size_t budget) { return mm::hub75DriveFitting(g, budget, 0, 0, 0).bitDepth; };   // no chain priced, no repeats
+    CHECK(depth(SIZE_MAX) == 6);
+    CHECK(depth(6336) == 6);
+    CHECK(depth(6335) == 5);
+    CHECK(depth(1024) == 2);
+    CHECK(depth(1023) == 0);
 }
 
 TEST_CASE("Hub75Driver runs its panel shallower when the asked depth's frame leaves internal RAM below the floor, and says so") {
@@ -172,7 +173,7 @@ TEST_CASE("Hub75Driver runs its panel shallower when the asked depth's frame lea
     struct FreeInternal { explicit FreeInternal(size_t b) { mm::platform::setTestFreeInternalHeap(b); } ~FreeInternal() { mm::platform::setTestFreeInternalHeap(0); } };
     {
         // The host has no PSRAM, so the 1536-byte correction buffer stays internal too and the frame leaves room for it.
-        FreeInternal free(mm::platform::internalFreeFloor() + 1536 + 4000);   // room for 5-bit's 2560 bytes, short of 6-bit's 6336
+        FreeInternal free(mm::platform::internalFreeFloor() + 1536 + 2800);   // room for 5-bit's 2560 bytes, short of 6-bit's 3072 at its fastest drive
         auto w = std::make_unique<WiredDriver>();
         CHECK(w->driver.severity() == mm::MoonModule::Severity::Warning);
         CHECK(std::string(w->driver.status()) == "running 5-bit: 6-bit leaves too little internal RAM for WiFi and the web UI");
@@ -201,14 +202,14 @@ TEST_CASE("Hub75Driver holds the peripheral block only while its bus runs") {
     CHECK(w->driver.hwBlock() == mm::LedHwBlock::LcdCam);
 }
 
-TEST_CASE("Hub75Driver asks for a re-prepare on a change to the board, each of the fourteen pins, the peripheral, the scan rate, the bit depth or the clock edge, and for none on the refresh readout or the brightness") {
+TEST_CASE("Hub75Driver asks for a re-prepare on a change to the board, each of the fourteen pins, the peripheral, the scan rate, the bit depth, the minimum refresh or the clock edge, and for none on the refresh readout or the brightness") {
     auto d = std::make_unique<mm::Hub75Driver>();
     d->defineControls();
     for (const char* name : kPinNames) {
         CAPTURE(name);
         CHECK(d->affectsPrepare(name));
     }
-    for (const char* name : {"board", "peripheral", "scan", "bitDepth", "clockEdge"}) {
+    for (const char* name : {"board", "peripheral", "scan", "bitDepth", "minRefresh", "clockEdge"}) {
         CAPTURE(name);
         CHECK(d->affectsPrepare(name));
     }
@@ -424,7 +425,7 @@ TEST_CASE("Hub75Driver offers LCD_CAM and Parlio where the silicon has both, and
     d.prepare();
     CHECK(port.backend == mm::platform::Hub75Backend::Parlio);
     CHECK(d.hwBlock() == mm::LedHwBlock::Parlio);
-    CHECK(std::string(d.status()) == "16x32, 1/16 scan, 6-bit (Parlio)");
+    CHECK(std::string(d.status()) == "16x32, 1/16 scan, 6-bit, 6,313 Hz, 32% duty (Parlio)");
 }
 
 TEST_CASE("Hub75Driver answers the first backend on offer for a peripheral select past the options") {
@@ -494,7 +495,7 @@ TEST_CASE("Hub75Driver offers 48 rows at 1/8 scan and refuses them at 1/16, so t
     CHECK(mm::platform::hub75TestPort().offeredBytes > 0);
     w->driver.prepare();
     CHECK(w->driver.severity() == mm::MoonModule::Severity::Status);
-    CHECK(std::string(w->driver.status()) == "16x48, 1/8 scan, 6-bit (LCD_CAM)");
+    CHECK(std::string(w->driver.status()) == "16x48, 1/8 scan, 6-bit, 8,680 Hz, 32% duty (LCD_CAM)");
     w->driver.scanSel = mm::Hub75Driver::kScan16;
     w->driver.rebuildControls();
     CHECK(mm::platform::hub75TestPort().offeredBytes == 0);
@@ -700,7 +701,7 @@ TEST_CASE("Hub75Driver on ESP32 derives chained panel geometry from PanelsLayout
     wall.snake = false;
     auto rig = makeBusRig([&](mm::Layouts& l) { l.addChild(&wall); });
     CHECK(rig->driver.severity() == mm::MoonModule::Severity::Status);
-    CHECK(std::string(rig->driver.status()) == "32x32 (2x 16x32), 1/16 scan, 6-bit (LCD_CAM)");
+    CHECK(std::string(rig->driver.status()) == "32x32 (2x 16x32), 1/16 scan, 6-bit, 6,510 Hz, 32% duty (LCD_CAM)");
     CHECK(rig->driver.dynamicBytes() == 2u * 16u * 32u * 3u);
     rig->layouts.removeChild(&wall);
 }
@@ -716,7 +717,7 @@ TEST_CASE("Hub75Driver on ESP32 drives a single 90-degree rotated panel and fold
         rotated.snake = false;
         auto rig = makeBusRig([&](mm::Layouts& l) { l.addChild(&rotated); });
         CHECK(rig->driver.severity() == mm::MoonModule::Severity::Status);
-        CHECK(std::string(rig->driver.status()) == "16x32, 1/16 scan, 6-bit (LCD_CAM)");
+        CHECK(std::string(rig->driver.status()) == "16x32, 1/16 scan, 6-bit, 11,160 Hz, 54% duty (LCD_CAM)");
         rig->layouts.removeChild(&rotated);
     }
     {
@@ -729,7 +730,7 @@ TEST_CASE("Hub75Driver on ESP32 drives a single 90-degree rotated panel and fold
         rig->driver.scanSel = mm::Hub75Driver::kScan16;
         rig->driver.prepare();
         CHECK(rig->driver.severity() == mm::MoonModule::Severity::Status);
-        CHECK(std::string(rig->driver.status()) == "16x64, 1/16 scan, 6-bit (LCD_CAM)");
+        CHECK(std::string(rig->driver.status()) == "16x64, 1/16 scan, 6-bit, 6,510 Hz, 32% duty (LCD_CAM)");
         rig->layouts.removeChild(&folded);
     }
 }
@@ -829,4 +830,44 @@ TEST_CASE("Hub75Driver refuses incomplete panel geometry until the layout record
     rig->driver.prepare();
     CHECK(rig->driver.severity() == mm::MoonModule::Severity::Status);
     rig->layouts.removeChild(&wall);
+}
+
+// A dragged minRefresh passes hundreds of values, and two quick re-inits of the peripheral can fail: only a value that picks another drive reopens the bus.
+TEST_CASE("Hub75Driver reopens its bus for a minimum refresh that picks another drive, and keeps it for one that picks the same") {
+    mm::PortGuard guard;
+    auto w = std::make_unique<WiredDriver>();
+    REQUIRE(w->driver.severity() == mm::MoonModule::Severity::Status);
+    const uint16_t opened = w->driver.minRefresh;   // the top: the fastest drive
+    w->driver.minRefresh = mm::kHub75MinRefreshMin;   // the brightest drive, a lower transition bit on this wall
+    CHECK(w->driver.affectsPrepare("minRefresh"));
+    w->driver.minRefresh = opened;
+    CHECK_FALSE(w->driver.affectsPrepare("minRefresh"));   // back to the drive the bus runs
+    w->driver.minRefresh = mm::kHub75MinRefreshMin;
+    w->driver.prepare();
+    w->driver.minRefresh = static_cast<uint16_t>(mm::kHub75MinRefreshMin + 1);   // a neighbor the brightest drive meets too
+    CHECK_FALSE(w->driver.affectsPrepare("minRefresh"));
+}
+
+// When memory steps the depth down, the fit picks again at the depth that fits: a dial value that keeps the asked depth's pick can still change the drive that runs.
+TEST_CASE("Hub75Driver reopens for a minimum refresh that changes the pick at the depth memory stepped down to") {
+    mm::PortGuard guard;
+    struct FreeInternal { explicit FreeInternal(size_t b) { mm::platform::setTestFreeInternalHeap(b); } ~FreeInternal() { mm::platform::setTestFreeInternalHeap(0); } };
+    FreeInternal free(mm::platform::internalFreeFloor() + 3072 + 5900);   // the correction buffer, then room for 5-bit's 5,120 bytes, short of 6-bit's 6,144
+    auto w = std::make_unique<WiredDriver>(64);
+    REQUIRE(w->driver.severity() == mm::MoonModule::Severity::Warning);   // running a stepped-down depth
+    mm::Hub75Geometry asked;
+    asked.width = 16; asked.height = 64; asked.scanRate = 32; asked.bitDepth = 6;
+    mm::Hub75Geometry fitted = asked;
+    fitted.bitDepth = 5;
+    // Two neighboring dial values whose pick is the same at 6-bit and differs at 5-bit.
+    uint16_t a = 0;
+    for (uint16_t m = mm::kHub75MinRefreshMin; m + 1 < mm::kHub75MinRefreshMax && !a; m++)
+        if (mm::hub75TransitionFor(asked, mm::kHub75PclkHz, m) == mm::hub75TransitionFor(asked, mm::kHub75PclkHz, m + 1)
+            && mm::hub75TransitionFor(fitted, mm::kHub75PclkHz, m) != mm::hub75TransitionFor(fitted, mm::kHub75PclkHz, m + 1))
+            a = m;
+    REQUIRE(a != 0);
+    w->driver.minRefresh = a;
+    w->driver.prepare();
+    w->driver.minRefresh = static_cast<uint16_t>(a + 1);
+    CHECK(w->driver.affectsPrepare("minRefresh"));
 }

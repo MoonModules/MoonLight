@@ -227,7 +227,7 @@ TEST_CASE("Hub75Driver on another host takes the bus output and its own refusal,
     const std::string saved = booted->saved();
     CHECK(has(saved, "\"lanes\":2"));
     CHECK(has(saved, "\"pixelClock\":20000"));
-    CHECK(has(saved, "\"bitDepth\":6"));   // the bus's range clamps the depth
+    CHECK(has(saved, "\"bitDepth\":8"));   // LCD_CAM's range reaches 8, so the saved depth stays
 }
 
 TEST_CASE("Hub75Driver on an ESP32 offers the bus backends, hides lanes, and falls back within them") {
@@ -273,10 +273,12 @@ TEST_CASE("Hub75Driver moves its depth into the new output's range when the mach
     r->driver.bitDepth = 8;   // the PIO's range reaches 8
     becomeMachine(r->driver, mm::platform::Machine::Other);
     CHECK(r->driver.selectedBackend() == mm::platform::Hub75Backend::LcdCam);
-    CHECK(r->driver.bitDepth == mm::kHub75PortMaxBitDepth);   // the bus takes 6: the swap clamps, so hub75Init gets 6 at most
+    CHECK(r->driver.bitDepth == 8);   // LCD_CAM repeats planes and takes 8 as well
+    r->driver.peripheralSel_ = 0;
+    r->driver.bitDepth = 9;           // a depth past every range: the swap clamps, so hub75Init gets the backend's maximum at most
     becomeMachine(r->driver, mm::platform::Machine::Pi5);
     CHECK(r->driver.selectedBackend() == mm::platform::Hub75Backend::Pio);
-    CHECK(r->driver.bitDepth == mm::kHub75PortMaxBitDepth);   // and does not climb back by itself
+    CHECK(r->driver.bitDepth == mm::kHub75EncodeMaxBitDepth);
     const int depth = mm::controlIndex(r->driver, "bitDepth");
     REQUIRE(depth >= 0);
     CHECK(r->driver.controls()[static_cast<uint8_t>(depth)].max == mm::kHub75EncodeMaxBitDepth);

@@ -138,8 +138,7 @@ Auto-rendered by `controls[].type`, adding a MoonModule with these types needs n
   probe instance per type, emitted in `/api/types`); dim when value == default, clicking sends the default.
 - **Hidden controls.** `hidden: true` on a descriptor → the UI skips rendering it (conditional
   controls like NetworkModule's static-IP fields under DHCP).
-- **Password controls are obfuscated, not encrypted.** A `password` control serializes in `/api/state`
-  as `{"type":"password","value":"<encoded>"}` where `<encoded>` is the password XOR'd with a fixed key then base64-encoded; the UI decodes it (`decodePassword()`) so the input holds the real value (masked, hold-to-peek). A **first line of defense only**: the XOR key is a shared constant in both the firmware and `app.js`, so it's trivially reversible, it stops the password being plainly readable in a raw `curl /api/state`, not a determined reader.
+- **A password shows as a fixed mask.** A `password` control serializes in `/api/state` as `{"type":"password","value":"********"}` when one is stored and `""` when none is: the state carries neither the password's content nor its length. The input stays empty and shows the mask as its placeholder; the hold-to-peek eye shows what you typed, and typing sends it.
 
 ## Type picker
 

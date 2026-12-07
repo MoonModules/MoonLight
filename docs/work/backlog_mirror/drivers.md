@@ -88,49 +88,6 @@ Some panels scan in a pattern where the physical row order does not match the lo
 
 Our `Hub75Geometry::rowsPerScan()` handles a panel driving more than two rows per address step, which is the common multi-pair case, but not an arbitrary remap. Build trigger: someone owns such a panel. The remap belongs in the Layout rather than the driver, since it describes where lights physically are, which is what a Layout is for.
 
-### Repeated planes: full top brightness and 8-bit depth
-
-Kind: Feature · Trigger: a wall that reads too dim at 6-bit, or a user who needs 8-bit gradients · [Card](https://github.com/users/MoonModules/projects/5?pane=issue&itemId=287078402)
-
-The planes are weighted by their lit window ([HUB75 panels](../../reference/hardware/hub75-panels.md)). That costs top brightness, since the lower planes are dark for most of their pass: full white is about 2/bitDepth of the row time, 47% at 4-bit and 33% at 6-bit. It also caps depth at 6, where plane 0 of a 64-column row still lights 2 words. The reference library repeats the upper planes instead, and windows only the lowest (`lsbMsbTransitionBit`, chosen automatically for a refresh floor): about 95% top brightness and 8-bit depth, at roughly 290 Hz for one 64x64 panel. Time-weighted planes (binary code modulation) is the textbook HUB75 drive, in ESP32-HUB75-MatrixPanel-DMA and in rpi-rgb-led-matrix; the lit-window weighting is the bespoke one, and it holds every wall at the highest refresh (about 1.5 kHz on one panel) at the cost of brightness.
-
-**The approach: repeat DMA descriptors, not data.** Plane `p` is stored once and the descriptor chain points at it 2^p times, so the weighting costs descriptors rather than frame memory. ESP32-HUB75-MatrixPanel-DMA does exactly this (`configureDMA`, the `for (int k = 0; k < (1 << (i - lsbMsbTransitionBit - 1)); k++)` loop), and it carries a refinement worth taking with it: `lsbMsbTransitionBit` is a dial, not a constant. Planes below it show once each; planes above get full weighting. The library raises it until a configured minimum refresh is met, trading exactness at the low end for rate. That makes depth and refresh one dial instead of two fighting ones.
-
-**How it scales with the wall.** The scan divides brightness the same way under both drives (a 1/32-scan panel is half as bright as a 1/16 one); the weighting is what differs.
-
-| | Lit windows (today) | Repeated planes |
-|--|--|--|
-| Peak duty | ≈ 2/bitDepth: 47% at 4-bit, 33% at 6-bit | ≈ 95% |
-| Passes per row | bitDepth | t + 2^(bitDepth−t) − 1 at transition bit t: up to 255 at 8-bit |
-| A longer chain | brightness holds, refresh falls in proportion | refresh holds at the floor, t rises, brightness falls back toward today's, never below |
-| Descriptors | none | rows per scan × passes, independent of the chain width: about 13 KB internal RAM for 1/32 scan at 8-bit, t = 3 |
-
-One or two panels gain the most: about 3× brighter at 6-bit, plus 8-bit depth.
-
-**What it costs here: a new LCD_CAM backend.** The blocker is not the weighting loop, it is that `esp_lcd_panel_io_tx_color` owns its descriptors and gives no way to aim several at one buffer. The library programs the silicon directly instead (`gdma_new_channel`, `gdma_connect(GDMA_TRIG_PERIPH_LCD)`, hand-linked `dma_descriptor_t.next`). So this is the same step this project already took for WS2812, from `platform_esp32_i80.cpp` (675 lines, esp_lcd) to `platform_esp32_moon_i80.cpp` (1,952 lines, own GDMA), with the same hazards that took bench bisects to find there: re-mounting the chain per frame, terminator placement, producer/consumer headroom.
-
-Estimated size, about 700 to 1,000 lines:
-- the backend, own GDMA and LCD_CAM: ~450–650;
-- `Hub75Encode.h` windowing only the planes below t: ~40–60;
-- t chosen from the refresh floor, `kHub75PortMaxBitDepth` raised to 8: ~30;
-- tests and docs: ~150–250.
-
-What it removes: a circular descriptor chain clocks out by itself, so on LCD_CAM the refill task and the one-scan-in-flight gap in `platform_esp32_hub75.cpp` go.
-
-**Parlio cannot express it.** Its only repeat primitive is `loop_transmission`, which repeats the whole buffer forever with no per-plane control. Weighted depth would be an LCD_CAM capability, and the `peripheral` select has to say so rather than offering a choice that silently changes the picture.
-
-**What stays, and the one trade.** The low end keeps today's exact windows (the planes below t), and the continuous scan, the frame in internal RAM with its depth fitting, the address lag and the hold words all stay. What changes is refresh: today's ~1.5 kHz is what keeps a filmed wall free of rolling-shutter banding, and repeated planes spend that headroom on brightness. Filming and brightness pull opposite ways, so one setting decides:
-
-- **`minRefresh` (Hz)**, a driver control: the driver picks the lowest transition bit t whose refresh meets it.
-- **The default is camera-safe**, so a filmed wall stays free of banding until someone lowers it for brightness.
-- **The card shows the refresh and duty reached**, beside the measured refresh it shows today.
-
-The open number is that default: the refresh a phone camera needs before it bands, measured by chaining panels on today's drive until banding appears.
-
-Before building, `bitDepth` 4 on the panel shows whether 47% duty is already enough.
-
-Build trigger met: brighter panels are needed (2026-12-02). Built as its own topic, S3 first, over bench sessions with a panel and a camera.
-
 ## HueDriver
 
 ### Migrate HueDriver's name buffers to ScratchBuffer (finish the ScratchBuffer sweep)
@@ -717,3 +674,17 @@ What it takes: a wider handoff from the correction to the driver, the encoder's 
 What: drive HUB75 panels from the Pi's DPI parallel video output, which clocks a frame out by DMA without CPU or PIO involvement.
 Why: it is a hardware path to the same signals the PIO and GPIO outputs make in software, with the frame's timing fixed by the display controller.
 What it takes: a study of the DPI timing against a HUB75 shift clock and latch, a pin mapping on the 40-pin header, and a plan before code.
+
+### Rename MoonI80 to LCD-MM in the code
+
+[Card](https://github.com/users/MoonModules/projects/5?pane=issue&itemId=332164624)
+
+Rename the MoonI80 code names to the label the UI already shows, `LCD-MM`: `MoonI80Peripheral` → `LcdMmPeripheral`, `platform_esp32_moon_i80.cpp` → `platform_esp32_lcd_mm.cpp`, the `moonI80*` platform functions → `lcdMm*`, with their tests, scenarios, MoonDeck checks and docs (about 275 occurrences in 25 files). One name per thing: the code names the block it drives and that the driver is ours; a future own-DMA backend on the classic ESP32 I2S (#218) becomes its sibling `I2S-MM`.
+
+Keep: `I80Peripheral` (the i80 bus esp_lcd drives, on LCD_CAM and on the classic I2S alike, whose label differs per chip), and the old names in `src/ui/migrate.js` (`MoonI80LedDriver`, `MoonLedDriver`), which map saved configs from older builds. Read each hit rather than replacing blindly. After PR #286 merges, as its own change.
+
+### HUB75 on a P4's LCD_CAM: the first bench run
+
+[Card](https://github.com/users/MoonModules/projects/5?pane=issue&itemId=332237504)
+
+HUB75 on a P4's LCD_CAM is built in PR #286 (one circular DMA chain on the shared LCD_CAM core, repeated planes, the minRefresh dial, laps per end-of-chain interrupt) and traced in review, but has never run on hardware: no P4 HUB75 panel is on the bench. On a P4 with a HUB75 panel on LCD_CAM: the panel lights at 6-bit and 8-bit, the measured refresh matches the status line's computed one, a dragged minRefresh reopens the bus only when the drive changes, teardown leaves the panel dark, and a small layout keeps the interrupt rate bounded. docs/reference/hardware/light-outputs.md lists the path as existing; this card is its verification.

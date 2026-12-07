@@ -405,7 +405,6 @@ private:
     /// Eight: a few viewers plus the overlap while a refresh's old socket is still being reaped. @xref{how-the-two-channel-caps-are-sized}
     static constexpr int kMaxWsClients = 8;
     platform::TcpConnection wsClients_[kMaxWsClients];
-    bool wsOnAccessPoint_[kMaxWsClients] = {};   // each client's side, read when it connected
 
     /// Four, deliberately fewer: the two arrays share one lwIP socket budget with every other service. @xref{why-the-preview-cap-is-lower}
     static constexpr int kMaxPreviewClients = 4;
@@ -642,7 +641,7 @@ public:
     /// Set a client slot's subscription, as its `{"subscribe":…}` frame does, for a test.
     void subscribeForTest(int client, const char* body) { applySubscription(client, body); }
     /// Mark a client's stream open without draining it, for a test of what waits while a document is under way.
-    void holdStreamForTest(int client) { startTree(controlSends_[client], &subs_[client], true, false, 0); }
+    void holdStreamForTest(int client) { startTree(controlSends_[client], &subs_[client], true, 0); }
     /// Ask for the send lease as a send would, for a test of who may queue while internal RAM is short.
     bool maySendForTest(const void* who) { return maySend(who); }
     /// End a send's turn, for the same test.
@@ -661,7 +660,6 @@ private:
         TreeCursor cursor;
         uint8_t hdr[10] = {};
         bool ws = false;           // each fragment a WebSocket frame, rather than the body of an HTTP answer
-        bool hide = false;         // passwords hidden, the reader being on the device's own access point
         bool first = true;         // the next frame opens the message
         bool last = false;         // the fragment in flight ends it
     };
@@ -678,8 +676,8 @@ private:
         char path[kUploadPathBytes] = {};   // the file, which an upload of the same path waits for
         char buf[kTransferBufBytes];
     };
-    /// Start the state as `s`'s source, `ws` framing each fragment as a WebSocket frame and `hide` hiding passwords as it is written; false when its block does not fit.
-    bool startTree(Send& s, const Subscription* sub, bool ws, bool hide, uint32_t answers);
+    /// Start the state as `s`'s source, `ws` framing each fragment as a WebSocket frame; false when its block does not fit.
+    bool startTree(Send& s, const Subscription* sub, bool ws, uint32_t answers);
     /// Each control client's send: its document, then the frames queued for it.
     Send controlSends_[kMaxWsClients];
     Subscription subs_[kMaxWsClients];
@@ -821,9 +819,6 @@ private:
     void park(platform::TcpConnection& conn);
     void serveParked();
     void serveConnections();
-    /// Whether `conn`'s client is on the device's own access point, which hides stored secrets from it.
-    static bool onAccessPoint(const platform::TcpConnection& conn);
-    bool anyWsClientOnAccessPoint() const MM_NONBLOCKING;
     /// Answer a short reply, under 4 KB, written whole: it fits a fresh connection's empty send buffer, and a reboot route needs it out before the restart. A longer one goes through answerJson or answerBlock.
     void sendResponse(platform::TcpConnection& conn, int status, const char* contentType, const char* body);
     /// Answer `{"error":"why"}` with `status`, `why` a reason of at most 63 characters.

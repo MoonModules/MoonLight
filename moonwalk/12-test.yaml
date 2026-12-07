@@ -147,7 +147,7 @@ processes:
         say: Confirm the device is as found.
         when: { manual: "Cleared modules are back, replaced modules are swapped back, and every written control is restored." }
         detail: |
-          Passwords are the exception, because the device returns them obfuscated. Scenarios that leave the network or reboot (`host_network`, `reboot`) and the multi-board form (`--board NAME=HOST`) are described in [Testing](reference/testing.md#walking-first-setup-with-the-computer-as-the-phone).
+          Passwords are the exception, because the device returns them as the mask. Scenarios that leave the network or reboot (`host_network`, `reboot`) and the multi-board form (`--board NAME=HOST`) are described in [Testing](reference/testing.md#walking-first-setup-with-the-computer-as-the-phone).
     outro: |
       A scenario that spans several devices over UDP is a script of its own, `run_network_live.py`: [MoonDeck](../moondeck/MoonDeck.md#run_network_live).
   - id: live-verification

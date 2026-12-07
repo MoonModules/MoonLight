@@ -36,7 +36,7 @@ enum class ControlType : uint8_t {
     Text,       ///< a character buffer, rendered as a text input
     TextArea,   ///< a buffer rendered as a resizable multi-line box
     FilePath,   ///< a buffer naming a file, whose contents the UI edits in place
-    Password,   ///< secret text, which the API obfuscates rather than sending in clear
+    Password,   ///< secret text, which the API shows as a fixed mask rather than sending in clear
     ReadOnly,   ///< display-only text
     ReadOnlyInt,///< display-only telemetry, shown with a unit suffix
     Select,     ///< a dropdown over an options array, stored as an index
@@ -245,7 +245,7 @@ public:
     /// Bind a file-path control with no picker, which is an editor over one fixed path.
     void addFilePath(const char* name, char* var, uint16_t bufSize, bool (*validate)(const char*) = nullptr);
 
-    /// Bind a buffer holding a secret, which the API obfuscates rather than sending in clear, with an optional check on every write.
+    /// Bind a buffer holding a secret, which the API shows as a fixed mask rather than sending in clear, with an optional check on every write.
     void addPassword(const char* name, char* var, uint8_t bufSize = 32, bool (*validate)(const char*) = nullptr);
 
     /// Bind a buffer the UI shows but never edits.
@@ -360,26 +360,13 @@ bool hasDefault(ControlType t);
 /// Append the value fragment alone, the caller composing the wrapper around it; `saving` writes the form the saved file keeps.
 void writeControlValue(JsonSink& sink, const ControlDescriptor& c, bool saving = false);
 
-/// Append a password as the API shows one, XOR-ed with a fixed key and base64-encoded: obfuscation against reading it at a glance, not a secret.
-void writeObfuscatedPassword(JsonSink& sink, const char* password);
+/// The text a password is shown as: eight asterisks. Written back it means "unchanged".
+inline constexpr char kPasswordMask[] = "********";
+/// Whether `json`'s `key` holds the mask, which a client writes back for "unchanged": every password write path asks it.
+bool isPasswordMask(const char* json, const char* key);
 
-/// While active, a password is written empty: for a client on the device's own access point, which has not shown it knows the network's password.
-class SecretsHidden {
-public:
-    /// Hide stored passwords for this scope when `hide`, show them when not, and restore what was before on leaving.
-    explicit SecretsHidden(bool hide) MM_NONBLOCKING;
-    /// Restore what was before.
-    ~SecretsHidden() MM_NONBLOCKING;
-    /// Whether passwords are hidden now.
-    static bool active() MM_NONBLOCKING;
-    /// Not copied, since it owns a restore.
-    SecretsHidden(const SecretsHidden&) = delete;
-    /// Not assigned, for the same reason.
-    SecretsHidden& operator=(const SecretsHidden&) = delete;
-
-private:
-    bool prev_;
-};
+/// Append a password as the API shows one: the mask when one is stored, empty when none is, so the state holds the fact that one is set.
+void writePasswordMask(JsonSink& sink, const char* password);
 
 /// Append the per-type extras that ride beside the value, such as bounds or options.
 void writeControlMetadata(JsonSink& sink, const ControlDescriptor& c);

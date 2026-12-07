@@ -75,13 +75,14 @@ const ControlDescriptor* controlNamed(MoonModule& m, const char* key) {
     return nullptr;
 }
 
-// A stored value, clamped to the control's bounds since a file an older build wrote may hold one past them; true when it changed the value.
-bool storeClamped(const ControlDescriptor& c, const char* valueJson) {
+// A stored value, clamped to the control's bounds since a file an older build wrote may hold one past them; false when the control refused it, `changed` whether it changed the value.
+bool storeClamped(const ControlDescriptor& c, const char* valueJson, bool& changed) {
     JsonSink before, after;
     writeControlValue(before, c, /*saving=*/true);
     if (applyControlValue(c, valueJson, "value", ApplyPolicy::Clamp) != ApplyResult::Ok) return false;
     writeControlValue(after, c, /*saving=*/true);
-    return std::strcmp(before.data(), after.data()) != 0;
+    changed = std::strcmp(before.data(), after.data()) != 0;
+    return true;
 }
 
 constexpr const char* kNameRule = "a module name has 1 to 15 characters";
@@ -446,12 +447,18 @@ struct Applier {
         if (!c) return storeUnknown(m, member->key, sink.data(), final);
         // A stored file sets only what the device itself saves: a live input an older build wrote stays as the device starts it.
         if (!isPersistable(*c)) return true;
-        // At boot nothing reacts, so the value is set without comparing it to what it was.
-        if (boot()) { applyControlValue(*c, sink.data(), "value", ApplyPolicy::Clamp); return true; }
-        const bool live = c->live;
-        changed = storeClamped(*c, sink.data()) || changed;
-        if (final && changed) react(m, member->key, live);
+        bool now = false;
+        if (!storeControl(*c, sink.data(), now)) return !final || fail("value refused");   // reported once, in the final pass
+        changed = now || changed;
+        if (final && changed) react(m, member->key, c->live);
         return true;
+    }
+
+    // One stored value, false when the control refuses it (a list it could not copy, say), which the load reports, as it reports a password written as the mask with none stored to keep; at boot it is set alone.
+    bool storeControl(const ControlDescriptor& c, const char* valueJson, bool& changed) const {
+        if (c.type == ControlType::Password && !static_cast<const char*>(c.ptr)[0] && isPasswordMask(valueJson, "value")) return false;
+        if (!boot()) return storeClamped(c, valueJson, changed);
+        return applyControlValue(c, valueJson, "value", ApplyPolicy::Clamp) == ApplyResult::Ok;
     }
 
     bool storeEnabled(MoonModule* m, const JsonNode* member, bool final) {
@@ -649,7 +656,7 @@ bool holdsSecret(const ControlDescriptor& c) {
     return c.type == ControlType::List && c.ptr && static_cast<const ListSource*>(c.ptr)->listHoldsSecrets();
 }
 
-// One module as a member, `"name":{...}`, which applied gives back exactly this subtree; `withType` for a module a document may create, `withSecrets` for the device's own config file.
+// One module as a member, `"name":{...}`, which applied gives back exactly this subtree; `withType` for a module a document may create, `withSecrets` for the device's own file.
 void writeMember(JsonSink& sink, MoonModule& m, bool withType, bool withSecrets) {
     sink.writeJsonString(m.name());
     sink.append(":{");
@@ -764,7 +771,7 @@ StateDocumentResult applyStateAt(Scheduler& scheduler, MoonModule& m, const char
 void writeStateMember(JsonSink& sink, MoonModule& m, bool withSecrets) {
     // Its ancestors are the path to it, written as plain names, so the member merges into what is around it.
     const uint8_t depth = openPath(sink, m.parent());
-    writeMember(sink, m, /*withType=*/depth > 0, withSecrets);   // a top-level module is never created
+    writeMember(sink, m, /*withType=*/depth > 0, withSecrets);   // a top-level module is wired in code, so its document omits the type
     closePath(sink, depth);
 }
 
@@ -878,11 +885,12 @@ void applyDeferredControls(Scheduler& scheduler) {
         Deferred& d = g_deferred[i];
         bool ok = true;
         if (d.source == StateSource::Stored || d.source == StateSource::Boot) {
-            // What the file holds, so clamped, reacted to when it changed something, and never marked for a save.
+            // What the file holds, so clamped, reacted to when it changed something, and left unmarked for a save.
             MoonModule* m = scheduler.firstByName(d.module);
             const ControlDescriptor* c = m ? controlNamed(*m, d.key) : nullptr;
-            ok = c != nullptr;
-            if (c && storeClamped(*c, d.valueJson)) scheduler.reactToControlChange(m, d.key);
+            bool changed = false;
+            ok = c && storeClamped(*c, d.valueJson, changed);
+            if (ok && changed) scheduler.reactToControlChange(m, d.key);
         } else {
             // A live document's write stays unsaved after the rebuild as it would have before it.
             ok = scheduler.setControl(d.module, d.key, d.valueJson, d.source == StateSource::Live) == Scheduler::SetControlResult::Ok;

@@ -2,34 +2,27 @@
 
 /// Two layers, both off the hot path, so bounded stack use is fine; the integer reader is out of line for its flash, as its number conversion is (parse.h).
 ///
-/// The flat helpers scan for a key over the subset we emit, and never descend into a nested object or an array.
-/// The recursive reader walks nested structure, which the persisted device and preset lists need.
+/// The flat helpers scan for a key over the subset we emit, staying at the top level; the recursive reader walks the nested structure the persisted device and preset lists need.
 ///
 /// @technical
 ///
 /// ## What the flat scan covers
 ///
-/// Flat key and value pairs, with optional whitespace after the colon, and string, integer or boolean values.
-/// Many callers rely on that being a cheap search rather than a parse.
+/// Flat key and value pairs, with optional whitespace after the colon, and string, integer or boolean values; many callers rely on that being a cheap search rather than a parse.
 ///
 /// ## The recursive reader allocates per parse
 ///
-/// The text arena and the node pool are taken from the heap, sized to the input and grown as needed, then freed with the document.
-/// Nodes are referenced by index, so growing the pool never dangles a pointer, and there is no node-count or length cap and no large standing buffer.
-/// Only the recursion is bounded, for the task stack.
+/// The text arena and node pool come from the heap, sized to the input, grown as needed and freed with the document; nodes are referenced by index, so a grown pool keeps every reference valid. Only the recursion is bounded, for the task stack.
 ///
 /// Malformed or truncated input fails cleanly: the parse reports false, the accessors return safe defaults, and nothing reads out of bounds.
 ///
 /// ## An absent key is not a zero
 ///
-/// The flat integer and boolean readers cannot tell one from the other, so applying their result for an absent key clobbers a control's non-zero default.
-/// A load path asks whether the key is present first, or an older or partial save silently resets a control on every reboot.
+/// The flat integer and boolean readers return 0 for both, so a load path asks whether the key is present first; otherwise an older or partial save resets a control's default on every reboot.
 ///
 /// ## The shared document is a function-local static
 ///
-/// A list restore parses into one document rather than a stack local, since that document overflows a device task stack and boot-loops it.
-/// It lives in its own non-template function so the heavy object is one copy however many callback types instantiate the iteration, or each would multiply it.
-/// Sharing is safe because parsing is strictly serial: a boot-time load or a single control write, never concurrent.
+/// A list restore parses into one shared document, since a stack local overflows a device task stack; its own non-template function keeps it one copy for every callback type. Sharing is safe because parsing is serial: a boot load or one control write.
 
 #include <cstdint>
 #include <cstdio>
@@ -140,8 +133,7 @@ struct JsonNode {
     int next = -1;                ///< the next sibling's index, or none
 };
 
-/// The parsed document, owning the text buffer and the node arena: @xref{the-recursive-reader-allocates-per-parse|how both are sized and freed}.
-/// Non-copyable, owning two blocks, so a caller keeps it alive while walking.
+/// The parsed document, non-copyable, owning the text buffer and the node arena, so a caller keeps it alive while walking: @xref{the-recursive-reader-allocates-per-parse|how both are sized and freed}.
 struct JsonDoc {
     char*     buf = nullptr;     ///< the mutable copy of the input, which un-escaping rewrites in place
     JsonNode* nodes = nullptr;   ///< the node pool, grown as the parser allocates

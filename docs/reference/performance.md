@@ -402,9 +402,9 @@ Before the script re-read, each layer's rebuild on shiffy took 37 to 78 ms, almo
 
 ## Multi-pin LED driving (all three peripherals, 128×128 grid)
 
-The rows name the `ParallelLedDriver` backends by the class names they were measured under: `MultiPinLedDriver` is the `i80` peripheral, `MoonLedDriver` is `MoonI80`, and `ParlioLedDriver` is `Parlio`. The `peripheral` control selects the backend at one vtable dispatch per frame, so the timings hold.
+The rows name the `ParallelLedDriver` backends by the class names they were measured under: `MultiPinLedDriver` is the `LCD-IDF` peripheral, `MoonLedDriver` is `LCD-MM`, and `ParlioLedDriver` is `Parlio`. The `peripheral` control selects the backend at one vtable dispatch per frame, so the timings hold.
 
-**Async double-buffering applies to `i80` and `Parlio`.** Both route through a transaction queue (esp_lcd or the Parlio driver) that absorbs the second in-flight transfer. In the Parlio row below, that hides the ~7.5 ms wire behind background DMA. `MoonI80` is single-buffer (`supportsDoubleBuffer()` is false and the control is hidden): its own-GDMA two-buffer handshake races and wedges the bus. Its whole-frame path is encode, transmit, wait, serially per frame, and its scale path is the streaming ring.
+**Async double-buffering applies to `LCD-IDF` and `Parlio`.** Both route through a transaction queue (esp_lcd or the Parlio driver) that absorbs the second in-flight transfer. In the Parlio row below, that hides the ~7.5 ms wire behind background DMA. `LCD-MM` is single-buffer (`supportsDoubleBuffer()` is false and the control is hidden): its own-GDMA two-buffer handshake races and wedges the bus. Its whole-frame path is encode, transmit, wait, serially per frame, and its scale path is the streaming ring.
 
 Each parallel LED driver ran on real hardware at a 128×128 = 16384-light grid with 8 lanes (2026-07-12). A row with its own lane count and date overrides that. The **GPIOs** are recorded because they seed each board's usable-pin map: the `deviceModels.json` pin defaults come from proven sets. Every listed pin drove WS2812 output on its board without conflict.
 

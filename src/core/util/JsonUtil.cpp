@@ -1,9 +1,6 @@
-/// Out-of-line half of JsonUtil.h.
-/// Only what must not be inlined lives here.
+/// Out-of-line half of JsonUtil.h: only what must not be inlined lives here.
 ///
-/// The rest of the header is deliberately header-only: small first-match readers whose callers benefit from inlining.
-/// `parseInt` is the exception: every integer setting is read through it, and out of line it measured 1.3 KB less flash on the classic ESP32.
-/// Every caller is off the hot path, so the call is free in practice.
+/// The header's small first-match readers stay inline for their callers. `parseInt` is out of line: every integer setting reads through it, which measured 1.3 KB less flash on the classic ESP32, and every caller is off the hot path.
 ///
 /// The number reader, the JSON Pointer walk, the edits and the writer live here for that reason: each has a few callers, none on a hot path.
 

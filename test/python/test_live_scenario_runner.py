@@ -165,10 +165,10 @@ def test_a_restore_the_device_declines_is_not_counted():
     assert runner._restore_controls(device, {("Audio", "gain"): 128}) == 0
 
 
-def test_a_password_is_not_remembered_because_the_device_returns_it_obfuscated():
+def test_a_password_is_not_remembered_because_the_device_returns_it_masked():
     class _Secret:
         def get(self, path):
-            return {"controls": [{"name": "password", "type": "Password", "value": "b2JmdXNjYXRlZA=="}]}
+            return {"controls": [{"name": "password", "type": "Password", "value": "********"}]}
     prior = {}
     runner._remember_control(prior, _Secret(), "Network", "password")
     assert prior == {}

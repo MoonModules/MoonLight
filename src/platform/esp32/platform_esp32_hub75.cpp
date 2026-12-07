@@ -6,39 +6,29 @@
 ///
 /// ## The output is continuous, not one-shot
 ///
-/// A strand latches and holds a frame; a panel lights only while clocked, unlike every other output seam. So the start arms one endless scan of the buffer, the driver writes each frame into it between scans, and no call transmits per frame.
+/// A strand latches and holds a frame; a panel lights only while clocked, unlike every other output seam. So the start arms one endless scan of the buffer, the driver writes each frame into it while it scans, a tear lasting at most one scan, and no call transmits per frame.
 ///
-/// ## Keeping a discrete-frame interface scanning
+/// Where the buffer is cached (the P4), `hub75Commit` writes the encoded frame back after each encode so the engine reads what the encoder wrote.
 ///
-/// The SDK's transactions are discrete frames, so a refill task queues the same buffer again as each scan completes, and the peripheral's own interrupt starts it, the producer and consumer way.
+/// ## One circular chain, no CPU
 ///
-/// Nothing re-arms from the interrupt: the completion callback runs before its slot is recycled, so a transmit there blocks on the empty pool, and a blocking wait in an interrupt is a watchdog panic, verified on every board preset.
+/// LCD_CAM scans through the shared core (platform_esp32_lcdcam.h): the displayed frame is the runs of `hub75ForEachRun`, each cut into nodes of at most 4092 bytes, and the last node links back to the first.
+///
+/// A repeated plane is its run on as many nodes as it repeats, so the engine reads the frame again and again by itself.
+///
+/// Only the chain's last node carries the end-of-frame mark; its interrupt only counts the chain's laps, since the handler sits in instruction memory and a flash write can switch the cache off under it.
+///
+/// The chain is ours and revisited: the engine's write-back stays off, or it clears each owner bit and halts at the second lap, and the owner check stays off. One buffer is one node, so each chunk is its own buffer, the same frame bytes under many nodes. The link list is sized to exactly the node count, since the SDK would wrap a mount past its pool silently.
+///
+/// The data lanes the layout leaves as holes (bits 6, 7 and 15) and the address lines a scan rate does not use have no pad; the shift clock is the peripheral's write strobe.
 ///
 /// ## Why the narrow capability guard
 ///
 /// A panel port needs fourteen pins on one bus, which rules the classic chip out, so there is no backend for it and the broad macro would only compile dead code onto it.
 ///
-/// ## One scan in flight, which is not a choice
-///
-/// Each transmit blocks in task context until its scan finishes, then queues the buffer again, and the interrupt starts it at once since the completion is still pending.
-///
-/// The gap is one task wake, microseconds against a scan of a millisecond or more, and uniform: a fraction of a percent of brightness, not a flicker.
-///
-/// A depth of two does not exist: the bus owns one descriptor list, and a second queued scan mounts it while the first still owns it, which fails outright.
-///
-/// Right after start that failure can appear once or twice while the engine hands the descriptors back; the interrupt then restarts the list, which already holds this frame, so the panel loses nothing.
-///
-/// The refill task runs on the core that allocated the LCD interrupt, since a wake from the other core cost 17% of the refresh rate, measured on a Waveshare board; it outranks the encode task, since a refill that lost the processor for a scan leaves the panel dark that long, and it stays alive until teardown deletes it by its handle.
-///
-/// ## Both control lines must be real pins
-///
-/// A panel has no command phase, yet the layer validates the data-command line first and rejects the whole bus without it, with a message that reads like a pin conflict and is not one.
-///
-/// So it points at the write strobe, free since the command phase never asserts; the unused data lanes, which the layer also rejects unconnected, park on the strobe too, toggling with no panel line attached.
-///
 /// ## The frame must be internal memory
 ///
-/// The peripheral keeps clocking while the transfer engine lags on external reads, signals completion with descriptors it still owns, and every later mount fails; one chip's external region cannot transfer at all.
+/// The peripheral keeps clocking while the transfer engine lags on external reads, which at 20 MHz tears every scan; one chip's external region cannot transfer at all.
 ///
 /// So a frame that does not fit internal memory is refused with the depth to lower: a panel that says why rather than one that scans torn.
 
@@ -55,9 +45,7 @@
 #if MM_HUB75_LCDCAM || MM_HUB75_PARLIO
 
 #if MM_HUB75_LCDCAM
-#include "esp_lcd_panel_io.h"
-#include "esp_lcd_io_i80.h"
-#include "hal/lcd_periph.h"      // soc_lcd_i80_signals: the OE lane's GPIO-matrix signal
+#include "platform/esp32/platform_esp32_lcdcam.h"
 #endif
 #if MM_HUB75_PARLIO
 #include "driver/parlio_tx.h"
@@ -68,8 +56,7 @@
 #include "platform/esp32/platform_esp32_heap.h"   // allocCaps, freeCaps: MoonLight's blocks, counted
 #include "esp_timer.h"
 #include "driver/gpio.h"
-#include "freertos/FreeRTOS.h"
-#include "freertos/task.h"
+#include "esp_private/gdma_link.h"   // the chain mount
 
 #include <atomic>
 #include <new>
@@ -78,8 +65,7 @@ namespace mm::platform {
 
 namespace {
 
-// The parallel path's proven shift clock, an exact divide of the bus resolution: the component silently rounds an inexact rate into a wrong waveform.
-constexpr uint32_t kPclkHz = 20'000'000;
+constexpr uint32_t kPclkHz = mm::kHub75PclkHz;   // the shift clock, whose one home is the refresh math
 
 // Parlio's ceiling, PER_FRAME's 0x7FFFF bits, is 65,535 bytes at any bus width (as platform_esp32_parlio.cpp records), which makes a large wall an LCD_CAM job.
 constexpr size_t kParlioMaxTransferBytes = 0x7FFFF / 8;
@@ -90,48 +76,39 @@ const char* g_lastError = nullptr;
 constexpr uint8_t kOeLane = Hub75Layout{}.oe;
 // The bus lanes the layout uses, bit 0 (R1) to bit 14 (OE); the 16-bit bus's bit 15 is a hole.
 constexpr size_t kBusLanes = 15;
+#if MM_HUB75_PARLIO
 void invertOe(gpio_num_t oe, int signal) { esp_rom_gpio_connect_out_signal(oe, signal, true, false); }
+#endif
 
 struct Hub75State : platform::InternalRamObject {
     Hub75Backend backend = Hub75Backend::LcdCam;
 #if MM_HUB75_LCDCAM
-    esp_lcd_i80_bus_handle_t bus = nullptr;
-    esp_lcd_panel_io_handle_t io = nullptr;
-    TaskHandle_t refill = nullptr;         // keeps the transaction queue full, see hub75RefillTask
-    std::atomic<bool> refillParked{false}; // the refill task has stopped touching this state
+    lcdcam::Core lcd;                      // the peripheral, its pins, the channel and the circular chain
+    bool cached = false;                   // the frame sits in cached memory: hub75Commit writes it back
 #endif
 #if MM_HUB75_PARLIO
     parlio_tx_unit_handle_t parlio = nullptr;
+    gpio_num_t parlioOe = GPIO_NUM_NC;     // held inactive after teardown, which leaves every data pin floating
 #endif
     uint8_t* frame = nullptr;
     size_t   frameBytes = 0;
-    // ATOMIC: the ISR callbacks read this to decide whether to touch `frame`, and teardown clears it from a task. A plain bool orders nothing between the two, so a callback could pass the check and then read a freed frame.
+    // ATOMIC: the EOF callbacks read this to decide whether to touch `frame`, and teardown clears it from a task. A plain bool orders nothing between the two, so a callback could pass the check and then read a freed frame.
     std::atomic<bool> running{false};
     // Scans counted by the completion callback, so refresh is measured rather than calculated; atomic, as it crosses from the interrupt to the status tick.
     std::atomic<uint32_t> scans{0};
+    uint32_t lapsPerEof = 1;               // laps the chain holds, each end-of-chain interrupt counting that many scans
     uint32_t windowStartUs = 0;
-    std::atomic<uint16_t> refreshHz{0};
+    std::atomic<uint32_t> refreshHz{0};
 };
 
-// A panel is lit only while clocked: Parlio re-sends on its own, so its callback only counts, and LCD_CAM has a task queue each next scan.
+// A panel is lit only while clocked: both backends loop the buffer on their own, so their callbacks only count a finished scan.
 #if MM_HUB75_LCDCAM
-bool IRAM_ATTR hub75DoneCb(esp_lcd_panel_io_handle_t, esp_lcd_panel_io_event_data_t*, void* ctx) {
+// The chain's last node was consumed: as many scans as the chain holds laps. In instruction memory (cache-safe), touching the counter alone.
+bool IRAM_ATTR hub75EofCb(gdma_channel_handle_t, gdma_event_data_t*, void* ctx) {
     auto* st = static_cast<Hub75State*>(ctx);
     if (!st || !st->running.load(std::memory_order_acquire)) return false;
-    st->scans.fetch_add(1, std::memory_order_relaxed);
+    st->scans.fetch_add(st->lapsPerEof, std::memory_order_relaxed);
     return false;
-}
-
-// One scan in flight at a time: @xref{one-scan-in-flight-which-is-not-a-choice|why a second cannot be queued}.
-constexpr size_t kLcdQueueDepth = 1;
-
-void hub75RefillTask(void* arg) {
-    auto* st = static_cast<Hub75State*>(arg);
-    while (st->running.load(std::memory_order_acquire)) {
-        if (esp_lcd_panel_io_tx_color(st->io, -1, st->frame, st->frameBytes) != ESP_OK) break;
-    }
-    st->refillParked.store(true, std::memory_order_release);
-    vTaskSuspend(nullptr);
 }
 #endif
 
@@ -148,27 +125,20 @@ bool IRAM_ATTR hub75ParlioDoneCb(parlio_tx_unit_handle_t,
 
 void destroyState(Hub75State* st) {
     if (!st) return;
-    // Order matters: clear the flag, stop the peripheral (which disables its callback and waits for an in-flight one), and only then free the frame the callback reads.
+    // Order matters: clear the flag, stop the engine (lcdcam::destroy deletes the channel, which detaches the callback), and only then free the frame the engine reads.
     st->running.store(false, std::memory_order_release);
 #if MM_HUB75_LCDCAM
-    if (st->refill) {
-        // The refill task parks after the current scan and must be gone before the delete; the wait is bounded, since a leaked handle beats a hung teardown.
-        bool parked = false;
-        for (int i = 0; i < 100 && !parked; i++) {
-            parked = st->refillParked.load(std::memory_order_acquire);
-            if (!parked) vTaskDelay(1);
-        }
-        vTaskDelete(st->refill);
-        st->refill = nullptr;
-        if (!parked) st->io = nullptr;
-    }
-    if (st->io) esp_lcd_panel_io_del(st->io);
-    if (st->bus) esp_lcd_del_i80_bus(st->bus);
+    if (st->backend == Hub75Backend::LcdCam) lcdcam::destroy(st->lcd);
 #endif
 #if MM_HUB75_PARLIO
     if (st->parlio) {
         parlio_tx_unit_disable(st->parlio);
         parlio_del_tx_unit(st->parlio);
+        // The delete disables every data pin's output, so OE would float and a row could stay lit: it is driven inactive, high, as the inverted signal idled it.
+        if (st->parlioOe != GPIO_NUM_NC) {
+            gpio_set_direction(st->parlioOe, GPIO_MODE_OUTPUT);
+            gpio_set_level(st->parlioOe, 1);
+        }
     }
 #endif
     if (st->frame) freeCaps(st->frame);
@@ -215,6 +185,15 @@ bool buildPinOrder(const Hub75Pins& p, uint8_t scanRate, gpio_num_t* out) {
 
 const char* hub75LastError() { return g_lastError; }
 
+size_t hub75DescriptorBytes(Hub75Backend backend) {
+#if MM_HUB75_LCDCAM
+    return backend == Hub75Backend::LcdCam ? lcdcam::kDescriptorBytes : 0;
+#else
+    (void)backend;
+    return 0;
+#endif
+}
+
 bool hub75BackendAvailable(Hub75Backend backend, size_t frameBytes) {
     if (backend == Hub75Backend::Pio || backend == Hub75Backend::Gpio) return false;   // the Pi backends: no RP1 PIO block and no Pi header on an ESP32, and this guard keeps their ask out of the Parlio branch below
     if (backend == Hub75Backend::LcdCam) {
@@ -235,8 +214,7 @@ bool hub75BackendAvailable(Hub75Backend backend, size_t frameBytes) {
 #endif
 }
 
-bool hub75Init(Hub75Handle& h, Hub75Backend backend, const Hub75Pins& pins,
-               uint16_t width, uint16_t height, uint8_t scanRate, uint8_t bitDepth) {
+bool hub75Init(Hub75Handle& h, Hub75Backend backend, const Hub75Pins& pins, const Hub75Geometry& geometry) {
     hub75Deinit(h);
     g_lastError = nullptr;
 
@@ -246,15 +224,16 @@ bool hub75Init(Hub75Handle& h, Hub75Backend backend, const Hub75Pins& pins,
     }
 
     // The port's own rule: a real panel is 1/4, 1/8, 1/16 or 1/32, and buildPinOrder derives the address width from it.
+    const uint8_t scanRate = geometry.scanRate;
     if (scanRate != 4 && scanRate != 8 && scanRate != 16 && scanRate != 32) {
         g_lastError = "scan rate must be 1/4, 1/8, 1/16 or 1/32";
         return false;
     }
 
     // The size comes from the encoder, which is the one home for the wire format. Recomputing it here is how the two silently disagreed: this must be the exact buffer hub75Encode writes, or a correct encode overruns the DMA frame.
-    mm::Hub75Geometry geo;
-    geo.width = width; geo.height = height; geo.scanRate = scanRate; geo.bitDepth = bitDepth;
-    if (bitDepth > mm::kHub75PortMaxBitDepth || !geo.valid()) {
+    mm::Hub75Geometry geo = geometry;
+    if (backend != Hub75Backend::LcdCam) geo.transitionBit = 0;   // only LCD_CAM repeats planes
+    if (geo.bitDepth > hub75MaxBitDepth(backend) || !geo.valid()) {
         g_lastError = "the panel size, scan rate or bit depth is outside what the port encodes";
         return false;
     }
@@ -264,8 +243,6 @@ bool hub75Init(Hub75Handle& h, Hub75Backend backend, const Hub75Pins& pins,
         g_lastError = "a HUB75 line is unset: every color, address and control pin is required";
         return false;
     }
-    for (size_t i = 0; i < kBusLanes; i++) gpioTake(busPins[i]);
-
     const size_t frameBytesPre = geo.frameBytes();
     if (!hub75BackendAvailable(backend, frameBytesPre)) {
         // Named, never substituted: a user keeping LCD_CAM free for strips must hear that the panel does not fit Parlio.
@@ -274,6 +251,9 @@ bool hub75Init(Hub75Handle& h, Hub75Backend backend, const Hub75Pins& pins,
             : "this chip has no LCD_CAM";
         return false;
     }
+    // Taken once the backend is known to fit, so a refused panel leaves the USB pads where they were; the clock with the bus, on either backend.
+    for (size_t i = 0; i < kBusLanes; i++) gpioTake(busPins[i]);
+    gpioTake(pins.clk);
 
     auto* st = new (std::nothrow) Hub75State();
     if (!st) {
@@ -290,7 +270,7 @@ bool hub75Init(Hub75Handle& h, Hub75Backend backend, const Hub75Pins& pins,
         cfg.clk_in_gpio_num = GPIO_NUM_NC;
         cfg.valid_gpio_num = GPIO_NUM_NC;
         cfg.clk_out_gpio_num = static_cast<gpio_num_t>(pins.clk);
-        // Parlio ACCEPTS an NC data lane where the i80 layer rejects one, so the layout's holes (bits 6, 7 and 15) stay unparked here. The i80 branch below has to park them on WR instead.
+        // Parlio accepts an NC data lane, so the layout's holes (bits 6, 7 and 15) stay unparked.
         for (size_t i = 0; i < 16; i++) {
             cfg.data_gpio_nums[i] = (i < kBusLanes) ? busPins[i] : GPIO_NUM_NC;
         }
@@ -305,6 +285,7 @@ bool hub75Init(Hub75Handle& h, Hub75Backend backend, const Hub75Pins& pins,
             return false;
         }
         invertOe(busPins[kOeLane], soc_parlio_signals[0].tx_units[0].data_sigs[kOeLane]);
+        st->parlioOe = busPins[kOeLane];
         parlio_tx_event_callbacks_t cbs = {};
         cbs.on_trans_done = hub75ParlioDoneCb;
         parlio_tx_unit_register_event_callbacks(st->parlio, &cbs, st);
@@ -316,52 +297,61 @@ bool hub75Init(Hub75Handle& h, Hub75Backend backend, const Hub75Pins& pins,
 #endif
     } else {
 #if MM_HUB75_LCDCAM
-    // The bus is 16 bits wide because the layout puts OE at bit 14: the color and control lines do not fit in 8.
-    esp_lcd_i80_bus_config_t busCfg = {};
-    // The data-command line rides the write strobe and must be a real pin: @xref{both-control-lines-must-be-real-pins|why leaving it unset fails the whole bus}.
-    busCfg.dc_gpio_num = static_cast<gpio_num_t>(pins.clk);
-    busCfg.wr_gpio_num = static_cast<gpio_num_t>(pins.clk);   // WR IS the panel's shift clock
-    busCfg.clk_src = LCD_CLK_SRC_DEFAULT;
-    busCfg.bus_width = 16;
-    // Every lane up to the bus width must be a real pin, so the ones the layout leaves as holes park on the strobe: @xref{both-control-lines-must-be-real-pins|the same reason}.
-    for (size_t i = 0; i < ESP_LCD_I80_BUS_WIDTH_MAX; i++) {
-        busCfg.data_gpio_nums[i] = (i < 16) ? static_cast<gpio_num_t>(pins.clk) : GPIO_NUM_NC;
-    }
-    for (size_t i = 0; i < kBusLanes; i++) {
-        if (busPins[i] != GPIO_NUM_NC) {
-            busCfg.data_gpio_nums[i] = busPins[i];
-        }
-    }
-
-    busCfg.max_transfer_bytes = frameBytesPre;
-    busCfg.dma_burst_size = 64;
-    const esp_err_t busErr = esp_lcd_new_i80_bus(&busCfg, &st->bus);
-    if (busErr != ESP_OK) {
-        // Name the reason: a refused pin returns ESP_ERR_INVALID_ARG, which a generic "in use" message would hide behind a conflict that does not exist.
-        g_lastError = (busErr == ESP_ERR_INVALID_ARG)
-            ? "the LCD bus refused a pin: check the board's GPIO map"
-            : (busErr == ESP_ERR_NOT_FOUND)
-                ? "no free LCD bus: another driver is using it"
-                : "the LCD bus would not start";
+    // The bus is 16 bits wide because the layout puts OE at bit 14: the color and control lines do not fit in 8. WR is the panel's shift clock, on the edge the panel's chips sample on.
+    if (!lcdcam::initPeripheral(st->lcd, {16, kPclkHz, pins.clkFalling})) {
+        g_lastError = "the LCD peripheral would not start: is another driver using it?";
         destroyState(st);
         return false;
     }
+    lcdcam::PinMap pm;
+    for (size_t i = 0; i < kBusLanes; i++) {
+        if (busPins[i] != GPIO_NUM_NC) pm.data[i] = busPins[i];
+    }
+    pm.dataInvertMask = static_cast<uint16_t>(1u << kOeLane);
+    pm.wr = pins.clk;
+    lcdcam::configureGpio(st->lcd, pm);
 
-    invertOe(busPins[kOeLane], soc_lcd_i80_signals[0].data_sigs[kOeLane]);
-
-    esp_lcd_panel_io_i80_config_t ioCfg = {};
-    ioCfg.cs_gpio_num = GPIO_NUM_NC;
-    ioCfg.pclk_hz = kPclkHz;
-    ioCfg.trans_queue_depth = kLcdQueueDepth;   // why 1: see hub75RefillTask
-    ioCfg.on_color_trans_done = hub75DoneCb;
-    ioCfg.user_ctx = st;
-    ioCfg.lcd_cmd_bits = 0;     // LCD_CAM: tx_color(-1) skips the command phase entirely
-    ioCfg.lcd_param_bits = 0;
-    ioCfg.flags.pclk_idle_low = 1;
-    // Same edge choice as the Parlio branch: the display "writes" (samples) on the falling edge when set.
-    ioCfg.flags.pclk_active_neg = pins.clkFalling ? 1 : 0;
-    if (esp_lcd_new_panel_io_i80(st->bus, &ioCfg, &st->io) != ESP_OK) {
-        g_lastError = "could not configure the LCD device";
+    // Write-back off and the owner check off on a chain the engine revisits, internal RAM only, the handler in instruction memory: @xref{one-circular-chain-no-cpu|why each one}.
+    lcdcam::ChannelConfig ch;
+    ch.internalOnly = true;
+    ch.cacheSafeIsr = true;
+    ch.onEof = hub75EofCb;
+    ch.user = st;
+    size_t intAlign = 0, extAlign = 0;
+    if (!lcdcam::openChannel(st->lcd, ch) || !lcdcam::dmaAlignment(st->lcd, intAlign, extAlign)) {
+        g_lastError = "the LCD DMA channel would not open: is another driver using it?";
+        destroyState(st);
+        return false;
+    }
+    // Internal transfer-capable memory and only that: @xref{the-frame-must-be-internal-memory|why external fails at this clock}. The mounted length rounds up to the channel's alignment, the zero pad idling dark after the frame.
+    const size_t align = intAlign > 4 ? intAlign : 4;
+    st->frame = lcdcam::allocFrame(st->lcd, frameBytesPre, /*psram=*/false);
+    if (!st->frame) {
+        g_lastError = "the panel frame does not fit in memory: lower the bit depth";
+        destroyState(st);
+        return false;
+    }
+    const size_t mountBytes = lcdcam::roundToDma(frameBytesPre, align);
+    st->lapsPerEof = mm::hub75LapsPerEof(geo, kPclkHz);
+    const size_t nodes = mm::hub75ChainNodes(geo, align) * st->lapsPerEof;
+    // One node per chunk and exactly that many in the list: a mount past the pool wraps silently.
+    if (nodes == 0 || !lcdcam::newLinkList(st->lcd, nodes)) {
+        g_lastError = "the LCD DMA chain would not build: lower the bit depth";
+        destroyState(st);
+        return false;
+    }
+    bool mounted = true;
+    size_t node = 0;
+    mm::hub75ForEachNode(geo, align, mountBytes, st->lapsPerEof, [&](size_t start, size_t length, bool final) {
+        gdma_buffer_mount_config_t mount = {};
+        mount.buffer = st->frame + start;
+        mount.length = length;
+        mount.flags.mark_eof = final;   // one interrupt per chain, counting its laps
+        mount.flags.mark_final = final ? GDMA_FINAL_LINK_TO_HEAD : GDMA_FINAL_LINK_TO_DEFAULT;
+        mounted = mounted && gdma_link_mount_buffers(st->lcd.link, static_cast<int>(node++), &mount, 1, nullptr) == ESP_OK;
+    });
+    if (!mounted) {
+        g_lastError = "the LCD DMA chain would not mount";
         destroyState(st);
         return false;
     }
@@ -372,14 +362,19 @@ bool hub75Init(Hub75Handle& h, Hub75Backend backend, const Hub75Pins& pins,
 #endif
     }
 
-    // Internal transfer-capable memory and only that: @xref{the-frame-must-be-internal-memory|why external fails at this clock}. A single panel at this depth is a few tens of kilobytes and four are a few times that, both internal-sized.
-    st->frame = static_cast<uint8_t*>(callocCaps(frameBytesPre, MALLOC_CAP_DMA));
+    if (backend == Hub75Backend::Parlio) {
+        // Internal transfer-capable memory and only that: @xref{the-frame-must-be-internal-memory|why external fails at this clock}.
+        st->frame = static_cast<uint8_t*>(callocCaps(frameBytesPre, MALLOC_CAP_DMA));
+    }
     if (!st->frame) {
         g_lastError = "the panel frame does not fit in memory: lower the bit depth";
         destroyState(st);
         return false;
     }
     st->frameBytes = frameBytesPre;
+#if MM_HUB75_LCDCAM
+    st->cached = lcdcam::isCached(st->frame);   // asked once, here: the answer is a flash call
+#endif
     st->windowStartUs = static_cast<uint32_t>(esp_timer_get_time());
 
     h.impl = st;
@@ -390,10 +385,19 @@ uint8_t* hub75Buffer(const Hub75Handle& h) MM_NONBLOCKING {
     return h.impl ? static_cast<Hub75State*>(h.impl)->frame : nullptr;
 }
 
+void hub75Commit(Hub75Handle& h) MM_NONBLOCKING {
+#if MM_HUB75_LCDCAM
+    auto* st = static_cast<Hub75State*>(h.impl);
+    if (st && st->cached && st->frame) lcdcam::writeBackToDma(st->frame, st->frameBytes);
+#else
+    (void)h;
+#endif
+}
+
 bool hub75Start(Hub75Handle& h) {
     auto* st = static_cast<Hub75State*>(h.impl);
     if (!st || !st->frame) return false;
-    if (st->running.load(std::memory_order_acquire)) return true;   // starting twice would queue two
+    if (st->running.load(std::memory_order_acquire)) return true;   // starting twice would restart the chain
     st->running.store(true, std::memory_order_release);
     bool ok = false;
     if (st->backend == Hub75Backend::Parlio) {
@@ -407,13 +411,10 @@ bool hub75Start(Hub75Handle& h) {
 #endif
     } else {
 #if MM_HUB75_LCDCAM
-        // The first scan is queued here, so the refill task starts by blocking on it rather than finding the bus idle.
-        ok = st->io && esp_lcd_panel_io_tx_color(st->io, -1, st->frame, st->frameBytes) == ESP_OK;
-        if (ok) {
-            st->refillParked.store(false, std::memory_order_release);
-            ok = xTaskCreatePinnedToCore(&hub75RefillTask, "mmHub75", 4096, st, static_cast<UBaseType_t>(TaskPriority::Hub75Refill), &st->refill, xPortGetCoreID()) == pdPASS;   // the core hub75Init ran on, which holds the LCD interrupt
-            if (!ok) st->refill = nullptr;
-        }
+        // The zeroed frame written back before the first scan, since a cached buffer's memory still holds what was there; then the chain loops by itself until teardown.
+        hub75Commit(h);
+        lcdcam::prepare(st->lcd);
+        ok = lcdcam::start(st->lcd);
 #endif
     }
     if (!ok) {
@@ -423,7 +424,7 @@ bool hub75Start(Hub75Handle& h) {
     return ok;
 }
 
-uint16_t hub75RefreshHz(const Hub75Handle& h) MM_NONBLOCKING {
+uint32_t hub75RefreshHz(const Hub75Handle& h) MM_NONBLOCKING {
     auto* st = static_cast<Hub75State*>(h.impl);
     if (!st || !st->running.load(std::memory_order_acquire)) return 0;
     // Averaged over a ~1 s window, recomputed on read. Cheap enough for a 1 Hz status poll, and it keeps the ISR down to one increment.
@@ -431,9 +432,7 @@ uint16_t hub75RefreshHz(const Hub75Handle& h) MM_NONBLOCKING {
     const uint32_t elapsed = now - st->windowStartUs;
     if (elapsed >= 1'000'000u) {
         const uint32_t scans = st->scans.exchange(0, std::memory_order_relaxed);
-        st->refreshHz.store(static_cast<uint16_t>(
-            (static_cast<uint64_t>(scans) * 1'000'000u) / elapsed),
-            std::memory_order_relaxed);
+        st->refreshHz.store(static_cast<uint32_t>((static_cast<uint64_t>(scans) * 1'000'000u) / elapsed), std::memory_order_relaxed);
         st->windowStartUs = now;
     }
     return st->refreshHz.load(std::memory_order_relaxed);
@@ -458,13 +457,14 @@ namespace mm::platform {
 // Inert on silicon without the peripheral (the classic ESP32). The driver reports the cause, the same allocate-and-degrade rule every other output seam follows.
 const char* hub75LastError() { return "HUB75 needs an ESP32-S3, P4 or S31"; }
 bool hub75BackendAvailable(Hub75Backend, size_t) { return false; }
-bool hub75Init(Hub75Handle&, Hub75Backend, const Hub75Pins&, uint16_t, uint16_t,
-               uint8_t, uint8_t) {
+size_t hub75DescriptorBytes(Hub75Backend) { return 0; }
+bool hub75Init(Hub75Handle&, Hub75Backend, const Hub75Pins&, const Hub75Geometry&) {
     return false;
 }
 uint8_t* hub75Buffer(const Hub75Handle&) MM_NONBLOCKING { return nullptr; }
+void hub75Commit(Hub75Handle&) MM_NONBLOCKING {}
 bool hub75Start(Hub75Handle&) { return false; }
-uint16_t hub75RefreshHz(const Hub75Handle&) MM_NONBLOCKING { return 0; }
+uint32_t hub75RefreshHz(const Hub75Handle&) MM_NONBLOCKING { return 0; }
 const char* hub75Backend(const Hub75Handle&) { return nullptr; }
 void hub75Deinit(Hub75Handle&) {}
 

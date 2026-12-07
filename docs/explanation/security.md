@@ -48,13 +48,13 @@ The device serves plain HTTP. Its own connections out use HTTPS wherever the pla
 
 ## Secrets
 
-Passwords live in plain text in the device's `/.config` files, where the firmware needs them to join a network. The API sends them XOR-ed and base64-encoded, which keeps them from being read at a glance and is no protection against anyone who looks: [the UI spec](../moonmodules/core/ui.md).
+Passwords live in plain text in the device's `/.config` files, where the firmware and MoonBase need them to join a network. The API shows a stored password as the fixed mask `********`, and `""` when none is stored, the same for every length; writing the mask back keeps the stored password: [the UI spec](../moonmodules/core/ui.md).
 
-A page from the internet cannot read them, by the rule above; anyone on the network can. A client on the device's own access point (subnet 4.3.2.0/24) sees every password empty, and its requests for `/.config` files are refused. While such a client is connected, every client gets the state with passwords empty. This keeps the home network's password from a visitor who joins the access point to set the device up.
+A page from the internet cannot read the files, by the rule above; anyone on the network can. A client on the device's own access point (subnet 4.3.2.0/24) is refused the `/.config` files, which keeps the home network's password from a visitor who joins the access point to set the device up.
 
 The access point uses the first known WiFi network's password, so it is as private as that network. The rule, the `opens` setting and the power-cycle gesture that opens it password-free for one boot: [the access point](../moonmodules/core/system.md#access-point).
 
-A [backup](../reference/backup-and-restore.md) holds every file, `/.config` included, so it carries the WiFi passwords in plain text. A state document and a [preset](../reference/presets.md#what-a-preset-holds) carry no secret, and applying one keeps the stored secrets.
+A [backup](../reference/backup-and-restore.md) holds every file, `/.config` included, so it carries the passwords in plain text: keep it private. A state document and a [preset](../reference/presets.md#what-a-preset-holds) carry no secret, and applying one keeps the stored secrets.
 
 ## Firmware
 

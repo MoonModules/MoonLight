@@ -39,8 +39,7 @@ void HttpServerModule::onValuesChanged(MoonModule* mod) {
 void HttpServerModule::serveState(platform::TcpConnection& conn) {
     Send* slot = claimSend(conn);
     if (!slot) return;
-    // The reader's side is known now, while the request is routed, and every fragment is written as it would have been.
-    if (!startTree(*slot, nullptr, false, SecretsHidden::active(), 0)) {
+    if (!startTree(*slot, nullptr, false, 0)) {
         sendResponse(conn, 507, "application/json", "{\"error\":\"out of memory\"}");
         return;
     }
@@ -167,8 +166,7 @@ bool HttpServerModule::visitTree(MoonModule* mod, uint16_t& k, Fn& fn) {
 
 // One control's leaf value, as the full state shows it.
 static void writeLeafValue(JsonSink& s, const ControlDescriptor& c) {
-    if (c.type == ControlType::Password) writeObfuscatedPassword(s, static_cast<const char*>(c.ptr));
-    else writeControlValue(s, c);
+    writeControlValue(s, c);   // a Password as the mask
     // A list's detail rides beside its value, a sibling member of the patch entry, so the hash covers both and a changed detail is sent.
     if (c.type == ControlType::List) writeListDetail(s, c);
 }
@@ -381,7 +379,6 @@ void HttpServerModule::sendPatches(Walk&& walk, bool skipResyncing) {
 
 void HttpServerModule::advanceValueWalk() {
     if (!walk_.active || anyStreamActive()) return;
-    const SecretsHidden hide(anyWsClientOnAccessPoint());
     const uint32_t start = platform::micros();
     if (stepValueWalk([&] { return platform::micros() - start >= kWalkSliceUs; })) {
         sendPatch(walkPatch_);
@@ -570,15 +567,10 @@ void HttpServerModule::writeStatus(JsonSink& sink, MoonModule* mod) {
 }
 
 void HttpServerModule::writeControl(JsonSink& sink, const ControlDescriptor& c) {
-    // Common wrapper for every control; per-type VALUE + EXTRAS live in Control.cpp, but Password is handled here since its API form is XOR-obfuscated + base64 and writeControlValue stays sink-neutral.
+    // Common wrapper for every control; the per-type value and extras live in Control.cpp, a Password as the mask.
     sink.appendf("{\"name\":\"%s\",\"type\":\"%s\",\"value\":",
                  c.name, controlTypeName(c.type));
-    if (c.type == ControlType::Password) {
-        // Not readable at a glance in `curl /api/state`, and the UI's hold-to-peek reverses it.
-        writeObfuscatedPassword(sink, static_cast<char*>(c.ptr));
-    } else {
-        writeControlValue(sink, c);
-    }
+    writeControlValue(sink, c);
     writeControlMetadata(sink, c);
     writeControlTail(sink, c);
 }
@@ -710,7 +702,7 @@ void HttpServerModule::startStreams() {
         resyncClient_[i] = false;
         if (!wanted || !wsClients_[i].valid() || !subs_[i].received) continue;   // the WLED app never subscribes, and reads its own frame
         // Frames still leaving go first: the document starts at the next frame boundary.
-        if (!startTree(controlSends_[i], &subs_[i], true, wsOnAccessPoint_[i], resyncId_[i])) {
+        if (!startTree(controlSends_[i], &subs_[i], true, resyncId_[i])) {
             refuseFragment();
             wsClients_[i].close();
         }

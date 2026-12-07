@@ -3082,11 +3082,6 @@ RmtLoopbackResult moonI80Ws2812Loopback(const uint16_t* /*dataPins*/, uint8_t /*
                                         bool /*useRing*/) {
     return {};   // not supported off LCD_CAM
 }
-RmtLoopbackResult moonI80Ws2812LoopbackRide(uint16_t /*rxGpio*/, const uint8_t* /*sent*/,
-                                            uint8_t /*sentLen*/, size_t /*dataBytes*/,
-                                            uint8_t /*rowBits*/, uint8_t /*clockMultiplier*/) {
-    return {};   // not supported off LCD_CAM
-}
 
 // The same memory-backed bus again: no silicon here, but the driver runs and its sizing is pinned by tests.
 bool parlioWs2812Init(ParlioWs2812Handle& h, const uint16_t* /*dataPins*/,
@@ -3159,7 +3154,7 @@ RmtLoopbackResult gpioDmaWs2812Loopback(const uint16_t* /*dataPins*/, uint8_t /*
 namespace {
 bool hub75TestOpen_ = false;
 bool hub75TestParlio_ = false;
-uint16_t hub75TestRefreshHz_ = 0;
+uint32_t hub75TestRefreshHz_ = 0;
 bool hub75TestStartFails_ = false;
 Hub75TestPort hub75TestPort_;
 std::vector<uint8_t> hub75TestFrame_;
@@ -3171,26 +3166,26 @@ bool hub75BackendAvailable(Hub75Backend backend, size_t frameBytes) {
     hub75TestPort_.offeredBytes = frameBytes;
     return hub75TestOpen_ && (backend == Hub75Backend::LcdCam || hub75TestParlio_);
 }
-bool hub75Init(Hub75Handle& /*h*/, Hub75Backend backend, const Hub75Pins& pins,
-               uint16_t width, uint16_t height, uint8_t scanRate, uint8_t bitDepth) {
+size_t hub75DescriptorBytes(Hub75Backend backend) { return backend == Hub75Backend::LcdCam ? 12 : 0; }   // the S3's item size, as the ESP32 port prices it
+bool hub75Init(Hub75Handle& /*h*/, Hub75Backend backend, const Hub75Pins& pins, const Hub75Geometry& geometry) {
     hub75TestPort_.backend = backend;
     hub75TestPort_.pins = pins;
+    hub75TestPort_.bitDepth = geometry.bitDepth;
+    hub75TestPort_.transitionBit = geometry.transitionBit;
     hub75TestFrame_.clear();   // closed first, as the ESP32 port deinits first, so a refused re-init leaves no frame behind
     if (!hub75TestOpen_) return false;
-    Hub75Geometry geo;
-    geo.width = width;
-    geo.height = height;
-    geo.scanRate = scanRate;
-    geo.bitDepth = bitDepth;
-    if (bitDepth > kHub75PortMaxBitDepth || !geo.valid()) return false;   // the ESP32 port's refusal, so a test reaches it
+    Hub75Geometry geo = geometry;
+    if (backend != Hub75Backend::LcdCam) geo.transitionBit = 0;   // as the ESP32 port: only LCD_CAM repeats planes
+    if (geo.bitDepth > hub75MaxBitDepth(backend) || !geo.valid()) return false;   // the ESP32 port's refusal, so a test reaches it
     hub75TestFrame_.assign(geo.frameBytes(), 0);
     return true;
 }
 uint8_t* hub75Buffer(const Hub75Handle& /*h*/) MM_NONBLOCKING {
     return hub75TestFrame_.empty() ? nullptr : hub75TestFrame_.data();
 }
+void hub75Commit(Hub75Handle& /*h*/) MM_NONBLOCKING {}
 bool hub75Start(Hub75Handle& /*h*/) { return !hub75TestFrame_.empty() && !hub75TestStartFails_; }
-uint16_t hub75RefreshHz(const Hub75Handle& /*h*/) MM_NONBLOCKING { return hub75TestFrame_.empty() ? 0 : hub75TestRefreshHz_; }
+uint32_t hub75RefreshHz(const Hub75Handle& /*h*/) MM_NONBLOCKING { return hub75TestFrame_.empty() ? 0 : hub75TestRefreshHz_; }
 const char* hub75Backend(const Hub75Handle& /*h*/) {
     return hub75TestFrame_.empty() ? nullptr : hub75BackendLabel(hub75TestPort_.backend);
 }
@@ -3206,7 +3201,7 @@ void setTestHub75(bool on, bool parlio) {
     hub75TestPort_ = Hub75TestPort{};
     hub75TestFrame_.clear();
 }
-void setTestHub75RefreshHz(uint16_t hz) { hub75TestRefreshHz_ = hz; }
+void setTestHub75RefreshHz(uint32_t hz) { hub75TestRefreshHz_ = hz; }
 void setTestHub75StartFails(bool fails) { hub75TestStartFails_ = fails; }
 const Hub75TestPort& hub75TestPort() { return hub75TestPort_; }
 const uint8_t* hub75TestFrame(size_t* bytes) {

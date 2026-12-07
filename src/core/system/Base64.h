@@ -1,18 +1,16 @@
 #pragma once
 
+/// RFC 4648 with the standard alphabet and `=` padding.
+///
+/// @technical
+///
+/// The WebSocket handshake response uses it, encoding a hash of the client key and the protocol's magic string; the payload is short, so the encoder is straightforward rather than optimized.
+
 #include <cstddef>
 #include <cstdint>
 #include <span>
 
 namespace mm {
-
-/// RFC 4648 with the standard alphabet and `=` padding.
-///
-/// @technical
-///
-/// Two places use it.
-/// The WebSocket handshake response encodes a hash of the client key and the protocol's magic string, and the password serialization in the state response obfuscates with an XOR before encoding.
-/// Both payloads are short, so the encoder is straightforward rather than optimized.
 
 /// Encode `in` into `out` as a null-terminated string, truncating rather than overflowing.
 inline void base64Encode(std::span<const uint8_t> in, std::span<char> out) {

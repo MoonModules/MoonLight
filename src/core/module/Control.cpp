@@ -3,7 +3,6 @@
 #include "core/module/Control.h"
 
 #include "core/util/JsonSink.h"
-#include "core/system/Base64.h"   // the password obfuscation's encoding
 #include "core/util/JsonUtil.h"
 
 #include <climits>
@@ -294,23 +293,16 @@ bool hasDefault(ControlType t) {
     return t != ControlType::Password;
 }
 
-// One task serves the API and the WebSocket pushes, so a plain flag scoped around each is enough.
-static bool g_secretsHidden = false;
+// Exactly eight asterisks, probed in a buffer one wider than the mask so a longer value differs from it.
+bool isPasswordMask(const char* json, const char* key) {
+    char probe[sizeof(kPasswordMask) + 1] = {};   // zeroed: an absent or non-string value leaves it empty
+    mm::json::parseString(json, key, probe, sizeof(probe));
+    return std::strcmp(probe, kPasswordMask) == 0;
+}
 
-SecretsHidden::SecretsHidden(bool hide) MM_NONBLOCKING : prev_(g_secretsHidden) { g_secretsHidden = hide; }
-SecretsHidden::~SecretsHidden() MM_NONBLOCKING { g_secretsHidden = prev_; }
-bool SecretsHidden::active() MM_NONBLOCKING { return g_secretsHidden; }
-
-void writeObfuscatedPassword(JsonSink& sink, const char* password) {
-    if (g_secretsHidden) { sink.append("\"\""); return; }
-    constexpr uint8_t kKey = 0x5A;   // shared with app.js's decodePassword
-    uint8_t scrambled[64];
-    size_t n = std::strlen(password);
-    if (n > sizeof(scrambled)) n = sizeof(scrambled);
-    for (size_t k = 0; k < n; k++) scrambled[k] = static_cast<uint8_t>(password[k]) ^ kKey;
-    char encoded[96];
-    base64Encode(std::span(scrambled).first(n), std::span(encoded));
-    sink.appendf("\"%s\"", encoded);
+void writePasswordMask(JsonSink& sink, const char* password) {
+    if (password[0]) sink.writeJsonString(kPasswordMask);
+    else sink.append("\"\"");
 }
 
 void writeControlValue(JsonSink& sink, const ControlDescriptor& c, bool saving) {
@@ -334,12 +326,16 @@ void writeControlValue(JsonSink& sink, const ControlDescriptor& c, bool saving) 
         case ControlType::Bool:
             sink.append(*static_cast<bool*>(c.ptr) ? "true" : "false");
             return;
+        case ControlType::Password:
+            // Plain in the device's own file, the mask anywhere else.
+            if (saving) sink.writeJsonString(static_cast<char*>(c.ptr));
+            else writePasswordMask(sink, static_cast<char*>(c.ptr));
+            return;
         case ControlType::Text:
         case ControlType::TextArea:
         case ControlType::FilePath:
-        case ControlType::Password:
         case ControlType::ReadOnly:
-            // Char buffers, written straight into the sink with no truncation; a Password is plain here for persistence, and the API obfuscates it through writeObfuscatedPassword.
+            // Char buffers, written straight into the sink with no truncation.
             sink.writeJsonString(static_cast<char*>(c.ptr));
             return;
         case ControlType::ReadOnlyInt:
@@ -634,10 +630,12 @@ ApplyResult applyControlValue(const ControlDescriptor& c,
         case ControlType::Bool:
             *static_cast<bool*>(c.ptr) = mm::json::parseBool(json, key);
             return ApplyResult::Ok;
+        case ControlType::Password:
+            if (isPasswordMask(json, key)) return ApplyResult::Ok;   // the mask written back keeps the stored password
+            [[fallthrough]];
         case ControlType::Text:
         case ControlType::TextArea:
-        case ControlType::FilePath:
-        case ControlType::Password: {
+        case ControlType::FilePath: {
             // Every char-buffer type parses as Text, into c.max bytes, wide enough for a script source.
             size_t maxLen = static_cast<size_t>(c.max > 0 ? c.max : 16);
             // A validator sees the whole value in a scratch buffer before the write, so a rejected value leaves the stored one untouched on every write path.
