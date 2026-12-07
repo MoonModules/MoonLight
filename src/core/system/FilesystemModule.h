@@ -107,7 +107,7 @@ private:
     Scheduler* scheduler_ = nullptr;
     bool mounted_ = false;
     bool dirtyPending_ = false;
-    /// The scheduler index of the top-level module whose saved file `path` is, live-applied or not; -1 for any other path.
+    /// The scheduler index of the top-level module whose saved file `path` is, in any case of its spelling, live-applied or not; -1 for any other path.
     int typeIndexForConfigPath(const char* path);
     /// Which top-level module a config path names when it applies a written file live, or a negative number for none.
     int moduleIndexForConfigPath(const char* path);

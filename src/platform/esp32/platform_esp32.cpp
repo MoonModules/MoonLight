@@ -728,14 +728,6 @@ static bool wifiApActive_ = false;
 // The station side runs, apart from its interface, which lives as long as the driver: IDF's pattern switches sides by mode and never destroys an interface under a running driver.
 static bool wifiStaActive_ = false;
 
-// The radio is up only once a station or the access point started, not merely initialized; a chip or build with no radio has none.
-static bool radioRunning() {
-#if defined(MM_NO_WIFI) || !defined(SOC_WIFI_SUPPORTED) || !SOC_WIFI_SUPPORTED
-    return false;
-#else
-    return wifiStaActive_ || wifiApActive_;
-#endif
-}
 // Association state, distinct from having an address: a fixed-address station is reachable once associated, so the apply keys off this. Atomic, written by the event handler and read on the caller's thread.
 static std::atomic<bool> wifiStaAssociated_{false};
 // Static addressing for WiFi STA, mirroring the eth pair: DHCP-less networks never fire GOT_IP, so the address is pinned at association (WIFI_EVENT_STA_CONNECTED) and connected is marked there. Same publish contract as ethStatic_.
@@ -748,6 +740,15 @@ static esp_netif_t* staNetif_ = nullptr;
 static esp_netif_t* apNetif_ = nullptr;
 static bool wifiInitDone_ = false;
 #endif
+
+// The radio counts as running once a station or the access point is set up, which the scheduler's ticks do in turn with every caller of randomBytes; a chip or build with no radio has none.
+static bool radioRunning() {
+#if defined(MM_NO_WIFI) || !defined(SOC_WIFI_SUPPORTED) || !SOC_WIFI_SUPPORTED
+    return false;
+#else
+    return wifiStaActive_ || wifiApActive_;
+#endif
+}
 
 static void ensureNetifInit() {
     if (!netifInitDone_) {

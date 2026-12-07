@@ -1496,7 +1496,11 @@ async function askPassword(title, text) {
     show.addEventListener("change", () => { field.type = show.checked ? "text" : "password"; });
     const reveal = document.createElement("label");
     reveal.append(show, " Show");
-    field.addEventListener("keydown", e => { if (e.key === "Enter") field.closest("dialog").querySelector(".mb-ask-go").click(); });
+    field.addEventListener("keydown", e => {
+        if (e.key !== "Enter" || e.isComposing) return;   // Enter that confirms an IME composition stays the IME's
+        e.preventDefault();
+        field.closest("dialog").querySelector(".mb-ask-go").click();
+    });
     return (await askInDialog({ title, lines: [text, field, reveal], go: "OK", focus: field })) ? field.value : "";
 }
 
@@ -7704,7 +7708,7 @@ async function fmRestoreConfig(file, refresh) {
     const bundle = JSON.parse(await file.text());
     const clone = await fmAskRestoreOrClone(bundle);
     if (clone === undefined) return;   // canceled
-    const { entries, hasNetwork } = await restoreBundle(bundle, fetch, clone, ssid => askPassword(`WiFi password for "${ssid}"`, "The backup's password for this network was sealed by another device. Enter it, or cancel to leave it empty."));
+    const { entries, hasNetwork } = await restoreBundle(bundle, fetch, clone, ssid => askPassword(`WiFi password for "${ssid}"`, "The backup's password for this network was sealed by another device. Enter it, or cancel to keep the password this device holds for it."));
     fmShowRestoreReport(entries, refresh, hasNetwork);
 }
 

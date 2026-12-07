@@ -1902,8 +1902,12 @@ static bool publishKeyFile(const std::filesystem::path& temp, const std::filesys
 // A new key from the OS generator, written whole to a private temporary file and then published, so a reader sees the whole key or none and a process that loses the race reads the winner's.
 static bool makeKeyFile(const std::filesystem::path& file, uint8_t out[32]) {
     if (!randomBytes(out, 32)) return false;
+    uint8_t tag[8];   // a random temporary name, unique across processes and threads, as mkstemp makes one
+    if (!randomBytes(tag, sizeof(tag))) return false;
+    char suffix[2 * sizeof(tag) + 5] = ".new";
+    for (size_t i = 0; i < sizeof(tag); i++) std::snprintf(suffix + 4 + 2 * i, 3, "%02x", tag[i]);
     std::filesystem::path temp = file;
-    temp += ".new" + std::to_string(static_cast<unsigned long>(std::hash<std::thread::id>{}(std::this_thread::get_id())));
+    temp += suffix;
     FILE* f = openOwnerOnly(temp.string().c_str());
     if (!f) return false;
     const bool written = std::fwrite(out, 1, 32, f) == 32 && std::fflush(f) == 0;
