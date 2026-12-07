@@ -250,6 +250,17 @@ TEST_CASE("a Password write that fails to open keeps the stored password") {
     CHECK(std::string(d.vault->key) == "vault-secret");
 }
 
+// A Backup restored onto another device writes its saved networks' values as they are; the device keeps its own password for one it cannot open.
+TEST_CASE("a WiFi file whose row password was sealed by another device keeps the password the device holds") {
+    PasswordServer d;
+    char foreign[mm::seal::kSealedChars + 1], slot[mm::seal::kMaxSlotChars];
+    uint8_t otherKey[32] = {1, 2, 3}, nonce[12] = {};
+    mm::firmware::wifiPasswordSlot("workshop", slot, sizeof(slot));
+    REQUIRE(mm::seal::seal(otherKey, nonce, slot, "intruder", foreign, sizeof(foreign)));
+    REQUIRE(d.post("/.config/WiFi.json", PasswordServer::wifiDoc("workshop", foreign)).find("200") != std::string::npos);
+    CHECK(std::string(d.wifi->passwordAt(0)) == "wifi-secret");
+}
+
 // A file written through the file API is sealed before anything reads it back, so a restore's typed WiFi password, or a hand-edited one, is plain on disk only for the write.
 TEST_CASE("a config file written with plain passwords lands sealed") {
     PasswordServer d;
@@ -261,4 +272,29 @@ TEST_CASE("a config file written with plain passwords lands sealed") {
     REQUIRE(d.post("/.config/Vault.json", "{\"Vault\":{\"key\":\"typed-key\"}}").find("200") != std::string::npos);
     CHECK(PasswordServer::stored("/.config/Vault.json").find("typed-key") == std::string::npos);
     CHECK(std::string(d.vault->key) == "typed-key");
+}
+
+TEST_CASE("a config file repeating a password member lands with every copy sealed") {
+    PasswordServer d;
+    REQUIRE(d.post("/.config/Vault.json", "{\"Vault\":{\"key\":\"first-key\",\"key\":\"second-key\"}}").find("200") != std::string::npos);
+    const std::string vault = PasswordServer::stored("/.config/Vault.json");
+    CHECK(vault.find("first-key") == std::string::npos);
+    CHECK(vault.find("second-key") == std::string::npos);
+    REQUIRE(d.post("/.config/WiFi.json", "{\"WiFi\":{\"known\":[{\"id\":1,\"ssid\":\"workshop\",\"password\":\"one-secret\",\"password\":\"two-secret\"}]}}").find("200") != std::string::npos);
+    const std::string wifi = PasswordServer::stored("/.config/WiFi.json");
+    CHECK(wifi.find("one-secret") == std::string::npos);
+    CHECK(wifi.find("two-secret") == std::string::npos);
+}
+
+TEST_CASE("a config file whose password cannot be sealed is refused, removed, and saved again from the running values") {
+    PasswordServer d;
+    const std::string tooLong(100, 'k');   // past the 79 bytes a seal holds
+    const std::string reply = d.post("/.config/Vault.json", ("{\"Vault\":{\"key\":\"" + tooLong + "\"}}").c_str());
+    CHECK(reply.find("500") != std::string::npos);
+    CHECK(reply.find("could not be sealed") != std::string::npos);
+    CHECK(PasswordServer::stored("/.config/Vault.json").find(tooLong) == std::string::npos);
+    CHECK(std::string(d.vault->key) == "vault-secret");   // the running value stays
+    d.fs->flush();   // the module was marked for saving by the refusal itself
+    const std::string vault = PasswordServer::stored("/.config/Vault.json");
+    CHECK(vault.find("\"key\":\"enc1:") != std::string::npos);
 }

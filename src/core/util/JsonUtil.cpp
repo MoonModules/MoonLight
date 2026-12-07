@@ -1,9 +1,6 @@
-/// Out-of-line half of JsonUtil.h.
-/// Only what must not be inlined lives here.
+/// Out-of-line half of JsonUtil.h: only what must not be inlined lives here.
 ///
-/// The rest of the header is deliberately header-only: small first-match readers whose callers benefit from inlining.
-/// `parseInt` is the exception: every integer setting is read through it, and out of line it measured 1.3 KB less flash on the classic ESP32.
-/// Every caller is off the hot path, so the call is free in practice.
+/// The header's small first-match readers stay inline for their callers. `parseInt` is out of line: every integer setting reads through it, which measured 1.3 KB less flash on the classic ESP32, and every caller is off the hot path.
 ///
 /// The number reader, the JSON Pointer walk, the edits and the writer live here for that reason: each has a few callers, none on a hot path.
 
@@ -420,6 +417,14 @@ bool setString(JsonDoc& doc, const char* pointer, const char* value) {
     const char* text = doc.own(value, std::strlen(value));
     if (!text) return false;
     resetNode(doc, i, JsonType::String)->str = text;
+    return true;
+}
+
+bool setString(JsonDoc& doc, const JsonNode* node, const char* value) {
+    if (!value || !node || node < doc.nodes || node >= doc.nodes + doc.count) return false;
+    const char* text = doc.own(value, std::strlen(value));
+    if (!text) return false;
+    resetNode(doc, static_cast<int>(node - doc.nodes), JsonType::String)->str = text;
     return true;
 }
 

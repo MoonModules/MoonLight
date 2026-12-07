@@ -249,14 +249,11 @@ void getMacAddress(uint8_t mac[6]) {
     esp_efuse_mac_get_default(mac);
 }
 
+static bool radioRunning();   // below, beside the radio's own state
+
 bool randomBytes(uint8_t* out, size_t n) {
     // True random only beside an entropy source: the radio, else (a P4, Ethernet only, before WiFi starts) the bootloader's SAR ADC source for this one draw, so a nonce repeats across reboots no more than the key does.
-#if defined(MM_NO_WIFI) || !defined(SOC_WIFI_SUPPORTED) || !SOC_WIFI_SUPPORTED
-    const bool radio = false;   // no radio on this chip or in this build
-#else
-    wifi_mode_t mode;
-    const bool radio = esp_wifi_get_mode(&mode) == ESP_OK;
-#endif
+    const bool radio = radioRunning();
     if (!radio) bootloader_random_enable();
     esp_fill_random(out, n);
     if (!radio) bootloader_random_disable();
@@ -730,6 +727,15 @@ static std::atomic<bool> wifiStaConnected_{false};
 static bool wifiApActive_ = false;
 // The station side runs, apart from its interface, which lives as long as the driver: IDF's pattern switches sides by mode and never destroys an interface under a running driver.
 static bool wifiStaActive_ = false;
+
+// The radio is up only once a station or the access point started, not merely initialized; a chip or build with no radio has none.
+static bool radioRunning() {
+#if defined(MM_NO_WIFI) || !defined(SOC_WIFI_SUPPORTED) || !SOC_WIFI_SUPPORTED
+    return false;
+#else
+    return wifiStaActive_ || wifiApActive_;
+#endif
+}
 // Association state, distinct from having an address: a fixed-address station is reachable once associated, so the apply keys off this. Atomic, written by the event handler and read on the caller's thread.
 static std::atomic<bool> wifiStaAssociated_{false};
 // Static addressing for WiFi STA, mirroring the eth pair: DHCP-less networks never fire GOT_IP, so the address is pinned at association (WIFI_EVENT_STA_CONNECTED) and connected is marked there. Same publish contract as ethStatic_.

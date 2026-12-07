@@ -244,7 +244,7 @@ TEST_CASE("a scanned network that does not join says why and is not remembered")
     mm::platform::setTestNowMs(1000 + 11000);   // past the grace
     s.net.tick1s();
     REQUIRE(s.wifi.status() != nullptr);
-    CHECK(std::string(s.wifi.status()) == "password refused: check it and the network's security");
+    CHECK(std::string(s.wifi.status()) == "check the password, security and signal");
     CHECK(s.wifi.knownCount() == 1);
     CHECK(std::strcmp(mm::platform::testLastStaSsid(), "home") == 0);
 }

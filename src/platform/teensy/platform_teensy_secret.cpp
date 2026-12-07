@@ -13,6 +13,10 @@ namespace mm::platform {
 bool randomBytes(uint8_t* out, size_t n) {
     // The i.MX RT1062 TRNG through QNEthernet's driver, the one that already owns it on this board: one register setup, and a short count on a generation error.
     if (!qindesign::entropy::trng_is_started()) qindesign::entropy::trng_init();
+    // QNEthernet waits unbounded for a batch: wait here, bounded, for the valid or error flag, so its one refill (a draw here is at most 32 bytes, a batch 64) returns at once.
+    const uint32_t start = millis();
+    while (qindesign::entropy::trng_available() < n && !(TRNG_MCTL & (TRNG_MCTL_ENT_VAL | TRNG_MCTL_ERR)))
+        if (millis() - start > 500) return false;
     return qindesign::entropy::trng_data(out, n) == n;
 }
 
@@ -33,7 +37,7 @@ bool deviceSecretKey(uint8_t out[32]) {
     eeprom_read_block(back, at + 1, 32);
     if (std::memcmp(back, out, 32) != 0) return false;
     eeprom_write_byte(at, kKeyMagic);   // last, so a cut write reads as absent
-    return true;
+    return eeprom_read_byte(at) == kKeyMagic;   // a marker that did not stick leaves the key unused, as a failed key write does
 }
 
 }  // namespace mm::platform

@@ -11,6 +11,8 @@
 #include <cstring>
 #include <string>
 
+#include "platform/platform_heap.h"   // setTestAllocRefusedFrom
+
 #include "core/util/SecretSeal.h"
 
 namespace {
@@ -410,5 +412,19 @@ TEST_CASE("a known network's sealed password opens only in its own network's row
     CHECK_FALSE(w.setListRowField(b, "password", ("{\"value\":\"" + sealedValue + "\"}").c_str()));
     CHECK(std::string(w.passwordAt(1)).empty());
     CHECK(w.setListRowField(a, "password", ("{\"value\":\"" + sealedValue + "\"}").c_str()));
+    CHECK(std::string(w.passwordAt(0)) == "pw1");
+}
+
+// Growing the list can fail halfway through a restore; the list is then the one it was, whole, and the restore reports the failure.
+TEST_CASE("a restore that runs out of memory keeps the known networks it had and says so") {
+    mm::WiFiModule w;
+    addWorkshop(w);
+    struct Refuse { ~Refuse() { mm::platform::setTestAllocRefusedFrom(0); } } refuse;
+    mm::platform::setTestAllocRefusedFrom(2 * w.rowBytes());   // the one-row snapshot and the first row pass, the second row is refused
+    const char* file = "{\"known\":[{\"id\":7,\"ssid\":\"a\",\"password\":\"\"},{\"id\":8,\"ssid\":\"b\",\"password\":\"\"}]}";
+    CHECK_FALSE(w.restoreList(file, "known"));
+    mm::platform::setTestAllocRefusedFrom(0);
+    REQUIRE(w.knownCount() == 1);
+    CHECK(std::string(w.ssidAt(0)) == "workshop");
     CHECK(std::string(w.passwordAt(0)) == "pw1");
 }

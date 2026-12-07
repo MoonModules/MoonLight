@@ -1450,8 +1450,8 @@ function scrollableStrip(strip, key) {
 //
 // A native confirm() is the one box in this UI that cannot be styled, and it looked it: a white system panel over a dark card.
 // This is the same native <dialog> the file editor uses, so Esc and the backdrop close it for free.
-// `lines` are paragraphs, each a string or a node; the last is muted when `calm` is set. Resolves true for the go button, false for anything else.
-function askInDialog({ title, lines, go, calm = false }) {
+// `lines` are paragraphs, each a string or a node; the last is muted when `calm` is set; `focus` takes the keyboard focus, the go button by default. Resolves true for the go button, false for anything else.
+function askInDialog({ title, lines, go, calm = false, focus = null }) {
     return new Promise((resolve) => {
         const dlg = document.createElement("dialog");
         dlg.className = "mb-ask";
@@ -1482,8 +1482,22 @@ function askInDialog({ title, lines, go, calm = false }) {
         dlg.append(h, ...paras, row);
         document.body.appendChild(dlg);
         dlg.showModal();
-        goBtn.focus();
+        (focus || goBtn).focus();
     });
+}
+
+// Ask for a password in a concealed field with a Show toggle, as the password control is; resolves the text, or "" when canceled. Enter is the go button.
+async function askPassword(title, text) {
+    const field = document.createElement("input");
+    field.type = "password";
+    field.autocomplete = "new-password";
+    const show = document.createElement("input");
+    show.type = "checkbox";
+    show.addEventListener("change", () => { field.type = show.checked ? "text" : "password"; });
+    const reveal = document.createElement("label");
+    reveal.append(show, " Show");
+    field.addEventListener("keydown", e => { if (e.key === "Enter") field.closest("dialog").querySelector(".mb-ask-go").click(); });
+    return (await askInDialog({ title, lines: [text, field, reveal], go: "OK", focus: field })) ? field.value : "";
 }
 
 // Ask before installing a MoonBase: what is at stake is the few seconds the device has no recovery image.
@@ -7690,7 +7704,7 @@ async function fmRestoreConfig(file, refresh) {
     const bundle = JSON.parse(await file.text());
     const clone = await fmAskRestoreOrClone(bundle);
     if (clone === undefined) return;   // canceled
-    const { entries, hasNetwork } = await restoreBundle(bundle, fetch, clone, ssid => prompt(`The backup's password for the WiFi network "${ssid}" was sealed by another device. Enter it, or cancel to leave it empty:`));
+    const { entries, hasNetwork } = await restoreBundle(bundle, fetch, clone, ssid => askPassword(`WiFi password for "${ssid}"`, "The backup's password for this network was sealed by another device. Enter it, or cancel to leave it empty."));
     fmShowRestoreReport(entries, refresh, hasNetwork);
 }
 

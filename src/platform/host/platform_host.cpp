@@ -1890,22 +1890,27 @@ static bool readKeyFile(const std::filesystem::path& file, uint8_t out[32]) {
     return whole;
 }
 
-// A new key from the OS generator, created exclusively and owner-only, so a second process starting on the same data folder reads the first one's key rather than replacing it.
+// Publish `temp` under `file` only when no file is there: link on POSIX and rename on Windows both refuse an existing target.
+static bool publishKeyFile(const std::filesystem::path& temp, const std::filesystem::path& file) {
+#ifdef _WIN32
+    return std::rename(temp.string().c_str(), file.string().c_str()) == 0;
+#else
+    return ::link(temp.c_str(), file.c_str()) == 0;
+#endif
+}
+
+// A new key from the OS generator, written whole to a private temporary file and then published, so a reader sees the whole key or none and a process that loses the race reads the winner's.
 static bool makeKeyFile(const std::filesystem::path& file, uint8_t out[32]) {
     if (!randomBytes(out, 32)) return false;
-#ifdef _WIN32
-    const int fd = _open(file.string().c_str(), _O_WRONLY | _O_CREAT | _O_EXCL | _O_BINARY, _S_IREAD | _S_IWRITE);
-#else
-    const int fd = ::open(file.string().c_str(), O_WRONLY | O_CREAT | O_EXCL, 0600);
-#endif
-    if (fd < 0) return errno == EEXIST && readKeyFile(file, out);
-#ifdef _WIN32
-    const bool ok = _write(fd, out, 32) == 32 && _close(fd) == 0;
-#else
-    const bool ok = ::write(fd, out, 32) == 32 && ::close(fd) == 0;
-#endif
-    if (!ok) { std::error_code rm; std::filesystem::remove(file, rm); }
-    return ok;
+    std::filesystem::path temp = file;
+    temp += ".new" + std::to_string(static_cast<unsigned long>(std::hash<std::thread::id>{}(std::this_thread::get_id())));
+    FILE* f = openOwnerOnly(temp.string().c_str());
+    if (!f) return false;
+    const bool written = std::fwrite(out, 1, 32, f) == 32 && std::fflush(f) == 0;
+    const bool published = (std::fclose(f) == 0) && written && publishKeyFile(temp, file);
+    std::error_code rm;
+    std::filesystem::remove(temp, rm);
+    return published || (std::filesystem::exists(file, rm) && readKeyFile(file, out));
 }
 
 bool deviceSecretKey(uint8_t out[32]) {

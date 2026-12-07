@@ -240,10 +240,7 @@ bool HttpServerModule::driveUpload(FileTransfer& t, uint32_t now) {
             finishTransfer(t, true);
             return false;
         }
-        const bool ok = platform::fsWriteStreamClose(t.wstream, true);
-        if (ok) applyFileChanged(uploadPath(t));   // the write succeeded, so what was built from it may be stale
-        sendResponse(t.conn, ok ? 200 : 500, "application/json",
-                    ok ? "{\"ok\":true}" : "{\"error\":\"write failed\"}");
+        commitUpload(t);
         finishTransfer(t, true);
         return false;
     }
@@ -1017,18 +1014,33 @@ void HttpServerModule::handleWriteFile(platform::TcpConnection& conn, const char
     startUpload(conn, path, initialBody, initialLen, contentLen);
 }
 
+void HttpServerModule::commitUpload(FileTransfer& t) {
+    const bool written = platform::fsWriteStreamClose(t.wstream, true);
+    const bool ok = written && applyFileChanged(uploadPath(t));   // the write succeeded, so what was built from it may be stale
+    const char* body = ok ? "{\"ok\":true}" : written ? "{\"error\":\"a password in the file could not be sealed: not kept\"}" : "{\"error\":\"write failed\"}";
+    sendResponse(t.conn, ok ? 200 : 500, "application/json", body);
+}
+
 // See the header for WHY this exists and why it is whole-tree. Here is only the how.
-void HttpServerModule::applyFileChanged(const char* path) {
-    // A written /.config/<Type>.json is sealed before anything reads it back, then applies live, queued for the render task: setup() here crashed the ESP32.
-    if (auto* fs = FilesystemModule::instance()) { fs->sealWrittenConfig(path); fs->requestConfigApply(path); }
+bool HttpServerModule::applyFileChanged(const char* path) {
+    // A written /.config/<Type>.json is sealed before anything reads it back, else removed (fail closed), then applies live, queued for the render task: setup() here crashed the ESP32.
+    if (auto* fs = FilesystemModule::instance()) {
+        if (fs->sealWrittenConfig(path) == SealOutcome::Failed) {
+            fs->discardWrittenConfig(path);
+            std::printf("HttpServer: %s holds a password that could not be sealed: not kept\n", path);
+            return false;
+        }
+        fs->requestConfigApply(path);
+    }
     // A user script of a name the firmware also ships is a fork; record its origin here, where every writer passes, so the binding can flag an updated shipped copy.
     moonlive::noteForkedFrom(path);
     // A script that landed leaves the missing list here, not at a compile that may never come.
     moonlive::noteScriptLanded(path);
-    if (!scheduler_) return;
+    if (!scheduler_) return true;
     scheduler_->notifyFileChanged(path);
     // requestPrepareTree, never prepareTree: the flag is consumed at the frame boundary, so a multi-file upload costs one sweep.
     scheduler_->requestPrepareTree();
+    return true;
 }
 
 // Why `target` cannot take an image now, or null when it can, before otaBegin, which stays the real guard; a running MoonBase is the slot it would write.

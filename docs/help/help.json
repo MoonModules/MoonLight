@@ -6237,7 +6237,7 @@
     },
     {
      "title": "Connecting",
-     "text": "Connect joins a network at once. A network picked from those in range is saved only once it joined, and the card says why when it did not: \"password refused\", \"network not found\" or \"no answer\"."
+     "text": "Connect joins a network at once. A network picked from those in range is saved only once it joined, and the card says why when it did not: \"check the password, security and signal\", \"network not found\" or \"no answer\"."
     }
    ],
    "image": "https://moonmodules.org/MoonLight/assets/core/WiFiModule.png",

@@ -97,7 +97,14 @@ test("the backup fetches every file through the plain file request, and the rest
     const backup = fnSource("fmBackupConfig");
     assert.ok(backup.includes('fetch("/api/file?path=" + encodeURIComponent(path))'));
     assert.ok(!/backup=|raw=/.test(backup));
-    assert.ok(fnSource("fmRestoreConfig").includes("prompt("));
+    assert.ok(fnSource("fmRestoreConfig").includes("askPassword("));
+});
+
+test("the restore asks for a WiFi password in a concealed field with a Show toggle", () => {
+    const ask = fnSource("askPassword");
+    assert.ok(ask.includes('field.type = "password"'));
+    assert.ok(ask.includes('"new-password"'));
+    assert.ok(!fnSource("fmRestoreConfig").includes("prompt("));
 });
 
 // Every module type the page names is either always subscribed or read where it is already whole, each with its reason.

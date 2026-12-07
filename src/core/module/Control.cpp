@@ -305,9 +305,12 @@ static bool sealWithDeviceKey(const char* slot, const char* secret, char* out, s
     return ok;
 }
 
-bool sealPlainSecret(const char* slot, const char* value, char* out, size_t cap) {
-    if (!value || !value[0] || std::strcmp(value, kPasswordMask) == 0 || seal::isSealed(value)) return false;
-    return sealWithDeviceKey(slot, value, out, cap);
+SealOutcome sealSecretNode(json::JsonDoc& doc, const json::JsonNode* node, const char* slot) {
+    const char* value = node->str;
+    if (!value || !value[0] || std::strcmp(value, kPasswordMask) == 0 || seal::isSealed(value)) return SealOutcome::Unchanged;
+    char sealed[seal::kSealedChars + 1];
+    const bool ok = sealWithDeviceKey(slot, value, sealed, sizeof(sealed)) && json::setString(doc, node, sealed);
+    return ok ? SealOutcome::Sealed : SealOutcome::Failed;
 }
 
 void writeSealedSecret(JsonSink& sink, const char* slot, const char* secret) {
@@ -322,7 +325,12 @@ void writeSealedSecret(JsonSink& sink, const char* slot, const char* secret) {
 }
 
 bool openStoredSecret(const char* slot, const char* value, char* out, size_t cap) {
-    if (!seal::isSealed(value)) { std::snprintf(out, cap, "%s", value); return true; }
+    if (!seal::isSealed(value)) {
+        // Plain text whole or not at all: a cut one would be saved later as the password.
+        if (std::strlen(value) >= cap) { if (cap) out[0] = '\0'; return false; }
+        std::snprintf(out, cap, "%s", value);
+        return true;
+    }
     uint8_t key[32];
     const bool keyed = platform::deviceSecretKey(key);
     const bool ok = keyed && seal::open(key, slot, value, out, cap);

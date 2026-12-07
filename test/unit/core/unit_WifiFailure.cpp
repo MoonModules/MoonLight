@@ -20,10 +20,10 @@ TEST_CASE("an unanswered authentication reads as no answer, pointing at the sign
 }
 
 // A key exchange that stops, a refused authentication or a security mismatch are what a wrong password looks like from the station.
-TEST_CASE("a refused or stalled key exchange, or a security mismatch, reads as a refused password") {
+TEST_CASE("a refused or stalled key exchange names the password, the security and the signal as causes") {
     for (uint8_t reason : {r::kAuthFail, r::kHandshakeTimeout, r::kFourWayTimeout, r::kNoApCompatibleSecurity, r::kNoApAuthmodeThreshold})
         CHECK(wifiFailureFor(reason) == WifiFailure::WrongPassword);
-    CHECK(std::strcmp(mm::wifiFailureText(WifiFailure::WrongPassword), "password refused: check it and the network's security") == 0);
+    CHECK(std::strcmp(mm::wifiFailureText(WifiFailure::WrongPassword), "check the password, security and signal") == 0);
 }
 
 TEST_CASE("no access point with the name reads as network not found, naming the 2.4 GHz band") {

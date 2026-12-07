@@ -40,7 +40,7 @@ inline WifiFailure wifiFailureFor(uint8_t reason) MM_NONBLOCKING {
 /// The failure in a user's words, short enough to follow a network name on one line.
 inline const char* wifiFailureText(WifiFailure f) MM_NONBLOCKING {
     switch (f) {
-        case WifiFailure::WrongPassword: return "password refused: check it and the network's security";   // a wrong password, or security the network does not match
+        case WifiFailure::WrongPassword: return "check the password, security and signal";   // a refused or stalled key exchange: a wrong password, a security mismatch or a weak signal
         case WifiFailure::NotFound:      return "network not found (2.4 GHz only)";
         case WifiFailure::NoAnswer:      return "no answer: weak signal, or lower the TX power";
         default:                         return "could not join";

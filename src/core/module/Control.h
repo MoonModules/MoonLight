@@ -16,6 +16,9 @@ namespace mm {
 
 namespace json { struct JsonDoc; struct JsonNode; }
 
+/// What sealing a stored value did: Unchanged for an empty value, the mask or one sealed already, Sealed, or Failed, which leaves plain text the caller keeps from being read.
+enum class SealOutcome : uint8_t { Unchanged, Sealed, Failed };
+
 /// Format four octets as "A.B.C.D", which sixteen bytes always fits.
 inline void formatDottedQuad(char out[16], const uint8_t ip[4]) MM_NONBLOCKING {
     mm::formatTo(out, 16, "%u.%u.%u.%u", ip[0], ip[1], ip[2], ip[3]);
@@ -92,8 +95,8 @@ struct ListSource {
 
     /// Whether a saved row carries a secret, such as a password, which a state document leaves out.
     virtual bool listHoldsSecrets() const { return false; }
-    /// Seal, in place, a plain secret saved row `row` at JSON Pointer `rowPointer` of `doc` holds, before a written file is read: true when it changed the row.
-    virtual bool sealSavedRow(json::JsonDoc& /*doc*/, const char* /*rowPointer*/, const json::JsonNode* /*row*/) const { return false; }
+    /// Seal, in place, a plain secret saved row `row` at JSON Pointer `rowPointer` of `doc` holds, before a written file is read.
+    virtual SealOutcome sealSavedRow(json::JsonDoc& /*doc*/, const json::JsonNode* /*row*/) const { return SealOutcome::Unchanged; }
 
     /// Whether this source accepts the four editing operations below.
     virtual bool isEditableList() const { return false; }
@@ -368,8 +371,8 @@ void writeControlValue(JsonSink& sink, const ControlDescriptor& c, bool saving =
 inline constexpr char kPasswordMask[] = "********";
 /// Write `secret` as the device's own file keeps it: sealed for `slot` under the device key (SecretSeal.h), `""` when empty; a seal that fails marks the document incomplete, so the save keeps the old file.
 void writeSealedSecret(JsonSink& sink, const char* slot, const char* secret);
-/// Seal a plain `value` for `slot` into `out` of `cap` bytes: false for an empty value, the mask, a value already sealed, or a seal that fails, so the caller keeps what it has.
-bool sealPlainSecret(const char* slot, const char* value, char* out, size_t cap);
+/// Seal the plain string node `node` of a parsed file in place for `slot`.
+SealOutcome sealSecretNode(json::JsonDoc& doc, const json::JsonNode* node, const char* slot);
 /// Read a stored or written secret into `out`: a sealed value opened for `slot` with the device key, plain text as it stands; false when a sealed value fails to open, `out` then empty.
 bool openStoredSecret(const char* slot, const char* value, char* out, size_t cap);
 /// Whether `json`'s `key` holds the mask, which a client writes back for "unchanged": every password write path asks it.

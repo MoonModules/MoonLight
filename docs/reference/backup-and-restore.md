@@ -28,7 +28,7 @@ What differs per device beyond its identity, such as each pole's Art-Net univers
 
 ## Passwords
 
-A restore onto the device the bundle came from writes its passwords as they are, and the device opens them. Onto another device, or one whose NVS was erased, the restore asks for the password of each saved WiFi network, writes it, and lists every other password the bundle seals (an MQTT password, say) to enter in its module. The device rejoins the network once it has the WiFi password.
+A restore onto the device the bundle came from writes its passwords as they are, and the device opens them. Onto another device, or one whose NVS was erased, the restore asks for the password of each saved WiFi network and writes it; every other sealed value (an MQTT password, say) is written as it is, the device keeps the password it holds for a value it cannot open, and the report lists it to enter in its module. The device rejoins the network once it has the WiFi password.
 
 ## Many devices alike
 

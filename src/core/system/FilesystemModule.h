@@ -90,8 +90,11 @@ public:
     /// Apply a written config file onto the running tree, so a restored backup needs no reboot.
     bool applyConfigFile(const char* path);
 
-    /// Seal in place every plain password config file `path` holds, walking it beside its module, before anything reads it: a written or older file then holds its passwords sealed. True when it rewrote the file.
-    bool sealWrittenConfig(const char* path);
+    /// Seal in place every plain password config file `path` holds, walking it beside its module, before anything reads it: Sealed when it rewrote the file, Failed when a value stays plain.
+    SealOutcome sealWrittenConfig(const char* path);
+
+    /// Remove written config file `path`, whose password could not be sealed, and save its module again from the values it runs with.
+    void discardWrittenConfig(const char* path);
 
     /// Queue a written config file, which the next tick applies on the render task.
     bool requestConfigApply(const char* path);

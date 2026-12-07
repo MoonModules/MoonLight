@@ -282,17 +282,26 @@ test("a restore onto another device asks for the WiFi network's password and lis
     assert.deepEqual(asked, ["home"]);
     const net = JSON.parse(written["/.config/NetworkModule.json"]).Network;
     assert.equal(net.WiFi.known[0].password, "typed-secret");
-    assert.equal(net.MQTT.password, "");   // another device's value, which this one cannot open
+    assert.equal(net.MQTT.password, sealed("0a1b2c3d"));   // left as it is: the device keeps its own password for a value it cannot open
     const listed = entries.filter(e => e.kind === "password");
     assert.equal(listed.length, 1);
     assert.match(listed[0].where, /MQTT\.password/);
-    assert.ok(!written["/.config/NetworkModule.json"].includes("enc1:"));
 });
 
-test("a password the restore onto another device is not given is listed too", async () => {
+test("a WiFi password the restore onto another device is not given stays as it is and is listed too", async () => {
     const written = {};
-    const { entries } = await restoreBundle(bundleOf({ "/.config/NetworkModule.json": wifiFile(sealed("0a1b2c3d")) }), deviceFetch(written, undefined, "99999999"), false, () => "");
+    const file = wifiFile(sealed("0a1b2c3d"));
+    const { entries } = await restoreBundle(bundleOf({ "/.config/NetworkModule.json": file }), deviceFetch(written, undefined, "99999999"), false, () => "");
     assert.equal(entries.filter(e => e.kind === "password").length, 2);
+    assert.equal(written["/.config/NetworkModule.json"], file);
+});
+
+test("a text value of the full sealed shape restored onto another device is left as it is and asked for by no prompt", async () => {
+    const written = {}, asked = [];
+    const file = JSON.stringify({ MoonTalk: { message: sealed("0a1b2c3d") } });
+    await restoreBundle(bundleOf({ "/.config/MoonTalkModule.json": file }), deviceFetch(written, undefined, "99999999"), false, ssid => { asked.push(ssid); return "x"; });
+    assert.equal(written["/.config/MoonTalkModule.json"], file);
+    assert.deepEqual(asked, []);
 });
 
 test("a backup with plain-text passwords, from before sealing, restores them as they are", async () => {
@@ -306,6 +315,13 @@ test("a restore whose target does not report its key check stops before writing,
     const written = {};
     await assert.rejects(restoreBundle(bundleOf({ "/.config/NetworkModule.json": wifiFile(sealed("0a1b2c3d")) }), deviceFetch(written, undefined, ""), false, () => "x"), /nothing was written/);
     assert.deepEqual(written, {});
+});
+
+test("a restore whose target does not report its key check goes through when no value is sealed, a text that only starts like one included", async () => {
+    const written = {};
+    const file = JSON.stringify({ Network: { Notes: { text: "enc1:deadbeef:notes" } } });
+    await restoreBundle(bundleOf({ "/.config/NetworkModule.json": file }), deviceFetch(written, undefined, ""), false, () => "x");
+    assert.equal(written["/.config/NetworkModule.json"], file);
 });
 
 test("a text value that only starts like a sealed one is left as it is", async () => {

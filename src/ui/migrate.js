@@ -682,40 +682,44 @@ export function cloneIdentity(files, targetFiles) {
 
 const kSealed = /^enc1:([0-9a-f]{8}):[A-Za-z0-9+/]{142}==$/;   // a stored password sealed under a device key (SecretSeal.h): its key check value, then 144 base64 characters
 
-/// The sealed passwords a parsed config file holds, each by its place and its key check value; a saved network's row named by its ssid.
-function sealedPasswords(node, at = "", out = []) {
-    if (Array.isArray(node)) node.forEach((v, i) => sealedPasswords(v, `${at}[${v && typeof v.ssid === "string" ? v.ssid : i}]`, out));
+/// The sealed values a parsed config file holds, each by its place and its key check value; a saved network's row is named by its ssid, and its password marked `wifi`.
+function sealedPasswords(node, at = "", out = [], inKnown = false) {
+    if (Array.isArray(node)) node.forEach((v, i) => sealedPasswords(v, `${at}[${v && typeof v.ssid === "string" ? v.ssid : i}]`, out, inKnown));
     else if (node && typeof node === "object") {
         for (const [k, v] of Object.entries(node)) {
             const m = typeof v === "string" ? kSealed.exec(v) : null;
-            if (m) out.push({ at: at + "." + k, holder: node, key: k, keyCheck: m[1] });
-            else sealedPasswords(v, at + "." + k, out);
+            if (m) out.push({ at: at + "." + k, holder: node, key: k, keyCheck: m[1], wifi: inKnown && k === "password" && typeof node.ssid === "string" });
+            else sealedPasswords(v, at + "." + k, out, at.endsWith(".WiFi") && k === "known");
         }
     }
     return out;
 }
 
-/// A bundle carries passwords sealed under the device it came from. Those the target opens, its key check matching, go through as they are; for another device's, `askPassword(ssid)` supplies a saved network's, and every other one is emptied and returned, to re-enter in its module. Returns the report entries.
+/// A bundle carries passwords sealed under the device it came from. Those the target opens, its key check matching, go through as they are. For another device's, `askPassword(ssid)` supplies a saved WiFi network's; every other value stays as it is, since the device keeps its own password for a value it cannot open, and is returned to re-enter in its module. Returns the report entries.
 async function restorePasswords(files, fetchFn, askPassword) {
     let keyCheck = "";
     try { keyCheck = (await (await fetchFn("/api/system")).json()).secretsKeyCheck || ""; } catch (_) {}
-    // Every sealed password would read as another device's and be emptied: stop before writing anything.
-    const anySealed = Object.entries(files).some(([p, c]) => p.startsWith("/.config/") && c.includes("enc1:"));
-    if (anySealed && !keyCheck) throw new Error("the device did not say which passwords it can open (/api/system): nothing was written, try the restore again");
-    const entries = [];
+    const sealed = [];   // each config file holding a sealed password, parsed, with those passwords
     for (const [path, content] of Object.entries(files)) {
         if (!path.startsWith("/.config/") || !content.includes("enc1:")) continue;
         let doc;
         try { doc = JSON.parse(content); } catch (_) { continue; }
-        const foreign = sealedPasswords(doc).filter(m => m.keyCheck !== keyCheck);
+        const found = sealedPasswords(doc);
+        if (found.length) sealed.push({ path, doc, found });
+    }
+    // Every sealed password would read as another device's and be emptied: stop before writing anything.
+    if (sealed.length && !keyCheck) throw new Error("the device did not say which passwords it can open (/api/system): nothing was written, try the restore again");
+    const entries = [];
+    for (const { path, doc, found } of sealed) {
+        const foreign = found.filter(m => m.keyCheck !== keyCheck);
         if (!foreign.length) continue;
+        let typedAny = false;
         for (const m of foreign) {
-            const ssid = m.key === "password" && typeof m.holder.ssid === "string" ? m.holder.ssid : "";
-            const typed = (ssid && askPassword ? await askPassword(ssid) : "") || "";   // a canceled prompt answers null
-            m.holder[m.key] = typed;   // another device's key: what the user types, or an empty password
-            if (!typed) entries.push({ kind: "password", where: path.slice("/.config/".length) + m.at, detail: "sealed by another device; enter it in its module" });
+            const typed = (m.wifi && askPassword ? await askPassword(m.holder.ssid) : "") || "";   // a canceled prompt answers null
+            if (typed) { m.holder[m.key] = typed; typedAny = true; continue; }
+            entries.push({ kind: "password", where: path.slice("/.config/".length) + m.at, detail: "sealed by another device, which keeps its own; enter it in its module if it differs" });
         }
-        files[path] = JSON.stringify(doc);
+        if (typedAny) files[path] = JSON.stringify(doc);
     }
     return entries;
 }
