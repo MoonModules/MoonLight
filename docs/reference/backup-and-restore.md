@@ -8,8 +8,6 @@ A backup is every setting a device holds in one `.json` bundle: the configuratio
 
 The browser walks the whole filesystem. Every file is byte-verified against the directory listing as it is read, with three outcomes. A file shorter than listed aborts the backup, because silent truncation is worse than no backup at all. A file longer than listed is binary rather than text, so it is skipped and named. A file that cannot be read is skipped and named too.
 
-Passwords are held sealed under the device's own key ([how](../explanation/security.md#secrets)): the bundle carries them, and only the device it came from opens them.
-
 One thing is left out on purpose: `/.hls`, the streaming encoder's scratch output, which is rewritten every second and would fill the report with skipped binaries.
 
 ## Restore or clone
@@ -25,10 +23,6 @@ Choosing a bundle asks what it is for. **Restore** puts a device back as the bac
 | the host's stored hardware address | the default device name derives from it |
 
 What differs per device beyond its identity, such as each pole's Art-Net universe start, is set after the clone, by hand or through [the HTTP API](integrating.md).
-
-## Passwords
-
-A restore onto the device the bundle came from writes its passwords as they are, and the device opens them. Onto another device, or one whose NVS was erased, the restore asks for the password of each saved WiFi network and writes it; every other sealed value (an MQTT password, say) is written as it is, the device keeps the password it holds for a value it cannot open, and the report lists it to enter in its module. The device rejoins the network once it has the WiFi password.
 
 ## Many devices alike
 

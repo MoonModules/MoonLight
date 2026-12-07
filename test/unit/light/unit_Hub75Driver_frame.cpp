@@ -281,9 +281,9 @@ TEST_CASE("Hub75Driver hands the port the transition bit its minimum refresh pic
     mm::Hub75Geometry plain;
     plain.width = kWidth; plain.height = kHeight; plain.scanRate = 16; plain.bitDepth = 6;
     CHECK(port.transitionBit == mm::hub75TransitionFor(plain, mm::kHub75PclkHz, mm::kHub75MinRefreshMax));   // the default, the top, is the fastest drive
-    // The setting applies on the next prepare, as every HUB75 control does.
-    CHECK(r->driver.affectsPrepare("minRefresh"));
+    // A setting that picks another drive applies on the next prepare, as every HUB75 control does.
     r->driver.minRefresh = 600;
+    CHECK(r->driver.affectsPrepare("minRefresh"));
     r->driver.prepare();
     mm::Hub75Geometry geo;
     geo.width = kWidth; geo.height = kHeight; geo.scanRate = 16; geo.bitDepth = 6;

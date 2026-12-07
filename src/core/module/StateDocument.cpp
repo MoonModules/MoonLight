@@ -75,12 +75,12 @@ const ControlDescriptor* controlNamed(MoonModule& m, const char* key) {
     return nullptr;
 }
 
-// A stored value, clamped to the control's bounds; true when the control changed (passwords compared plain, since each seal differs) or refused it, as another device's password, so the save writes what it runs.
+// A stored value, clamped to the control's bounds since a file an older build wrote may hold one past them; true when it changed the value.
 bool storeClamped(const ControlDescriptor& c, const char* valueJson) {
     JsonSink before, after;
-    writeControlValue(before, c, /*saving=*/true, /*sealed=*/false);
-    if (applyControlValue(c, valueJson, "value", ApplyPolicy::Clamp) != ApplyResult::Ok) return true;
-    writeControlValue(after, c, /*saving=*/true, /*sealed=*/false);
+    writeControlValue(before, c, /*saving=*/true);
+    if (applyControlValue(c, valueJson, "value", ApplyPolicy::Clamp) != ApplyResult::Ok) return false;
+    writeControlValue(after, c, /*saving=*/true);
     return std::strcmp(before.data(), after.data()) != 0;
 }
 

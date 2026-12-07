@@ -69,12 +69,13 @@ public:
         return true;
     }
 
-    /// The wire format and the scan need the bus reopened.
+    /// The wire format and the scan need the bus reopened; `minRefresh` only when it picks another drive, so a dragged dial rebuilds the peripheral a few times, not per value.
     bool affectsPrepare(const char* name) const override {
         static const char* const kReopen[] = {
             "r1", "g1", "b1", "r2", "g2", "b2", "a", "b", "c", "d", "e",
-            "clk", "lat", "oe", "scan", "bitDepth", "minRefresh", "board", "clockEdge",
+            "clk", "lat", "oe", "scan", "bitDepth", "board", "clockEdge",
         };
+        if (std::strcmp(name, "minRefresh") == 0) return !askedGeo_.valid() || pickedTransition() != openedPick_;
         return isOneOf(name, kReopen);
     }
 
@@ -113,6 +114,8 @@ public:
         if (const char* why = checkPins()) return why;
         // The frame and its descriptors take internal RAM down to the floor WiFi and the web UI need: @xref{the-frame-steps-its-depth-down-to-fit}. The transition bit is the lowest that meets `minRefresh`, raised to fit the chain.
         const uint8_t asked = geo_.bitDepth;
+        askedGeo_ = geo_;
+        openedPick_ = pickedTransition();
         const platform::Hub75Backend backend = owner_->selectedBackend();
         const Hub75Drive drive = hub75DriveFitting(geo_, frameBudget(static_cast<size_t>(geo_.width) * geo_.height * 3),
                                                    platform::hub75DescriptorBytes(backend),
@@ -136,7 +139,7 @@ public:
     const char* describe() const MM_NONBLOCKING override { return status_; }
     /// The measured refresh over the 100 Hz below which a panel's PWM flickers visibly, as a share of the refresh: 0 at or under it.
     std::optional<uint8_t> headroom() const override {
-        if (lastRefresh_ == 0xFFFF || lastRefresh_ == 0) return std::nullopt;
+        if (lastRefresh_ == kNoRefresh || lastRefresh_ == 0) return std::nullopt;
         return static_cast<uint8_t>(lastRefresh_ <= kFlickerHz ? 0 : (lastRefresh_ - kFlickerHz) * 100u / lastRefresh_);
     }
 
@@ -158,14 +161,14 @@ public:
 
     /// Publish the measured refresh rate.
     void tick1s() MM_NONBLOCKING override {
-        const uint16_t hz = platform::hub75RefreshHz(hub_);
+        const uint32_t hz = platform::hub75RefreshHz(hub_);
         if (hz == lastRefresh_) return;      // a changed value alone re-serializes on the 1 Hz tick
         lastRefresh_ = hz;
-        mm::formatTo(refreshStr_, sizeof(refreshStr_), "%u Hz", hz);
+        mm::formatTo(refreshStr_, sizeof(refreshStr_), "%lu Hz", static_cast<unsigned long>(hz));
     }
 
     /// Stop the scan and release the panel's peripheral.
-    void close() override { platform::hub75Deinit(hub_); dmaBytes_ = 0; lastRefresh_ = 0xFFFF; warning_[0] = '\0'; }   // a stopped panel measures no refresh
+    void close() override { platform::hub75Deinit(hub_); dmaBytes_ = 0; lastRefresh_ = kNoRefresh; warning_[0] = '\0'; askedGeo_ = {}; }   // a stopped panel measures no refresh
 
     /// The block the selected backend drives, as the select names it, since claiming the wrong one frees a live block and holds a free one.
     LedHwBlock hwBlock() const override {
@@ -239,7 +242,7 @@ private:
         return nullptr;
     }
 
-    /// Populate running status and warnings (stepped-down depth and non-plain-row panels). The status keeps the wall's form and adds the refresh the drive computes and the duty it lights, so `64x64, 1/32 scan, 8-bit, 1,210 Hz, 91% duty (LCD_CAM)`.
+    /// Populate running status and warnings (stepped-down depth and non-plain-row panels). The status keeps the wall's form and adds the refresh the drive computes and the duty it lights, so `64x64, 1/32 scan, 8-bit, 1,085 Hz, 44% duty (LCD_CAM)`.
     void formatStatus(const DerivedWall& wall, uint8_t fits, uint8_t asked) {
         detail::Text s{status_, sizeof(status_)};
         if (wall.panelsPerLane > 1)
@@ -392,6 +395,11 @@ private:
     /// Whether the selected backend repeats planes, which gives `minRefresh` its meaning: LCD_CAM does, Parlio cannot.
     bool repeatsPlanes() const { return owner_->selectedBackend() == platform::Hub75Backend::LcdCam; }
 
+    /// The transition bit `minRefresh` picks for the wall the bus opened with, before the fit; 0 while none is open.
+    uint8_t pickedTransition() const {
+        return askedGeo_.valid() ? hub75TransitionFor(askedGeo_, repeatsPlanes() ? kHub75PclkHz : 0, owner_->minRefresh) : 0;
+    }
+
     /// Convert a Pin control's value to the platform seam's pin type; -1 for unset becomes 0xFFFF, since a P4 GPIO number can exceed int8_t's range.
     static uint16_t toPin(int8_t p) {
         return p < 0 ? 0xFFFF : static_cast<uint16_t>(p);
@@ -399,9 +407,12 @@ private:
 
     platform::Hub75Handle hub_{};
     Hub75Geometry geo_{};
+    Hub75Geometry askedGeo_{};   ///< the wall at the asked depth, which the dial's pick reads
+    uint8_t openedPick_ = 0;     ///< the dial's pick the bus opened with
     size_t dmaBytes_ = 0;                          ///< the open frame's bytes, 0 while closed
     static constexpr uint16_t kFlickerHz = 100;   ///< the refresh under which an LED's PWM reads as flicker to the eye
-    uint16_t lastRefresh_ = 0xFFFF;      // 0xFFFF, so the first real 0 still publishes
+    static constexpr uint32_t kNoRefresh = UINT32_MAX;
+    uint32_t lastRefresh_ = kNoRefresh;  // none measured, so the first real 0 still publishes
     char status_[256] = {};
     char warning_[256] = {};        ///< stepped-down depth and/or walk warning, empty when healthy
     char refreshStr_[16] = {};

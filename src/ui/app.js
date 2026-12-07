@@ -1450,8 +1450,8 @@ function scrollableStrip(strip, key) {
 //
 // A native confirm() is the one box in this UI that cannot be styled, and it looked it: a white system panel over a dark card.
 // This is the same native <dialog> the file editor uses, so Esc and the backdrop close it for free.
-// `lines` are paragraphs, each a string or a node; the last is muted when `calm` is set; `focus` takes the keyboard focus, the go button by default. Resolves true for the go button, false for anything else.
-function askInDialog({ title, lines, go, calm = false, focus = null }) {
+// `lines` are paragraphs, each a string or a node; the last is muted when `calm` is set. Resolves true for the go button, false for anything else.
+function askInDialog({ title, lines, go, calm = false }) {
     return new Promise((resolve) => {
         const dlg = document.createElement("dialog");
         dlg.className = "mb-ask";
@@ -1482,26 +1482,8 @@ function askInDialog({ title, lines, go, calm = false, focus = null }) {
         dlg.append(h, ...paras, row);
         document.body.appendChild(dlg);
         dlg.showModal();
-        (focus || goBtn).focus();
+        goBtn.focus();
     });
-}
-
-// Ask for a password in a concealed field with a Show toggle, as the password control is; resolves the text, or "" when canceled. Enter is the go button.
-async function askPassword(title, text) {
-    const field = document.createElement("input");
-    field.type = "password";
-    field.autocomplete = "new-password";
-    const show = document.createElement("input");
-    show.type = "checkbox";
-    show.addEventListener("change", () => { field.type = show.checked ? "text" : "password"; });
-    const reveal = document.createElement("label");
-    reveal.append(show, " Show");
-    field.addEventListener("keydown", e => {
-        if (e.key !== "Enter" || e.isComposing) return;   // Enter that confirms an IME composition stays the IME's
-        e.preventDefault();
-        field.closest("dialog").querySelector(".mb-ask-go").click();
-    });
-    return (await askInDialog({ title, lines: [text, field, reveal], go: "OK", focus: field })) ? field.value : "";
 }
 
 // Ask before installing a MoonBase: what is at stake is the few seconds the device has no recovery image.
@@ -7399,7 +7381,7 @@ function renderFileManager(mod, host) {
     const bakBtn = document.createElement("button");
     bakBtn.className = "fm-tool fm-tool--icon";
     bakBtn.textContent = "⤓";
-    bakBtn.title = "Backup device config, download every file (config, scripts, presets) as one JSON bundle. Passwords are sealed to this device; a restore onto another device asks for the WiFi password.";
+    bakBtn.title = "Backup device config, download every file (config, scripts, presets) as one JSON bundle. Keep it private: it contains the WiFi password.";
     bakBtn.addEventListener("click", async () => {
         bakBtn.disabled = true;
         bakBtn.textContent = "…";   // the walk takes seconds; show work in progress at once
@@ -7708,7 +7690,7 @@ async function fmRestoreConfig(file, refresh) {
     const bundle = JSON.parse(await file.text());
     const clone = await fmAskRestoreOrClone(bundle);
     if (clone === undefined) return;   // canceled
-    const { entries, hasNetwork } = await restoreBundle(bundle, fetch, clone, ssid => askPassword(`WiFi password for "${ssid}"`, "The backup's password for this network was sealed by another device. Enter it, or cancel to keep the password this device holds for it."));
+    const { entries, hasNetwork } = await restoreBundle(bundle, fetch, clone);
     fmShowRestoreReport(entries, refresh, hasNetwork);
 }
 

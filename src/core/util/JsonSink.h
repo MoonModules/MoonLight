@@ -101,10 +101,8 @@ public:
     /// Bytes appended so far in any mode, a socket's included, which `size()` cannot tell: whether a writer wrote anything.
     size_t written() const { return written_; }
 
-    /// Whether a write was refused for want of capacity, or a writer marked the document incomplete, which keeps it from being saved.
+    /// Whether a write was refused for want of capacity, which makes the document incomplete.
     bool overflowed() const { return overflowed_; }
-    /// Mark the document incomplete, as a writer does that could not write its value (a password it could not seal): a save then keeps the file it has.
-    void markIncomplete() { overflowed_ = true; }
 
     /// Which single option a palette call wants, the default meaning the whole set: it rides here because the callback takes only a sink, the one channel into the light domain.
     int nameIndex() const { return nameIndex_; }

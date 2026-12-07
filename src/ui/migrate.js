@@ -680,54 +680,10 @@ export function cloneIdentity(files, targetFiles) {
     return { files: out, report };
 }
 
-const kSealed = /^enc1:([0-9a-f]{8}):[A-Za-z0-9+/]{142}==$/;   // a stored password sealed under a device key (SecretSeal.h): its key check value, then 144 base64 characters
-
-/// The sealed values a parsed config file holds, each by its place and its key check value; a saved network's row is named by its ssid, and its password marked `wifi`.
-function sealedPasswords(node, at = "", out = [], inKnown = false) {
-    if (Array.isArray(node)) node.forEach((v, i) => sealedPasswords(v, `${at}[${v && typeof v.ssid === "string" ? v.ssid : i}]`, out, inKnown));
-    else if (node && typeof node === "object") {
-        for (const [k, v] of Object.entries(node)) {
-            const m = typeof v === "string" ? kSealed.exec(v) : null;
-            if (m) out.push({ at: at + "." + k, holder: node, key: k, keyCheck: m[1], wifi: inKnown && k === "password" && typeof node.ssid === "string" });
-            else sealedPasswords(v, at + "." + k, out, at.endsWith(".WiFi") && k === "known");
-        }
-    }
-    return out;
-}
-
-/// A bundle carries passwords sealed under the device it came from. Those the target opens, its key check matching, go through as they are. For another device's, `askPassword(ssid)` supplies a saved WiFi network's; every other value stays as it is, since the device keeps its own password for a value it cannot open, and is returned to re-enter in its module. Returns the report entries.
-async function restorePasswords(files, fetchFn, askPassword) {
-    let keyCheck = "";
-    try { keyCheck = (await (await fetchFn("/api/system")).json()).secretsKeyCheck || ""; } catch (_) {}
-    const sealed = [];   // each config file holding a sealed password, parsed, with those passwords
-    for (const [path, content] of Object.entries(files)) {
-        if (!path.startsWith("/.config/") || !content.includes("enc1:")) continue;
-        let doc;
-        try { doc = JSON.parse(content); } catch (_) { continue; }
-        const found = sealedPasswords(doc);
-        if (found.length) sealed.push({ path, doc, found });
-    }
-    // Every sealed password would read as another device's and be emptied: stop before writing anything.
-    if (sealed.length && !keyCheck) throw new Error("the device did not say which passwords it can open (/api/system): nothing was written, try the restore again");
-    const entries = [];
-    for (const { path, doc, found } of sealed) {
-        const foreign = found.filter(m => m.keyCheck !== keyCheck);
-        if (!foreign.length) continue;
-        let typedAny = false;
-        for (const m of foreign) {
-            const typed = (m.wifi && askPassword ? await askPassword(m.holder.ssid) : "") || "";   // a canceled prompt answers null
-            if (typed) { m.holder[m.key] = typed; typedAny = true; continue; }
-            entries.push({ kind: "password", where: path.slice("/.config/".length) + m.at, detail: "sealed by another device, which keeps its own; enter it in its module if it differs" });
-        }
-        if (typedAny) files[path] = JSON.stringify(doc);
-    }
-    return entries;
-}
-
 /// Restore a backup bundle onto a device through `fetchFn`, the browser's fetch or a test's against a host: migrate, write, report.
-/// `clone` keeps the target's identity (cloneIdentity) instead of restoring the backup's. `askPassword(ssid)` supplies the password of a saved network the device holds none for.
+/// `clone` keeps the target's identity (cloneIdentity) instead of restoring the backup's.
 /// Returns {entries, hasNetwork}: the report's entries, and whether a network file waits for the next boot.
-export async function restoreBundle(bundle, fetchFn, clone = false, askPassword = null) {
+export async function restoreBundle(bundle, fetchFn, clone = false) {
     // Restore is the one supported upgrade path, so it reads the format the previous name wrote as well as its own.
     const kBackupFormats = ["MoonLight-config-backup", "projectMM-config-backup"];   // a bundle already saved carries the name it was saved under
     if (!kBackupFormats.includes(bundle.format) || !bundle.files) {
@@ -756,7 +712,6 @@ export async function restoreBundle(bundle, fetchFn, clone = false, askPassword 
         files = cloned.files;
         report.push(...cloned.report);
     }
-    report.push(...await restorePasswords(files, fetchFn, askPassword));
     // Directories before files (mkdir is non-recursive); existing dirs answer 500, harmless.
     for (const dir of restoreDirs(files)) {
         await fetchFn("/api/dir?path=" + encodeURIComponent(dir), { method: "POST", body: "" }).catch(() => {});

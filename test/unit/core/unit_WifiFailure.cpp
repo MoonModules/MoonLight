@@ -42,3 +42,8 @@ TEST_CASE("every failure's words fit beside the longest network name in MoonBase
     for (WifiFailure f : {WifiFailure::None, WifiFailure::WrongPassword, WifiFailure::NotFound, WifiFailure::NoAnswer, WifiFailure::Other})
         CHECK(std::strlen("WiFi : ") + 32 + std::strlen(mm::wifiFailureText(f)) < 96);
 }
+
+// The station's own stop ends with a leave, which would replace the network's verdict on MoonBase's page.
+TEST_CASE("a deliberate leave reads as no failure, so a handler keeps the verdict it had") {
+    CHECK(wifiFailureFor(r::kAssocLeave) == WifiFailure::None);
+}

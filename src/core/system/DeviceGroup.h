@@ -92,7 +92,7 @@ public:
     void writeListRow(JsonSink& sink, ListRow row) const override;
 
     /// A member as the saved file keeps it: its MAC, its name, its stamp and whether it was removed.
-    void writeListRowSaved(JsonSink& sink, ListRow row, bool sealed) const override;
+    void writeListRowSaved(JsonSink& sink, ListRow row) const override;
 
     /// Saved rows include the removed members, which keep a late copy from adding them back.
     ListRow listSavedRowCount() const override { return count_; }

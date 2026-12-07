@@ -403,13 +403,14 @@ paths:
     get:
       tags: [Files]
       operationId: readFile
-      summary: One file's contents as stored; a module's `/.config` file holds its passwords sealed under the device key.
+      summary: One file's contents; `/.config` answers 403 to a client on the access point.
       responses:
         "200":
           description: The file's bytes.
           content:
             text/plain: {}
         "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "500": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
@@ -417,7 +418,7 @@ paths:
     post:
       tags: [Files]
       operationId: writeFile
-      summary: Writes a file atomically, as large as the destination has room for, up to 4 GiB; a written `/.config` file applies live, a module that applies at boot (Network, Ethernet) at the next boot; write passwords as the file holds them, sealed, or as text.
+      summary: Writes a file atomically, as large as the destination has room for, up to 4 GiB; a written `/.config` file applies live, a module that applies at boot (Network, Ethernet) at the next boot.
       requestBody:
         required: true
         content:
@@ -815,7 +816,6 @@ components:
         version: { type: string, description: The firmware version. }
         build: { type: string, description: The build id. }
         firmware: { type: string, description: "The firmware variant, which names its image firmware-<firmware>-v<version>.bin: a board's variant, or a host's host-<os>-<arch>." }
-        secretsKeyCheck: { type: string, description: "The device key's check value, 8 hex characters, which a sealed password carries too: a restore keeps the passwords whose value matches and asks for the others." }
         update:
           type: string
           enum: [self, container, manual]

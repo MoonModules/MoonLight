@@ -3,7 +3,6 @@
 /// Public surface and class layout live in HttpServerModule.h, so implementation edits do not cascade-recompile every TU including the header. The state wire lives in HttpServerState.cpp and the WLED shim in HttpServerWled.cpp.
 
 #include "core/system/HttpServerModule.h"
-#include "core/util/SecretSeal.h"   // keyCheck: /api/system names the device key's check value
 
 #include "core/module/Scheduler.h"
 #include "core/module/StateDocument.h"   // PATCH /api/state applies a document through it
@@ -240,7 +239,10 @@ bool HttpServerModule::driveUpload(FileTransfer& t, uint32_t now) {
             finishTransfer(t, true);
             return false;
         }
-        commitUpload(t);
+        const bool ok = platform::fsWriteStreamClose(t.wstream, true);
+        if (ok) applyFileChanged(uploadPath(t));   // the write succeeded, so what was built from it may be stale
+        sendResponse(t.conn, ok ? 200 : 500, "application/json",
+                    ok ? "{\"ok\":true}" : "{\"error\":\"write failed\"}");
         finishTransfer(t, true);
         return false;
     }
@@ -869,6 +871,12 @@ void HttpServerModule::handleRemoveEntry(platform::TcpConnection& conn, const ch
 // A download resumes in a send slot a chunk per tick, NUL-safe. The slot is claimed and the file opened before the header. A busy slot, a missing buffer or a failed open answers 503, 507 or 500, never a 200 with no body.
 void HttpServerModule::streamFsFile(platform::TcpConnection& conn, const char* path,
                                     const char* mime, const char* extraHeaders) {
+    // The saved config holds the passwords in plain text, which a client on the device's own access point does not see: it has not shown it knows the network's password.
+    uint8_t peer[4] = {};
+    if (std::strstr(path, "/.config") && conn.peerIPv4(peer) && captive::fromAccessPoint(peer)) {
+        sendResponse(conn, 403, "application/json", "{\"error\":\"config files are not served through the access point\"}");
+        return;
+    }
     const int64_t size = platform::fsSize(path);
     if (size < 0) { sendResponse(conn, 404, "application/json", "{\"error\":\"not found\"}"); return; }
     if (uploadWaiting(path)) { sendResponse(conn, 503, "application/json", "{\"error\":\"the file is being replaced, retry\"}"); return; }
@@ -1014,33 +1022,18 @@ void HttpServerModule::handleWriteFile(platform::TcpConnection& conn, const char
     startUpload(conn, path, initialBody, initialLen, contentLen);
 }
 
-void HttpServerModule::commitUpload(FileTransfer& t) {
-    const bool written = platform::fsWriteStreamClose(t.wstream, true);
-    const bool ok = written && applyFileChanged(uploadPath(t));   // the write succeeded, so what was built from it may be stale
-    const char* body = ok ? "{\"ok\":true}" : written ? "{\"error\":\"a password in the file could not be sealed: not kept\"}" : "{\"error\":\"write failed\"}";
-    sendResponse(t.conn, ok ? 200 : 500, "application/json", body);
-}
-
 // See the header for WHY this exists and why it is whole-tree. Here is only the how.
-bool HttpServerModule::applyFileChanged(const char* path) {
-    // A written /.config/<Type>.json is sealed before anything reads it back, else removed (fail closed), then applies live, queued for the render task: setup() here crashed the ESP32.
-    if (auto* fs = FilesystemModule::instance()) {
-        if (fs->sealWrittenConfig(path) == SealOutcome::Failed) {
-            fs->discardWrittenConfig(path);
-            std::printf("HttpServer: %s holds a password that could not be sealed: not kept\n", path);
-            return false;
-        }
-        fs->requestConfigApply(path);
-    }
+void HttpServerModule::applyFileChanged(const char* path) {
+    // A written /.config/<Type>.json applies live, queued for the render task: setup() here crashed the ESP32 and a network apply could cut the socket before the response.
+    if (auto* fs = FilesystemModule::instance()) fs->requestConfigApply(path);
     // A user script of a name the firmware also ships is a fork; record its origin here, where every writer passes, so the binding can flag an updated shipped copy.
     moonlive::noteForkedFrom(path);
     // A script that landed leaves the missing list here, not at a compile that may never come.
     moonlive::noteScriptLanded(path);
-    if (!scheduler_) return true;
+    if (!scheduler_) return;
     scheduler_->notifyFileChanged(path);
     // requestPrepareTree, never prepareTree: the flag is consumed at the frame boundary, so a multi-file upload costs one sweep.
     scheduler_->requestPrepareTree();
-    return true;
 }
 
 // Why `target` cannot take an image now, or null when it can, before otaBegin, which stays the real guard; a running MoonBase is the slot it would write.
@@ -1434,12 +1427,6 @@ void HttpServerModule::serveSystem(platform::TcpConnection& conn) {
     JsonSink sink(conn);
     // version, build and firmware first, what a peer's map reads; maxBlockBytes is internal-only, since all-memory reports ~8 MB on PSRAM boards. A byte count carries its unit in its name (AIP-140), as tickTimeUs does.
     sink.appendf("{\"version\":\"%s\",\"build\":\"%s\",\"firmware\":\"%s\",", kVersion, kBuildId, kFirmwareName);
-    // The device key's check value, so a restore tells which stored passwords this device opens: a textbook KCV, four keystream bytes, too few to rebuild the key.
-    uint8_t key[32];
-    char kcv[9] = {};
-    if (platform::deviceSecretKey(key)) seal::keyCheck(key, kcv);
-    seal::detail::wipe(key, sizeof(key));
-    sink.appendf("\"secretsKeyCheck\":\"%s\",", kcv);
     writeDeviceSummary(sink);
     sink.appendf(
         "\"fps\":%u,\"tickTimeUs\":%u,\"freeHeapBytes\":%u,\"freeInternalBytes\":%u,\"maxBlockBytes\":%u,\"maxExecBytes\":%u,"

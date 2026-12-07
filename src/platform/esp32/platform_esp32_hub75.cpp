@@ -88,6 +88,7 @@ struct Hub75State : platform::InternalRamObject {
 #endif
 #if MM_HUB75_PARLIO
     parlio_tx_unit_handle_t parlio = nullptr;
+    gpio_num_t parlioOe = GPIO_NUM_NC;     // held inactive after teardown, which leaves every data pin floating
 #endif
     uint8_t* frame = nullptr;
     size_t   frameBytes = 0;
@@ -95,8 +96,9 @@ struct Hub75State : platform::InternalRamObject {
     std::atomic<bool> running{false};
     // Scans counted by the completion callback, so refresh is measured rather than calculated; atomic, as it crosses from the interrupt to the status tick.
     std::atomic<uint32_t> scans{0};
+    uint32_t lapsPerEof = 1;               // laps the chain holds, each end-of-chain interrupt counting that many scans
     uint32_t windowStartUs = 0;
-    std::atomic<uint16_t> refreshHz{0};
+    std::atomic<uint32_t> refreshHz{0};
 };
 
 // A panel is lit only while clocked: both backends loop the buffer on their own, so their callbacks only count a finished scan.
@@ -105,7 +107,7 @@ struct Hub75State : platform::InternalRamObject {
 bool IRAM_ATTR hub75EofCb(gdma_channel_handle_t, gdma_event_data_t*, void* ctx) {
     auto* st = static_cast<Hub75State*>(ctx);
     if (!st || !st->running.load(std::memory_order_acquire)) return false;
-    st->scans.fetch_add(1, std::memory_order_relaxed);
+    st->scans.fetch_add(st->lapsPerEof, std::memory_order_relaxed);
     return false;
 }
 #endif
@@ -132,6 +134,11 @@ void destroyState(Hub75State* st) {
     if (st->parlio) {
         parlio_tx_unit_disable(st->parlio);
         parlio_del_tx_unit(st->parlio);
+        // The delete disables every data pin's output, so OE would float and a row could stay lit: it is driven inactive, high, as the inverted signal idled it.
+        if (st->parlioOe != GPIO_NUM_NC) {
+            gpio_set_direction(st->parlioOe, GPIO_MODE_OUTPUT);
+            gpio_set_level(st->parlioOe, 1);
+        }
     }
 #endif
     if (st->frame) freeCaps(st->frame);
@@ -278,6 +285,7 @@ bool hub75Init(Hub75Handle& h, Hub75Backend backend, const Hub75Pins& pins, cons
             return false;
         }
         invertOe(busPins[kOeLane], soc_parlio_signals[0].tx_units[0].data_sigs[kOeLane]);
+        st->parlioOe = busPins[kOeLane];
         parlio_tx_event_callbacks_t cbs = {};
         cbs.on_trans_done = hub75ParlioDoneCb;
         parlio_tx_unit_register_event_callbacks(st->parlio, &cbs, st);
@@ -324,7 +332,8 @@ bool hub75Init(Hub75Handle& h, Hub75Backend backend, const Hub75Pins& pins, cons
         return false;
     }
     const size_t mountBytes = lcdcam::roundToDma(frameBytesPre, align);
-    const size_t nodes = mm::hub75ChainNodes(geo, align);
+    st->lapsPerEof = mm::hub75LapsPerEof(geo, kPclkHz);
+    const size_t nodes = mm::hub75ChainNodes(geo, align) * st->lapsPerEof;
     // One node per chunk and exactly that many in the list: a mount past the pool wraps silently.
     if (nodes == 0 || !lcdcam::newLinkList(st->lcd, nodes)) {
         g_lastError = "the LCD DMA chain would not build: lower the bit depth";
@@ -333,19 +342,13 @@ bool hub75Init(Hub75Handle& h, Hub75Backend backend, const Hub75Pins& pins, cons
     }
     bool mounted = true;
     size_t node = 0;
-    mm::hub75ForEachRun(geo, [&](size_t offset, size_t bytes) {
-        const mm::Hub75Chunks cut = mm::hub75Chunks(bytes, mm::kHub75NodeMaxBytes, align);
-        for (size_t k = 0; k < cut.count && mounted; k++, node++) {
-            const size_t start = offset + k * cut.chunk;
-            const bool last = (node == nodes - 1);
-            gdma_buffer_mount_config_t mount = {};
-            mount.buffer = st->frame + start;
-            // The frame's last node reads on to the aligned end of the allocation, the zero pad idling dark.
-            mount.length = last ? mountBytes - start : (bytes - k * cut.chunk < cut.chunk ? bytes - k * cut.chunk : cut.chunk);
-            mount.flags.mark_eof = last;   // one scan counted per lap
-            mount.flags.mark_final = last ? GDMA_FINAL_LINK_TO_HEAD : GDMA_FINAL_LINK_TO_DEFAULT;
-            mounted = gdma_link_mount_buffers(st->lcd.link, static_cast<int>(node), &mount, 1, nullptr) == ESP_OK;
-        }
+    mm::hub75ForEachNode(geo, align, mountBytes, st->lapsPerEof, [&](size_t start, size_t length, bool final) {
+        gdma_buffer_mount_config_t mount = {};
+        mount.buffer = st->frame + start;
+        mount.length = length;
+        mount.flags.mark_eof = final;   // one interrupt per chain, counting its laps
+        mount.flags.mark_final = final ? GDMA_FINAL_LINK_TO_HEAD : GDMA_FINAL_LINK_TO_DEFAULT;
+        mounted = mounted && gdma_link_mount_buffers(st->lcd.link, static_cast<int>(node++), &mount, 1, nullptr) == ESP_OK;
     });
     if (!mounted) {
         g_lastError = "the LCD DMA chain would not mount";
@@ -421,7 +424,7 @@ bool hub75Start(Hub75Handle& h) {
     return ok;
 }
 
-uint16_t hub75RefreshHz(const Hub75Handle& h) MM_NONBLOCKING {
+uint32_t hub75RefreshHz(const Hub75Handle& h) MM_NONBLOCKING {
     auto* st = static_cast<Hub75State*>(h.impl);
     if (!st || !st->running.load(std::memory_order_acquire)) return 0;
     // Averaged over a ~1 s window, recomputed on read. Cheap enough for a 1 Hz status poll, and it keeps the ISR down to one increment.
@@ -429,9 +432,7 @@ uint16_t hub75RefreshHz(const Hub75Handle& h) MM_NONBLOCKING {
     const uint32_t elapsed = now - st->windowStartUs;
     if (elapsed >= 1'000'000u) {
         const uint32_t scans = st->scans.exchange(0, std::memory_order_relaxed);
-        st->refreshHz.store(static_cast<uint16_t>(
-            (static_cast<uint64_t>(scans) * 1'000'000u) / elapsed),
-            std::memory_order_relaxed);
+        st->refreshHz.store(static_cast<uint32_t>((static_cast<uint64_t>(scans) * 1'000'000u) / elapsed), std::memory_order_relaxed);
         st->windowStartUs = now;
     }
     return st->refreshHz.load(std::memory_order_relaxed);
@@ -463,7 +464,7 @@ bool hub75Init(Hub75Handle&, Hub75Backend, const Hub75Pins&, const Hub75Geometry
 uint8_t* hub75Buffer(const Hub75Handle&) MM_NONBLOCKING { return nullptr; }
 void hub75Commit(Hub75Handle&) MM_NONBLOCKING {}
 bool hub75Start(Hub75Handle&) { return false; }
-uint16_t hub75RefreshHz(const Hub75Handle&) MM_NONBLOCKING { return 0; }
+uint32_t hub75RefreshHz(const Hub75Handle&) MM_NONBLOCKING { return 0; }
 const char* hub75Backend(const Hub75Handle&) { return nullptr; }
 void hub75Deinit(Hub75Handle&) {}
 

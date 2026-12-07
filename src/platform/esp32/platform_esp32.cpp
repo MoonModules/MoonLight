@@ -77,8 +77,6 @@
 /// Below that the filter drops unwanted multicast in hardware, at no cost.
 
 #include "platform/platform.h"
-#include "bootloader_random.h"   // bootloader_random_enable: entropy for the device key where no radio runs
-#include "core/util/FirmwareImage.h"   // kSecretKeyNvsNamespace: the key's NVS names, shared with MoonBase
 #include <netinet/tcp.h>   // TCP_NODELAY on an accepted connection
 
 #include "esp_timer.h"
@@ -91,7 +89,6 @@
 #include "esp_chip_info.h"
 #include "esp_cpu.h"       // esp_cpu_get_cycle_count: the cycleCount() seam
 #include "esp_mac.h"
-#include "esp_random.h"   // esp_fill_random: randomBytes
 #include "esp_idf_version.h"
 #include "esp_partition.h"
 #include "esp_ota_ops.h"     // for esp_ota_get_running_partition (sysInfo)
@@ -247,40 +244,6 @@ void reboot() {
 
 void getMacAddress(uint8_t mac[6]) {
     esp_efuse_mac_get_default(mac);
-}
-
-static bool radioRunning();   // below, beside the radio's own state
-
-bool randomBytes(uint8_t* out, size_t n) {
-    // True random only beside an entropy source: the radio, else (a P4, Ethernet only, before WiFi starts) the bootloader's SAR ADC source for this one draw, so a nonce repeats across reboots no more than the key does.
-    const bool radio = radioRunning();
-    if (!radio) bootloader_random_enable();
-    esp_fill_random(out, n);
-    if (!radio) bootloader_random_disable();
-    return true;
-}
-
-bool deviceSecretKey(uint8_t out[32]) {
-    // One 32-byte blob in NVS, outside the LittleFS partition the file API serves: made on first use, then cached.
-    static uint8_t key[32];
-    static bool ready = false;
-    static std::mutex lock;
-    std::lock_guard<std::mutex> guard(lock);
-    if (!ready) {
-        nvs_handle_t h;
-        if (nvs_open(firmware::kSecretKeyNvsNamespace, NVS_READWRITE, &h) != ESP_OK) return false;
-        size_t len = sizeof(key);
-        const esp_err_t got = nvs_get_blob(h, firmware::kSecretKeyNvsBlob, key, &len);
-        // Only a missing key is made: any other failure keeps the stored one rather than lose every password sealed under it.
-        if (got == ESP_ERR_NVS_NOT_FOUND)
-            ready = randomBytes(key, sizeof(key)) && nvs_set_blob(h, firmware::kSecretKeyNvsBlob, key, sizeof(key)) == ESP_OK && nvs_commit(h) == ESP_OK;
-        else
-            ready = got == ESP_OK && len == sizeof(key);
-        nvs_close(h);
-        if (!ready) return false;
-    }
-    std::memcpy(out, key, sizeof(key));
-    return true;
 }
 
 bool arpLookup(const uint8_t ip[4], uint8_t mac[6]) {
@@ -740,15 +703,6 @@ static esp_netif_t* staNetif_ = nullptr;
 static esp_netif_t* apNetif_ = nullptr;
 static bool wifiInitDone_ = false;
 #endif
-
-// The radio counts as running once a station or the access point is set up, which the scheduler's ticks do in turn with every caller of randomBytes; a chip or build with no radio has none.
-static bool radioRunning() {
-#if defined(MM_NO_WIFI) || !defined(SOC_WIFI_SUPPORTED) || !SOC_WIFI_SUPPORTED
-    return false;
-#else
-    return wifiStaActive_ || wifiApActive_;
-#endif
-}
 
 static void ensureNetifInit() {
     if (!netifInitDone_) {
@@ -1300,7 +1254,7 @@ static std::atomic<bool> scanDone_{false};
 static std::atomic<uint8_t> staFailure_{0};
 
 // The shared mapping names the reasons by number, so a host test reads them; the radio's own enum pins each one.
-static_assert(wifireason::kAuthExpire == WIFI_REASON_AUTH_EXPIRE && wifireason::kFourWayTimeout == WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT
+static_assert(wifireason::kAuthExpire == WIFI_REASON_AUTH_EXPIRE && wifireason::kAssocLeave == WIFI_REASON_ASSOC_LEAVE && wifireason::kFourWayTimeout == WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT
               && wifireason::kBeaconTimeout == WIFI_REASON_BEACON_TIMEOUT && wifireason::kNoApFound == WIFI_REASON_NO_AP_FOUND
               && wifireason::kAuthFail == WIFI_REASON_AUTH_FAIL && wifireason::kHandshakeTimeout == WIFI_REASON_HANDSHAKE_TIMEOUT
               && wifireason::kConnectionFail == WIFI_REASON_CONNECTION_FAIL
@@ -1328,7 +1282,7 @@ static void wifiEventHandler(void* /*arg*/, esp_event_base_t base,
                 const auto* dev = static_cast<wifi_event_sta_disconnected_t*>(data);
                 const uint8_t r = dev ? dev->reason : 0;
                 // The device left on purpose: no failure and no reconnect, even when this lands after the next join began.
-                if (r == WIFI_REASON_ASSOC_LEAVE) {
+                if (wifiFailureFor(r) == WifiFailure::None) {
                     ESP_LOGI(NET_TAG, "WiFi STA disconnected");
                     return;
                 }

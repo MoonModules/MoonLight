@@ -14,11 +14,6 @@
 
 namespace mm {
 
-namespace json { struct JsonDoc; struct JsonNode; }
-
-/// What sealing a stored value did: Unchanged for an empty value, the mask or one sealed already, Sealed, or Failed, which leaves plain text the caller keeps from being read.
-enum class SealOutcome : uint8_t { Unchanged, Sealed, Failed };
-
 /// Format four octets as "A.B.C.D", which sixteen bytes always fits.
 inline void formatDottedQuad(char out[16], const uint8_t ip[4]) MM_NONBLOCKING {
     mm::formatTo(out, 16, "%u.%u.%u.%u", ip[0], ip[1], ip[2], ip[3]);
@@ -77,8 +72,8 @@ struct ListSource {
     virtual ListRow listRowCount() const = 0;
     /// Append one row's summary, the fields a collapsed row shows.
     virtual void writeListRow(JsonSink& sink, ListRow row) const = 0;
-    /// Append one row as the saved file keeps it, which by default is the summary; a source whose collapsed row shows less saves more here. `sealed` false writes a password plain, for an in-memory comparison only.
-    virtual void writeListRowSaved(JsonSink& sink, ListRow row, bool /*sealed*/) const { writeListRow(sink, row); }
+    /// Append one row as the saved file keeps it, which by default is the summary; a source whose collapsed row shows less saves more here.
+    virtual void writeListRowSaved(JsonSink& sink, ListRow row) const { writeListRow(sink, row); }
     /// How many rows the saved file keeps, which may be more than the list shows: a removed row kept as a marker.
     virtual ListRow listSavedRowCount() const { return listRowCount(); }
     /// Append one row's detail, which by default repeats the summary.
@@ -95,8 +90,6 @@ struct ListSource {
 
     /// Whether a saved row carries a secret, such as a password, which a state document leaves out.
     virtual bool listHoldsSecrets() const { return false; }
-    /// Seal, in place, a plain secret saved row `row` at JSON Pointer `rowPointer` of `doc` holds, before a written file is read.
-    virtual SealOutcome sealSavedRow(json::JsonDoc& /*doc*/, const json::JsonNode* /*row*/) const { return SealOutcome::Unchanged; }
 
     /// Whether this source accepts the four editing operations below.
     virtual bool isEditableList() const { return false; }
@@ -364,17 +357,11 @@ bool isPersistable(const ControlDescriptor& c);
 /// Whether the types route should emit a default for this type, which a secret declines.
 bool hasDefault(ControlType t);
 
-/// Append the value fragment alone, the caller composing the wrapper around it; `saving` writes the form the saved file keeps, its passwords sealed, or plain with `sealed` false for a comparison that stays in memory.
-void writeControlValue(JsonSink& sink, const ControlDescriptor& c, bool saving = false, bool sealed = true);
+/// Append the value fragment alone, the caller composing the wrapper around it; `saving` writes the form the saved file keeps.
+void writeControlValue(JsonSink& sink, const ControlDescriptor& c, bool saving = false);
 
 /// The text a password is shown as: eight asterisks. Written back it means "unchanged".
 inline constexpr char kPasswordMask[] = "********";
-/// Write `secret` as the device's own file keeps it: sealed for `slot` under the device key (SecretSeal.h), `""` when empty; a seal that fails marks the document incomplete, so the save keeps the old file.
-void writeSealedSecret(JsonSink& sink, const char* slot, const char* secret);
-/// Seal the plain string node `node` of a parsed file in place for `slot`.
-SealOutcome sealSecretNode(json::JsonDoc& doc, const json::JsonNode* node, const char* slot);
-/// Read a stored or written secret into `out`: a sealed value opened for `slot` with the device key, plain text as it stands; false when a sealed value fails to open, `out` then empty.
-bool openStoredSecret(const char* slot, const char* value, char* out, size_t cap);
 /// Whether `json`'s `key` holds the mask, which a client writes back for "unchanged": every password write path asks it.
 bool isPasswordMask(const char* json, const char* key);
 

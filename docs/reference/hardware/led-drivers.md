@@ -8,7 +8,7 @@ Addressable LEDs (WS2812B, SK6812, WS2811) go out through one of two drivers: [R
 |---|---|
 | A few strands, any ESP32 | **RMT LED**, the simple default |
 | Many strands, up to 16 | Parallel LED on **`LCD-IDF`** (or `I2S-IDF` on the classic ESP32), the proven scale path |
-| Up to 16 strands on a **P4** | Parallel LED on **`Parlio`**, which needs no clock pin |
+| Up to 16 strands on a **P4** or **S31** | Parallel LED on **`Parlio`**, which needs no clock pin |
 | More strands than you have GPIOs, through a 74HCT595 expander, bounded by the strand count rather than one DMA buffer | Parallel LED on **`LCD-MM`** |
 | Up to 16 strands on a **Teensy 4.1** | Parallel LED on **`GPIO-DMA`**, the one peripheral there |
 | A few strands with RAM to spare, immune to interrupt delays | Parallel LED on **`SPI`**, 72 bytes of internal RAM per light row across the strands, where RMT takes 3 a light |

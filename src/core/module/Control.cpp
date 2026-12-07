@@ -4,8 +4,6 @@
 
 #include "core/util/JsonSink.h"
 #include "core/util/JsonUtil.h"
-#include "core/util/SecretSeal.h"       // the device's own file keeps a password sealed
-#include "platform/platform_system.h"   // deviceSecretKey, randomBytes
 
 #include <climits>
 #include <cstdint>
@@ -296,53 +294,6 @@ bool hasDefault(ControlType t) {
     return t != ControlType::Password;
 }
 
-// One home of the seal step: the device key, a fresh nonce, then the seal.
-static bool sealWithDeviceKey(const char* slot, const char* secret, char* out, size_t cap) {
-    uint8_t key[32], nonce[12];
-    const bool ok = platform::deviceSecretKey(key) && platform::randomBytes(nonce, sizeof(nonce))
-                    && seal::seal(key, nonce, slot, secret, out, cap);
-    seal::detail::wipe(key, sizeof(key));
-    return ok;
-}
-
-SealOutcome sealSecretNode(json::JsonDoc& doc, const json::JsonNode* node, const char* slot) {
-    const char* value = node->str;
-    if (!value || !value[0] || std::strcmp(value, kPasswordMask) == 0 || seal::isSealed(value)) return SealOutcome::Unchanged;
-    char sealed[seal::kSealedChars + 1];
-    const bool ok = sealWithDeviceKey(slot, value, sealed, sizeof(sealed)) && json::setString(doc, node, sealed);
-    return ok ? SealOutcome::Sealed : SealOutcome::Failed;
-}
-
-void writeSealedSecret(JsonSink& sink, const char* slot, const char* secret) {
-    if (!secret[0]) { sink.append("\"\""); return; }
-    char sealed[seal::kSealedChars + 1];
-    const bool ok = sealWithDeviceKey(slot, secret, sealed, sizeof(sealed));
-    if (ok) { sink.writeJsonString(sealed); return; }
-    // Fail closed: the document is marked incomplete, so the save keeps the file it has and retries, and the password stays off the disk in plain text.
-    std::printf("the password for %s could not be sealed (no device key, no random source, or over %u bytes): the save waits\n", slot, static_cast<unsigned>(seal::kMaxSecretBytes));
-    sink.writeJsonString("");
-    sink.markIncomplete();
-}
-
-bool openStoredSecret(const char* slot, const char* value, char* out, size_t cap) {
-    if (!seal::isSealed(value)) {
-        // Plain text whole or not at all: a cut one would be saved later as the password.
-        if (std::strlen(value) >= cap) { if (cap) out[0] = '\0'; return false; }
-        std::snprintf(out, cap, "%s", value);
-        return true;
-    }
-    uint8_t key[32];
-    const bool keyed = platform::deviceSecretKey(key);
-    const bool ok = keyed && seal::open(key, slot, value, out, cap);
-    const bool mine = keyed && seal::sealedFor(key, value);   // decided while the key is still in hand
-    seal::detail::wipe(key, sizeof(key));
-    if (ok) return true;
-    if (cap) out[0] = '\0';
-    const char* why = !keyed ? "the device key cannot be read" : mine ? "it was changed or belongs to another place" : "it was sealed by another device";
-    std::printf("the stored password for %s reads as none: %s\n", slot, why);
-    return false;
-}
-
 // Exactly eight asterisks, probed in a buffer one wider than the mask so a longer value differs from it.
 bool isPasswordMask(const char* json, const char* key) {
     char probe[sizeof(kPasswordMask) + 1] = {};   // zeroed: an absent or non-string value leaves it empty
@@ -350,32 +301,13 @@ bool isPasswordMask(const char* json, const char* key) {
     return std::strcmp(probe, kPasswordMask) == 0;
 }
 
-// A Password written as the mask keeps the stored one; a sealed value opens for this control or is refused, plain text stands, and a validator sees the plain value before the write.
-static ApplyResult applyPassword(const ControlDescriptor& c, const char* json, const char* key) {
-    if (isPasswordMask(json, key)) return ApplyResult::Ok;   // "unchanged"
-    char value[seal::kSealedChars + 1] = {};
-    mm::json::parseString(json, key, value, sizeof(value));
-    char plain[seal::kMaxSecretBytes + 1] = {};
-    // A sealed value that fails to open is refused like any malformed value: the stored password stays.
-    const bool valid = openStoredSecret(c.name, value, plain, sizeof(plain)) && (!c.validate || c.validate(plain));
-    if (valid) std::snprintf(static_cast<char*>(c.ptr), static_cast<size_t>(c.max > 0 ? c.max : 16), "%s", plain);
-    seal::detail::wipe(plain, sizeof(plain));
-    return valid ? ApplyResult::Ok : ApplyResult::Malformed;
-}
 
 void writePasswordMask(JsonSink& sink, const char* password) {
     if (password[0]) sink.writeJsonString(kPasswordMask);
     else sink.append("\"\"");
 }
 
-// Sealed in the device's own file, plain for a comparison in memory, the mask anywhere else.
-static void writePasswordValue(JsonSink& sink, const char* slot, const char* password, bool saving, bool sealed) {
-    if (!saving) writePasswordMask(sink, password);
-    else if (sealed) writeSealedSecret(sink, slot, password);
-    else sink.writeJsonString(password);
-}
-
-void writeControlValue(JsonSink& sink, const ControlDescriptor& c, bool saving, bool sealed) {
+void writeControlValue(JsonSink& sink, const ControlDescriptor& c, bool saving) {
     switch (c.type) {
         case ControlType::Uint8:
             sink.appendf("%u", *static_cast<uint8_t*>(c.ptr));
@@ -397,7 +329,9 @@ void writeControlValue(JsonSink& sink, const ControlDescriptor& c, bool saving, 
             sink.append(*static_cast<bool*>(c.ptr) ? "true" : "false");
             return;
         case ControlType::Password:
-            writePasswordValue(sink, c.name, static_cast<char*>(c.ptr), saving, sealed);
+            // Plain in the device's own file, the mask anywhere else.
+            if (saving) sink.writeJsonString(static_cast<char*>(c.ptr));
+            else writePasswordMask(sink, static_cast<char*>(c.ptr));
             return;
         case ControlType::Text:
         case ControlType::TextArea:
@@ -448,7 +382,7 @@ void writeControlValue(JsonSink& sink, const ControlDescriptor& c, bool saving, 
                 for (ListRow r = 0; r < n; r++) {
                     if (r > 0) sink.append(",");
                     // Saving writes what the file keeps, which may be more than the collapsed row shows.
-                    if (saving) src->writeListRowSaved(sink, r, sealed);
+                    if (saving) src->writeListRowSaved(sink, r);
                     else src->writeListRow(sink, r);
                 }
             }
@@ -699,7 +633,8 @@ ApplyResult applyControlValue(const ControlDescriptor& c,
             *static_cast<bool*>(c.ptr) = mm::json::parseBool(json, key);
             return ApplyResult::Ok;
         case ControlType::Password:
-            return applyPassword(c, json, key);
+            if (isPasswordMask(json, key)) return ApplyResult::Ok;   // the mask written back keeps the stored password
+            [[fallthrough]];
         case ControlType::Text:
         case ControlType::TextArea:
         case ControlType::FilePath: {

@@ -197,7 +197,7 @@ target_include_directories(mm_platform PUBLIC ${MM_CORE_ROOT} src/platform/host/
 # SDK Visual Studio already installs, so Windows needs no libcurl and no vendored TLS. The other
 # platforms use libcurl for the same reason, each taking the stack its OS ships.
 target_link_libraries(mm_platform PUBLIC $<$<PLATFORM_ID:Windows>:ws2_32> $<$<PLATFORM_ID:Windows>:iphlpapi>
-                                          $<$<PLATFORM_ID:Windows>:winhttp> $<$<PLATFORM_ID:Windows>:bcrypt>
+                                          $<$<PLATFORM_ID:Windows>:winhttp>
                                           $<$<PLATFORM_ID:Linux>:dl> $<$<PLATFORM_ID:Linux>:pthread>
                                           $<$<PLATFORM_ID:Windows>:user32> $<$<PLATFORM_ID:Windows>:gdi32>
                                           $<$<PLATFORM_ID:Windows>:setupapi>)

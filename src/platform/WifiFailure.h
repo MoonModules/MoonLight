@@ -11,6 +11,7 @@ namespace mm {
 /// The disconnect reasons the mapping reads: IEEE 802.11 codes below 200, Espressif's own from 200 (esp_wifi_types_generic.h, which the ESP32 platform asserts against).
 namespace wifireason {
 constexpr uint8_t kAuthExpire = 2;                // no answer to the authentication request
+constexpr uint8_t kAssocLeave = 8;                // the station left on purpose: a stop or a switch to another network
 constexpr uint8_t kFourWayTimeout = 15;           // the key exchange stopped: the password
 constexpr uint8_t kBeaconTimeout = 200;           // the access point went quiet
 constexpr uint8_t kNoApFound = 201;               // no access point with that name
@@ -24,17 +25,22 @@ constexpr uint8_t kNoApAuthmodeThreshold = 211;   // the network's security is b
 /// Why the station's last join attempt failed.
 enum class WifiFailure : uint8_t { None, WrongPassword, NotFound, NoAnswer, Other };
 
+/// Each reason the mapping knows and the failure it means; any other reason is Other.
+struct WifiReasonFailure { uint8_t reason; WifiFailure failure; };
+inline constexpr WifiReasonFailure kWifiReasonFailures[] = {
+    {wifireason::kAuthFail, WifiFailure::WrongPassword},           {wifireason::kHandshakeTimeout, WifiFailure::WrongPassword},
+    {wifireason::kFourWayTimeout, WifiFailure::WrongPassword},     {wifireason::kNoApCompatibleSecurity, WifiFailure::WrongPassword},
+    {wifireason::kNoApAuthmodeThreshold, WifiFailure::WrongPassword},
+    {wifireason::kNoApFound, WifiFailure::NotFound},
+    {wifireason::kAuthExpire, WifiFailure::NoAnswer}, {wifireason::kBeaconTimeout, WifiFailure::NoAnswer}, {wifireason::kConnectionFail, WifiFailure::NoAnswer},   // unheard: out of range, or a board needing a TX power cap
+    {wifireason::kAssocLeave, WifiFailure::None},   // the device's own doing, which no handler records
+};
+
 /// The failure a disconnect reason means.
 inline WifiFailure wifiFailureFor(uint8_t reason) MM_NONBLOCKING {
-    namespace r = wifireason;
-    switch (reason) {
-        case r::kAuthFail: case r::kHandshakeTimeout: case r::kFourWayTimeout:
-        case r::kNoApCompatibleSecurity: case r::kNoApAuthmodeThreshold: return WifiFailure::WrongPassword;
-        case r::kNoApFound: return WifiFailure::NotFound;
-        // The board's frames went unheard: out of range, or a board that garbles at full power and needs a TX power cap.
-        case r::kAuthExpire: case r::kBeaconTimeout: case r::kConnectionFail: return WifiFailure::NoAnswer;
-        default: return WifiFailure::Other;
-    }
+    for (const WifiReasonFailure& m : kWifiReasonFailures)
+        if (m.reason == reason) return m.failure;
+    return WifiFailure::Other;
 }
 
 /// The failure in a user's words, short enough to follow a network name on one line.

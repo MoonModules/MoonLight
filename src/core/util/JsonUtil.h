@@ -531,8 +531,6 @@ bool setInt(JsonDoc& doc, const char* pointer, long value);
 bool setFixed(JsonDoc& doc, const char* pointer, int32_t value);
 /// The same for a string, which the document copies.
 bool setString(JsonDoc& doc, const char* pointer, const char* value);
-/// The same for node `node` of `doc` itself, which reaches the second of a repeated member name, past what a pointer can name.
-bool setString(JsonDoc& doc, const JsonNode* node, const char* value);
 /// Copy the value at `srcPointer` in `src`, a whole object or array included, to `dstPointer` in `dst`; false when the source has no such value.
 bool copyValue(JsonDoc& dst, const char* dstPointer, const JsonDoc& src, const char* srcPointer);
 /// Append text to the string at `pointer`, which becomes a string when it held something else.

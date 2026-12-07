@@ -6,3 +6,6 @@ CONFIG_ESP32P4_REV_MIN_100=y
 CONFIG_SLAVE_IDF_TARGET_ESP32C6=y
 CONFIG_ESP_HOSTED_CP_TARGET_ESP32C6=y
 CONFIG_ESP_HOSTED_P4_DEV_BOARD_FUNC_BOARD=y
+
+# Clock gating off, as the app's P4 WiFi build has it (esp32/sdkconfig.defaults.esp32p4-wifi): its sleep allocation crash-loops a P4 at boot with esp_hosted. The app's other guard, transport buffers in PSRAM, has no PSRAM to take here.
+CONFIG_PM_SLEEP_CLK_ICG_ENABLE=n

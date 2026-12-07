@@ -413,7 +413,7 @@ void hub75Commit(Hub75Handle& h) MM_NONBLOCKING;
 bool hub75Start(Hub75Handle& h);
 
 /// Measured refresh in Hz from the completed-scan counter; 0 before the first scan.
-uint16_t hub75RefreshHz(const Hub75Handle& h) MM_NONBLOCKING;
+uint32_t hub75RefreshHz(const Hub75Handle& h) MM_NONBLOCKING;
 
 /// Which backend this handle runs, for the status line; null before a successful init.
 const char* hub75Backend(const Hub75Handle& h);
@@ -425,7 +425,7 @@ void hub75Deinit(Hub75Handle& h);
 /// Open the host's HUB75 port on LCD_CAM, and on Parlio too when `parlio`, with a frame of the geometry's size; off, the port refuses as on a chip without the silicon. Each call resets what hub75TestPort() holds and the two answers below.
 void setTestHub75(bool on, bool parlio = false);
 /// What hub75RefreshHz answers while the test port is open.
-void setTestHub75RefreshHz(uint16_t hz);
+void setTestHub75RefreshHz(uint32_t hz);
 /// Make hub75Start refuse while the test port is open, as a bus that will not arm.
 void setTestHub75StartFails(bool fails);
 /// What the test port was handed, which a test reads.

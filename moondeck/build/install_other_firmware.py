@@ -84,14 +84,13 @@ def flash(port: str, found: dict, erase: list[tuple[str, str]] = (), extra: list
     esptool(port, "write-flash", *(["--flash-size", sizes.pop()] if sizes else []), *files, baud=baud)
 
 
-def provision(port: str, wait_provisioned: float = 0) -> str | None:
+def provision(port: str) -> str | None:
     """The device's address once Improv gave it the host's WiFi ("" when it joined and named none, as ESPHome's first-use
     firmware does), or None when the firmware did not answer."""
     time.sleep(2)
-    wait = ["--wait-provisioned", str(wait_provisioned)] if wait_provisioned else []
     # A firmware that kept its WiFi reports provisioned while it rejoins after the flash, and names its address once it has one.
     for _ in range(4):
-        r = subprocess.run(["uv", "run", str(ROOT / "moondeck" / "build" / "improv_provision.py"), "--port", port, *wait],
+        r = subprocess.run(["uv", "run", str(ROOT / "moondeck" / "build" / "improv_provision.py"), "--port", port],
                            cwd=ROOT, capture_output=True, text=True)
         url = next((line.split("provisioned:", 1)[1].strip() for line in r.stdout.splitlines() if "provisioned:" in line), None)
         if url or "PROVISIONED already" not in r.stdout:

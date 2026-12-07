@@ -14,8 +14,6 @@ using hub75test::kLayout;
 using hub75test::encodeFilled;
 using hub75test::slot;
 
-/// The chunking of a frame over a circular DMA chain: each chunk is one descriptor node.
-
 namespace {
 
 /// Words the panel lights per (row, plane) over `frames` displayed frames of `out` walked in `hub75ForEachRun` order, the panel tracked exactly: OE lights the LATCHED (row, plane) for one word at the row address the word names, the latch word loads its group's data and moves the address. `addressOk` is false when a lit word's address is not the latched row.
@@ -312,4 +310,37 @@ TEST_CASE("The chain's node count is the sum of every run's chunks, one run at t
     mm::hub75ForEachRun(g, [&](size_t, size_t bytes) { want += mm::hub75Chunks(bytes, mm::kHub75NodeMaxBytes, 4).count; });
     CHECK(mm::hub75ChainNodes(g, 4) == want);
     CHECK(want > mm::hub75Chunks(g.frameBytes(), mm::kHub75NodeMaxBytes, 4).count);
+}
+
+// The mount walks this one sequence, so a node past the list or a gap in the frame shows here rather than as a wrapped pool on a panel.
+TEST_CASE("The chain's nodes cover each lap exactly, none past the engine's limit, and only the last one closes the chain") {
+    for (uint8_t depth = 2; depth <= 8; depth++)
+        for (uint8_t t = 1; t <= depth; t++) {
+            mm::Hub75Geometry g = wall64(depth);
+            g.transitionBit = t;
+            CAPTURE(depth); CAPTURE(t);
+            const size_t align = mm::kHub75NodeAlign, mount = (g.frameBytes() + align - 1) / align * align;
+            size_t nodes = 0, bytes = 0, finals = 0, wireBytes = 0;
+            mm::hub75ForEachRun(g, [&](size_t, size_t b) { wireBytes += b; });
+            mm::hub75ForEachNode(g, align, mount, 3, [&](size_t, size_t length, bool final) {
+                nodes++; bytes += length; finals += final;
+                CHECK(length <= 4095);
+                CHECK(length > 0);
+            });
+            CHECK(nodes == 3 * mm::hub75ChainNodes(g, align));
+            CHECK(bytes == 3 * (wireBytes + mount - g.frameBytes()));   // each lap: its runs, then the pad
+            CHECK(finals == 1);
+        }
+}
+
+// A small panel's lap takes microseconds, so the chain holds as many laps as keep its end-of-chain interrupts 0.5 ms apart.
+TEST_CASE("A fast lap is mounted several times over, so the end-of-chain interrupt comes at most every half millisecond") {
+    mm::Hub75Geometry tiny;
+    tiny.width = 8; tiny.height = 8; tiny.scanRate = 4; tiny.bitDepth = 2; tiny.transitionBit = 2;
+    REQUIRE(tiny.valid());
+    const uint32_t laps = mm::hub75LapsPerEof(tiny, mm::kHub75PclkHz);
+    CHECK(laps > 1);
+    CHECK(tiny.refreshHz(mm::kHub75PclkHz) / laps <= 1'000'000 / mm::kHub75MinEofUs);   // interrupts a second
+    CHECK(mm::hub75LapsPerEof(wall64(6), mm::kHub75PclkHz) == 1);   // a 64x64 lap is long enough on its own
+    CHECK(mm::hub75LapsPerEof(tiny, 0) == 1);
 }

@@ -47,6 +47,7 @@ bool initPeripheral(Core& c, const PeripheralConfig& cfg) {
     uint32_t srcHz = 0;
     if (esp_clk_tree_enable_src(static_cast<soc_module_clk_t>(LCD_CLK_SRC_DEFAULT), true) != ESP_OK)
         return false;
+    c.sourceEnabled = true;
     if (esp_clk_tree_src_get_freq_hz(static_cast<soc_module_clk_t>(LCD_CLK_SRC_DEFAULT),
                                      ESP_CLK_TREE_SRC_FREQ_PRECISION_CACHED, &srcHz) != ESP_OK)
         return false;
@@ -54,7 +55,6 @@ bool initPeripheral(Core& c, const PeripheralConfig& cfg) {
     const uint32_t prescale = resolutionHz / cfg.pclkHz;
     // The prescale is an integer register field: an inexact pclk rounds DOWN into a LONGER slot, and a too-long WS2812 zero pulse reads as a one (the max-white washout). A rate that does not divide the bus resolution is the caller's to avoid.
     if (prescale == 0 || prescale > LCD_LL_PCLK_DIV_MAX) return false;
-    c.prescale = prescale;
 
     // Power the peripheral's APB/bus clock. Reference-counted: esp_lcd may hold the same peripheral for the sibling driver, so the reset only fires for the first holder.
     PERIPH_RCC_ACQUIRE_ATOMIC(soc_lcd_i80_signals[kBusId].module, ref_count) {
@@ -226,6 +226,13 @@ void destroy(Core& c) {
         gdma_del_link_list(c.link);
         c.link = nullptr;
     }
+    // The peripheral stopped right after the engine, so it clocks no stale word onto a pin while the pins go back.
+    if (c.hal.dev) {
+        lcd_ll_stop(c.hal.dev);
+        PERIPH_RCC_ATOMIC() {
+            lcd_ll_enable_clock(c.hal.dev, false);
+        }
+    }
     // Each route back to plain GPIO after the GDMA barrier, keeping its inversion so a line idles inactive: an inverted HUB75 OE stays high, the panel dark.
     for (uint8_t i = 0; i < c.routedPinCount; i++)
         esp_rom_gpio_connect_out_signal(c.routedPins[i], SIG_GPIO_OUT_IDX, (c.routedInverted >> i) & 1u, false);
@@ -235,18 +242,17 @@ void destroy(Core& c) {
                                         false, false);
         c.routedWrGpio = -1;
     }
-    if (c.hal.dev) {
-        lcd_ll_stop(c.hal.dev);
-        PERIPH_RCC_ATOMIC() {
-            lcd_ll_enable_clock(c.hal.dev, false);
-        }
-    }
     // Release the bus-clock reference taken in initPeripheral: the peripheral powers down when the last holder, this core or an esp_lcd bus, lets go. Mirrors esp_lcd_del_i80_bus, esp_lcd_panel_io_i80.c:305.
     if (c.clockAcquired) {
         PERIPH_RCC_RELEASE_ATOMIC(soc_lcd_i80_signals[kBusId].module, ref_count) {
             if (ref_count == 0) lcd_ll_enable_bus_clock(kBusId, false);
         }
         c.clockAcquired = false;
+    }
+    // And the clock-source reference initPeripheral took, as esp_lcd_del_i80_bus releases it.
+    if (c.sourceEnabled) {
+        esp_clk_tree_enable_src(static_cast<soc_module_clk_t>(LCD_CLK_SRC_DEFAULT), false);
+        c.sourceEnabled = false;
     }
 }
 

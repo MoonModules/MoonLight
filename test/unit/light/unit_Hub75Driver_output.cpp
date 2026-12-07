@@ -831,3 +831,19 @@ TEST_CASE("Hub75Driver refuses incomplete panel geometry until the layout record
     CHECK(rig->driver.severity() == mm::MoonModule::Severity::Status);
     rig->layouts.removeChild(&wall);
 }
+
+// A dragged minRefresh passes hundreds of values, and two quick re-inits of the peripheral can fail: only a value that picks another drive reopens the bus.
+TEST_CASE("Hub75Driver reopens its bus for a minimum refresh that picks another drive, and keeps it for one that picks the same") {
+    mm::PortGuard guard;
+    auto w = std::make_unique<WiredDriver>();
+    REQUIRE(w->driver.severity() == mm::MoonModule::Severity::Status);
+    const uint16_t opened = w->driver.minRefresh;   // the top: the fastest drive
+    w->driver.minRefresh = mm::kHub75MinRefreshMin;   // the brightest drive, a lower transition bit on this wall
+    CHECK(w->driver.affectsPrepare("minRefresh"));
+    w->driver.minRefresh = opened;
+    CHECK_FALSE(w->driver.affectsPrepare("minRefresh"));   // back to the drive the bus runs
+    w->driver.minRefresh = mm::kHub75MinRefreshMin;
+    w->driver.prepare();
+    w->driver.minRefresh = static_cast<uint16_t>(mm::kHub75MinRefreshMin + 1);   // a neighbor the brightest drive meets too
+    CHECK_FALSE(w->driver.affectsPrepare("minRefresh"));
+}

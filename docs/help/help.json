@@ -6329,7 +6329,7 @@
   },
   "AccessPointModule": {
    "line": "The device's own WiFi network, at `4.3.2.1`: joining it opens the UI by itself, as a sign-in screen.",
-   "summary": "A child of Network, which opens and closes it; `http://4.3.2.1` reaches the UI as well.\n\nThe first known WiFi network's password protects it, so it is open only on a first setup or with an open home network. Its clients see stored passwords as the mask, like every client.",
+   "summary": "A child of Network, which opens and closes it; `http://4.3.2.1` reaches the UI as well.\n\nThe first known WiFi network's password protects it, so it is open only on a first setup or with an open home network. Its clients see stored passwords as the mask, like every client, and are refused the config files.",
    "guide": [
     {
      "title": "Getting back in",

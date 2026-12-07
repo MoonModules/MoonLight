@@ -32,7 +32,7 @@ struct Core {
     gdma_channel_handle_t dma = nullptr;       ///< the TX channel wired to the LCD trigger
     gdma_link_list_handle_t link = nullptr;    ///< the descriptor chain the channel walks
     size_t busWidth = 8;                       ///< 8 or 16 data lines, chosen by the caller
-    uint32_t prescale = 1;                     ///< pixel-clock divider off the bus resolution
+    bool sourceEnabled = false;                ///< the clock-source reference this core holds
     bool clockAcquired = false;                ///< the PERIPH_RCC bus-clock reference this core holds
     uint16_t routedPins[16] = {};              ///< the GPIOs routed to the bus, kept for teardown
     uint8_t routedPinCount = 0;                ///< how many of routedPins are set

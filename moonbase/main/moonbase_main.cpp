@@ -39,7 +39,6 @@
 #include "core/util/EthPresets.h"     // the P4's wiring, which the app's Ethernet card defaults a P4 to
 #include "core/util/HttpHead.h"       // the request head reads, shared with the app's server
 #include "platform/WifiFailure.h"    // why a join failed, in the words the app's WiFi card uses
-#include "core/util/SecretSeal.h"      // open: the app seals the WiFi passwords it saves
 #include "core/system/WledPacket.h"   // the presence packet the app's Devices map lists a board by, marked as MoonBase
 #include "esp_app_desc.h"    // esp_app_get_description: this image's own version
 #include "esp_https_ota.h"
@@ -125,28 +124,6 @@ struct {
 
 // The Ethernet card's addressing, so a board the app pins to a static address answers there in recovery too.
 mm::configscrape::SavedIp ethIp_;
-
-// A sealed password opens with the device key the app made in NVS, plain text stands as it is; a key MoonBase cannot read leaves the network's password empty.
-void openNetworkPassword(const char* ssid, const char* stored, char* out, size_t cap) {
-    if (!mm::seal::isSealed(stored)) {   // plain text, cut to the field as the app's buffer cuts it
-        const size_t n = std::min(std::strlen(stored), cap - 1);
-        std::memcpy(out, stored, n);
-        out[n] = '\0';
-        return;
-    }
-    uint8_t key[32];
-    size_t len = sizeof(key);
-    nvs_handle_t h;
-    bool ok = false;
-    if (nvs_open(mm::firmware::kSecretKeyNvsNamespace, NVS_READONLY, &h) == ESP_OK) {
-        ok = nvs_get_blob(h, mm::firmware::kSecretKeyNvsBlob, key, &len) == ESP_OK && len == sizeof(key);
-        nvs_close(h);
-    }
-    char slot[mm::seal::kMaxSlotChars];
-    mm::firmware::wifiPasswordSlot(ssid, slot, sizeof(slot));
-    if (!ok || !mm::seal::open(key, slot, stored, out, cap)) out[0] = '\0';
-    mm::seal::detail::wipe(key, sizeof(key));
-}
 
 // The board's WiFi TX cap in dBm, 0 for none: a board that browns out at full power must not do so in recovery.
 int txPowerDbm_ = 0;
@@ -252,14 +229,10 @@ void loadCredentials() {
     // The keys are a cross-image contract with what the app writes; the app pins it with a unit test (unit_MoonBaseContract).
     if (char* buf = readConfig(kNetworkConfig)) {
         // The rows of the WiFi child's known list, in order.
-        char stored[mm::seal::kSealedChars + 1];
         while (networkCount_ < kMaxNetworks
                && mm::configscrape::findNetwork(buf, networkCount_, networks_[networkCount_].ssid, sizeof(Network::ssid),
-                                                stored, sizeof(stored)))
-        {
-            openNetworkPassword(networks_[networkCount_].ssid, stored, networks_[networkCount_].password, sizeof(Network::password));
+                                                networks_[networkCount_].password, sizeof(Network::password)))
             networkCount_++;
-        }
         for (uint8_t k = 0; k < networkCount_; k++) networks_[k].ip = mm::configscrape::findNetworkIp(buf, k);
         ethIp_ = mm::configscrape::findChildIp(buf, "EthernetModule");
         mm::configscrape::findInt(buf, "ethType",       &ethCfg_.type);
@@ -349,8 +322,10 @@ void applyTxCap() {
 void onWifiEvent(void*, esp_event_base_t, int32_t id, void* data) {
     if (id == WIFI_EVENT_STA_START) applyTxCap();
     // The radio's verdict on a network; the drop MoonBase asks for when moving on is its own and stays out.
-    if (id == WIFI_EVENT_STA_DISCONNECTED && !switchingNetwork_ && staCurrent_ >= 0 && data)
-        joinFailures_[staCurrent_] = mm::wifiFailureFor(static_cast<wifi_event_sta_disconnected_t*>(data)->reason);
+    if (id == WIFI_EVENT_STA_DISCONNECTED && !switchingNetwork_ && staCurrent_ >= 0 && data) {
+        const mm::WifiFailure f = mm::wifiFailureFor(static_cast<wifi_event_sta_disconnected_t*>(data)->reason);
+        if (f != mm::WifiFailure::None) joinFailures_[staCurrent_] = f;   // a stop of its own keeps the network's verdict
+    }
     // Static has no lease to announce it, so the connection is the moment it is online.
     if (id == WIFI_EVENT_STA_CONNECTED && staCurrent_ >= 0) {
         const bool pinned = pinStatic(staNetif_, networks_[staCurrent_].ip);

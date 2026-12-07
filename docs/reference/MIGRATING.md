@@ -11,7 +11,7 @@ That absorbs almost all schema drift, and the rare change a robust reader *canno
 Restore applies it in the browser and reports what did not carry over, as [Backup and restore](backup-and-restore.md) shows.
 The entries below therefore describe only what a map cannot express: behavior changes, semantics to re-check, and erase-flash moves.
 It works even on a freshly erased device: join its `MM-XXXX` access point, whose UI opens by itself as a sign-in screen or at `http://4.3.2.1`, restore there, and take the offered restart.
-The bundle holds passwords sealed under the device's own key, so a restore onto another or an erased device asks for the WiFi network's password, which is how the device comes back on your network.
+The bundle carries the WiFi credentials, so the device comes back on your network.
 For a device still on old firmware (no Backup button yet), the [installer page](https://moonmodules.org/MoonLight/install/) offers the same backup as a bookmarklet.
 
 **Read this when upgrading a device that already holds persisted state.** Entries are newest first. Each says what changed and what to do; most need nothing at all, because the lost value re-populates on next use.
@@ -31,18 +31,24 @@ For a device still on old firmware (no Backup button yet), the [installer page](
 
 ## v7.1.0
 
-### Passwords are stored sealed under the device's own key
-
-**Action: install the matching MoonBase from the device's Firmware card right after this update, and enter the WiFi password when a Backup restored onto another device asks for it.**
-
-A module's `/.config` file keeps each password sealed (`"enc1:..."`, the same length for every password) under a key the device makes on first boot and keeps outside the files. A device updated to this release reads its plain-text passwords once and seals them at its next save. Config files are served through the file API as stored, the access point's clients included. A Backup carries the sealed passwords: a restore onto the device it came from keeps them, and onto another device it asks for the WiFi network's password and lists the others to re-enter in their modules. MoonBase opens the WiFi password with the same key, from the MoonBase this release carries (handoff version 3): an older MoonBase reads the sealed value as the password, cannot join, and opens its access point open, since a 158-character value is past WPA2's length, so an over-the-air update from a device on the older MoonBase lands on that open access point until the matching MoonBase is installed.
-
 ### A password reaches the page as a fixed mask
 
 **Action: *none*.**
 
-The state carries a stored password as `"********"` whatever its length, and `""` when none is stored, so the page and an API client see whether one is set while its content stays on the device. The page shows the mask as the field's placeholder and keeps the field empty until you type; the hold-to-peek eye shows what you typed. A password of exactly eight asterisks reads as the mask, so the device keeps the one it holds.
+The state carries a stored password as `"********"` whatever its length, and `""` when none is stored, so the page and an API client see whether one is set while its content stays on the device. The page shows the mask as the field's placeholder and keeps the field empty until you type; the hold-to-peek eye shows what you typed. A password of exactly eight asterisks reads as the mask, so the device keeps the one it holds. A browser on the device's access point sees the mask like any other, so the password fields of browsers at home stay as they are while it is connected.
 
+
+### HUB75 runs its fastest drive by default, up to 8-bit on LCD_CAM
+
+**Action: *none*.**
+
+The `minRefresh` dial picks the drive, and its default, the top, takes the fastest one: a narrow row or an 8-bit panel runs faster and brighter with no setting changed (a 16x32 panel at 6-bit goes from 6,313 Hz at 32% duty to 11,160 Hz at 54%), and a 64x64 panel at 6-bit keeps its drive. `bitDepth` reaches 8 on LCD_CAM; Parlio clamps a saved 8 to 6. The status line adds the refresh and the lit duty, so a script matching the old text reads the new one.
+
+### The WiFi card says why a join failed in new words
+
+**Action: *none*.**
+
+"incorrect password" reads "check the password, security and signal", "network not found" adds "(2.4 GHz only)", and "no answer: weak signal, or lower the TX power" is new. The log and MoonBase's access point page use the same words.
 ### Serpentine and `rotateP` count passes from where the data enters
 
 **Action: *re-set a control*, on a Panel or Panels wall entered at the far side of an even count: at the bottom (`Y++` or `Y++P` off) with an even number of rows, or under `wiringOrder` YX at the right (`X++` or `X++P` off) with an even number of columns.**
@@ -440,6 +446,7 @@ The Access Point card's `password` is gone, and a saved one is ignored.
 The access point carries the first known WiFi network's password, so only someone who knows the home WiFi joins it.
 It broadcasts as `MM-` and four MAC digits rather than the device name, shown as `name` on its card.
 It is open only on a first setup or with an open home network.
+A client on the access point sees a stored password as the mask and is refused the config files, so make backups from the home network.
 MoonBase follows the same rule.
 
 ### `never` is `first setup only`, and switching on and off opens the access point

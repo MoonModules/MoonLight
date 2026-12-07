@@ -344,7 +344,7 @@ public:
     OpResult applyRenameModule(const char* moduleName, const char* newName, char* outName = nullptr, size_t outNameLen = 0, StateDocumentResult* refusal = nullptr);
 
     /// A file changed, so ask the tree to re-derive whatever was built from it.
-    bool applyFileChanged(const char* path);
+    void applyFileChanged(const char* path);
 
     /// Decode a `path=` query value into `out`, rooted at the mount, false when it is unsafe. @xref{two-guards-that-are-static-on-purpose}
     static bool parseFilePath(const char* query, char* out, size_t cap);
@@ -496,8 +496,6 @@ private:
     void finishTransfer(FileTransfer& t, bool closeConn);
     /// Abandon an upload's file or firmware image, its sender gone or too slow.
     void abandonUpload(FileTransfer& t);
-    /// Commit a finished upload: applied, or removed when a password in it could not be sealed; the answer says which.
-    void commitUpload(FileTransfer& t);
     /// Close every active slot's stream and socket; release()'s own cleanup, since going out of scope frees neither.
     void releaseTransfers();
 

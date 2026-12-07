@@ -420,14 +420,6 @@ bool setString(JsonDoc& doc, const char* pointer, const char* value) {
     return true;
 }
 
-bool setString(JsonDoc& doc, const JsonNode* node, const char* value) {
-    if (!value || !node || node < doc.nodes || node >= doc.nodes + doc.count) return false;
-    const char* text = doc.own(value, std::strlen(value));
-    if (!text) return false;
-    resetNode(doc, static_cast<int>(node - doc.nodes), JsonType::String)->str = text;
-    return true;
-}
-
 bool copyValue(JsonDoc& dst, const char* dstPointer, const JsonDoc& src, const char* srcPointer) {
     const int si = indexAt(src, srcPointer);
     if (si < 0) return false;

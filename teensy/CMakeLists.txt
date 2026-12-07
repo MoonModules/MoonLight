@@ -113,7 +113,6 @@ add_executable(MoonLight.elf
     ${REPO}/src/platform/teensy/platform_teensy_gpio_dma.cpp
     ${REPO}/src/platform/teensy/platform_teensy_ota.cpp
     ${REPO}/src/platform/teensy/platform_teensy_improv.cpp
-    ${REPO}/src/platform/teensy/platform_teensy_secret.cpp
 )
 add_dependencies(MoonLight.elf build_info_gen ui_embed moonlive_catalog)
 # The one unit holding the clock recompiles on every build, the generator touching its stamp.

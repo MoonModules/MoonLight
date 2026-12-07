@@ -270,6 +270,13 @@ TEST_CASE("the access point is open on a first setup and carries the first known
     CHECK(std::string(mm::AccessPointModule::passwordFor("short")).empty());    // not a WPA2 passphrase: open
 }
 
+// A packet reaches the device on any of its addresses, so a phone on the access point can ask the station's address: the phone's own address decides.
+TEST_CASE("a client is on the access point by its own address, whichever of the device's addresses it asked") {
+    const uint8_t phoneOnAp[4] = {4, 3, 2, 2}, laptopAtHome[4] = {192, 168, 1, 146};
+    CHECK(mm::captive::fromAccessPoint(phoneOnAp));
+    CHECK_FALSE(mm::captive::fromAccessPoint(laptopAtHome));
+}
+
 // A request reaches the access point's own address only through the access point.
 TEST_CASE("the access point's own address is through the access point, a home-network address is not") {
     const uint8_t ap[4] = {4, 3, 2, 1}, home[4] = {192, 168, 1, 103};

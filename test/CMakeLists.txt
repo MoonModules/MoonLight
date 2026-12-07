@@ -124,10 +124,6 @@ add_executable(mm_tests
     unit/core/unit_MoonBaseContract.cpp
     unit/core/unit_WifiFailure.cpp
     unit/core/unit_HttpServerModule_password.cpp
-    unit/core/unit_SecretSeal.cpp
-    unit/core/unit_Base64.cpp
-    unit/core/unit_Random.cpp
-    unit/core/unit_DeviceSecretKey.cpp
     unit/core/unit_WledNetworks.cpp
     unit/core/unit_Mdns.cpp
     unit/core/unit_EsphomeOta.cpp

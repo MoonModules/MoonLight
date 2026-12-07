@@ -168,9 +168,6 @@
 #include <iphlpapi.h>   // GetIfTable2: real link state + negotiated speed (ethLinkUp)
 #include <netioapi.h>   // MIB_IF_ROW2: sees a NIC a Hyper-V vSwitch hides from GetAdaptersAddresses
 #include <winhttp.h>    // https POST: Windows' own TLS, so the .exe needs no bundled library
-#include <bcrypt.h>     // BCryptGenRandom: randomBytes
-#include <fcntl.h>      // _O_EXCL: the device key created exclusively
-#include <sys/stat.h>   // _S_IREAD, _S_IWRITE
 #else
 #include <sys/socket.h>
 #include <sys/select.h>   // select: a receive task's wait over its UDP sockets
@@ -186,9 +183,6 @@ extern char** environ;   // posix_spawnp wants the environment explicitly
 #include <sys/mman.h>   // mmap/munmap for allocExec (executable pages)
 #include <net/if.h>     // if_nametoindex / ifreq: naming the NIC for raw L2 send
 #include <ifaddrs.h>    // getifaddrs: the raw-interface Select enumerates the host NICs
-#if defined(__linux__) && !defined(__ANDROID__)
-#include <sys/random.h> // getrandom: randomBytes
-#endif
 #ifdef __linux__
 #include <netpacket/packet.h>   // sockaddr_ll: AF_PACKET raw frames (ethSendRaw)
 #include <net/ethernet.h>       // ETH_P_ALL
@@ -1847,95 +1841,6 @@ bool arpLookup(const uint8_t ip[4], uint8_t mac[6]) {
     return osArpLookup(ip, mac);
 }
 
-bool randomBytes(uint8_t* out, size_t n) {
-#if defined(_WIN32)
-    return BCryptGenRandom(nullptr, out, static_cast<ULONG>(n), BCRYPT_USE_SYSTEM_PREFERRED_RNG) >= 0;
-#elif defined(__APPLE__) || defined(__ANDROID__)
-    arc4random_buf(out, n);   // the kernel's CSPRNG, which cannot fail
-    return true;
-#else
-    while (n) {
-        const ssize_t got = getrandom(out, n, 0);
-        if (got < 0) { if (errno == EINTR) continue; return false; }
-        out += got;
-        n -= static_cast<size_t>(got);
-    }
-    return true;
-#endif
-}
-
-namespace {
-// The device key, cached per root like the identity: the root is settable and a stale cache would open another install's values.
-std::filesystem::path secretKeyFor;
-uint8_t secretKey[32];
-bool secretKeyReady = false;
-std::mutex secretKeyMutex;
-
-// "<data folder>.key" beside the served root, named after it so each install has its own and no path the file API names reaches it; empty for a root with no name ("/").
-std::filesystem::path secretKeyFile() {
-    std::error_code ec;
-    std::filesystem::path root = std::filesystem::absolute(fsRoot_, ec).lexically_normal();
-    if (!root.has_filename()) root = root.parent_path();   // "/a/b/" reads as "/a/b"
-    if (root.filename().empty()) return {};
-    return root.parent_path() / (root.filename().string() + ".key");
-}
-}  // namespace
-
-// The key a file holds, 32 bytes; false for a shorter or unreadable one, which stays as it is rather than losing every password sealed under it.
-static bool readKeyFile(const std::filesystem::path& file, uint8_t out[32]) {
-    FILE* f = std::fopen(file.string().c_str(), "rb");
-    if (!f) return false;
-    const bool whole = std::fread(out, 1, 32, f) == 32;
-    std::fclose(f);
-    return whole;
-}
-
-// Publish `temp` under `file` only when no file is there: link on POSIX and rename on Windows both refuse an existing target.
-static bool publishKeyFile(const std::filesystem::path& temp, const std::filesystem::path& file) {
-#ifdef _WIN32
-    return std::rename(temp.string().c_str(), file.string().c_str()) == 0;
-#else
-    return ::link(temp.c_str(), file.c_str()) == 0;
-#endif
-}
-
-// A new key from the OS generator, written whole to a private temporary file and then published, so a reader sees the whole key or none and a process that loses the race reads the winner's.
-static bool makeKeyFile(const std::filesystem::path& file, uint8_t out[32]) {
-    if (!randomBytes(out, 32)) return false;
-    uint8_t tag[8];   // a random temporary name, unique across processes and threads, as mkstemp makes one
-    if (!randomBytes(tag, sizeof(tag))) return false;
-    char suffix[2 * sizeof(tag) + 5] = ".new";
-    for (size_t i = 0; i < sizeof(tag); i++) std::snprintf(suffix + 4 + 2 * i, 3, "%02x", tag[i]);
-    std::filesystem::path temp = file;
-    temp += suffix;
-    FILE* f = openOwnerOnly(temp.string().c_str());
-    if (!f) return false;
-    const bool written = std::fwrite(out, 1, 32, f) == 32 && std::fflush(f) == 0;
-    const bool published = (std::fclose(f) == 0) && written && publishKeyFile(temp, file);
-    std::error_code rm;
-    std::filesystem::remove(temp, rm);
-    return published || (std::filesystem::exists(file, rm) && readKeyFile(file, out));
-}
-
-bool deviceSecretKey(uint8_t out[32]) {
-    std::lock_guard<std::mutex> lock(secretKeyMutex);
-    const std::filesystem::path file = secretKeyFile();
-    if (file.empty()) return false;
-    if (!secretKeyReady || secretKeyFor != file) {
-        std::error_code ec;
-        secretKeyReady = std::filesystem::exists(file, ec) ? readKeyFile(file, secretKey) : makeKeyFile(file, secretKey);
-        if (!secretKeyReady) return false;
-        secretKeyFor = file;
-    }
-    std::memcpy(out, secretKey, 32);
-    return true;
-}
-
-void forgetDeviceSecretKey() {
-    std::lock_guard<std::mutex> lock(secretKeyMutex);
-    secretKeyReady = false;
-}
-
 void getMacAddress(uint8_t mac[6]) {
     // A stored identity, generated once and kept beside the config: @xref{the-identity-is-stored-not-read-from-a-nic|why}. Cached per ROOT rather than per process, since the root is settable and a stale cache would describe the wrong install.
     static std::filesystem::path resolvedFor;
@@ -3249,7 +3154,7 @@ RmtLoopbackResult gpioDmaWs2812Loopback(const uint16_t* /*dataPins*/, uint8_t /*
 namespace {
 bool hub75TestOpen_ = false;
 bool hub75TestParlio_ = false;
-uint16_t hub75TestRefreshHz_ = 0;
+uint32_t hub75TestRefreshHz_ = 0;
 bool hub75TestStartFails_ = false;
 Hub75TestPort hub75TestPort_;
 std::vector<uint8_t> hub75TestFrame_;
@@ -3280,7 +3185,7 @@ uint8_t* hub75Buffer(const Hub75Handle& /*h*/) MM_NONBLOCKING {
 }
 void hub75Commit(Hub75Handle& /*h*/) MM_NONBLOCKING {}
 bool hub75Start(Hub75Handle& /*h*/) { return !hub75TestFrame_.empty() && !hub75TestStartFails_; }
-uint16_t hub75RefreshHz(const Hub75Handle& /*h*/) MM_NONBLOCKING { return hub75TestFrame_.empty() ? 0 : hub75TestRefreshHz_; }
+uint32_t hub75RefreshHz(const Hub75Handle& /*h*/) MM_NONBLOCKING { return hub75TestFrame_.empty() ? 0 : hub75TestRefreshHz_; }
 const char* hub75Backend(const Hub75Handle& /*h*/) {
     return hub75TestFrame_.empty() ? nullptr : hub75BackendLabel(hub75TestPort_.backend);
 }
@@ -3296,7 +3201,7 @@ void setTestHub75(bool on, bool parlio) {
     hub75TestPort_ = Hub75TestPort{};
     hub75TestFrame_.clear();
 }
-void setTestHub75RefreshHz(uint16_t hz) { hub75TestRefreshHz_ = hz; }
+void setTestHub75RefreshHz(uint32_t hz) { hub75TestRefreshHz_ = hz; }
 void setTestHub75StartFails(bool fails) { hub75TestStartFails_ = fails; }
 const Hub75TestPort& hub75TestPort() { return hub75TestPort_; }
 const uint8_t* hub75TestFrame(size_t* bytes) {

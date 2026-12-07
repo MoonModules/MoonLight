@@ -226,11 +226,39 @@ inline Hub75Chunks hub75Chunks(size_t bytes, size_t nodeMax, size_t align) {
     return c;
 }
 
-/// Descriptor nodes the displayed frame's chain needs: every run of `hub75ForEachRun` cut into nodes at `align`, the number the link list is sized to, since the SDK wraps silently past its pool.
+/// Descriptor nodes one lap of the displayed frame needs: every run of `hub75ForEachRun` cut into nodes at `align`.
 inline size_t hub75ChainNodes(const Hub75Geometry& g, size_t align) {
     size_t nodes = 0;
     hub75ForEachRun(g, [&](size_t, size_t bytes) { nodes += hub75Chunks(bytes, kHub75NodeMaxBytes, align).count; });
     return nodes;
+}
+
+/// The shortest time between two end-of-chain interrupts, in µs, which keeps a small panel's fast lap to a few thousand interrupts a second.
+constexpr uint32_t kHub75MinEofUs = 500;
+
+/// Laps of the frame one chain holds at `pclkHz`, so its one end-of-chain interrupt comes at most every `kHub75MinEofUs`: 1 for a frame whose own lap takes that long, and at `pclkHz` 0.
+inline uint32_t hub75LapsPerEof(const Hub75Geometry& g, uint32_t pclkHz) {
+    const uint64_t lapsPerSecond = g.refreshHz(pclkHz);
+    const uint64_t laps = (lapsPerSecond * kHub75MinEofUs + 999'999) / 1'000'000;
+    return laps > 1 ? static_cast<uint32_t>(laps) : 1;
+}
+
+/// Every node of a chain of `laps` laps: `node(offset, length, final)`, each lap's last node reading on to `mountBytes` and `final` the one linking back to the head.
+template <typename F>
+void hub75ForEachNode(const Hub75Geometry& g, size_t align, size_t mountBytes, uint32_t laps, F&& node) {
+    const size_t perLap = hub75ChainNodes(g, align);
+    for (uint32_t lap = 0; lap < laps; lap++) {
+        size_t n = 0;
+        hub75ForEachRun(g, [&](size_t offset, size_t bytes) {
+            const Hub75Chunks cut = hub75Chunks(bytes, kHub75NodeMaxBytes, align);
+            for (size_t k = 0; k < cut.count; k++, n++) {
+                const size_t start = offset + k * cut.chunk;
+                const bool lapEnd = n == perLap - 1;
+                const size_t left = bytes - k * cut.chunk;
+                node(start, lapEnd ? mountBytes - start : (left < cut.chunk ? left : cut.chunk), lapEnd && lap == laps - 1);
+            }
+        });
+    }
 }
 
 /// The depth and transition bit a drive runs at.
@@ -243,7 +271,7 @@ struct Hub75Drive {
 inline Hub75Drive hub75DriveFitting(Hub75Geometry g, size_t budget, size_t nodeBytes, uint32_t pclkHz, uint16_t minRefreshHz) {
     for (; g.bitDepth >= 2; g.bitDepth--)
         for (g.transitionBit = hub75TransitionFor(g, pclkHz, minRefreshHz); g.transitionBit <= g.bitDepth; g.transitionBit++)
-            if (g.frameBytes() + hub75ChainNodes(g, kHub75NodeAlign) * nodeBytes <= budget) return {g.bitDepth, g.transitionBit};
+            if (g.frameBytes() + hub75ChainNodes(g, kHub75NodeAlign) * hub75LapsPerEof(g, pclkHz) * nodeBytes <= budget) return {g.bitDepth, g.transitionBit};
     return {};
 }
 
