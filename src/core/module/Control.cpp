@@ -8,7 +8,6 @@
 #include <climits>
 #include <cstdint>
 #include <cstring>
-
 #include <type_traits>
 
 namespace mm {
@@ -300,7 +299,6 @@ bool isPasswordMask(const char* json, const char* key) {
     mm::json::parseString(json, key, probe, sizeof(probe));
     return std::strcmp(probe, kPasswordMask) == 0;
 }
-
 
 void writePasswordMask(JsonSink& sink, const char* password) {
     if (password[0]) sink.writeJsonString(kPasswordMask);

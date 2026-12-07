@@ -760,7 +760,7 @@ static bool oneSpelling(const char* path) {
     return true;
 }
 
-// Copy the `path=` query value into `out` (decoding %XX and '+'), rooted at the mount; false on a missing path or a ".." traversal.
+// Copy the `path=` query value into `out` (decoding %XX and '+'), rooted at the mount; false on a missing path, a ".." traversal or a second spelling.
 bool HttpServerModule::parseFilePath(const char* query, char* out, size_t cap) {
     const char* p = query ? http::queryValue(query, "path") : nullptr;
     if (!p) return false;
@@ -871,9 +871,8 @@ void HttpServerModule::handleRemoveEntry(platform::TcpConnection& conn, const ch
 // A download resumes in a send slot a chunk per tick, NUL-safe. The slot is claimed and the file opened before the header. A busy slot, a missing buffer or a failed open answers 503, 507 or 500, never a 200 with no body.
 void HttpServerModule::streamFsFile(platform::TcpConnection& conn, const char* path,
                                     const char* mime, const char* extraHeaders) {
-    // The saved config holds the passwords in plain text, which a client on the device's own access point does not see: it has not shown it knows the network's password.
     uint8_t peer[4] = {};
-    if (std::strstr(path, "/.config") && conn.peerIPv4(peer) && captive::fromAccessPoint(peer)) {
+    if (conn.peerIPv4(peer) && captive::refusesConfigFile(path, peer)) {
         sendResponse(conn, 403, "application/json", "{\"error\":\"config files are not served through the access point\"}");
         return;
     }

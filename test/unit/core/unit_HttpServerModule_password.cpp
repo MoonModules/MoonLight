@@ -67,7 +67,6 @@ struct PasswordServer {
         s.deleteTree(wifi);
         s.deleteTree(fs);
         std::filesystem::remove_all(root);
-        std::filesystem::remove(root + ".key");   // the device key beside the data folder
         mm::platform::fsSetRoot("");   // back to the default root, so a later test reads no deleted folder
     }
     /// The config files as the device saves them.
@@ -236,4 +235,13 @@ TEST_CASE("a config file written with the mask is saved again with the stored pa
     const std::string vault = PasswordServer::stored("/.config/Vault.json");
     CHECK(vault.find("\"key\":\"vault-secret\"") != std::string::npos);
     CHECK(vault.find("********") == std::string::npos);
+}
+
+// At boot the mask has no running password to keep, so the load reports it, once, as the skipped-at-boot warning shows.
+TEST_CASE("a password written as the mask in a file the boot applies is reported once as a skipped member") {
+    PasswordServer d;
+    const mm::StateDocumentResult r = mm::applyStateDocument(d.s, "{\"Vault\":{\"key\":\"********\"}}", mm::StateSource::Boot);
+    CHECK(r.skipped == 1);
+    CHECK(std::string(r.error) == "value refused");
+    CHECK(std::string(d.vault->key) == "vault-secret");
 }

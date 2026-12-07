@@ -14,7 +14,7 @@
 #include "light/layouts/PanelLayout.h"
 #include "light/layouts/PanelsLayout.h"
 #include "light/layouts/RingLayout.h"
-#include "platform/Hub75Bus.h"   // kHub75PortMaxBitDepth
+#include "platform/Hub75Bus.h"   // kHub75ParlioMaxBitDepth
 #include "platform/platform_heap.h"   // alloc
 #include "platform/platform_leds.h"   // setTestHub75RefreshHz, Hub75TestPort, hub75TestPort
 #include "wall_fixture.h"
@@ -846,4 +846,28 @@ TEST_CASE("Hub75Driver reopens its bus for a minimum refresh that picks another 
     w->driver.prepare();
     w->driver.minRefresh = static_cast<uint16_t>(mm::kHub75MinRefreshMin + 1);   // a neighbor the brightest drive meets too
     CHECK_FALSE(w->driver.affectsPrepare("minRefresh"));
+}
+
+// When memory steps the depth down, the fit picks again at the depth that fits: a dial value that keeps the asked depth's pick can still change the drive that runs.
+TEST_CASE("Hub75Driver reopens for a minimum refresh that changes the pick at the depth memory stepped down to") {
+    mm::PortGuard guard;
+    struct FreeInternal { explicit FreeInternal(size_t b) { mm::platform::setTestFreeInternalHeap(b); } ~FreeInternal() { mm::platform::setTestFreeInternalHeap(0); } };
+    FreeInternal free(mm::platform::internalFreeFloor() + 3072 + 5900);   // the correction buffer, then room for 5-bit's 5,120 bytes, short of 6-bit's 6,144
+    auto w = std::make_unique<WiredDriver>(64);
+    REQUIRE(w->driver.severity() == mm::MoonModule::Severity::Warning);   // running a stepped-down depth
+    mm::Hub75Geometry asked;
+    asked.width = 16; asked.height = 64; asked.scanRate = 32; asked.bitDepth = 6;
+    mm::Hub75Geometry fitted = asked;
+    fitted.bitDepth = 5;
+    // Two neighboring dial values whose pick is the same at 6-bit and differs at 5-bit.
+    uint16_t a = 0;
+    for (uint16_t m = mm::kHub75MinRefreshMin; m + 1 < mm::kHub75MinRefreshMax && !a; m++)
+        if (mm::hub75TransitionFor(asked, mm::kHub75PclkHz, m) == mm::hub75TransitionFor(asked, mm::kHub75PclkHz, m + 1)
+            && mm::hub75TransitionFor(fitted, mm::kHub75PclkHz, m) != mm::hub75TransitionFor(fitted, mm::kHub75PclkHz, m + 1))
+            a = m;
+    REQUIRE(a != 0);
+    w->driver.minRefresh = a;
+    w->driver.prepare();
+    w->driver.minRefresh = static_cast<uint16_t>(a + 1);
+    CHECK(w->driver.affectsPrepare("minRefresh"));
 }

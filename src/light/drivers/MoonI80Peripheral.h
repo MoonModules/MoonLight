@@ -9,7 +9,7 @@
 
 namespace mm {
 
-/// A `LedPeripheral` backend: parallel WS2812B on the LCD_CAM peripheral, driven by our own DMA code. Same peripheral, pins and wire contract as the `i80` backend, differing underneath, and it buys a streamed frame and a 74HCT595 expander driving 8 strands per GPIO.
+/// A `LedPeripheral` backend: parallel WS2812B on the LCD_CAM peripheral, driven by our own DMA code. Same peripheral, pins and wire contract as the `LCD-IDF` backend, differing underneath, and it buys a streamed frame and a 74HCT595 expander driving 8 strands per GPIO.
 ///
 /// The wiring and the peripheral comparison are on the drivers page.
 ///

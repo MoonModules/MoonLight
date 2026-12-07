@@ -32,10 +32,6 @@ test("a password placeholder is the fixed mask when a password is stored and emp
     assert.equal(passwordPlaceholder(""), "");
 });
 
-test("the page has no decoder for an obfuscated password", () => {
-    assert.ok(!src.includes("decodePassword"));
-});
-
 test("the hold-to-peek eye shows the typed text while pressed and masks it on release", () => {
     const listeners = {};
     const peek = { addEventListener(name, fn) { listeners[name] = fn; } };

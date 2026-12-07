@@ -16,7 +16,7 @@
 ///
 /// A repeated plane is its run on as many nodes as it repeats, so the engine reads the frame again and again by itself.
 ///
-/// Only the last node carries the end-of-frame mark; its interrupt only counts one scan, since the handler sits in instruction memory and a flash write can switch the cache off under it.
+/// Only the chain's last node carries the end-of-frame mark; its interrupt only counts the chain's laps, since the handler sits in instruction memory and a flash write can switch the cache off under it.
 ///
 /// The chain is ours and revisited: the engine's write-back stays off, or it clears each owner bit and halts at the second lap, and the owner check stays off. One buffer is one node, so each chunk is its own buffer, the same frame bytes under many nodes. The link list is sized to exactly the node count, since the SDK would wrap a mount past its pool silently.
 ///
@@ -103,7 +103,7 @@ struct Hub75State : platform::InternalRamObject {
 
 // A panel is lit only while clocked: both backends loop the buffer on their own, so their callbacks only count a finished scan.
 #if MM_HUB75_LCDCAM
-// The end-of-frame node was consumed: one scan. In instruction memory (cache-safe) and touching nothing else.
+// The chain's last node was consumed: as many scans as the chain holds laps. In instruction memory (cache-safe), touching the counter alone.
 bool IRAM_ATTR hub75EofCb(gdma_channel_handle_t, gdma_event_data_t*, void* ctx) {
     auto* st = static_cast<Hub75State*>(ctx);
     if (!st || !st->running.load(std::memory_order_acquire)) return false;

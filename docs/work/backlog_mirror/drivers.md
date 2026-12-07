@@ -674,3 +674,11 @@ What it takes: a wider handoff from the correction to the driver, the encoder's 
 What: drive HUB75 panels from the Pi's DPI parallel video output, which clocks a frame out by DMA without CPU or PIO involvement.
 Why: it is a hardware path to the same signals the PIO and GPIO outputs make in software, with the frame's timing fixed by the display controller.
 What it takes: a study of the DPI timing against a HUB75 shift clock and latch, a pin mapping on the 40-pin header, and a plan before code.
+
+### Rename MoonI80 to LCD-MM in the code
+
+[Card](https://github.com/users/MoonModules/projects/5?pane=issue&itemId=332164624)
+
+Rename the MoonI80 code names to the label the UI already shows, `LCD-MM`: `MoonI80Peripheral` → `LcdMmPeripheral`, `platform_esp32_moon_i80.cpp` → `platform_esp32_lcd_mm.cpp`, the `moonI80*` platform functions → `lcdMm*`, with their tests, scenarios, MoonDeck checks and docs (about 275 occurrences in 25 files). One name per thing: the code names the block it drives and that the driver is ours; a future own-DMA backend on the classic ESP32 I2S (#218) becomes its sibling `I2S-MM`.
+
+Keep: `I80Peripheral` (the i80 bus esp_lcd drives, on LCD_CAM and on the classic I2S alike, whose label differs per chip), and the old names in `src/ui/migrate.js` (`MoonI80LedDriver`, `MoonLedDriver`), which map saved configs from older builds. Read each hit rather than replacing blindly. After PR #286 merges, as its own change.

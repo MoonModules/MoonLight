@@ -448,16 +448,17 @@ struct Applier {
         // A stored file sets only what the device itself saves: a live input an older build wrote stays as the device starts it.
         if (!isPersistable(*c)) return true;
         bool now = false;
-        if (!storeControl(*c, sink.data(), now)) return fail("value refused");
+        if (!storeControl(*c, sink.data(), now)) return !final || fail("value refused");   // reported once, in the final pass
         changed = now || changed;
         if (final && changed) react(m, member->key, c->live);
         return true;
     }
 
-    // One control's stored value, false when the control refuses it (a list it could not copy for want of memory among them), so the load reports a skipped member; at boot it is set alone, since no module reacts yet.
+    // One stored value, false when the control refuses it (a list it could not copy, say), which the load reports; at boot it is set alone, and a password written as the mask, with no stored one to keep, is reported.
     bool storeControl(const ControlDescriptor& c, const char* valueJson, bool& changed) const {
-        if (boot()) return applyControlValue(c, valueJson, "value", ApplyPolicy::Clamp) == ApplyResult::Ok;
-        return storeClamped(c, valueJson, changed);
+        if (!boot()) return storeClamped(c, valueJson, changed);
+        if (c.type == ControlType::Password && isPasswordMask(valueJson, "value")) return false;
+        return applyControlValue(c, valueJson, "value", ApplyPolicy::Clamp) == ApplyResult::Ok;
     }
 
     bool storeEnabled(MoonModule* m, const JsonNode* member, bool final) {

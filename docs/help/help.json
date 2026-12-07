@@ -4788,7 +4788,7 @@
    "guide": [
     {
      "title": "Which peripheral",
-     "text": "Start with `i80`. Choose `MoonI80` for frames too big for memory or a pin expander, `Parlio` on a P4, `GPIO-DMA` on a Teensy 4.1, `SPI` for a few strands with RAM to spare. [LED drivers](https://moonmodules.org/MoonLight/reference/hardware/led-drivers.html#which-one) has the chips, limits and wiring."
+     "text": "Start with `LCD-IDF`, `I2S-IDF` on a classic ESP32. `LCD-MM` takes frames too big for memory or an expander, `Parlio` a P4, `GPIO-DMA` a Teensy 4.1, `SPI` a few strands. [LED drivers](https://moonmodules.org/MoonLight/reference/hardware/led-drivers.html#which-one) has the chips, limits and wiring."
     }
    ],
    "image": "https://moonmodules.org/MoonLight/assets/light/drivers/ParallelLedDriver.png",
@@ -4852,7 +4852,7 @@
     },
     "pinExpander": {
      "line": "A 74HCT595 per data pin: each pin then drives 8 strands.",
-     "more": "It buys pins, not memory: the frame grows eightfold, about 1.1 KB per light, up to 64 strands. `i80` stops at about 96 lights per strand, `MoonI80` drives 128.",
+     "more": "It buys pins, not memory: the frame grows eightfold, about 1.1 KB per light, up to 64 strands. `LCD-IDF` stops at about 96 lights per strand, `LCD-MM` drives 128.",
      "tests": [
       {
        "title": "peripheral switch",

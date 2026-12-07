@@ -37,7 +37,6 @@ For a device still on old firmware (no Backup button yet), the [installer page](
 
 The state carries a stored password as `"********"` whatever its length, and `""` when none is stored, so the page and an API client see whether one is set while its content stays on the device. The page shows the mask as the field's placeholder and keeps the field empty until you type; the hold-to-peek eye shows what you typed. A password of exactly eight asterisks reads as the mask, so the device keeps the one it holds. A browser on the device's access point sees the mask like any other, so the password fields of browsers at home stay as they are while it is connected.
 
-
 ### HUB75 runs its fastest drive by default, up to 8-bit on LCD_CAM
 
 **Action: *none*.**
@@ -49,6 +48,7 @@ The `minRefresh` dial picks the drive, and its default, the top, takes the faste
 **Action: *none*.**
 
 "incorrect password" reads "check the password, security and signal", "network not found" adds "(2.4 GHz only)", and "no answer: weak signal, or lower the TX power" is new. The log and MoonBase's access point page use the same words.
+
 ### Serpentine and `rotateP` count passes from where the data enters
 
 **Action: *re-set a control*, on a Panel or Panels wall entered at the far side of an even count: at the bottom (`Y++` or `Y++P` off) with an even number of rows, or under `wiringOrder` YX at the right (`X++` or `X++P` off) with an even number of columns.**

@@ -277,6 +277,14 @@ TEST_CASE("a client is on the access point by its own address, whichever of the 
     CHECK_FALSE(mm::captive::fromAccessPoint(laptopAtHome));
 }
 
+// A config file holds the home network's passwords: a client on the access point is refused it, a home client and every other file are served.
+TEST_CASE("a config file is refused to a client on the access point and served to one at home") {
+    const uint8_t phoneOnAp[4] = {4, 3, 2, 2}, laptopAtHome[4] = {192, 168, 1, 146};
+    CHECK(mm::captive::refusesConfigFile("/.config/NetworkModule.json", phoneOnAp));
+    CHECK_FALSE(mm::captive::refusesConfigFile("/.config/NetworkModule.json", laptopAtHome));
+    CHECK_FALSE(mm::captive::refusesConfigFile("/presets/warm.json", phoneOnAp));
+}
+
 // A request reaches the access point's own address only through the access point.
 TEST_CASE("the access point's own address is through the access point, a home-network address is not") {
     const uint8_t ap[4] = {4, 3, 2, 1}, home[4] = {192, 168, 1, 103};

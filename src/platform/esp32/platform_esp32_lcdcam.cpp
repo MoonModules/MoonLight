@@ -42,6 +42,7 @@ constexpr int kBusId = 0;
 }  // namespace
 
 bool initPeripheral(Core& c, const PeripheralConfig& cfg) {
+    if (cfg.pclkHz == 0) return false;   // the prescale divides by it
     c.busWidth = cfg.busWidth;
     // Bus resolution = source clock / the group prescale. Ask the clock tree rather than assuming 160 MHz, so a future default-source change can't silently retune the waveform.
     uint32_t srcHz = 0;

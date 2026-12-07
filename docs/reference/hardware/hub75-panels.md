@@ -42,7 +42,7 @@ Steps: [Set up a driver or service for the hardware](../../moonwalk.md#driver-se
 
 Every bit plane is a full scan, so `bitDepth` costs refresh and memory in proportion to the planes on a wider row. A windowed plane on a narrow row is stretched with hold words, which cost more of both ([hold words](hub75-refresh.md#plane-weights-and-hold-words)); the default drive takes the transition bit that runs fastest, so a row of 16 clocks or fewer repeats its upper planes with no hold words. When the frame and its descriptors leave too little internal RAM, the transition bit rises and then the depth falls until they fit; the status shows the drive that runs. One 64x64 panel at 1/32 scan is 16,384 bytes a frame at 4-bit and 24,576 at 6-bit. Brightness on a HUB75 panel is time, not amplitude, so lowering it shortens each plane's lit time and keeps every color level. The [Pi 3/4 GPIO output](#raspberry-pi-34-pi-gpio) scales the codes instead and dithers what the scaling drops.
 
-On the bench (2026-10-06, the MoonHub75's panel on LCD_CAM) 4-bit refreshes at 2,157 Hz, against the 2,441 Hz [ceiling](hub75-refresh.md#how-drivers-set-the-lsb) its shift clock predicts. What a longer chain or deeper color costs: [HUB75 refresh rates](hub75-refresh.md). 6-bit costs about 2 ms more render tick, about 57 against 64 fps.
+At 4-bit the plain drive runs at the 2,441 Hz [ceiling](hub75-refresh.md#how-drivers-set-the-lsb) its shift clock predicts. What a longer chain or deeper color costs: [HUB75 refresh rates](hub75-refresh.md). 6-bit costs about 2 ms more render tick, about 57 against 64 fps.
 
 ### Steady or bright: `minRefresh`
 

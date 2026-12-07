@@ -47,7 +47,7 @@ struct Hub75Layout {
 constexpr uint8_t kHub75EncodeMaxBitDepth = 8;
 
 /// The deepest `bitDepth` Parlio takes, which cannot repeat planes: the lit-window weights cost top brightness, and plane 0 of a 64-column row lights 2 words at 6 bits, half that at 7. LCD_CAM repeats planes and takes `kHub75EncodeMaxBitDepth`.
-constexpr uint8_t kHub75PortMaxBitDepth = 6;
+constexpr uint8_t kHub75ParlioMaxBitDepth = 6;
 
 /// The shift clock of the ESP32 bus backends, the one home of the refresh math: an exact divide of the peripheral's bus resolution, since the component silently rounds an inexact rate into a wrong waveform.
 constexpr uint32_t kHub75PclkHz = 20'000'000;
@@ -118,7 +118,7 @@ struct Hub75Geometry {
     /// Is this geometry encodable? Each step drives an upper and a lower row together, so an odd count leaves one unpaired.
     bool valid() const {
         if (width == 0 || height == 0 || !panelColsValid()) return false;
-        // The encoder's ceiling: above it the plane shift in hub75Encode goes negative and the cast wraps. A port limits the depth it takes below that, the ESP32 port at `kHub75PortMaxBitDepth`.
+        // The encoder's ceiling: above it the plane shift in hub75Encode goes negative and the cast wraps. A port limits the depth it takes below that, the ESP32 port at `kHub75ParlioMaxBitDepth`.
         if (bitDepth < 2 || bitDepth > kHub75EncodeMaxBitDepth) return false;
         // The encoder has five address lines, so 32 steps: above that rows alias.
         if (scanRate == 0 || scanRate > 32 || height % scanRate != 0) return false;

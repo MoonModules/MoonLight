@@ -395,12 +395,12 @@ TEST_CASE("the mask written to a known network's password field keeps the stored
     CHECK(std::string(w.passwordAt(0)) == "pw2");
 }
 
-// Growing the list can fail halfway through a restore; the list is then the one it was, whole, and the restore reports the failure.
+// The restored rows take one allocation; when it is refused the list is the one it was, whole, and the restore reports the failure.
 TEST_CASE("a restore that runs out of memory keeps the known networks it had and says so") {
     mm::WiFiModule w;
     addWorkshop(w);
     struct Refuse { ~Refuse() { mm::platform::setTestAllocRefusedFrom(0); } } refuse;
-    mm::platform::setTestAllocRefusedFrom(2 * w.rowBytes());   // the one-row snapshot and the first row pass, the second row is refused
+    mm::platform::setTestAllocRefusedFrom(2 * w.rowBytes());   // the two rows' allocation is refused, the parse's smaller ones pass
     const char* file = "{\"known\":[{\"id\":7,\"ssid\":\"a\",\"password\":\"\"},{\"id\":8,\"ssid\":\"b\",\"password\":\"\"}]}";
     CHECK_FALSE(w.restoreList(file, "known"));
     mm::platform::setTestAllocRefusedFrom(0);

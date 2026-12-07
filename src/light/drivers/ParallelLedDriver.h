@@ -26,7 +26,7 @@ namespace mm {
 ///
 /// ## Which peripheral
 ///
-/// Start with `i80`. Choose `MoonI80` for frames too big for memory or a pin expander, `Parlio` on a P4, `GPIO-DMA` on a Teensy 4.1, `SPI` for a few strands with RAM to spare. [LED drivers](https://moonmodules.org/MoonLight/reference/hardware/led-drivers.html#which-one) has the chips, limits and wiring.
+/// Start with `LCD-IDF`, `I2S-IDF` on a classic ESP32. `LCD-MM` takes frames too big for memory or an expander, `Parlio` a P4, `GPIO-DMA` a Teensy 4.1, `SPI` a few strands. [LED drivers](https://moonmodules.org/MoonLight/reference/hardware/led-drivers.html#which-one) has the chips, limits and wiring.
 ///
 /// @technical
 ///
@@ -36,7 +36,7 @@ namespace mm {
 ///
 /// **Transpose.** The encoder turns 8 lights on their side, an 8x8 bit transpose, and writes one word per slot fused with the correction (ParallelSlots.h). Each bus word then carries one bit of every strand.
 ///
-/// **Expander limits.** Above about 96 lights per strand the frame falls to PSRAM, which the S3's GDMA cannot sustain at 26.67 MHz, so `i80` is capped. Past 128 a refill race stalls `MoonI80`. `latchPin` is a data lane.
+/// **Expander limits.** Above about 96 lights per strand the frame falls to PSRAM, which the S3's GDMA cannot sustain at 26.67 MHz, so `LCD-IDF` is capped. Past 128 a refill race stalls `LCD-MM`. `latchPin` is a data lane.
 ///
 /// **Loopback:** in shift mode a data GPIO carries the serial stream, so the wire comes from a register output. No continuity check runs, so a mis-wired jumper shows as a bit failure. Intrusive OFF re-allocates the whole ring pool.
 ///
@@ -146,7 +146,7 @@ public:
     int8_t   loopbackRxPin = -1;
 
     /// A 74HCT595 per data pin: each pin then drives 8 strands.
-    /// @guide It buys pins, not memory: the frame grows eightfold, about 1.1 KB per light, up to 64 strands. `i80` stops at about 96 lights per strand, `MoonI80` drives 128.
+    /// @guide It buys pins, not memory: the frame grows eightfold, about 1.1 KB per light, up to 64 strands. `LCD-IDF` stops at about 96 lights per strand, `LCD-MM` drives 128.
     bool     pinExpander = false;
     /// The 74HCT595 latch (RCLK) pin, needed with the expander.
     int8_t   latchPin = -1;

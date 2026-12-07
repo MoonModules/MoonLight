@@ -10,6 +10,7 @@
 #include "platform/platform_heap.h"   // free, alloc
 #include "platform/platform_net.h"   // WifiFailure, NetIface, wifiScanStart
 
+#include <algorithm>   // std::min: the restored rows, at most kMaxKnown
 #include <cstdint>
 #include <cstring>
 #include <utility>
@@ -102,8 +103,6 @@ public:
     const char* ssidAt(uint8_t i) const MM_NONBLOCKING { return i < count_ ? rows_[i].ssid : ""; }
     /// A known network's password, or empty for an open network.
     const char* passwordAt(uint8_t i) const MM_NONBLOCKING { return i < count_ ? rows_[i].password : ""; }
-    /// The bytes one saved row takes, so a test can refuse the allocation of a given row count.
-    static constexpr size_t rowBytes() { return sizeof(Row); }
     /// The static address a known network pins, or null where it runs DHCP.
     const uint8_t* staticIpAt(uint8_t i) const MM_NONBLOCKING {
         return (i < count_ && rows_[i].ip.usable()) ? rows_[i].ip.ip : nullptr;
@@ -379,30 +378,23 @@ public:
         return setIpField(r, field, valueJson);
     }
 
+    /// The bytes one saved row takes, so a test refuses the restore's allocation of a given row count.
+    static constexpr size_t rowBytes() { return sizeof(Row); }
+
     /// Restore the known networks from the saved file.
     bool restoreList(const char* json, const char* key) override {
         mm::json::JsonDoc doc;
         if (!mm::json::parse(json, doc)) return false;
         const mm::json::JsonNode* arr = mm::json::member(doc, doc.rootNode(), key);
         if (!arr || arr->type != mm::json::JsonType::Array) return false;
-        // A password the file shows as the mask keeps the one the same network holds now, so the rows are copied before they are replaced.
-        const uint8_t oldCount = count_;
-        Row* old = nullptr;
-        if (!snapshotRows(old)) return false;   // the copy is what keeps a masked row's password, so a refused one leaves the rows as they are
-        const uint32_t oldNextId = nextId_;
-        count_ = 0;
-        const int n = mm::json::arraySize(doc, arr);
-        for (int k = 0; k < n && k < kMaxKnown; k++) {
-            if (!grow()) {   // the whole list or none of it: the snapshot becomes the rows again, since the grown buffer holds only the rows read so far
-                platform::free(rows_);
-                rows_ = old;
-                count_ = oldCount;
-                nextId_ = oldNextId;
-                return false;
-            }
-            readRow(doc, mm::json::element(doc, arr, k), rows_[count_ - 1], old, oldCount);
-        }
-        platform::free(old);
+        // The new rows are built beside the live ones, which a row written as the mask keeps its password from, then swapped in: the whole list or, when the one allocation is refused, the list as it was.
+        const uint8_t n = static_cast<uint8_t>(std::min(mm::json::arraySize(doc, arr), static_cast<int>(kMaxKnown)));
+        Row* rows = n ? static_cast<Row*>(platform::alloc(sizeof(Row) * n)) : nullptr;
+        if (n && !rows) return false;
+        for (uint8_t k = 0; k < n; k++) readRow(doc, mm::json::element(doc, arr, k), rows[k], rows_, count_);
+        platform::free(rows_);
+        rows_ = rows;
+        count_ = n;
         return true;
     }
 
@@ -488,14 +480,6 @@ private:
         if (r.id >= nextId_) nextId_ = r.id + 1;   // a saved id stays unique
     }
 
-    /// A heap copy of the rows as they are, null for none; false when the copy is refused.
-    bool snapshotRows(Row*& out) const {
-        if (!count_) return true;
-        out = static_cast<Row*>(platform::alloc(count_ * sizeof(Row)));
-        if (out) std::memcpy(out, rows_, count_ * sizeof(Row));
-        return out != nullptr;
-    }
-
     /// A password written as the mask becomes the one the same network held in `old`, empty when it held none.
     static void keepPassword(Row& r, const Row* old, uint8_t oldCount) {
         r.password[0] = '\0';
@@ -509,6 +493,7 @@ private:
             if (!match) match = &old[o];
         }
         if (match && (match->id == r.id || byName == 1)) std::memcpy(r.password, match->password, sizeof(r.password));
+        else std::printf("WiFi: saved network %s holds the mask for a password and none to keep: enter its password\n", r.ssid);
     }
 
     /// One of a row's IP settings: the mode, or an address, which is refused rather than stored as zero when it does not parse.

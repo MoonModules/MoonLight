@@ -2,7 +2,7 @@
 
 #include "core/util/format.h"   // formatTo: nonblocking formatting into a fixed buffer
 #include "light/drivers/Hub75Output.h"
-#include "platform/Hub75Bus.h"      // Hub75Geometry, kHub75PortMaxBitDepth
+#include "platform/Hub75Bus.h"      // Hub75Geometry, hub75DriveFitting, hub75TransitionFor
 #include "platform/Hub75Encode.h"   // hub75Encode: the frame's wire format
 #include "platform/platform_leds.h"   // Hub75Pins, hub75Init, hub75LastError
 #include "platform/platform_heap.h"   // freeInternalHeap, maxInternalAllocBlock, internalFreeFloor: the frame's budget
@@ -75,7 +75,7 @@ public:
             "r1", "g1", "b1", "r2", "g2", "b2", "a", "b", "c", "d", "e",
             "clk", "lat", "oe", "scan", "bitDepth", "board", "clockEdge",
         };
-        if (std::strcmp(name, "minRefresh") == 0) return !askedGeo_.valid() || pickedTransition() != openedPick_;
+        if (std::strcmp(name, "minRefresh") == 0) return !askedGeo_.valid() || pickedTransitions() != openedPicks_;
         return isOneOf(name, kReopen);
     }
 
@@ -115,7 +115,6 @@ public:
         // The frame and its descriptors take internal RAM down to the floor WiFi and the web UI need: @xref{the-frame-steps-its-depth-down-to-fit}. The transition bit is the lowest that meets `minRefresh`, raised to fit the chain.
         const uint8_t asked = geo_.bitDepth;
         askedGeo_ = geo_;
-        openedPick_ = pickedTransition();
         const platform::Hub75Backend backend = owner_->selectedBackend();
         const Hub75Drive drive = hub75DriveFitting(geo_, frameBudget(static_cast<size_t>(geo_.width) * geo_.height * 3),
                                                    platform::hub75DescriptorBytes(backend),
@@ -127,6 +126,7 @@ public:
         }
         geo_.bitDepth = fits;
         geo_.transitionBit = drive.transitionBit;
+        openedPicks_ = pickedTransitions();
         if (const char* why = startBus()) return why;
         formatStatus(wall, fits, asked);
         dmaBytes_ = geo_.frameBytes();   // the encoded frame the scan's DMA reads
@@ -154,7 +154,7 @@ public:
     /// Pack the frame into the bit planes, brightness being the planes' lit time.
     void show(const uint8_t* rgb, uint8_t brightness) MM_NONBLOCKING override {
         geo_.brightness = brightness;
-        // One buffer: a one-pass tear beats a second 256 KB frame, invisible at 300+ Hz.
+        // One buffer: a frame drawn mid-scan can tear, which a second 256 KB frame would cost to avoid.
         hub75Encode(rgb, platform::hub75Buffer(hub_), geo_);   // a null buffer, as with no bus open, makes hub75Encode return 0
         platform::hub75Commit(hub_);
     }
@@ -395,9 +395,13 @@ private:
     /// Whether the selected backend repeats planes, which gives `minRefresh` its meaning: LCD_CAM does, Parlio cannot.
     bool repeatsPlanes() const { return owner_->selectedBackend() == platform::Hub75Backend::LcdCam; }
 
-    /// The transition bit `minRefresh` picks for the wall the bus opened with, before the fit; 0 while none is open.
-    uint8_t pickedTransition() const {
-        return askedGeo_.valid() ? hub75TransitionFor(askedGeo_, repeatsPlanes() ? kHub75PclkHz : 0, owner_->minRefresh) : 0;
+    /// The transition bit `minRefresh` picks at each depth the fit walked, from the asked one down to the one that fit, four bits each: the fit starts from these picks, so the same picks fit to the same drive. 0 while none is open.
+    uint32_t pickedTransitions() const {
+        uint32_t picks = 0;
+        Hub75Geometry g = askedGeo_;
+        for (; askedGeo_.valid() && g.bitDepth >= 2 && g.bitDepth >= geo_.bitDepth; g.bitDepth--)
+            picks = (picks << 4) | hub75TransitionFor(g, repeatsPlanes() ? kHub75PclkHz : 0, owner_->minRefresh);
+        return picks;
     }
 
     /// Convert a Pin control's value to the platform seam's pin type; -1 for unset becomes 0xFFFF, since a P4 GPIO number can exceed int8_t's range.
@@ -408,7 +412,7 @@ private:
     platform::Hub75Handle hub_{};
     Hub75Geometry geo_{};
     Hub75Geometry askedGeo_{};   ///< the wall at the asked depth, which the dial's pick reads
-    uint8_t openedPick_ = 0;     ///< the dial's pick the bus opened with
+    uint32_t openedPicks_ = 0;   ///< the dial's picks the bus opened with
     size_t dmaBytes_ = 0;                          ///< the open frame's bytes, 0 while closed
     static constexpr uint16_t kFlickerHz = 100;   ///< the refresh under which an LED's PWM reads as flicker to the eye
     static constexpr uint32_t kNoRefresh = UINT32_MAX;

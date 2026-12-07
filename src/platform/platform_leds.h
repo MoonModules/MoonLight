@@ -389,9 +389,9 @@ inline const char* hub75BackendLabel(Hub75Backend backend) {
     return backend == Hub75Backend::Gpio ? "Pi GPIO" : backend == Hub75Backend::Pio ? "Pi PIO" : backend == Hub75Backend::Parlio ? "Parlio" : "LCD_CAM";
 }
 
-/// The deepest `bitDepth` an ESP32 bus backend takes, the one home of the limit: LCD_CAM repeats planes and reaches the encoder's depth, Parlio keeps `kHub75PortMaxBitDepth`; the Pi outputs declare their own range.
+/// The deepest `bitDepth` an ESP32 bus backend takes, the one home of the limit: LCD_CAM repeats planes and reaches the encoder's depth, Parlio keeps `kHub75ParlioMaxBitDepth`; the Pi outputs declare their own range.
 constexpr uint8_t hub75MaxBitDepth(Hub75Backend backend) {
-    return backend == Hub75Backend::LcdCam ? kHub75EncodeMaxBitDepth : kHub75PortMaxBitDepth;
+    return backend == Hub75Backend::LcdCam ? kHub75EncodeMaxBitDepth : kHub75ParlioMaxBitDepth;
 }
 
 /// Bytes one DMA descriptor of the backend's chain takes, which the driver prices into the frame's budget: the chip's item size on LCD_CAM, 12 on the S3 and 16 on the P4; 0 where the backend builds no chain of ours.
