@@ -70,6 +70,9 @@ public:
         controls_.addReadOnly("shown", shownStr_, sizeof(shownStr_));
     }
 
+    /// Frames the panel took in the last second: `fps` caps it, and a busy panel takes fewer.
+    std::optional<uint32_t> framesPerSecond() const override { return lastShown_; }
+
     /// A panel, format or pin change rebuilds the output. A turn waits for the next frame.
     bool affectsPrepare(const char* name) const override {
         return std::strcmp(name, "panel") == 0 || std::strcmp(name, "format") == 0 || std::strcmp(name, "resetPin") == 0

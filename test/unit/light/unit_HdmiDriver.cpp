@@ -53,6 +53,20 @@ TEST_CASE("HdmiDriver opens the mode chosen, 1280x720 at 60 Hz being the platfor
     CHECK(modes[2].height == 720);
 }
 
+TEST_CASE("HdmiDriver stays closed while the DSI panel holds the one PHY, names the holder, and opens once it is free") {
+    Bench b;
+    b.driver.release();   // wiring opened the output; closing it frees the PHY for the panel
+    REQUIRE(mm::platform::dsiBusClaim(mm::platform::kDsiOwner));
+    b.driver.prepare();
+    CHECK(mm::platform::hdmiTestOpenMode() == -1);
+    CHECK(std::string(b.driver.status()) == "DSI bus held by DSI");
+    mm::platform::dsiBusRelease(mm::platform::kDsiOwner);
+    b.driver.prepare();
+    CHECK(mm::platform::hdmiTestOpenMode() == 2);
+    REQUIRE(mm::platform::dsiBusHolder() != nullptr);
+    CHECK(std::string(mm::platform::dsiBusHolder()) == mm::platform::kHdmiOwner);
+}
+
 TEST_CASE("HdmiDriver hands over one pixel per light at the layer's size, keeping its aspect by default") {
     Bench b;
     uint8_t* p = b.source.data() + 5 * 3;

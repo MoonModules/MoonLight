@@ -133,7 +133,7 @@ TEST_CASE("DsiDriver rebuilds the panel for RGB888, and turns the glass on the n
     CHECK(mm::platform::dsiTestTurn() == 3);
 }
 
-TEST_CASE("DsiDriver shows how many frames the panel took, under the fps ceiling") {
+TEST_CASE("DsiDriver shows and reports how many frames the panel took, under the fps ceiling") {
     Bench b(4, 2);
     b.driver.fps = 10;
     b.driver.defineControls();
@@ -150,9 +150,11 @@ TEST_CASE("DsiDriver shows how many frames the panel took, under the fps ceiling
     REQUIRE(shown >= 0);
     CHECK(std::string(static_cast<const char*>(b.driver.controls()[static_cast<uint8_t>(shown)].ptr)) == "10 fps");
     CHECK(mm::platform::dsiTestFrameCount() == 10);
+    CHECK(b.driver.paceFps() == 10);   // its own count, not the render rate
 
     b.driver.tick1s();
     CHECK(std::string(static_cast<const char*>(b.driver.controls()[static_cast<uint8_t>(shown)].ptr)) == "0 fps");
+    CHECK(b.driver.paceFps() == 0);
 }
 
 TEST_CASE("DsiDriver retries a frame the panel has not taken, inside the fps interval") {

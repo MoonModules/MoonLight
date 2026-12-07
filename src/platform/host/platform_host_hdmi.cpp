@@ -632,6 +632,7 @@ const uint8_t* hdmiTestFrameData() { return hdmiFrameBytes_ ? hdmiFrame_ : nullp
 void hdmiTestClear() {
     useStandIn();
     hdmiFrames_ = 0; hdmiFrameBytes_ = 0; hdmiW_ = hdmiH_ = 0; hdmiOpenMode_ = -1; hdmiOwnScreen_ = false; hdmiDismissed_ = false; hdmiLink_ = HdmiLink::NoMonitor; hdmiMonitorRead_ = false; hdmiBridgeRead_ = false; hdmiActive_ = {};
+    dsiBusRelease(kHdmiOwner);   // a closed stand-in holds no PHY, so the next case finds the bus free
 }
 
 }  // namespace mm::platform

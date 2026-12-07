@@ -43,7 +43,6 @@ idf_component_register(
         "../../src/platform/esp32/platform_esp32_hdmi.cpp"
         "../../src/platform/esp32/platform_esp32_hdmi_modes.c"
         "../../src/platform/esp32/platform_esp32_dsi.cpp"
-        "../../src/platform/esp32/platform_esp32_jd9365_init.c"
     INCLUDE_DIRS
         "../../src"
         "../../src/platform/esp32"
