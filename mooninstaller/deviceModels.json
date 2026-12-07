@@ -1926,6 +1926,52 @@
     }
   },
   {
+    "name": "Guition JC8012P4A1 v1",
+    "chip": "ESP32-P4",
+    "firmwares": [
+      "esp32p4rev1",
+      "esp32p4rev3"
+    ],
+    "description": "A 10.1 inch JD9365 panel for batches below 2624, with Wi-Fi on the on-board ESP32-C6 and no Ethernet PHY.",
+    "supported": [
+      "WiFi",
+      "DSI"
+    ],
+    "planned": [
+      "Touch"
+    ],
+    "state": {
+      "System": {
+        "deviceModel": "Guition JC8012P4A1 v1"
+      },
+      "Layouts": {
+        "$patch": "replace",
+        "Grid": {
+          "type": "GridLayout",
+          "width": 160,
+          "height": 100,
+          "depth": 1
+        }
+      },
+      "Drivers": {
+        "$patch": "replace",
+        "Dsi": {
+          "type": "DsiDriver",
+          "panel": "JD9365 v1",
+          "resetPin": 27,
+          "backlightPin": 23,
+          "turn": "270"
+        }
+      },
+      "Network": {
+        "$patch": "replace",
+        "WiFi": {
+          "type": "WiFiModule"
+        }
+      }
+    }
+  },
+  {
     "name": "Olimex ESP32-P4-PC",
     "chip": "ESP32-P4",
     "firmwares": [
