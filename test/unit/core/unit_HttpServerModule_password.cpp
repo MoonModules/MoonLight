@@ -226,3 +226,14 @@ TEST_CASE("a config file applied with the passwords it already holds changes no 
         CHECK(r.changes == 0);
     }
 }
+
+// The mask means "keep", which the running module does; the file then holds the password again, so the next boot keeps it too.
+TEST_CASE("a config file written with the mask is saved again with the stored password, so a reboot keeps it") {
+    PasswordServer d;
+    d.saveConfigFiles();
+    REQUIRE(d.post("/.config/Vault.json", "{\"Vault\":{\"key\":\"********\"}}").find("200") != std::string::npos);
+    d.fs->flush();
+    const std::string vault = PasswordServer::stored("/.config/Vault.json");
+    CHECK(vault.find("\"key\":\"vault-secret\"") != std::string::npos);
+    CHECK(vault.find("********") == std::string::npos);
+}

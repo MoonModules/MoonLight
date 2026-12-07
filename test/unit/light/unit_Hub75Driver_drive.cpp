@@ -7,6 +7,7 @@
 #include "platform/Hub75Encode.h"
 #include "unit/light/hub75_test_frames.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <vector>
 
@@ -320,15 +321,22 @@ TEST_CASE("The chain's nodes cover each lap exactly, none past the engine's limi
             g.transitionBit = t;
             CAPTURE(depth); CAPTURE(t);
             const size_t align = mm::kHub75NodeAlign, mount = (g.frameBytes() + align - 1) / align * align;
-            size_t nodes = 0, bytes = 0, finals = 0, wireBytes = 0;
-            mm::hub75ForEachRun(g, [&](size_t, size_t b) { wireBytes += b; });
-            mm::hub75ForEachNode(g, align, mount, 3, [&](size_t, size_t length, bool final) {
-                nodes++; bytes += length; finals += final;
-                CHECK(length <= 4095);
-                CHECK(length > 0);
+            // One lap's expected nodes: every run cut into chunks, at the run's own offset, the last node reading on through the pad.
+            std::vector<std::pair<size_t, size_t>> lap;
+            mm::hub75ForEachRun(g, [&](size_t offset, size_t b) {
+                const mm::Hub75Chunks cut = mm::hub75Chunks(b, mm::kHub75NodeMaxBytes, align);
+                for (size_t k = 0; k < cut.count; k++) lap.emplace_back(offset + k * cut.chunk, std::min(cut.chunk, b - k * cut.chunk));
             });
-            CHECK(nodes == 3 * mm::hub75ChainNodes(g, align));
-            CHECK(bytes == 3 * (wireBytes + mount - g.frameBytes()));   // each lap: its runs, then the pad
+            lap.back().second = mount - lap.back().first;
+            std::vector<std::pair<size_t, size_t>> nodes;
+            size_t finals = 0;
+            mm::hub75ForEachNode(g, align, mount, 3, [&](size_t start, size_t length, bool final) {
+                nodes.emplace_back(start, length);
+                finals += final;
+                CHECK(length <= 4095);
+            });
+            REQUIRE(nodes.size() == 3 * lap.size());
+            for (size_t i = 0; i < nodes.size(); i++) CHECK(nodes[i] == lap[i % lap.size()]);
             CHECK(finals == 1);
         }
 }

@@ -1,5 +1,5 @@
 {
-  "commit": "e879ed157",
+  "commit": "9dd727075",
   "flash": {
     "esp32": 2563936,
     "esp32s31": 2887824,
@@ -13,8 +13,8 @@
     "esp32-lite": 2444384,
     "esp32-rev1-lite": 2441664,
     "esp32p4rev1": 3038272,
-    "esp32s3-opi": 2662864,
-    "esp32s3-opi-oflash": 2667376,
+    "esp32s3-opi": 2663024,
+    "esp32s3-opi-oflash": 2663248,
     "esp32s3-qspi": 2656240,
     "esp32s3-qspi-lite": 2437136,
     "esp32p4rev3": 3014416
@@ -46,7 +46,7 @@
     "esp32-rev1-lite": "2026-11-22",
     "esp32p4rev1": "2026-12-07",
     "esp32s3-opi": "2026-12-07",
-    "esp32s3-opi-oflash": "2026-12-04",
+    "esp32s3-opi-oflash": "2026-12-07",
     "esp32s3-qspi": "2026-12-03",
     "esp32s3-qspi-lite": "2026-12-04",
     "esp32p4rev3": "2026-12-07"
@@ -758,8 +758,8 @@
       }
     },
     "host-macos": {
-      "tick_us": 78,
-      "fps": 12820,
+      "tick_us": 16,
+      "fps": 62500,
       "scenario_p50": {
         "Effects_pipeline_builds_and_renders": {
           "p50": 7,
@@ -799,16 +799,16 @@
     }
   },
   "loc": {
-    "core": 45651,
+    "core": 45663,
     "light": 42228,
     "platform": 36145,
-    "ui": 16147,
-    "test": 111668,
-    "moondeck": 37119
+    "ui": 16148,
+    "test": 111687,
+    "moondeck": 37106
   },
   "comments": {
     "core": {
-      "lines": 8298,
+      "lines": 8299,
       "ratio": 0.203
     },
     "light": {
@@ -820,25 +820,25 @@
       "ratio": 0.203
     },
     "ui": {
-      "lines": 3871,
+      "lines": 3872,
       "ratio": 0.255
     },
     "test": {
-      "lines": 9133,
+      "lines": 9135,
       "ratio": 0.094
     },
     "moondeck": {
-      "lines": 4198,
+      "lines": 4197,
       "ratio": 0.131
     }
   },
   "tests": {
-    "cases": 4275,
+    "cases": 4276,
     "scenarios": 37
   },
   "docs": {
     "md_files": 138,
-    "md_lines": 22108,
+    "md_lines": 22114,
     "plans_files": 21,
     "backlog_lines": 3139,
     "lessons_lines": 464,
@@ -846,7 +846,7 @@
     "moonwalk_kb": 51
   },
   "complexity": {
-    "functions": 8296,
+    "functions": 8297,
     "over_threshold": 310,
     "worst_ccn": 130
   }

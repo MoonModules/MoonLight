@@ -5191,7 +5191,8 @@ function updateModuleControls(mod) {
                 const held = new Map();
                 for (const el of list.querySelectorAll("[data-dragkey]")) {
                     const ts = dragTs[el.dataset.dragkey] || 0;
-                    if (Date.now() - ts < 1000) held.set(el.dataset.dragkey, el.value);
+                    // The field with focus keeps its draft past the cooldown too: a pause in typing is no commit.
+                    if (Date.now() - ts < 1000 || el === document.activeElement) held.set(el.dataset.dragkey, el.value);
                 }
                 // Which field had focus, so typing can continue into the rebuilt one rather than
                 // into nothing: the rebuild replaces the node, and focus goes with it.

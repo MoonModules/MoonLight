@@ -273,6 +273,11 @@ bool FilesystemModule::applyConfigFile(const char* path) {
     const StateDocumentResult r = applyStateDocument(*scheduler_, buf, StateSource::Stored);
     platform::free(buf);
     if (!r.ok) std::printf("FilesystemModule: %s not applied: %s\n", path, r.error);
+    // Saved again from what the module now runs, so a password written as the mask, or a value the device refused, leaves the file as the next boot needs it.
+    if (r.ok) {
+        scheduler_->module(static_cast<uint8_t>(idx))->markDirty();
+        noteDirty();
+    }
     return r.ok;
 }
 
