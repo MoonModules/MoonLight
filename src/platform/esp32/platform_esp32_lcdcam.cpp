@@ -235,8 +235,11 @@ void destroy(Core& c) {
         }
     }
     // Each route back to plain GPIO after the GDMA barrier, keeping its inversion so a line idles inactive: an inverted HUB75 OE stays high, the panel dark.
-    for (uint8_t i = 0; i < c.routedPinCount; i++)
-        esp_rom_gpio_connect_out_signal(c.routedPins[i], SIG_GPIO_OUT_IDX, (c.routedInverted >> i) & 1u, false);
+    for (uint8_t i = 0; i < c.routedPinCount; i++) {
+        const bool inverted = (c.routedInverted >> i) & 1u;
+        if (inverted) gpio_set_level(static_cast<gpio_num_t>(c.routedPins[i]), 0);   // the latch low, so the inverted line idles high whatever an earlier driver left in it
+        esp_rom_gpio_connect_out_signal(c.routedPins[i], SIG_GPIO_OUT_IDX, inverted, false);
+    }
     c.routedPinCount = 0;
     if (c.routedWrGpio >= 0) {
         esp_rom_gpio_connect_out_signal(static_cast<uint16_t>(c.routedWrGpio), SIG_GPIO_OUT_IDX,

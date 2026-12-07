@@ -682,3 +682,9 @@ What it takes: a study of the DPI timing against a HUB75 shift clock and latch, 
 Rename the MoonI80 code names to the label the UI already shows, `LCD-MM`: `MoonI80Peripheral` → `LcdMmPeripheral`, `platform_esp32_moon_i80.cpp` → `platform_esp32_lcd_mm.cpp`, the `moonI80*` platform functions → `lcdMm*`, with their tests, scenarios, MoonDeck checks and docs (about 275 occurrences in 25 files). One name per thing: the code names the block it drives and that the driver is ours; a future own-DMA backend on the classic ESP32 I2S (#218) becomes its sibling `I2S-MM`.
 
 Keep: `I80Peripheral` (the i80 bus esp_lcd drives, on LCD_CAM and on the classic I2S alike, whose label differs per chip), and the old names in `src/ui/migrate.js` (`MoonI80LedDriver`, `MoonLedDriver`), which map saved configs from older builds. Read each hit rather than replacing blindly. After PR #286 merges, as its own change.
+
+### HUB75 on a P4's LCD_CAM: the first bench run
+
+[Card](https://github.com/users/MoonModules/projects/5?pane=issue&itemId=332237504)
+
+HUB75 on a P4's LCD_CAM is built in PR #286 (one circular DMA chain on the shared LCD_CAM core, repeated planes, the minRefresh dial, laps per end-of-chain interrupt) and traced in review, but has never run on hardware: no P4 HUB75 panel is on the bench. On a P4 with a HUB75 panel on LCD_CAM: the panel lights at 6-bit and 8-bit, the measured refresh matches the status line's computed one, a dragged minRefresh reopens the bus only when the drive changes, teardown leaves the panel dark, and a small layout keeps the interrupt rate bounded. docs/reference/hardware/light-outputs.md lists the path as existing; this card is its verification.

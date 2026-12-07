@@ -454,10 +454,10 @@ struct Applier {
         return true;
     }
 
-    // One stored value, false when the control refuses it (a list it could not copy, say), which the load reports; at boot it is set alone, and a password written as the mask, with no stored one to keep, is reported.
+    // One stored value, false when the control refuses it (a list it could not copy, say), which the load reports, as it reports a password written as the mask with none stored to keep; at boot it is set alone.
     bool storeControl(const ControlDescriptor& c, const char* valueJson, bool& changed) const {
+        if (c.type == ControlType::Password && !static_cast<const char*>(c.ptr)[0] && isPasswordMask(valueJson, "value")) return false;
         if (!boot()) return storeClamped(c, valueJson, changed);
-        if (c.type == ControlType::Password && isPasswordMask(valueJson, "value")) return false;
         return applyControlValue(c, valueJson, "value", ApplyPolicy::Clamp) == ApplyResult::Ok;
     }
 

@@ -23,9 +23,3 @@ The code check's "blocking call on the render path" counts call sites the compil
 What: the P4's parallel LED drivers (LCD/I80 and PARLIO) transpose each lane group's bits on the CPU, an 8x8 bit-matrix transpose written with the pulse slots straight into the DMA buffer; `ParallelSlots.h` names it the render loop's measured hot spot. The P4's BitScrambler (`esp_driver_bitscrambler`, also on the C5 and S31) shuffles bits on the DMA path and could do that transpose in hardware.
 Why: the CPU time the transpose takes goes back to effects, most at large lane counts. Asked by troyhacks on Discord.
 What it takes: first time the transpose on a P4 at a large lane count; a small share of the frame ends the card, since the S3 and the classic keep the CPU path and the P4 would carry a second path in the platform layer. Then whether a BitScrambler program produces the pulse slots as well as the bit planes, or a cheaper CPU pass remains.
-
-### Windows host: the device key file owner-only
-
-[Card](https://github.com/users/MoonModules/projects/5?pane=issue&itemId=328645302)
-
-On Windows the host's device key `<data folder>.key` (src/platform/host/platform_host.cpp, makeKeyFile) is created with the folder's inherited permissions; POSIX creates it 0600. In the default %LOCALAPPDATA% that is private to the user; a shared MM_DATA_DIR on Windows exposes it to other local accounts. Fix: create it with an owner-only security descriptor (CreateFileW with SECURITY_ATTRIBUTES, D:P(A;;FA;;;OW)), verified on a Windows machine. From CodeRabbit on PR #286 (finding 19).

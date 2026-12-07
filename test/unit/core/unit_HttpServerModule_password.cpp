@@ -237,11 +237,31 @@ TEST_CASE("a config file written with the mask is saved again with the stored pa
     CHECK(vault.find("********") == std::string::npos);
 }
 
-// At boot the mask has no running password to keep, so the load reports it, once, as the skipped-at-boot warning shows.
+// At boot the control holds its empty default, so the mask has no password to keep: the load reports it, once, as the skipped-at-boot warning shows.
 TEST_CASE("a password written as the mask in a file the boot applies is reported once as a skipped member") {
     PasswordServer d;
+    d.vault->key[0] = '\0';   // the default a boot starts from
     const mm::StateDocumentResult r = mm::applyStateDocument(d.s, "{\"Vault\":{\"key\":\"********\"}}", mm::StateSource::Boot);
     CHECK(r.skipped == 1);
     CHECK(std::string(r.error) == "value refused");
-    CHECK(std::string(d.vault->key) == "vault-secret");
+    CHECK(std::string(d.vault->key).empty());
+}
+
+// A mask means "keep the stored password"; with none stored it would keep an empty one, which a stored load reports as it does at boot.
+TEST_CASE("a password written as the mask with none stored is reported as a skipped member") {
+    PasswordServer d;
+    d.vault->key[0] = '\0';
+    const mm::StateDocumentResult r = mm::applyStateDocument(d.s, "{\"Vault\":{\"key\":\"********\"}}", mm::StateSource::Stored);
+    CHECK(r.skipped == 1);
+    CHECK(std::string(d.vault->key).empty());
+}
+
+// A file in the flat format of older builds is converted before it applies, as the boot load converts it, so the save after the apply keeps its values.
+TEST_CASE("a config file written in the flat format applies its values and is saved as a state document") {
+    PasswordServer d;
+    REQUIRE(d.post("/.config/Vault.json", "{\"enabled\":true,\"key\":\"flat-key\"}").find("200") != std::string::npos);
+    CHECK(std::string(d.vault->key) == "flat-key");
+    d.fs->flush();
+    CHECK(PasswordServer::stored("/.config/Vault.json").find("\"Vault\"") != std::string::npos);
+    CHECK(PasswordServer::stored("/.config/Vault.json").find("flat-key") != std::string::npos);
 }

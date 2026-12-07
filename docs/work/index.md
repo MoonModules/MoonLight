@@ -24,4 +24,4 @@ The plans being built, each counted from its own step markers by `moondeck/repor
 | [The effect set, on strips, panels and cubes](Plan-20261129%20-%20The%20effect%20set%2C%20on%20strips%2C%20panels%20and%20cubes.md) | 20261129 | 0 | 0 | 4 | 36 | 40 |
 | [Layouts that describe panels](Plan-20261202%20-%20Layouts%20that%20describe%20panels.md) | 20261202 | 0 | 0 | 5 | 0 | 5 |
 | [HUB75 brightness and depth on one LCD_CAM core](Plan-20261203%20-%20HUB75%20brightness%20and%20depth%20on%20one%20LCD_CAM%20core.md) | 20261203 | 0 | 0 | 8 | 0 | 8 |
-| [Passwords encrypted at rest](Plan-20261203%20-%20Passwords%20encrypted%20at%20rest.md) | 20261203 | 0 | 3 | 6 | 0 | 9 |
+| [Passwords encrypted at rest](Plan-20261203%20-%20Passwords%20encrypted%20at%20rest.md) | 20261203 | 0 | 0 | 0 | 0 | 0 |
