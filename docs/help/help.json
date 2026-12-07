@@ -4527,6 +4527,81 @@
    "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/drivers/HdmiDriver.h",
    "tests": "https://moonmodules.org/MoonLight/reference/tests.html#hdmidriver"
   },
+  "DsiDriver": {
+   "line": "Shows the layer on a MIPI-DSI panel. The platform enlarges the grid onto the glass and turns it.",
+   "summary": "`panel` selects the controller table. `resetPin` and `backlightPin` are the board's GPIOs, and unset pins leave the panel closed.\n\nRGB565 stores two bytes a pixel. RGB888 stores three, and the scan uses the clock that table gives that depth.\n\nThe HDMI output uses this same DSI PHY. A second open is refused, and the status names the holder.",
+   "attribution": "[Espressif](https://moonmodules.org/MoonLight/reference/attributions.html#espressif), [ESPHome](https://moonmodules.org/MoonLight/reference/attributions.html#esphome), [Guition](https://moonmodules.org/MoonLight/reference/attributions.html#guition)",
+   "guide": [
+    {
+     "title": "The panel",
+     "text": "The control lists each controller in the platform table. JD9365 v1 scans 800 by 1280 on two lanes, at 60 MHz for RGB565 and 40 MHz for RGB888."
+    },
+    {
+     "title": "Color",
+     "text": "RGB565 uses the table's 16-bit clock. RGB888 uses its 24-bit clock, which is 40 MHz for JD9365 v1, so the bridge can fetch the frame from PSRAM. The effects render RGB either way. Changing the depth rebuilds the panel."
+    },
+    {
+     "title": "The mount",
+     "text": "90 and 270 are clockwise from the portrait scan. 90 puts the glass's native top edge on the left."
+    },
+    {
+     "title": "The rate",
+     "text": "`fps` is the most frames a second handed to the panel. `shown` is how many it took in the last second. A frame the panel is still taking is tried on the next tick. The glass keeps two scan buffers and reads the one the enlargement is not writing."
+    }
+   ],
+   "controls": {
+    "localBrightness": {
+     "line": "This driver's dim, multiplied with the global brightness."
+    },
+    "curve": {
+     "line": "How brightness maps to output: CIE 1931, a gamma, or linear."
+    },
+    "fixture": {
+     "line": "The fixture profile applied per light, for channel order and white.",
+     "more": "A reorder or a reboot keeps it. After renaming the profile, re-pick it: the next reboot falls back to the default."
+    },
+    "whiteMode": {
+     "line": "How the white channel is derived, shown when the profile carries one."
+    },
+    "fixtureRef": {
+     "line": "The profile name an older config saved, read once and then emptied."
+    },
+    "start": {
+     "line": "The first light shown."
+    },
+    "count": {
+     "line": "How many, from `start`; 0 for the rest.",
+     "more": "A status LED takes `start 0, count 1`, the strip `start 1`."
+    },
+    "panel": {
+     "line": "Which entry of the platform panel table to bring up."
+    },
+    "format": {
+     "line": "RGB565 until changed."
+    },
+    "turn": {
+     "line": "90 degrees clockwise, the landscape mount."
+    },
+    "resetPin": {
+     "line": "The glass reset GPIO. Unset until a board's device model or the user sets it."
+    },
+    "backlightPin": {
+     "line": "The backlight GPIO, active high. Unset until a board's device model or the user sets it."
+    },
+    "fps": {
+     "line": "The most frames a second handed to the panel. The glass refreshes on its own."
+    },
+    "shown": {
+     "line": "Frames the panel took in the last second. `fps` is the ceiling."
+    }
+   },
+   "role": "driver",
+   "tags": "🖥️",
+   "dim": 0,
+   "doc": "light/drivers.md#dsi",
+   "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/drivers/DsiDriver.h",
+   "tests": "https://moonmodules.org/MoonLight/reference/tests.html#dsidriver"
+  },
   "PanelCardDriver": {
    "line": "Streams the buffer to ColorLight 5A-75 receiving cards as raw Ethernet, taking the place of the sending card that normally feeds them.",
    "summary": "The board renders and sends, so it replaces a host PC driving the same wall. There are no geometry controls: the wall comes from the [Layout](https://moonmodules.org/MoonLight/moonmodules/light/layouts.html), cut into card rows.",

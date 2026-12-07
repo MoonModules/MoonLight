@@ -553,15 +553,18 @@ size_t hdmiModes(const HdmiMode** out) MM_NONBLOCKING {
 
 bool hdmiOpen(uint8_t index, bool ownScreen) {
     if (index >= kModeCount) return false;
-    if (!hdmiStandIn_) return outputOpen(index, ownScreen);
-    hdmiOpenMode_ = index;
-    hdmiOwnScreen_ = ownScreen;
-    return true;
+    if (!dsiBusClaim(kHdmiOwner)) return false;   // a panel holds the one PHY
+    bool ok = true;
+    if (!hdmiStandIn_) ok = outputOpen(index, ownScreen);
+    else { hdmiOpenMode_ = index; hdmiOwnScreen_ = ownScreen; }
+    if (!ok) dsiBusRelease(kHdmiOwner);
+    return ok;
 }
 
 void hdmiClose() {
-    if (!hdmiStandIn_) { outputClose(); return; }
-    hdmiOpenMode_ = -1; hdmiFrames_ = 0; hdmiFrameBytes_ = 0;   // a closed output keeps no frames, so a test sees a restart
+    if (!hdmiStandIn_) outputClose();
+    else { hdmiOpenMode_ = -1; hdmiFrames_ = 0; hdmiFrameBytes_ = 0; }   // a closed output keeps no frames, so a test sees a restart
+    dsiBusRelease(kHdmiOwner);
 }
 
 bool hdmiWrite(const uint8_t* rgb, uint16_t w, uint16_t h, bool fit) MM_NONBLOCKING {

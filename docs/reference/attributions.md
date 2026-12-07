@@ -33,7 +33,7 @@ The people, projects and published algorithms whose work shaped MoonLight. Almos
 | [DougHaber](https://github.com/DougHaber) | 🧑 | Doug Haber: nlife-color, Conway's Game of Life with color. |
 | [E1.31 / sACN](https://en.wikipedia.org/wiki/Architecture_for_Control_Networks) | 📜 | Streaming ACN, DMX over IP as ANSI standardizes it. |
 | Eric Marciniak | 🧑 | The car-lights fixture. |
-| [ESPHome](https://esphome.io) | 🧰 | Home Assistant discovery, and HUB75. |
+| [ESPHome](https://esphome.io) | 🧰 | Home Assistant discovery, HUB75, and the JC8012P4A1 command table [Dsi](../moonmodules/light/drivers.md#dsi) sends. |
 | [Espressif](https://www.espressif.com) | 🏢 | The ESP32 family and ESP-IDF, and the esp_lcd_lt8912b component the HDMI output drives its bridge with. |
 | [Euclidean distance](https://en.wikipedia.org/wiki/Euclidean_distance) File:Euclidean_distance_2d.svg | 🧮 | The straight-line metric. |
 | [ewowi](https://github.com/ewowi) | 🧑 | MoonLight, StarLight, WLED 2D, LED preview. |
@@ -47,6 +47,7 @@ The people, projects and published algorithms whose work shaped MoonLight. Almos
 | [GLSL](https://en.wikipedia.org/wiki/OpenGL_Shading_Language) | 📜 | The OpenGL shading language, whose built-in function names the shader kernel keeps. |
 | Gomez | 🧑 | The demoscene water effect, 2000. |
 | [Grm wnr](https://commons.wikimedia.org/wiki/File:Macintosh_128k_transparency.png) | 🧑 | The Macintosh 128K photo on the Generic macOS device model card, CC BY-SA 3.0. |
+| [Guition](https://www.guition.com) | 🏢 | The JC8012P4A1 10.1 inch panel, whose JD9365 command table [Dsi](../moonmodules/light/drivers.md#dsi) sends. |
 | [Harald Kubota](https://hkubota.wordpress.com/2022/01/31/winter-project-colorlight-5a-75b-protocol/) | 🧑 | An independent write-up of the ColorLight 5A-75B wire format. |
 | [Hendrik Schreiber and Meinard Müller / Schreiber and Müller](https://ismir2018.ismir.net/doc/pdfs/220_Paper.pdf) | 🧑 | The crowdsourced revision of GiantSteps Tempo's annotations (2018), and Acc1 and Acc2 as tempo studies use them. |
 | [HLS](https://www.rfc-editor.org/rfc/rfc8216) | 📜 | HTTP Live Streaming, RFC 8216: video as a playlist of short segments. |

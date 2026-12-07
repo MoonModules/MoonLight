@@ -68,6 +68,7 @@
 #include "esp_log.h"
 #include "esp_system.h"
 #include "platform/edid.h"
+#include "platform/esp32/platform_esp32_output.h"   // the PHY, the scale client and the frame handover shared with the panel
 #include "platform/hdmi_handover.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -91,8 +92,6 @@ constexpr HdmiMode kModes[] = {{800, 600, 60}, {1024, 768, 60}, {1280, 720, 60},
 constexpr size_t kModeCount = sizeof(kModes) / sizeof(kModes[0]);
 static_assert(hdmiDefaultMode < kModeCount && kModes[hdmiDefaultMode].width == 1280 && kModes[hdmiDefaultMode].height == 720, "the default is 1280x720");
 
-constexpr int kPhyLdoChannel = 3;      // the on-chip LDO that powers the MIPI-DSI PHY
-constexpr int kPhyLdoMillivolts = 2500;
 constexpr uint8_t kLanes = 2;
 constexpr uint8_t kBridgeAddr[3] = {LT8912B_IO_I2C_MAIN_ADDRESS, LT8912B_IO_I2C_CEC_ADDRESS, LT8912B_IO_I2C_AVI_ADDRESS};
 constexpr uint32_t kBridgeI2cHz = 400000;
@@ -166,14 +165,7 @@ bool resetReceiver() {
 }
 
 // The on-chip LDO that powers the DSI PHY, acquired on the first bring-up and kept across the task's rebuilds.
-bool powerPhy() {
-    if (g.ldo) return true;
-    esp_ldo_channel_config_t ldo = {};
-    ldo.chan_id = kPhyLdoChannel;
-    ldo.voltage_mv = kPhyLdoMillivolts;
-    if (esp_ldo_acquire_channel(&ldo, &g.ldo) != ESP_OK) { ESP_LOGE(TAG, "DSI PHY power failed"); return false; }
-    return true;
-}
+bool powerPhy() { return acquireDsiPhy(g.ldo, TAG); }
 
 // One register-style device on the board's I2C bus: a one-byte address, then the data.
 bool openIo(uint8_t addr, uint32_t hz, esp_lcd_panel_io_handle_t& out) {
@@ -267,12 +259,7 @@ void show() {
         g.shownW = w; g.shownH = h; g.shownFit = g.frameFit;
     }
     ppa_srm_oper_config_t op = {};
-    op.in.buffer = g.frame;
-    op.in.pic_w = w;
-    op.in.pic_h = h;
-    op.in.block_w = w;
-    op.in.block_h = h;
-    op.in.srm_cm = PPA_SRM_COLOR_MODE_RGB888;
+    ppaInRgb888(op, g.frame, w, h);
     op.out.buffer = g.fb;
     op.out.buffer_size = g.fbBytes;
     op.out.pic_w = W;
@@ -353,16 +340,12 @@ void pollHotPlug(Poll& p) {
     g.link.store(static_cast<uint8_t>(p.up && hpd == 1 ? HdmiLink::Monitor : HdmiLink::NoMonitor));
 }
 
-// Grow the frame to what the tick last asked for, while the tick cannot be writing it: the PPA reads it by DMA, so cache-line aligned.
-void growFrame() {
-    const size_t want = g.frameWant.load(std::memory_order_relaxed);
-    if (want <= g.frameCap || !g.slot.claimIdle()) return;
-    freeCaps(g.frame);
-    g.frameCap = (want + 127) & ~size_t(127);
-    g.frame = static_cast<uint8_t*>(allocCaps(g.frameCap, MALLOC_CAP_SPIRAM | MALLOC_CAP_DMA, 128));
-    if (!g.frame) g.frameCap = 0;   // the tick keeps asking; a smaller layer fits again
-    g.slot.release();
+OutputFrame handedFrame() {
+    // The bridge's frame: the task grows it and the tick fills it.
+    return {g.slot, g.frame, g.frameCap, g.frameWant, g.task, g.frameW, g.frameH};
 }
+
+void growFrame() { growOutputFrame(handedFrame()); }
 
 void hdmiTask(void*) {
     Poll p;
@@ -397,59 +380,30 @@ bool hdmiOpen(uint8_t index, bool /*ownScreen*/) {   // the port carries no desk
     hdmiClose();
     if (!g.exited.load()) return false;   // the task is still inside a bring-up: a second task on one bridge is worse than no output this time
     if (index >= hdmiModes(nullptr) || !i2cBusHandle()) return false;
-    if (!g.ppa) {
-        ppa_client_config_t ppa = {};
-        ppa.oper_type = PPA_OPERATION_SRM;
-        ppa.max_pending_trans_num = 1;
-        if (ppa_register_client(&ppa, &g.ppa) != ESP_OK) return false;
-    }
-    static bool shutdownRegistered = false;   // before a software restart, as a chip reset leaves it: @xref{closing-releases-everything|closing}
-    if (!shutdownRegistered) shutdownRegistered = esp_register_shutdown_handler(hdmiClose) == ESP_OK;
+    if (!dsiBusClaim(kHdmiOwner)) return false;   // the panel holds the one PHY: leave its picture running
+    if (!registerSrm(g.ppa)) { dsiBusRelease(kHdmiOwner); return false; }
     g.mode = index;
+    static bool shutdownRegistered = false;   // before a software restart, as a chip reset leaves it: @xref{closing-releases-everything|closing}
+    onceShutdown(shutdownRegistered, hdmiClose);
     g.frameWant.store(0, std::memory_order_relaxed);
     g.slot.release();
     g.link.store(static_cast<uint8_t>(HdmiLink::NoMonitor));
-    g.run.store(true);
-    g.exited.store(false);
     // On core 1 with the output stage, away from the render loop, HTTP and the network on core 0.
-    if (xTaskCreatePinnedToCore(hdmiTask, "mmHdmi", 4096, nullptr, static_cast<UBaseType_t>(TaskPriority::Hdmi), &g.task, portNUM_PROCESSORS > 1 ? 1 : tskNO_AFFINITY) != pdPASS) {
-        g.run.store(false);
-        g.exited.store(true);
-        return false;
-    }
+    if (!startOutputTask(hdmiTask, "mmHdmi", g.task, g.run, g.exited)) { dsiBusRelease(kHdmiOwner); return false; }
     return true;
 }
 
 // Everything the output holds goes with it: @xref{closing-releases-everything|closing}.
 void hdmiClose() {
-    if (!g.exited.load()) {
-        g.run.store(false);
-        if (g.task) xTaskNotifyGive(g.task);
-        // A bring-up in progress runs to its end first: seconds, with the vendor's delays and the I2C timeouts.
-        for (int i = 0; i < 500 && !g.exited.load(); i++) vTaskDelay(pdMS_TO_TICKS(10));
-        if (!g.exited.load()) return;   // still running: it keeps what it uses, and the next close frees it
-        g.task = nullptr;
-    }
-    while (!g.slot.claimUnlessWriting()) vTaskDelay(1);   // a write in flight is one memcpy; the slot then stays taken until the next open
-    freeCaps(g.frame);
-    g.frame = nullptr;
-    g.frameCap = 0;
-    if (g.ppa) { ppa_unregister_client(g.ppa); g.ppa = nullptr; }
-    if (g.ldo) { esp_ldo_release_channel(g.ldo); g.ldo = nullptr; }
+    // A bring-up in progress runs to its end first: seconds, with the vendor's delays and the I2C timeouts.
+    if (!waitTaskExit(g.run, g.exited, g.task)) return;   // still running: it keeps what it uses, and the next close frees it
+    releaseOutput(handedFrame(), g.ppa, g.ldo);
+    dsiBusRelease(kHdmiOwner);
 }
 
 bool hdmiWrite(const uint8_t* rgb, uint16_t w, uint16_t h, bool fit) MM_NONBLOCKING {
     if (!rgb || w == 0 || h == 0 || !g.run.load() || !g.slot.claimWrite()) return false;
-    const size_t bytes = static_cast<size_t>(w) * h * 3;
-    if (bytes > g.frameCap) {
-        g.frameWant.store(bytes, std::memory_order_relaxed);   // the task grows it; this frame is dropped
-        g.slot.release();
-        if (g.task) xTaskNotifyGive(g.task);
-        return false;
-    }
-    std::memcpy(g.frame, rgb, bytes);
-    g.frameW = w;
-    g.frameH = h;
+    if (!copyOutputFrame(handedFrame(), rgb, w, h)) return false;
     g.frameFit = fit;
     g.slot.publish();
     if (g.task) xTaskNotifyGive(g.task);

@@ -5,6 +5,9 @@
 
 #include "platform/platform_base.h"   // target flags, MM_NONBLOCKING and the compiler macros
 
+#include <algorithm>
+#include <cstring>
+
 namespace mm::edid { struct Monitor; }   // what the HDMI seam reports about the monitor; edid.h defines it for the code that reads it
 
 namespace mm::platform {
@@ -125,6 +128,143 @@ bool hdmiTestFrameFit();
 const uint8_t* hdmiTestFrameData();
 /// Drop the recorded frames and close the output.
 void hdmiTestClear();
+#endif
+
+// --- A MIPI-DSI panel, gated by `hasDsi`: one PHY, a panel from the table, RGB565 or RGB888 ---
+
+/// Which command table a panel row brings up. The bytes stay with that controller.
+enum class DsiInit : uint8_t { Jd9365V1 };
+
+/// One panel the DSI output can bring up: its scan, its lanes, its clocks and which command table it sends.
+struct DsiPanel {
+    const char* name;       ///< the label the driver's panel control lists
+    uint16_t width;         ///< the glass scan across, before a turn
+    uint16_t height;        ///< the glass scan down, before a turn
+    uint8_t lanes;          ///< MIPI data lanes
+    uint16_t laneMegabits;  ///< each lane, in Mbit/s
+    uint8_t clock565Mhz;    ///< the DPI clock for RGB565
+    uint8_t clock888Mhz;    ///< the DPI clock for RGB888
+    uint8_t hsyncPulse;     ///< horizontal sync pulse, in pixels
+    uint8_t hsyncBack;      ///< horizontal back porch, in pixels
+    uint8_t hsyncFront;     ///< horizontal front porch, in pixels
+    uint8_t vsyncPulse;     ///< vertical sync pulse, in lines
+    uint8_t vsyncBack;      ///< vertical back porch, in lines
+    uint8_t vsyncFront;     ///< vertical front porch, in lines
+    DsiInit init;           ///< the command table the bring-up sends
+};
+
+/// The panels this platform can open. JD9365 v1 is the Guition JC8012 table for batches below 2624.
+inline constexpr DsiPanel kDsiPanels[] = {
+    {.name = "JD9365 v1", .width = 800, .height = 1280, .lanes = 2, .laneMegabits = 1000,
+     .clock565Mhz = 60, .clock888Mhz = 40, .hsyncPulse = 20, .hsyncBack = 20, .hsyncFront = 40,
+     .vsyncPulse = 4, .vsyncBack = 8, .vsyncFront = 20, .init = DsiInit::Jd9365V1},
+};
+/// How many panels `kDsiPanels` lists.
+inline constexpr uint8_t kDsiPanelCount = sizeof(kDsiPanels) / sizeof(kDsiPanels[0]);
+static_assert(kDsiPanelCount >= 1 && kDsiPanels[0].width == 800 && kDsiPanels[0].height == 1280, "JD9365 v1 scans 800 by 1280");
+static_assert(kDsiPanels[0].init == DsiInit::Jd9365V1, "the first panel sends the JD9365 v1 table");
+
+/// The name the panel claims on the one DSI PHY.
+inline constexpr const char* kDsiOwner = "DSI";
+/// The name the HDMI output claims on the one DSI PHY.
+inline constexpr const char* kHdmiOwner = "HDMI";
+
+/// The framebuffer the glass scans. RGB565 is half the bytes of RGB888.
+enum class DsiFormat : uint8_t { Rgb565, Rgb888 };
+
+/// The name stored for the DSI PHY owner. The claim and the release are the only writers.
+inline const char*& dsiBusSlot() {
+    static const char* holder = nullptr;
+    return holder;
+}
+
+/// The output that holds the one DSI PHY, or null while it is free.
+inline const char* dsiBusHolder() { return dsiBusSlot(); }
+
+/// Take the PHY for `name`. The same name may take it again. A different name is refused, and the bus is left as it was.
+inline bool dsiBusClaim(const char* name) {
+    if (!name || !name[0]) return false;
+    const char* const holder = dsiBusSlot();
+    if (holder && std::strcmp(holder, name) != 0) return false;
+    dsiBusSlot() = name;
+    return true;
+}
+
+/// Drop the PHY when `name` holds it. Another owner's hold stays.
+inline void dsiBusRelease(const char* name) {
+    const char* const holder = dsiBusSlot();
+    if (holder && name && std::strcmp(holder, name) == 0) dsiBusSlot() = nullptr;
+}
+
+/// The largest sixteenth at or below `s`, inside the PPA's range of 1/16 to 16.
+inline float dsiPpaScale(float s) {
+    int sixteenths = static_cast<int>(s * 16.0f);   // positive, so truncation is floor
+    if (sixteenths < 1) sixteenths = 1;
+    if (sixteenths > 16 * 16) sixteenths = 16 * 16;
+    return static_cast<float>(sixteenths) / 16.0f;
+}
+
+/// Where the frame sits on the portrait scan. A 90 or 270 turn swaps the axes, so the frame's width maps onto the glass height.
+struct DsiPlacement {
+    float scaleX;       ///< scale of the frame's width, before the turn
+    float scaleY;       ///< scale of the frame's height, before the turn
+    uint16_t blockW;    ///< the block across the portrait scan
+    uint16_t blockH;    ///< the block down the portrait scan
+    uint16_t offsetX;   ///< the block's left edge on the scan
+    uint16_t offsetY;   ///< the block's top edge on the scan
+};
+
+/// Place `w` by `h` on `panel`. `fit` uses one scale, so the grid keeps its shape. The block stays inside the scan.
+inline DsiPlacement dsiPlace(const DsiPanel& panel, uint16_t w, uint16_t h, bool fit) {
+    DsiPlacement place{1.0f, 1.0f, 0, 0, 0, 0};
+    if (w == 0 || h == 0 || panel.width == 0 || panel.height == 0) return place;
+    float sx = dsiPpaScale(static_cast<float>(panel.height) / static_cast<float>(w));
+    float sy = dsiPpaScale(static_cast<float>(panel.width) / static_cast<float>(h));
+    if (fit) sx = sy = sx < sy ? sx : sy;
+    place.scaleX = sx;
+    place.scaleY = sy;
+    const uint32_t blockW = std::min<uint32_t>(panel.width, static_cast<uint32_t>(static_cast<float>(h) * sy));
+    const uint32_t blockH = std::min<uint32_t>(panel.height, static_cast<uint32_t>(static_cast<float>(w) * sx));
+    place.blockW = static_cast<uint16_t>(blockW);
+    place.blockH = static_cast<uint16_t>(blockH);
+    place.offsetX = static_cast<uint16_t>((panel.width - blockW) / 2);
+    place.offsetY = static_cast<uint16_t>((panel.height - blockH) / 2);
+    return place;
+}
+
+/// Start panel `panel` in `format`, using `resetPin` and `backlightPin`. False when the index is past the table, a pin is unset, or another output holds the PHY.
+bool dsiOpen(uint8_t panel, DsiFormat format, int resetPin, int backlightPin);
+
+/// Stop the panel and free its buffers. Safe when closed. Releases the PHY only when this output holds it.
+void dsiClose();
+
+/// Hand one tight-RGB frame to the panel. `clockwiseQuarter` is the clockwise turn from the portrait scan, in quarter turns (1 is 90, 3 is 270). `fit` keeps the grid's shape. A frame still waiting is replaced.
+bool dsiWrite(const uint8_t* rgb, uint16_t w, uint16_t h, uint8_t clockwiseQuarter, bool fit) MM_NONBLOCKING;
+
+/// True once the glass is scanning. False while the bring-up is still running or has failed.
+bool dsiUp() MM_NONBLOCKING;
+#ifndef ESP_PLATFORM
+
+/// The format the panel was opened in, or -1 while closed.
+int dsiTestFormat();
+/// How many frames were handed over since the last clear.
+size_t dsiTestFrameCount();
+/// The last frame's width.
+uint16_t dsiTestFrameWidth();
+/// The last frame's height.
+uint16_t dsiTestFrameHeight();
+/// The last frame's clockwise quarter turns.
+uint8_t dsiTestTurn();
+/// Whether the last frame asked to keep its aspect.
+bool dsiTestFrameFit();
+/// The last frame's tight-RGB bytes.
+const uint8_t* dsiTestFrameData();
+/// Hold the panel open across close, so a reopen reports that the previous close has not finished.
+void dsiTestHoldClose(bool hold);
+/// Drop the recorded frames and close the panel.
+void dsiTestClear();
+/// The next `n` handovers report the panel busy and skip the record.
+void dsiTestRefuse(int n);
 #endif
 
 // --- HLS output, gated by `hasHls`: the seam carries numbers rather than an encoder argv -------

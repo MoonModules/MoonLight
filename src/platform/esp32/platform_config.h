@@ -240,6 +240,12 @@ constexpr bool hasHdmiBridge = false;
 constexpr uint8_t hdmiDefaultMode = 2;
 /// False: a board's HDMI port carries no desktop to cover.
 constexpr bool hasHdmiOwnScreen = false;
+/// True on the P4, the one chip here with a MIPI-DSI controller, so a panel wired to it can be driven. The HDMI bridge is a separate build symbol and uses the same PHY.
+#if defined(CONFIG_IDF_TARGET_ESP32P4)
+constexpr bool hasDsi = true;
+#else
+constexpr bool hasDsi = false;
+#endif
 
 // True on the images that set the build symbol, mirroring it so flag and dependency cannot disagree.
 #if defined(CONFIG_MM_USB_MIDI_HOST)

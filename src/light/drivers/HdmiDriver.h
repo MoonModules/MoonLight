@@ -94,7 +94,11 @@ public:
         if (open_ && (openMode_ != mode || openOwnScreen_ != ownScreen)) { platform::hdmiClose(); open_ = false; }   // the output alone; the staging is resized below
         if (!open_) {
             if (!platform::hdmiOpen(mode, ownScreen)) {
-                setStatus("no HDMI output on this board", Severity::Error);
+                const char* who = platform::dsiBusHolder();
+                if (who && std::strcmp(who, "HDMI") != 0) {
+                    mm::formatTo(statusBuf_, sizeof(statusBuf_), "DSI bus held by %s", who);
+                    setStatus(statusBuf_, Severity::Error);
+                } else setStatus("no HDMI output on this board", Severity::Error);
                 return;
             }
             open_ = true;   // set BEFORE the staging, so release owns the output from the moment it exists
