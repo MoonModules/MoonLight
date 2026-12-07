@@ -18,8 +18,21 @@
 // A renderer-limited device (a heavy effect at 6 fps) delivers every frame it makes: zero drops,
 // full detail, correctly held. targetFps stays outside this function: it is the rate half of
 // the standing request, and rate and size meet only at the device's send slot.
+//
+// The fourth argument of nextPullState is the coarsest stride that still leaves 24 lights along
+// the long edge. Past that the sample is a few tiles, so the rate falls instead. A caller that
+// omits the argument leaves the cap at 64.
 
 const START_STRIDE = 8;
+const DETAIL_ACROSS = 24;   // lights kept along the long edge; fewer and the preview stops resembling the grid
+
+/// Coarsest power-of-two stride that still leaves DETAIL_ACROSS lights along `edge`. An unknown edge keeps the link cap.
+export function detailStrideCap(edge) {
+    if (!(edge > 1)) return 64;
+    let cap = 1;
+    while (cap < 64 && edge / (cap * 2) >= DETAIL_ACROSS) cap *= 2;
+    return cap;
+}
 
 export function initialPullState() {
     return {
@@ -37,7 +50,8 @@ export function resumePullState(st) {
     return { ...initialPullState(), stride: Math.min(st.stride, START_STRIDE), refineWait: st.refineWait };
 }
 
-export function nextPullState(st, delivered, dropped) {
+export function nextPullState(st, delivered, dropped, cap = 64) {
+    const limit = cap >= 1 && cap <= 64 ? cap : 64;
     const s = { ...st, request: false };
     // A refine done within the last two windows is what brought back silence or drops: the next attempt waits twice as long.
     const failedRefine = s.sinceRefine >= 0 && s.sinceRefine < 2;
@@ -47,7 +61,7 @@ export function nextPullState(st, delivered, dropped) {
         s.cleanRun = 0;
         s.dropRun = 0;
         s.sinceRefine = -1;
-        if (s.stride < 64) { s.stride *= 2; s.request = true; }
+        if (s.stride < limit) { s.stride *= 2; s.request = true; }
         return s;
     }
     // Grade the window by drop RATIO, not presence: a couple of skipped slots per window is the
@@ -61,7 +75,7 @@ export function nextPullState(st, delivered, dropped) {
         s.dropRun++;
         // A failed refine is taken back at once.
         if (failedRefine || s.dropRun >= 2 || heavy) {
-            if (s.stride < 64) { s.stride *= 2; s.request = true; }
+            if (s.stride < limit) { s.stride *= 2; s.request = true; }
             if (failedRefine) s.refineWait = Math.min(32, s.refineWait * 2);
             s.dropRun = 0;
             s.sinceRefine = -1;

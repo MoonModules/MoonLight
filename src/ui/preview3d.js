@@ -8,7 +8,7 @@
 // app only through the DOM (#preview canvas, --bg-0 theme color) and
 // localStorage (mm_cam). No app.js state crosses the boundary.
 
-import { nextPullState, initialPullState, resumePullState } from "./preview-adapt.js";
+import { nextPullState, initialPullState, resumePullState, detailStrideCap } from "./preview-adapt.js";
 
 let gl = null;
 let glProgram = null;
@@ -127,7 +127,9 @@ let resetLayout_ = null;     // set by setupLayout(): restores the layout to its
 let widenCards_ = null;      // set by setupLayout(): the card column's left edge to a pointer's x, as the split handle drags it
 let saveLayout_ = null;      // set by setupLayout(): keeps the layout
 let previewBox_ = null;      // {x,y,z} bounding-box extent for camera auto-fit
-let previewPos_ = null;      // the table's raw (x,y,z) bytes: what the stride test reads
+let previewPos_ = null;      // the table's raw (x,y,z) bytes: drawing positions, and the stride test below 256
+let previewGrid_ = null;     // {w,h,d} real light counts, so a grid wider than 255 is sampled on its columns
+let previewEdge_ = 0;        // longest real edge; the detail cap refuses a stride that would leave a few tiles
 let previewTableStride_ = 1; // the stride the CACHED table was built at, the finest available
 let previewEpochKey_ = 0;    // the epoch the cached table belongs to, keying the upsample map
 let lineProgram = null;      // separate program for the wireframe bounding box
@@ -630,7 +632,7 @@ function setupLayout() {
 
 // True-shape preview: two binary message types on the preview WebSocket.
 //   0x03 coordinate table (answered on a [0x52] request; cached per (epoch, stride)):
-//        [0x03][count:u32][bx:u8][by:u8][bz:u8][stride:u16][epoch:u8][(x,y,z):u8×3 × count]
+//        [0x03][count:u32][bx:u8][by:u8][bz:u8][stride:u16][epoch:u8][w:u16][h:u16][d:u16][(x,y,z):u8×3 × count]
 //        Stores the real lights' normalized positions in previewCoords_ (the
 //        geometry); per-frame 0x02 messages then just recolor those points.
 //   0x02 per-frame channels: [0x02][count:u32][stride:u16][epoch:u8][drops:u8][(r,g,b) × count]
@@ -693,15 +695,19 @@ function parsePreviewAim(view, buf) {
 // Parse + cache the coordinate table: normalized (x,y,z) per point, centered on
 // the bounding box so the cloud sits around the origin like the old grid did.
 function parsePreviewCoords(view, buf) {
-    // Header: [0x03][count:u32][bx][by][bz][stride:u16][epoch] = 11 bytes.
-    if (buf.byteLength < 11) return;
+    // Header: [0x03][count:u32][bx][by][bz][stride:u16][epoch][w:u16][h:u16][d:u16] = 17 bytes.
+    const hdr = 17;
+    if (buf.byteLength < hdr) return;
     const count = view.getUint32(1, true);
     const bx = view.getUint8(5), by = view.getUint8(6), bz = view.getUint8(7);
     // Validate the full payload BEFORE mutating any parser state — a truncated buffer must leave
     // the cache / status line untouched (else they'd describe coords we never stored).
-    if (buf.byteLength < 11 + count * 3) return;
+    if (buf.byteLength < hdr + count * 3) return;
     const stride = view.getUint16(8, true) || 1;
     const epoch = view.getUint8(10);
+    const gridW = view.getUint16(11, true) || 1;
+    const gridH = view.getUint16(13, true) || 1;
+    const gridD = view.getUint16(15, true) || 1;
     // A geometry change (a new epoch) is a NEW canvas: verdicts measured on the old one do not
     // apply. Restart the verdict counters (the reached detail stays) and re-announce. A
     // stride-only table keeps the epoch and resets nothing.
@@ -711,7 +717,7 @@ function parsePreviewCoords(view, buf) {
         announceRequest();
     }
     lastEpoch_ = epoch;
-    const pos = new Uint8Array(buf, 11);
+    const pos = new Uint8Array(buf, hdr);
     const maxDim = Math.max(1, bx, by, bz);
     const coords = new Float32Array(count * 3);
     for (let i = 0; i < count; i++) {
@@ -724,7 +730,7 @@ function parsePreviewCoords(view, buf) {
     // preview keeps the layout's full extent at every detail level. Positions are static for an
     // epoch, so this is also less traffic than a table per rung: one fetch, not three or four.
     for (const k of tableCache_.keys()) if (!k.startsWith(epoch + ":")) tableCache_.delete(k);
-    tableCache_.set(epoch + ":" + stride, { coords, count, maxDim, bx, by, bz, stride, pos: new Uint8Array(pos) });
+    tableCache_.set(epoch + ":" + stride, { coords, count, maxDim, bx, by, bz, stride, gridW, gridH, gridD, pos: new Uint8Array(pos) });
     activateTable(epoch, stride);
     // Draw the geometry NOW, dark, so a fresh page shows the layout the instant the table arrives,
     // not only once the first color frame lands. Color frames then light it.
@@ -747,6 +753,10 @@ function activateTable(epoch, stride) {
     previewMaxDim_ = t.maxDim;
     previewBox_ = { x: t.bx, y: t.by, z: t.bz };
     previewPos_ = t.pos;
+    previewGrid_ = (t.gridW > 0) ? { w: t.gridW, h: t.gridH || 1, d: t.gridD || 1 } : null;
+    previewEdge_ = previewGrid_ ? Math.max(previewGrid_.w, previewGrid_.h, previewGrid_.d) : 0;
+    // The grid is known now. A stride already past the detail cap would paint a few tiles; ask again at the cap.
+    if (adaptState_.stride > detailStrideCap(previewEdge_)) announceRequest();
     previewTableStride_ = t.stride ?? 1;
     previewEpochKey_ = epoch;
     previewStride_ = stride;
@@ -754,12 +764,24 @@ function activateTable(epoch, stride) {
     return true;
 }
 
-// Which table point each color in a stride-`s` frame belongs to. The device keeps a light when
-// `x % s == 0 && y % s == 0 && z % s == 0` (PreviewDriver::buildCoordTable), walking z, then y,
-// then x, so running the same test over the table's own positions reproduces its order exactly.
-// Every point then takes the color of the kept light leading its block: the layout stays whole
-// and only the detail coarsens. Cached per (table, stride), since it changes only when one does.
+// Which table point each color in a stride-`s` frame belongs to. On a dense grid the device keeps
+// every s-th real light, and the table header carries that grid so the same columns are rebuilt
+// here. The stored bytes are only the drawing positions once an edge passes 255: a stride over
+// those bytes is not a uniform lattice, and the picture collapses into a few large tiles.
+// A sparse layout has no such grid, so the test stays on the stored bytes, which are the coordinates.
+// Every point then takes the color of the kept light leading its block. Cached per (table, stride).
 let upsampleCache_ = new Map();
+
+function latticeCount(w, h, d, stride) {
+    return Math.ceil(w / stride) * Math.ceil(h / stride) * Math.ceil(d / stride);
+}
+
+function realCoord(i, w, h, d, stride) {
+    const cx = Math.ceil(w / stride);
+    const cy = Math.ceil(h / stride);
+    return [(i % cx) * stride, (Math.floor(i / cx) % cy) * stride, Math.floor(i / (cx * cy)) * stride];
+}
+
 function upsampleMap(stride) {
     const base = previewTableStride_ || 1;
     const n = previewCoordCount_;
@@ -767,10 +789,14 @@ function upsampleMap(stride) {
     const key = previewEpochKey_ + ":" + base + ":" + stride;
     const hit = upsampleCache_.get(key);
     if (hit && hit.length === n) return hit;
+    const g = previewGrid_;
+    const dense = g && latticeCount(g.w, g.h, g.d, base) === n;
+    const at = (i) => dense ? realCoord(i, g.w, g.h, g.d, base)
+                            : [previewPos_[i * 3], previewPos_[i * 3 + 1], previewPos_[i * 3 + 2]];
     // The kept lights, in the device's emit order.
     const kept = [];
     for (let i = 0; i < n; i++) {
-        const x = previewPos_[i * 3], y = previewPos_[i * 3 + 1], z = previewPos_[i * 3 + 2];
+        const [x, y, z] = at(i);
         if (x % stride === 0 && y % stride === 0 && z % stride === 0) kept.push(i);
     }
     // Each point to the nearest kept light at or before it on each axis: its block's leader.
@@ -778,17 +804,16 @@ function upsampleMap(stride) {
     const slot = new Map();
     for (let k = 0; k < kept.length; k++) {
         const i = kept[k];
-        slot.set(previewPos_[i * 3] + "," + previewPos_[i * 3 + 1] + "," + previewPos_[i * 3 + 2], k);
+        const [x, y, z] = at(i);
+        slot.set(x + "," + y + "," + z, k);
     }
     // A block with no kept light is normal on a sparse layout: the lattice point its leader would
     // occupy simply holds no light. Such a point draws DARK rather than borrowing colour 0, which
     // is a real light elsewhere in the frame and would paint the wrong pixel.
     const UNMAPPED = 0xffffffff;
     for (let i = 0; i < n; i++) {
-        const bxq = previewPos_[i * 3] - (previewPos_[i * 3] % stride);
-        const byq = previewPos_[i * 3 + 1] - (previewPos_[i * 3 + 1] % stride);
-        const bzq = previewPos_[i * 3 + 2] - (previewPos_[i * 3 + 2] % stride);
-        const k = slot.get(bxq + "," + byq + "," + bzq);
+        const [x, y, z] = at(i);
+        const k = slot.get((x - x % stride) + "," + (y - y % stride) + "," + (z - z % stride));
         map[i] = k === undefined ? UNMAPPED : k;
     }
     upsampleCache_ = new Map([[key, map]]);   // one epoch, one stride in flight: keep the last
@@ -1462,7 +1487,14 @@ let sendRequest_ = null;    // installed by app.js: (bytes) => send them up the 
 
 // The standing frame request, the pull model's one recurring message:
 // [0x51][stride][fps]. Sent on connect, on every controller decision, and as self-repair.
+// A stride past the detail cap is a handful of tiles. Hold the cap; the achieved rate falls instead.
+function holdDetail() {
+    const cap = detailStrideCap(previewEdge_);
+    if (adaptState_.stride > cap) adaptState_.stride = cap;
+}
+
 function announceRequest() {
+    holdDetail();
     if (sendRequest_) sendRequest_([0x51, adaptState_.stride, adaptTargetFps_ & 0xff]);
 }
 
@@ -1479,8 +1511,10 @@ function adaptTick() {
     windowDrops_ = 0;
     // A hidden tab's silence is the browser's throttling, so only a visible tab's silence counts as congestion.
     if (delivered === 0 && dropped === 0 && document.hidden) return;
-    adaptState_ = nextPullState(adaptState_, delivered, dropped);
-    if (adaptState_.request) announceRequest();
+    const strideBefore = adaptState_.stride;
+    adaptState_ = nextPullState(adaptState_, delivered, dropped, detailStrideCap(previewEdge_));
+    holdDetail();
+    if (adaptState_.request || adaptState_.stride !== strideBefore) announceRequest();
 }
 
 export const preview = {

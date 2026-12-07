@@ -4,7 +4,7 @@
 // Run: `node --test "test/js/**/*.test.mjs"`.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { nextPullState, initialPullState, resumePullState } from "../../src/ui/preview-adapt.js";
+import { nextPullState, initialPullState, resumePullState, detailStrideCap } from "../../src/ui/preview-adapt.js";
 
 // A link already refined to full detail: the starting point of the congestion tests.
 const fine = () => ({ ...initialPullState(), stride: 1 });
@@ -155,6 +155,16 @@ test("repeatedly failing refines back off exponentially and cap, so a borderline
         waits.push(s.refineWait);
     }
     assert.deepEqual(waits, [4, 8, 16, 32, 32, 32]);  // 2x each failure, capped at 32
+});
+
+test("a large grid stops thinning once fewer than 24 lights would remain along its long edge", () => {
+    assert.equal(detailStrideCap(320), 8);     // 320/8 = 40 lights, 320/16 = 20
+    assert.equal(detailStrideCap(16), 1);      // a small grid is already a picture at full detail
+    assert.equal(detailStrideCap(0), 64);      // unknown edge: the link cap, as before
+    let s = { ...initialPullState(), stride: 8 };
+    for (let i = 0; i < 10; i++) s = nextPullState(s, 2, 20, detailStrideCap(320));
+    assert.equal(s.stride, 8);                 // heavy drops coarsen no further; the rate falls
+    assert.equal(s.request, false);
 });
 
 test("the stride caps at 64 however bad it gets, and never goes below 1", () => {

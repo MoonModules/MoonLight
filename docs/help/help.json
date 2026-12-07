@@ -4233,7 +4233,7 @@
     },
     {
      "title": "It thins itself out",
-     "text": "The preview starts with every eighth light along each axis and refines to full detail within seconds when the connection carries it. Where it cannot, it shows a regular sample and the status reads `2 watching · 1/4`; drop-free stretches earn detail back step by step. A slow effect sends every frame, so it keeps its detail."
+     "text": "The preview starts with every eighth light along each axis and refines to full detail within seconds when the connection carries it. Where it cannot, it shows a regular sample of the real grid, including a grid wider than 255, and the status reads `2 watching · 1/4`. Thinning stops while 24 lights still remain along the long edge, and the rate falls instead of the picture collapsing into a few tiles. Drop-free stretches earn detail back step by step. A slow effect sends every frame, so it keeps its detail."
     },
     {
      "title": "If the preview looks choppy",

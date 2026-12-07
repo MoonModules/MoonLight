@@ -27,7 +27,13 @@ namespace mm {
 ///
 /// ## It thins itself out
 ///
-/// The preview starts with every eighth light along each axis and refines to full detail within seconds when the connection carries it. Where it cannot, it shows a regular sample and the status reads `2 watching · 1/4`; drop-free stretches earn detail back step by step. A slow effect sends every frame, so it keeps its detail.
+/// The preview starts with every eighth light along each axis and refines to full detail within seconds when the connection carries it.
+///
+/// Where it cannot, it shows a regular sample of the real grid, including a grid wider than 255, and the status reads `2 watching · 1/4`.
+///
+/// Thinning stops while 24 lights still remain along the long edge, and the rate falls instead of the picture collapsing into a few tiles.
+///
+/// Drop-free stretches earn detail back step by step. A slow effect sends every frame, so it keeps its detail.
 ///
 /// ## If the preview looks choppy
 ///
@@ -42,7 +48,8 @@ namespace mm {
 /// --8<-- [start:wire-format]
 /// ```text
 /// 0x03 coordinate table, sent only in answer to a client's request:
-///      [0x03][count:u32][bx][by][bz][stride:u16][epoch:u8][(x,y,z):u8x3 x count]
+///      [0x03][count:u32][bx][by][bz][stride:u16][epoch:u8][w:u16][h:u16][d:u16][(x,y,z):u8x3 x count]
+///      w, h, d are the real grid. The bytes are drawing positions, scaled into a byte once an edge passes 255.
 /// 0x02 per-frame channels:
 ///      [0x02][count:u32][stride:u16][epoch:u8][drops:u8][(r,g,b) x count]
 /// 0x04 per-frame aim, only for a rig whose fixtures carry pan and tilt:
@@ -114,6 +121,7 @@ public:
         const lengthType ay = layer_->physicalHeight() > 0 ? layer_->physicalHeight() : 1;
         const lengthType az = layer_->physicalDepth()  > 0 ? layer_->physicalDepth()  : 1;
         if (denseGrid()) {
+            // Every fs-th light of the real grid. The table bytes are scaled once an edge passes 255, so the count is this lattice, not a modulo over those bytes.
             const nrOfLightsType cx = (ax + fs - 1) / fs, cy = (ay + fs - 1) / fs,
                                  cz = (az + fs - 1) / fs;
             return static_cast<nrOfLightsType>(static_cast<uint32_t>(cx) * cy * cz);
@@ -367,7 +375,7 @@ public:
     /// Answer a table request, returning whether the send was accepted or the slot was busy.
     bool sendCoordTable() {
         if (!broadcaster_ || coordCount_ == 0 || !staging_) return false;
-        uint8_t h[11];
+        uint8_t h[17];
         h[0] = 0x03;
         h[1] = static_cast<uint8_t>(coordCount_ & 0xFF);
         h[2] = static_cast<uint8_t>((coordCount_ >> 8) & 0xFF);
@@ -377,6 +385,14 @@ public:
         h[8] = static_cast<uint8_t>(previewStride_ & 0xFF);
         h[9] = static_cast<uint8_t>(previewStride_ >> 8);
         h[10] = epoch_;
+        // The real grid, so the browser rebuilds columns past 255. A missing axis is the one the gather uses.
+        auto dim = [](lengthType v) -> uint16_t { return v > 0 ? static_cast<uint16_t>(v) : 1; };
+        const uint16_t gw = layer_ ? dim(layer_->physicalWidth()) : 1;
+        const uint16_t gh = layer_ ? dim(layer_->physicalHeight()) : 1;
+        const uint16_t gd = layer_ ? dim(layer_->physicalDepth()) : 1;
+        h[11] = static_cast<uint8_t>(gw & 0xFF); h[12] = static_cast<uint8_t>(gw >> 8);
+        h[13] = static_cast<uint8_t>(gh & 0xFF); h[14] = static_cast<uint8_t>(gh >> 8);
+        h[15] = static_cast<uint8_t>(gd & 0xFF); h[16] = static_cast<uint8_t>(gd >> 8);
         return broadcaster_->sendBufferedFrame(h, sizeof(h), staging_, stagingUsed_);
     }
 
@@ -489,6 +505,7 @@ public:
             const lengthType W = layer_->physicalWidth(), H = layer_->physicalHeight();
             const lengthType az = layer_->physicalDepth() > 0 ? layer_->physicalDepth() : 1;
             const lengthType ay = H > 0 ? H : 1, ax = W > 0 ? W : 1;
+            // Every s-th light, in table order. Real columns, not the scaled drawing bytes: those bytes repeat and skip, and a stride over them paints a few large tiles.
             for (lengthType z = 0; z < az; z += s)
                 for (lengthType y = 0; y < ay; y += s)
                     for (lengthType x = 0; x < ax; x += s)

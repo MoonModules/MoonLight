@@ -19,7 +19,7 @@
 
 namespace {
 
-// Captures both message types. Each rides the one resumable send as header ++ body, by type byte: 0x03 tables (11-byte header, epoch [10]) to lastCoord, 0x02 frames (9-byte, epoch [7], drops [8]) to lastFrame. dropCoord/acceptNext report "slot busy" to drive the retry and drop paths.
+// Captures both message types. Each rides the one resumable send as header ++ body, by type byte: 0x03 tables (17-byte header, epoch [10], grid at [11]) to lastCoord, 0x02 frames (9-byte, epoch [7], drops [8]) to lastFrame. dropCoord/acceptNext report "slot busy" to drive the retry and drop paths.
 // -Wnon-virtual-dtor: BinaryBroadcaster's own destructor is protected and non-virtual on
 // purpose ("not owned through this interface"), so no code can delete through a base pointer.
 // This double is a stack local in every test, never owned polymorphically, and cannot copy the base's protected-destructor trick: that would forbid the stack construction the tests rely on.
@@ -81,7 +81,7 @@ struct CaptureBroadcaster : mm::BinaryBroadcaster {
     }
     void cancelBufferedSend() override { if (active_) bufferedCanceled++; active_ = false; }
 
-    // 0x03 = [type][count:u32][bx][by][bz][stride:u16][epoch] (11-byte header) 0x02 = [type][count:u32][stride:u16][epoch][drops] (9-byte header)
+    // 0x03 = [type][count:u32][bx][by][bz][stride:u16][epoch][w:u16][h:u16][d:u16] (17-byte header) 0x02 = [type][count:u32][stride:u16][epoch][drops] (9-byte header)
     static uint32_t u32le(const std::vector<uint8_t>& b, size_t o) {
         return b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (static_cast<uint32_t>(b[o + 3]) << 24);
     }
@@ -149,8 +149,8 @@ TEST_CASE("PreviewDriver coordinate table carries the real lights, not the box")
     REQUIRE(rig.cap.coordMsgs > 0);
     CHECK(rig.cap.coordCount() == 210);   // the shell, not 729
     CHECK(rig.cap.coordStride() == 1);    // small → exact, no downsample
-    // 0x03 = [0x03][count:u32][bx][by][bz][stride:u16][epoch] (11-byte hdr) + count*3 positions
-    CHECK(rig.cap.lastCoord.size() == 11u + 210u * 3u);
+    // 0x03 = [0x03][count:u32][bx][by][bz][stride:u16][epoch][w:u16][h:u16][d:u16] (17-byte hdr) + count*3 positions
+    CHECK(rig.cap.lastCoord.size() == 17u + 210u * 3u);
 }
 
 // The device serves the resolution the CLIENT requests, it no longer measures the link itself (a device-side controller can only see its own socket, and cycled; the receiver measures the true end-to-end rate). The stride changes exactly when a request arrives, and never otherwise.
@@ -265,7 +265,7 @@ TEST_CASE("PreviewDriver downsamples on a regular spatial lattice when a client 
 
     // Regular lattice check: every sent X coordinate is a multiple of the same step, and so is every Y, i.e. the kept points sit on a grid, with NO per-row column drift (the diagonal-streak bug). Read the packed u8 positions back from the coord message.
     const auto& cd = rig.cap.lastCoord;
-    const int hdr = 10;                           // [0x03][count:u32][bx][by][bz][stride:u16]
+    const int hdr = 17;                           // body follows [w:u16][h:u16][d:u16]
     REQUIRE(cd.size() >= static_cast<size_t>(hdr + 3));
     // Derive the X step from the first two distinct X values, then assert all X are multiples.
     int stepX = 0, x0 = cd[hdr];
@@ -414,9 +414,9 @@ TEST_CASE("PreviewDriver buffered send uses the sparse driver buffer, not the de
     CHECK(rig.cap.lastBody != rig.layer.buffer().data());    // NOT the dense box — the mapped output
 }
 
-// Dense-grid CLOSED-FORM downsample, exact color placement: a wide strip pinned over the cap strides in x only, so the kept lights are columns 0,s,2s,… The color pass must read each from its dense buffer index (closed-form x for a 1-row grid) and pack them in the SAME order as the coord table: no placeLights. Painting a known color at a kept column and finding it at the matching frame position pins the index math + the lattice order.
+// Dense-grid CLOSED-FORM downsample, exact color placement: a strip strides in x only, so the kept lights are columns 0,s,2s,… The color pass must read each from its dense buffer index (closed-form x for a 1-row grid) and pack them in the SAME order as the coord table: no placeLights. Painting a known color at a kept column and finding it at the matching frame position pins the index math + the lattice order. A wider grid, past 255, is the following case: the same columns, not the scaled drawing bytes.
 TEST_CASE("PreviewDriver dense downsample packs colors by closed-form index, in lattice order") {
-    const int width = 20000;
+    const int width = 240;
     mm::GridLayout g; g.width = width; g.height = 1; g.depth = 1;
     PreviewRig rig(&g);
     rig.cap.ask(3);                                    // the client requests 1/3 (no cap forces one)
@@ -441,6 +441,45 @@ TEST_CASE("PreviewDriver dense downsample packs colors by closed-form index, in 
     CHECK(rig.cap.lastFrame[9 + 1] == 0);              // column 0 is black (1st position)
 
     mm::platform::setTestMaxAllocBlock(0);
+}
+
+// A 320-wide grid has extent 319, so the table bytes are `v * 255 / 319` for drawing. The color frame still steps the real columns. Sampling those scaled bytes instead paints a few large tiles that do not resemble the grid.
+TEST_CASE("PreviewDriver coarse colors follow the real columns once an axis exceeds 255") {
+    mm::GridLayout g;
+    g.width = 320; g.height = 200; g.depth = 1;
+    PreviewRig rig(&g);
+    rig.cap.ask(8);
+    mm::platform::setTestNowMs(2000); rig.preview->tick();
+    mm::platform::setTestNowMs(0);
+    rig.produce();
+
+    CHECK(rig.cap.coordStride() == 1);
+    CHECK(rig.cap.coordCount() == 320 * 200);
+    REQUIRE(rig.cap.frameStride() == 8);
+    CHECK(rig.cap.frameCount() == 40 * 25);   // ceil(320/8) by ceil(200/8)
+
+    const auto& cd = rig.cap.lastCoord;
+    const int hdr = 17;
+    const int lights = 320 * 200;
+    REQUIRE(cd.size() == static_cast<size_t>(hdr) + static_cast<size_t>(lights) * 3u);
+    CHECK((cd[11] | (cd[12] << 8)) == 320);
+    CHECK((cd[13] | (cd[14] << 8)) == 200);
+    CHECK((cd[15] | (cd[16] << 8)) == 1);
+    // Column 8 scales to byte 6. The drawing byte is not the sample.
+    CHECK(cd[hdr + 8 * 3] == static_cast<uint8_t>(8 * 255 / 319));
+
+    uint8_t* buf = rig.layer.buffer().data();
+    REQUIRE(buf);
+    std::memset(buf, 0, static_cast<size_t>(lights) * 3u);
+    buf[8 * 3 + 1] = 150;   // real column 8, the second kept light
+
+    rig.preview->sendFrame();
+    REQUIRE(rig.cap.frameCount() == 40 * 25);
+    REQUIRE(rig.cap.frameBodyLights() == 40 * 25);
+    CHECK(rig.cap.lastFrame[9 + 3 + 1] == 150);   // column 8 landed at the second slot
+    CHECK(rig.cap.lastFrame[9 + 1] == 0);         // column 0 stays black
+
+    mm::platform::setTestNowMs(0);
 }
 
 // ADAPTIVE FRAME RATE: while a buffered send is still draining (a slow link), tick() must NOT start a new frame, it waits for bufferedSendIdle(). So the effective rate self-limits to the link.
