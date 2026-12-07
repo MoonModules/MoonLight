@@ -4529,7 +4529,7 @@
   },
   "DsiDriver": {
    "line": "Shows the layer on a MIPI-DSI panel. The platform enlarges the grid onto the glass and turns it.",
-   "summary": "`panel` selects the controller table. `resetPin` and `backlightPin` are the board's GPIOs, and unset pins leave the panel closed.\n\nRGB565 stores two bytes a pixel. RGB888 stores three, and the scan uses the clock that table gives that depth.\n\nThe HDMI output uses this same DSI PHY. A second open is refused, and the status names the holder.",
+   "summary": "`panel` selects the controller table. `resetPin` and `backlightPin` are the board's GPIOs, and unset pins leave the panel closed.\n\nThe HDMI output uses this same DSI PHY. A second open is refused, and the status names the holder.",
    "attribution": "[Espressif](https://moonmodules.org/MoonLight/reference/attributions.html#espressif), [ESPHome](https://moonmodules.org/MoonLight/reference/attributions.html#esphome), [Guition](https://moonmodules.org/MoonLight/reference/attributions.html#guition)",
    "guide": [
     {
@@ -4549,6 +4549,7 @@
      "text": "`fps` is the most frames a second handed to the panel. `shown` is how many it took in the last second. A frame the panel is still taking is tried on the next tick. The glass keeps two scan buffers and reads the one the enlargement is not writing."
     }
    ],
+   "image": "https://moonmodules.org/MoonLight/assets/light/drivers/DsiDriver.png",
    "controls": {
     "localBrightness": {
      "line": "This driver's dim, multiplied with the global brightness."
@@ -4586,7 +4587,7 @@
      "line": "The glass reset GPIO. Unset until a board's device model or the user sets it."
     },
     "backlightPin": {
-     "line": "The backlight GPIO, active high. Unset until a board's device model or the user sets it."
+     "line": "The backlight GPIO. Unset until a board's device model or the user sets it."
     },
     "fps": {
      "line": "The most frames a second handed to the panel. The glass refreshes on its own."

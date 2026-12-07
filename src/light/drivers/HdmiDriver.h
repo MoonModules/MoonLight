@@ -93,14 +93,7 @@ public:
         if (!layer_) { release(); return; }
         if (open_ && (openMode_ != mode || openOwnScreen_ != ownScreen)) { platform::hdmiClose(); open_ = false; }   // the output alone; the staging is resized below
         if (!open_) {
-            if (!platform::hdmiOpen(mode, ownScreen)) {
-                const char* who = platform::dsiBusHolder();
-                if (who && std::strcmp(who, "HDMI") != 0) {
-                    mm::formatTo(statusBuf_, sizeof(statusBuf_), "DSI bus held by %s", who);
-                    setStatus(statusBuf_, Severity::Error);
-                } else setStatus("no HDMI output on this board", Severity::Error);
-                return;
-            }
+            if (!platform::hdmiOpen(mode, ownScreen)) { refuseOpen(); return; }
             open_ = true;   // set BEFORE the staging, so release owns the output from the moment it exists
             openMode_ = mode;
             openOwnScreen_ = ownScreen;
@@ -211,6 +204,17 @@ public:
     bool ownScreen  = false;
 
 private:
+    /// Say which output holds the PHY, or that this board has no HDMI output.
+    void refuseOpen() MM_NONBLOCKING {
+        const char* who = platform::dsiBusHolder();
+        if (who && std::strcmp(who, platform::kHdmiOwner) != 0) {
+            mm::formatTo(statusBuf_, sizeof(statusBuf_), "DSI bus held by %s", who);
+            setStatus(statusBuf_, Severity::Error);
+            return;
+        }
+        setStatus("no HDMI output on this board", Severity::Error);
+    }
+
     static constexpr uint8_t kMaxModes = 9;
     static_assert(platform::hdmiDefaultMode < kMaxModes, "the platform's default mode is past the modes the driver lists");
     static constexpr uint8_t kRetrySeconds = 5;  // between tries to open a refused output

@@ -6,7 +6,6 @@
 #include "platform/platform_video.h"   // DsiPanel, dsiOpen, the panel seam
 
 #include <atomic>
-#include <cstdio>
 #include <cstring>
 
 namespace mm {
@@ -15,11 +14,10 @@ namespace mm {
 ///
 /// `panel` selects the controller table. `resetPin` and `backlightPin` are the board's GPIOs, and unset pins leave the panel closed.
 ///
-/// RGB565 stores two bytes a pixel. RGB888 stores three, and the scan uses the clock that table gives that depth.
-///
 /// The HDMI output uses this same DSI PHY. A second open is refused, and the status names the holder.
 ///
 /// @attribution Espressif, ESPHome, Guition
+/// @card DsiDriver.png
 ///
 /// @guide
 ///
@@ -175,7 +173,7 @@ public:
     uint8_t panel = 0;
     /// The glass reset GPIO. Unset until a board's device model or the user sets it.
     int8_t resetPin = -1;
-    /// The backlight GPIO, active high. Unset until a board's device model or the user sets it.
+    /// The backlight GPIO. Unset until a board's device model or the user sets it.
     int8_t backlightPin = -1;
     /// The most frames a second handed to the panel. The glass refreshes on its own.
     uint8_t fps = 30;
