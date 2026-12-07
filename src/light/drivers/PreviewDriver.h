@@ -357,7 +357,7 @@ public:
                 if (!validLayoutSlot(x, y, z) || x % p->s != 0 || y % p->s != 0 || z % p->s != 0) return;
                 PreviewDriver* self = p->self;
                 if (self->keptIdx_ && self->keptCount_ < self->keptIdxCap_) {
-                    // SCALED, as the coord table emits them: past a 255 extent it carries v*255/extent, and the browser runs its modulo over those bytes.
+                    // SCALED drawing bytes, matching the table. A dense grid's color pass and the browser's upsample use the real columns from the header instead; this cache is the sparse path.
                     if (self->keptPos_) {
                         const size_t at = static_cast<size_t>(self->keptCount_) * 3;
                         self->keptPos_[at + 0] = self->scaleAxis(x);

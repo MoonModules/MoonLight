@@ -482,6 +482,43 @@ TEST_CASE("PreviewDriver coarse colors follow the real columns once an axis exce
     mm::platform::setTestNowMs(0);
 }
 
+// At the browser's detail floor (24 lights on the long edge) a 384-wide wall still carries a readable lattice. Sampling the scaled drawing bytes at that stride collapses to far fewer unique columns.
+TEST_CASE("PreviewDriver coarse frame on a 384-wide wall keeps a uniform real-column lattice") {
+    mm::GridLayout g;
+    g.width = 384; g.height = 256; g.depth = 1;
+    PreviewRig rig(&g);
+    const int s = 16;   // detailStrideCap(384): 384/16 = 24 lights along the long edge
+    rig.cap.ask(s);
+    mm::platform::setTestNowMs(2000); rig.preview->tick();
+    mm::platform::setTestNowMs(0);
+    rig.produce();
+
+    REQUIRE(rig.cap.frameStride() == s);
+    CHECK(rig.cap.frameCount() == (384 + s - 1) / s * ((256 + s - 1) / s));
+    CHECK(rig.cap.frameCount() == 24 * 16);
+
+    const auto& cd = rig.cap.lastCoord;
+    const int hdr = 17;
+    REQUIRE(cd.size() >= static_cast<size_t>(hdr) + 3u);
+    CHECK((cd[11] | (cd[12] << 8)) == 384);
+    CHECK((cd[13] | (cd[14] << 8)) == 256);
+
+    // Paint every real kept column a distinct red, so a collapse onto scaled bytes would collide.
+    uint8_t* buf = rig.layer.buffer().data();
+    REQUIRE(buf);
+    const int lights = 384 * 256;
+    std::memset(buf, 0, static_cast<size_t>(lights) * 3u);
+    for (int x = 0; x < 384; x += s) buf[x * 3] = static_cast<uint8_t>(40 + x / s);
+
+    rig.preview->sendFrame();
+    REQUIRE(rig.cap.frameBodyLights() == 24 * 16);
+    for (int i = 0; i < 24; i++) {
+        CHECK(rig.cap.lastFrame[9 + static_cast<size_t>(i) * 3] == static_cast<uint8_t>(40 + i));
+    }
+
+    mm::platform::setTestNowMs(0);
+}
+
 // ADAPTIVE FRAME RATE: while a buffered send is still draining (a slow link), tick() must NOT start a new frame, it waits for bufferedSendIdle(). So the effective rate self-limits to the link.
 TEST_CASE("PreviewDriver gates the next frame on the buffered send draining (adaptive fps)") {
     mm::GridLayout g; g.width = 16; g.height = 16; g.depth = 1;

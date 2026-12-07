@@ -159,8 +159,14 @@ test("repeatedly failing refines back off exponentially and cap, so a borderline
 
 test("a large grid stops thinning once fewer than 24 lights would remain along its long edge", () => {
     assert.equal(detailStrideCap(320), 8);     // 320/8 = 40 lights, 320/16 = 20
+    assert.equal(detailStrideCap(384), 16);    // 384×256 HUB75 wall: 384/16 = 24, not 12
+    assert.equal(detailStrideCap(1280), 32);   // 1280/32 = 40; 1280/64 = 20 would fall under the floor
     assert.equal(detailStrideCap(16), 1);      // a small grid is already a picture at full detail
     assert.equal(detailStrideCap(0), 64);      // unknown edge: the link cap, as before
+    for (const edge of [320, 384, 1280]) {
+        const cap = detailStrideCap(edge);
+        assert.ok(edge / cap >= 24, `edge ${edge} at stride ${cap} keeps ${edge / cap} lights`);
+    }
     let s = { ...initialPullState(), stride: 8 };
     for (let i = 0; i < 10; i++) s = nextPullState(s, 2, 20, detailStrideCap(320));
     assert.equal(s.stride, 8);                 // heavy drops coarsen no further; the rate falls

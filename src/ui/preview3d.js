@@ -709,12 +709,13 @@ function parsePreviewCoords(view, buf) {
     const gridH = view.getUint16(13, true) || 1;
     const gridD = view.getUint16(15, true) || 1;
     // A geometry change (a new epoch) is a NEW canvas: verdicts measured on the old one do not
-    // apply. Restart the verdict counters (the reached detail stays) and re-announce. A
+    // apply. Restart the verdict counters (the reached detail stays) and re-announce after the
+    // table is active, so the detail cap sees this grid's edge rather than the previous one's. A
     // stride-only table keeps the epoch and resets nothing.
-    if (lastEpoch_ !== null && lastEpoch_ !== epoch) {
+    const epochChanged = lastEpoch_ !== null && lastEpoch_ !== epoch;
+    if (epochChanged) {
         adaptState_ = resumePullState(adaptState_);
         adaptFrames_ = 0;
-        announceRequest();
     }
     lastEpoch_ = epoch;
     const pos = new Uint8Array(buf, hdr);
@@ -732,6 +733,7 @@ function parsePreviewCoords(view, buf) {
     for (const k of tableCache_.keys()) if (!k.startsWith(epoch + ":")) tableCache_.delete(k);
     tableCache_.set(epoch + ":" + stride, { coords, count, maxDim, bx, by, bz, stride, gridW, gridH, gridD, pos: new Uint8Array(pos) });
     activateTable(epoch, stride);
+    if (epochChanged) announceRequest();
     // Draw the geometry NOW, dark, so a fresh page shows the layout the instant the table arrives,
     // not only once the first color frame lands. Color frames then light it.
     drawLights(null);
