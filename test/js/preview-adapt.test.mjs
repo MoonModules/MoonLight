@@ -4,7 +4,7 @@
 // Run: `node --test "test/js/**/*.test.mjs"`.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { nextPullState, initialPullState, budgetStride, nextBudget, resumePullState, detailStrideCap, identityPositions, newLeaders, extendLeaders, UNMAPPED, latticePointIndex, latticeCount, estimateAt } from "../../src/ui/preview-adapt.js";
+import { nextPullState, initialPullState, budgetStride, nextBudget, resumePullState, detailStrideCap, identityPositions, newLeaders, extendLeaders, UNMAPPED, latticePointIndex, latticeCount, countAtStride, MAX_HELD_LIGHTS, heldStride } from "../../src/ui/preview-adapt.js";
 
 // A link already refined to full detail: the starting point of the congestion tests.
 const fine = () => ({ ...initialPullState(), stride: 1 });
@@ -88,14 +88,21 @@ test("a reload of the same layout jumps from the coarse start to the detail the 
 test("an identity grid's budget counts its lattice exactly", () => {
     // 65x65 keeps 81 at 1/8; the estimate would say 5,184 at full detail, the lattice says 4,225.
     assert.equal(budgetStride((s) => latticeCount(64, 64, 0, s), 8, 4225), 1);
-    assert.equal(budgetStride(estimateAt(81, 8, 2), 8, 4225), 2);
+    assert.equal(budgetStride(countAtStride(4225, 1, 64, 64, 0), 8, 4225), 1);
 });
 
 test("a bigger layout stays as coarse as the link's light budget needs", () => {
-    // 260x260x2 at 1/8 is 1,089 lights; a 4,096 budget fits 1/8 but not 1/4 (8,712 estimated over three axes).
-    assert.equal(budgetStride(estimateAt(1089, 8, 3), 8, 4096), 8);
-    // 384x256 at 1/8 is 1,536; 1/4 estimates 6,144, 1/2 24,576: a 10,000 budget lands on 1/4.
-    assert.equal(budgetStride(estimateAt(1536, 8, 2), 8, 10000), 4);
+    // A mapped 260x260x2 grid listed at 1/8 is 1,089 lights; 1/4 keeps 4,225, past a 4,096 budget.
+    assert.equal(budgetStride(countAtStride(1089, 8, 259, 259, 1), 8, 4096), 8);
+    // 384x256 at 1/8 is 1,536; 1/4 keeps 6,144, 1/2 24,576: a 10,000 budget lands on 1/4.
+    assert.equal(budgetStride(countAtStride(1536, 8, 383, 255, 0), 8, 10000), 4);
+});
+
+test("a new layout's budget picks its stride from scratch, however fine the previous layout ran", () => {
+    // From an 8x8 at full detail to a 256x256 grid that carried 1,024 lights: 1/8, not the 65,536 lights of 1/1.
+    assert.equal(budgetStride((s) => latticeCount(255, 255, 0, s), 1, 1024, 32), 8);
+    // A 512x512 grid that carried 1,024 lights: 1/16, coarser than the start.
+    assert.equal(budgetStride((s) => latticeCount(511, 511, 0, s), 8, 1024, 16), 16);
 });
 
 test("a small layout at full detail keeps the budget a larger one earned", () => {
@@ -110,11 +117,18 @@ test("a clean window below full detail sets the budget to what the link carried"
 });
 
 test("a missing or hand-edited light budget keeps the coarse start", () => {
-    for (const b of [0, -5, 2.5, NaN, "abc", null]) assert.equal(budgetStride(estimateAt(64, 8, 2), 8, b), 8, String(b));
+    for (const b of [0, -5, 2.5, NaN, "abc", null]) assert.equal(budgetStride(countAtStride(64, 8, 63, 63, 0), 8, b), 8, String(b));
 });
 
-test("the budget never coarsens: that stays the drop rule's job", () => {
-    assert.equal(budgetStride(estimateAt(5000, 8, 2), 8, 100), 8);
+test("a budget below the detail floor stops at the coarsest stride that still resembles the layout", () => {
+    assert.equal(budgetStride((s) => latticeCount(511, 511, 0, s), 8, 100, 16), 16);
+});
+
+test("a thin layout counts the strides each axis allows: a 2-deep grid thins in x and y, not z", () => {
+    const countAt = countAtStride(260 * 260 * 2, 1, 259, 259, 1);
+    assert.equal(countAt(8), 1089);
+    assert.equal(countAt(16), 289);
+    assert.equal(detailStrideCap(countAt), 8);
 });
 
 test("a healthy link refines from the coarse start to full detail and stays there", () => {
@@ -198,7 +212,7 @@ test("a layout stops thinning once fewer than 576 lights would remain, strip, pa
     // From the 1/8 table each one arrives with: count lights at stride 8.
     assert.equal(detailStrideCap((s) => latticeCount(383, 255, 0, s)), 8);   // 384x256 wall: 1,536 at 1/8, 384 at 1/16
     assert.equal(detailStrideCap((s) => latticeCount(1919, 1079, 0, s)), 32);   // 1920x1080: 2,040 at 1/32, 510 at 1/64
-    assert.equal(detailStrideCap(estimateAt(5 * 5 * 5, 8, 3)), 4);   // a mapped 40x40x40 cube: 1,000 at 1/4, 125 at 1/8
+    assert.equal(detailStrideCap(countAtStride(5 * 5 * 5, 8, 39, 39, 39)), 4);   // a mapped 40x40x40 cube: 1,000 at 1/4, 125 at 1/8
     assert.equal(detailStrideCap((s) => latticeCount(63, 63, 0, s)), 2);   // 64x64: 1,024 at 1/2, 256 at 1/4
     assert.equal(detailStrideCap(null), 64);   // no table yet: the link cap, as before
     let s = { ...initialPullState(), stride: 8 };
@@ -297,11 +311,32 @@ test("an identity frame with fewer colors than its lattice draws the rest dark",
 });
 
 test("an identity frame's lattice point names its light in the full list, z then y then x", () => {
-    const box = { x: 4, y: 2, z: 1 };                       // a 5x3x2 box: 15 lights per layer
-    const full = identityPositions(4, 2, 1, 1);
-    const lattice = identityPositions(4, 2, 1, 2);          // stride 2: x 0, 2, 4 by y 0, 2 by z 0
+    const box = { x: 4, y: 2, z: 2 };                       // a 5x3x3 box: 15 lights per layer
+    const full = identityPositions(4, 2, 2, 1);
+    const lattice = identityPositions(4, 2, 2, 2);          // stride 2: x 0, 2, 4 by y 0, 2 by z 0, 2
     for (let k = 0; k < lattice.length / 3; k++) {
         const i = latticePointIndex(k, box, 2);
         assert.deepEqual([...full.slice(i * 3, i * 3 + 3)], [...lattice.slice(k * 3, k * 3 + 3)]);
     }
+    assert.equal(lattice[(lattice.length / 3 - 1) * 3 + 2], 2);   // the last point lies on the second plane
+});
+
+test("a lattice point names its place among a coarser held lattice, or none when it lies between", () => {
+    const box = { x: 4, y: 2, z: 2 };
+    const held = identityPositions(4, 2, 2, 2);
+    const fine = identityPositions(4, 2, 2, 1);
+    for (let k = 0; k < fine.length / 3; k++) {
+        const [x, y, z] = fine.slice(k * 3, k * 3 + 3);
+        const i = latticePointIndex(k, box, 1, 2);
+        if (x % 2 || y % 2 || z % 2) assert.equal(i, UNMAPPED);
+        else assert.deepEqual([...held.slice(i * 3, i * 3 + 3)], [x, y, z]);
+    }
+});
+
+test("the browser holds at most a million lights: a 1920x1080 grid draws every other light each way", () => {
+    assert.equal(heldStride(1919, 1079, 0), 2);
+    assert.equal(latticeCount(1919, 1079, 0, 2), 518400);
+    assert.equal(heldStride(1023, 1023, 0), 1);   // exactly 1,048,576: every light
+    assert.ok(latticeCount(1023, 1023, 0, 1) <= MAX_HELD_LIGHTS);
+    assert.equal(heldStride(65535, 65535, 65535) > 1, true);
 });

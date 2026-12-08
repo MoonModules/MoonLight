@@ -619,16 +619,19 @@ TEST_CASE("a preview frame is backpressured only once a transport turn left byte
     Served sv;
     WsClient c{sv.http, {}, {}};
     REQUIRE(c.open(kTestPort, "/wsp"));
-    std::string body(8 * 1024 * 1024, '\x5a');   // more than a loopback socket and one tick's budget take
+    std::string body(1024 * 1024, '\x5a');   // sixteen turns at 64 KiB each
     REQUIRE(offerPreview(sv.http, body));
     CHECK_FALSE(sv.http.bufferedSendIdle());
     CHECK_FALSE(sv.http.bufferedSendBackpressured());   // armed, no turn yet
-    // The client stays idle, so the frame cannot finish and a turn that reaches it leaves bytes; the first tick may not reach it (the Windows loop's timer).
+    // A 512 KiB block caps a turn at 64 KiB, so the turn ends with bytes left whatever the socket takes: a Windows loopback takes the whole frame in one write.
+    mm::platform::setTestMaxAllocBlock(512 * 1024);
+    // The first tick may not reach the send (the Windows loop's timer).
     for (int i = 0; i < 50 && !sv.http.bufferedSendBackpressured(); i++) sv.http.tick20ms();
     CHECK(sv.http.bufferedSendBackpressured());
     CHECK_FALSE(sv.http.bufferedSendIdle());
     std::vector<uint8_t> opcodes;
-    CHECK(c.message(opcodes, 200000).size() == body.size() + sizeof(kPreviewHead));
+    CHECK(c.message(opcodes, 20000).size() == body.size() + sizeof(kPreviewHead));
+    mm::platform::setTestMaxAllocBlock(0);
     CHECK(sv.http.bufferedSendIdle());
     CHECK_FALSE(sv.http.bufferedSendBackpressured());
 }

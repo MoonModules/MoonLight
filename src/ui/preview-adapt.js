@@ -7,7 +7,7 @@
 //   START COARSE (slow start, as TCP and ABR players do): the first request asks for 1/8 detail, a
 //   frame small enough for any link, and the refine rule below walks it up while frames arrive.
 //   The reached stride survives a reconnect (resumePullState). A new page or a new layout starts
-//   coarse and then jumps to the light count the link last carried (budgetStride), the measured
+//   coarse and then moves to the light count the link last carried (budgetStride), the measured
 //   throughput a video player keeps rather than the quality level it reached. Full detail measures
 //   the layout, not the link, so it only raises that count (nextBudget).
 //   COARSEN while drops persist, or when a visible tab's window is silent (a stuck link is congestion).
@@ -33,10 +33,20 @@ export function latticeCount(bx, by, bz, s) {
     return (Math.floor(bx / s) + 1) * (Math.floor(by / s) + 1) * (Math.floor(bz / s) + 1);
 }
 
-/// The lights a mapped layout keeps at stride `s`, estimated from its table of `count` lights at `stride` over `dims` axes.
-export function estimateAt(count, stride, dims) {
-    const d = Math.max(1, Math.min(3, dims | 0));
-    return (s) => count * Math.pow(stride / s, d);
+/// The lights a layout of `count` lights at stride `finest`, in a box whose largest coordinates are bx, by, bz, keeps at stride `s`: the box's lattice at the layout's density, exact on an identity lattice (`finest` 1).
+export function countAtStride(count, finest, bx, by, bz) {
+    const base = latticeCount(bx, by, bz, finest >= 1 ? finest : 1);
+    return (s) => count * latticeCount(bx, by, bz, s) / base;
+}
+
+/// The lights the browser holds at most: past it an identity box draws a coarser lattice and a mapped list its coarsest-first prefix.
+export const MAX_HELD_LIGHTS = 1 << 20;
+
+/// The finest power-of-two stride whose lattice of a box with largest coordinates bx, by, bz stays within MAX_HELD_LIGHTS.
+export function heldStride(bx, by, bz) {
+    let s = 1;
+    while (latticeCount(bx, by, bz, s) > MAX_HELD_LIGHTS) s *= 2;
+    return s;
 }
 
 /// Coarsest power-of-two stride that still keeps DETAIL_LIGHTS, `countAt(s)` giving the lights at stride s. No table yet keeps the link cap.
@@ -58,12 +68,13 @@ export function initialPullState() {
     };
 }
 
-/// The finest power-of-two stride whose frame stays within `budget` lights, `countAt(s)` giving the lights at stride s; at most `stride`, since coarsening is the drop rule's job. A missing or hand-edited budget keeps `stride`.
-export function budgetStride(countAt, stride, budget) {
+/// The finest power-of-two stride up to `cap` whose frame stays within `budget` lights, `countAt(s)` giving the lights at stride s, `cap` when none does. A missing or hand-edited budget keeps `stride`.
+export function budgetStride(countAt, stride, budget, cap = 64) {
     const b = Number(budget);
     if (!Number.isInteger(b) || b < 1 || !countAt || !(stride >= 1)) return stride;
-    for (let s = 1; s < stride; s *= 2) if (countAt(s) <= b) return s;
-    return stride;
+    let s = 1;
+    while (s < cap && countAt(s) > b) s *= 2;
+    return s;
 }
 
 /// The budget after a clean window of `count` lights at `stride`: full detail measures the layout, not the link, so it only raises the budget; a coarser window is what the link carried.
@@ -141,11 +152,13 @@ export function identityPositions(bx, by, bz, stride) {
     return pos;
 }
 
-/// Where lattice point `k` of an identity frame at stride `s` sits in the full z, y, x list of a box whose largest coordinates are `box`.
-export function latticePointIndex(k, box, s) {
+/// Where lattice point `k` at stride `s` sits among the lattice points at stride `ds` (1: the full z, y, x list) of a box whose largest coordinates are `box`; a point off that lattice is UNMAPPED.
+export function latticePointIndex(k, box, s, ds = 1) {
     const cx = Math.floor(box.x / s) + 1, cy = Math.floor(box.y / s) + 1;
     const x = (k % cx) * s, y = (Math.floor(k / cx) % cy) * s, z = Math.floor(k / (cx * cy)) * s;
-    return (z * (box.y + 1) + y) * (box.x + 1) + x;
+    if (x % ds || y % ds || z % ds) return UNMAPPED;
+    const dx = Math.floor(box.x / ds) + 1, dy = Math.floor(box.y / ds) + 1;
+    return ((z / ds) * dy + y / ds) * dx + x / ds;
 }
 
 /// A light with no kept light near it, or whose leader lies past the known positions, draws dark rather than borrowing color 0.

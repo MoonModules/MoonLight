@@ -30,7 +30,7 @@ namespace mm {
 ///
 /// ## It thins itself out
 ///
-/// The preview starts at every eighth light per axis, jumps to the detail the last visit carried, and refines as far as the connection allows; the status reads `2 watching · 1/4`. Every light shows, colored from a kept light near it.
+/// The preview starts at every eighth light per axis, moves to the detail the last visit carried, and refines as far as the connection allows; the status reads `2 watching · 1/4`. Every light shows, up to a million, colored by a kept neighbor.
 ///
 /// At least 576 lights keep their own color; a slow link lowers the rate instead.
 ///

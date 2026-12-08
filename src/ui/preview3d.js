@@ -8,7 +8,7 @@
 // app only through the DOM (#preview canvas, --bg-0 theme color) and
 // localStorage (mm_cam). No app.js state crosses the boundary.
 
-import { nextPullState, initialPullState, budgetStride, nextBudget, resumePullState, detailStrideCap, identityPositions, latticeCount, estimateAt, newLeaders, extendLeaders, UNMAPPED, latticePointIndex } from "./preview-adapt.js";
+import { nextPullState, initialPullState, budgetStride, nextBudget, resumePullState, detailStrideCap, identityPositions, latticeCount, countAtStride, MAX_HELD_LIGHTS, heldStride, newLeaders, extendLeaders, UNMAPPED, latticePointIndex } from "./preview-adapt.js";
 
 let gl = null;
 let glProgram = null;
@@ -89,12 +89,13 @@ function recenterPivot() {
     saveCam();
 }
 let lastVerts = null;        // cached vertex array for orbit-without-server-frame
+let vertsDirty_ = true;      // lastVerts changed since the GPU last took it
 let lastVertCount = 0;
 let lastMaxDim = 1;
 let vertsBuf = null;         // reused worst-case Float32Array; grows but never shrinks
 // True-shape preview geometry, filled from the 0x03 position chunks and reused
 // across 0x02 color frames (positions change only on a layout/LUT rebuild).
-let previewCoords_ = null;   // Float32Array[total*3], normalized + box-centered positions, the first previewCoordCount_ known
+let previewCoords_ = null;   // Float32Array[n*3], the held lights' normalized + box-centered positions, the first previewCoordCount_ known
 // Aim, from the 0x04 message: two bytes (pan, tilt) per light, in the color frame's order.
 // Null for every rig whose fixtures carry no pan/tilt, which is most of them: the device does
 // not send the message at all then, so nothing here allocates or draws.
@@ -212,6 +213,7 @@ function initWebGL() {
     glMaxPointSize = (gl.getParameter(gl.ALIASED_POINT_SIZE_RANGE) || [1, 64])[1] || 64;
 
     glBuffer = gl.createBuffer();
+    vertsDirty_ = true;   // a new buffer holds nothing yet
     glLocs = {
         aPos:      gl.getAttribLocation(glProgram,  "aPos"),
         aCol:      gl.getAttribLocation(glProgram,  "aCol"),
@@ -652,8 +654,9 @@ function updatePreviewStatus() {
     if (previewStride_ > 1)
         parts.push(`1/${previewStride_} detail` + (previewStride_ > adaptState_.stride ? " · set by device" : " · network speed"));
     const L = layout_;
-    if (L && L.known < L.total) parts.push(`positions ${Math.floor(100 * L.known / L.total)}%`);
-    else if (L && showSeqNumbers_ && !L.identity && L.indexKnown < L.total) parts.push(`numbers ${Math.floor(100 * L.indexKnown / L.total)}%`);
+    if (L && L.n < L.total) parts.push(`${L.n.toLocaleString()} of ${L.total.toLocaleString()} lights`);
+    if (L && L.known < L.n) parts.push(`positions ${Math.floor(100 * L.known / L.n)}%`);
+    else if (L && showSeqNumbers_ && !L.identity && L.indexKnown < L.n) parts.push(`numbers ${Math.floor(100 * L.indexKnown / L.n)}%`);
     if (effectiveFps_ > 0)  parts.push(`${Math.round(effectiveFps_)} fps`);      // adaptive rate
     if (parts.length) {
         el.textContent = "preview " + parts.join(" · ");
@@ -719,35 +722,39 @@ function parsePreviewCoords(view, buf) {
         if (lastEpoch_ !== null && lastEpoch_ !== epoch) {
             adaptState_ = resumePullState(adaptState_);
             adaptFrames_ = 0;
+            windowDrops_ = 0;
             budgetPending_ = true;
         }
         lastEpoch_ = epoch;
         const maxDim = Math.max(1, bx, by, bz);
-        // The lights each stride keeps: exact on an identity lattice, estimated from the list otherwise.
-        const countAt = identity ? (s) => latticeCount(bx, by, bz, s) : estimateAt(total, finest, (bx > 0) + (by > 0) + (bz > 0));
-        layout_ = { epoch, identity, total, known: 0, box: { x: bx, y: by, z: bz }, maxDim,
-                    pos: identity ? identityPositions(bx, by, bz, 1) : new Uint16Array(total * 3),
-                    coords: new Float32Array(total * 3), leaders: newLeaders(total), index: null, indexKnown: 0 };
+        // The lights each stride keeps: exact on an identity lattice, the list's density otherwise.
+        const countAt = countAtStride(total, identity ? 1 : finest, bx, by, bz);
+        // The lights held: past MAX_HELD_LIGHTS an identity box keeps a coarser lattice (stride ds), a mapped list its coarsest-first prefix.
+        const ds = identity ? heldStride(bx, by, bz) : 1;
+        const n = identity ? latticeCount(bx, by, bz, ds) : Math.min(total, MAX_HELD_LIGHTS);
+        layout_ = { epoch, identity, total, n, ds, known: 0, box: { x: bx, y: by, z: bz }, maxDim,
+                    pos: identity ? identityPositions(bx, by, bz, ds) : new Uint16Array(n * 3),
+                    coords: new Float32Array(n * 3), leaders: newLeaders(n), index: null, indexKnown: 0 };
         previewCoords_ = layout_.coords;
         previewCoordCount_ = 0;   // none placed yet: a first chunk past offset 0 waits for chunk 0
         previewMaxDim_ = maxDim;
         previewBox_ = layout_.box;
         detailCap_ = detailStrideCap(countAt);
-        previewRgb_ = new Uint8Array(total * 3);
+        previewRgb_ = new Uint8Array(n * 3);
         frameRgb_ = null;
-        if (identity) placePositions(0, total);
+        if (identity) placePositions(0, n);
         if (budgetPending_) {
-            // A new canvas: jump from the coarse start to the lights the link last carried.
+            // A new canvas: from the coarse start to the lights the link last carried, finer or coarser, since the previous layout's detail measured that layout alone.
             budgetPending_ = false;
-            // Set, so it can coarsen too: the previous layout's detail measured that layout alone.
-            adaptState_.stride = budgetStride(countAt, adaptState_.stride, lightBudget_);
+            adaptState_.stride = budgetStride(countAt, adaptState_.stride, lightBudget_, detailCap_);
         }
         announceRequest();
     }
-    // A chunk that does not continue the list is a duplicate of one already held.
-    if (!identity && offset === layout_.known && count > 0) {
-        for (let i = 0; i < count * 3; i++) layout_.pos[offset * 3 + i] = view.getUint16(hdr + i * 2, true);
-        placePositions(offset, offset + count);
+    // A chunk that does not continue the list is a duplicate of one already held; past the held prefix it is not kept.
+    if (!identity && offset === layout_.known && offset < layout_.n && count > 0) {
+        const end = Math.min(offset + count, layout_.n);
+        for (let i = 0; i < (end - offset) * 3; i++) layout_.pos[offset * 3 + i] = view.getUint16(hdr + i * 2, true);
+        placePositions(offset, end);
     }
     lastChunkAt_ = performance.now();
     pullNext();
@@ -758,10 +765,11 @@ function parsePreviewCoords(view, buf) {
 function parseIndexes(view, hdr, epoch, identity, offset, count, total, width) {
     const L = layout_;
     if (!L || identity || L.epoch !== epoch || L.total !== total) return;   // indexes belong to a list held
-    if (!L.index) L.index = new Uint32Array(total);
-    if (offset === L.indexKnown && count > 0) {
-        for (let i = 0; i < count; i++) L.index[offset + i] = width === 4 ? view.getUint32(hdr + i * 4, true) : view.getUint16(hdr + i * 2, true);
-        L.indexKnown = offset + count;
+    if (!L.index) L.index = new Uint32Array(L.n);
+    if (offset === L.indexKnown && offset < L.n && count > 0) {
+        const end = Math.min(offset + count, L.n);
+        for (let i = offset; i < end; i++) L.index[i] = width === 4 ? view.getUint32(hdr + (i - offset) * 4, true) : view.getUint16(hdr + (i - offset) * 2, true);
+        L.indexKnown = end;
     }
     lastChunkAt_ = performance.now();
     pullNext();
@@ -774,8 +782,8 @@ function parseIndexes(view, hdr, epoch, identity, offset, count, total, width) {
 function pullNext() {
     const L = layout_;
     if (!L) return;
-    if (L.known < L.total) requestChunk(L.epoch, 0, L.known);
-    else if (showSeqNumbers_ && !L.identity && L.indexKnown < L.total) requestChunk(L.epoch, 1, L.indexKnown);
+    if (L.known < L.n) requestChunk(L.epoch, 0, L.known);
+    else if (showSeqNumbers_ && !L.identity && L.indexKnown < L.n) requestChunk(L.epoch, 1, L.indexKnown);
 }
 
 // Normalize positions [from, to) of the layout's list into drawing coordinates, and count them known.
@@ -904,6 +912,7 @@ function drawLights(rgb) {
 
     if (vi === 0) return;  // no coords at all — keep the last geometry, let rAF idle
     lastVerts = vertsBuf.subarray(0, vi);
+    vertsDirty_ = true;
     lastVertCount = vertCount;
     lastMaxDim = previewMaxDim_;
 
@@ -1010,7 +1019,8 @@ function drawVerts() {
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
     gl.bindBuffer(gl.ARRAY_BUFFER, glBuffer);
-    gl.bufferData(gl.ARRAY_BUFFER, lastVerts, gl.DYNAMIC_DRAW);
+    // Uploaded once per change, not per animation frame: an orbit redraws what the GPU holds.
+    if (vertsDirty_) { gl.bufferData(gl.ARRAY_BUFFER, lastVerts, gl.DYNAMIC_DRAW); vertsDirty_ = false; }
 
     gl.enableVertexAttribArray(glLocs.aPos);
     gl.enableVertexAttribArray(glLocs.aCol);
@@ -1125,9 +1135,9 @@ function beamDirection(i) {
     return {dx: Math.sin(pan) * ctd, dy: st, dz: -Math.cos(pan) * ctd};
 }
 
-// The position of the aim frame's head `i`: a mapped frame's light i is the list's position i.
+// The position of the aim frame's head `i` among the held lights: a mapped frame's light i is the list's position i.
 function aimPosition(i) {
-    return layout_.identity ? latticePointIndex(i, layout_.box, previewAimStride_) : i;
+    return layout_.identity ? latticePointIndex(i, layout_.box, previewAimStride_, layout_.ds) : i;
 }
 
 function drawBeams(mvp) {
@@ -1368,7 +1378,7 @@ function drawSeqLabels(mvp, glCanvas, pointSize) {
         const diam = Math.min(pointSize / cw, glMaxPointSize) * cssPerBacking;
         // Label = the driver index: the list position on an identity layout; on a mapped one, whose list
         // runs coarsest level first, the index fetched for it (none yet: no label).
-        const n = layout_.identity ? i : (layout_.index && i < layout_.indexKnown ? layout_.index[i] : -1);
+        const n = layout_.identity ? latticePointIndex(i, layout_.box, layout_.ds) : (layout_.index && i < layout_.indexKnown ? layout_.index[i] : -1);
         if (n < 0) continue;
         proj.push({ n, sx, sy, depth: cw, diam });
     }
@@ -1510,8 +1520,10 @@ export const preview = {
     saveLayout() { if (saveLayout_) saveLayout_(); },
     /// The adaptation loop follows the preview socket's lifecycle (app.js owns the socket).
     adaptStart() {
-        // A new connection may face a rebooted device whose epochs restart, so the list is fetched again.
+        // A new connection may face a rebooted device whose epochs restart, so the list and the aim are fetched again.
         layout_ = null;
+        previewAim_ = null;
+        sawAim_ = false;
         adaptState_ = resumePullState(adaptState_);
         adaptFrames_ = 0;
         windowDrops_ = 0;
