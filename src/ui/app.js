@@ -357,7 +357,7 @@ async function init() {
     // Open the preview channel only while the pane wants frames, and close it the moment it does
     // not, the device then builds nothing at all for a dismissed preview.
     // The pull model's uplink: tiny request messages ([0x51][stride][fps] standing,
-    // [0x52][stride] one-shot) on the socket the pane already holds.
+    // [0x52] one-shot) on the socket the pane already holds.
     preview.onSendRequest((bytes) => {
         if (wsPreview && wsPreview.readyState === WebSocket.OPEN)
             wsPreview.send(Uint8Array.from(bytes));

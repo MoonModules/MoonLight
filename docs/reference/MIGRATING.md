@@ -31,6 +31,12 @@ For a device still on old firmware (no Backup button yet), the [installer page](
 
 ## v7.1.0
 
+### The preview's positions travel in chunks, as real 16-bit coordinates
+
+**Action: *none*. A browser tab opened before the update draws no preview until it is reloaded.**
+
+The `0x03` message carries one chunk of a list, asked by `[0x52][list:u8][offset:u32]`: list 0 the lights' real positions as 16-bit x, y and z, list 1 their driver indexes. Its 24-byte header adds an `identity` flag, the list, the chunk's offset and the list's total. An identity-mapped layer sends no positions, since they follow from the extents. A frame at stride s colors the first lights of the position list. A layout wider than 255 keeps every column, at full and at coarse detail. A reader of `/wsp` other than the UI reads the wire format in [PreviewDriver.h](../../src/light/drivers/PreviewDriver.h), and posts its `[0x51]` request again on each new epoch, which is otherwise served at 1/8.
+
 ### A password reaches the page as a fixed mask
 
 **Action: *none*.**

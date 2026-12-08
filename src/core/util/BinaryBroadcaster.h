@@ -2,76 +2,75 @@
 
 #include <cstdint>
 #include <cstddef>  // size_t
+#include "platform/nonblocking.h"
 
 namespace mm {
 
-/// A sink a producer sends bytes to, without depending on the HTTP server that carries them.
+/// A sink a producer sends bytes to, without depending on the HTTP server that carries them (@xref{who-implements-it-and-who-holds-it}).
 ///
 /// @technical
 ///
 /// ## Who implements it and who holds it
 ///
 /// `HttpServerModule` implements the interface, and producers such as `PreviewDriver` hold a pointer to it rather than to the concrete server.
-/// A light-domain producer therefore depends on nothing more than something it can send bytes to.
-/// The interface is domain-neutral: what the bytes mean is the caller's business.
+///
+/// A light-domain producer therefore depends on nothing but something it can send bytes to, and what the bytes mean is the caller's business.
 ///
 /// ## Why a send is resumable
 ///
-/// `sendBufferedFrame` takes a payload that lives in a stable caller-owned buffer, so nothing is copied.
-/// One WebSocket message is the `header`, copied because it is small and may be a stack local, followed by `body`.
-/// `body` is a pointer the caller keeps stable until the send completes or is canceled.
-/// The implementation drains it across transport-poll ticks, a bounded chunk per tick, returning on a socket that would block.
-/// A large frame therefore stays off the caller's hot path.
-/// The browser still sees one atomic message: resumable means delivered over wall-clock, not split into several messages.
+/// One WebSocket message is the `header`, copied because it is small and may be a stack local, then `body`, which the caller keeps stable until the send ends.
 ///
-/// ## The three calls that pace a link
+/// The transport drains it a bounded chunk per tick and returns on a socket that would block, so a large frame stays off the caller's hot path.
+///
+/// The browser still sees one message: resumable means delivered over wall-clock time, not split into several messages.
+///
+/// ## The calls that pace a link
 ///
 /// | Call | What it does |
 /// |------|--------------|
 /// | `sendBufferedFrame` | begins a send. While one is in flight a new call is dropped, keeping the in-flight frame and rejecting the new one, which the caller reads as a busy link |
 /// | `bufferedSendIdle` | true when no send is in flight, so a caller gating the next frame on it self-limits to what the link sustains |
+/// | `bufferedSendBackpressured` | true when the transport has had a turn at the in-flight send and still holds bytes of it: the turn left bytes, the congestion a producer adapts to; a send only waiting for that turn is not |
 /// | `cancelBufferedSend` | abandons the in-flight send at once, which the caller does before it frees or reallocates `body` on a geometry rebuild |
 ///
 /// ## What a cancel costs a client
 ///
-/// A client caught mid-message by a cancel is closed, the only honest exit once bytes are out.
-/// It reconnects, and the generation bump primes it fresh.
-/// `PreviewDriver` is the one user today, so every `/wsp` message rides this one paced path.
+/// A client caught mid-message by a cancel is closed, the only honest exit once bytes are out. It reconnects, and the generation bump primes it fresh.
 ///
 /// ## Inbound messages are opaque
 ///
-/// The transport unmasks a client's frame, framing being its job, and hands the payload bytes to the registered sink; only the producer knows what they mean.
-/// `onClientGone` fires when a client's slot closes or turns over.
-/// A producer holding per-slot standing state, such as the preview's stride and frame rate request, drops it with the client.
-/// Both fire on the transport's own thread, core 0 under the split.
-/// A producer ticking elsewhere therefore stores single-byte fields its reader tolerates racing on, which is the lossy-channel rule.
+/// The transport unmasks a client's frame, framing being its job, and hands the payload to the registered sink; only the producer knows what it means.
+///
+/// `onClientGone` fires when a client's slot closes or turns over, so a producer drops the standing state it held for that slot, such as the preview's stride request.
+///
+/// Both fire on the transport's thread, core 0 under the split, so a producer ticking elsewhere stores single-byte fields its reader tolerates racing on.
 ///
 /// ## Why the send lease exists
 ///
-/// The lease gives exclusive access to the sender for a producer that does not run on the transport's own thread.
-/// Under the multicore split the offloaded `PreviewDriver` ticks on core 1 while the transport drains, reaps and admits on core 0.
-/// That is two producers, two cores, one preview socket set and one resumable send slot.
-/// The control channel stays core-0-only and outside this lease.
-/// A producer therefore brackets a whole message in the acquire and release pair, because arming a frame must not race the drain that is reading the slot.
+/// Under the multicore split the offloaded `PreviewDriver` ticks on core 1 while the transport drains on core 0, so two cores share one resumable send slot.
 ///
-/// The acquire never blocks, because the caller may be on the render or encode thread where blocking violates the hot path.
-/// A false result means the transport is busy this instant, so the message is skipped rather than waited on.
-/// Skipping is already the producer's back-off path, `PreviewDriver` dropping a slot whenever the link is behind.
-/// A lost race therefore costs one frame at most.
-/// A single-threaded transport may return true unconditionally: with one producer thread there is no race to prevent, and the pair is then free.
+/// A producer brackets a whole message in the lease, since arming a frame must not race the drain reading the slot. The control channel stays on core 0, outside it.
+///
+/// The acquire never blocks, since the caller may be on the render or encode thread. A false result skips the message, which costs one frame at most.
+///
+/// A single-threaded transport may return true unconditionally: with one producer thread there is no race to prevent.
 struct BinaryBroadcaster {
-    /// Begin one resumable frame, `header` copied and `body` kept stable by the caller.
+    /// The longest `header` a frame may carry, so a transport sizes its copy for it and a producer checks its own at compile time.
+    static constexpr size_t kMaxHeaderLen = 24;
+    /// Begin one @xref{why-a-send-is-resumable|resumable} frame, `header` copied and `body` kept stable by the caller, as @xref{the-calls-that-pace-a-link|the calls} pace it.
     virtual bool sendBufferedFrame(const uint8_t* header, size_t headerLen,
                                    const uint8_t* body, size_t bodyLen) = 0;
     /// True when no send is in flight, the gate a producer paces itself on.
-    virtual bool bufferedSendIdle() const = 0;
-    /// Abandon the in-flight send now, before the `body` buffer goes away.
+    virtual bool bufferedSendIdle() const MM_NONBLOCKING = 0;
+    /// True when a drain pass has run since the send began and left bytes of it, the backpressure @xref{the-calls-that-pace-a-link|a producer adapts to}.
+    virtual bool bufferedSendBackpressured() const MM_NONBLOCKING = 0;
+    /// Abandon the in-flight send now, before the `body` buffer goes away, at @xref{what-a-cancel-costs-a-client|a cost to a client mid-message}.
     virtual void cancelBufferedSend() = 0;
 
     /// How many subscribers are listening, for a status line or a log rather than a branch.
     virtual int subscriberCount() const { return 0; }
 
-    /// Where a transport delivers inbound client bytes and slot closures.
+    /// Where a transport delivers inbound client bytes and slot closures, @xref{inbound-messages-are-opaque|opaque to it}.
     struct ClientMessageSink {
         /// One client's payload bytes, whose meaning only the producer knows.
         virtual void onClientMessage(int slot, const uint8_t* payload, int len) = 0;
@@ -83,7 +82,7 @@ struct BinaryBroadcaster {
     /// Register the sink that receives inbound messages, or clear it with null.
     virtual void setClientMessageSink(ClientMessageSink* sink) { (void)sink; }
 
-    /// Take the sender if it is free this instant, never blocking.
+    /// Take the sender if it is free this instant, never blocking: @xref{why-the-send-lease-exists}.
     virtual bool tryAcquireSend() = 0;
     /// Give the sender back, once the whole message is armed.
     virtual void releaseSend() = 0;

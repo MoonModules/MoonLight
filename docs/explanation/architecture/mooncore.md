@@ -56,7 +56,7 @@ Services are **user-add/deletable children of the `Services` container**, the co
 
 ## A lossy channel drops at the source
 
-On a lossy stream, drop at the source and let TCP pace the rest. Write only what the socket takes now, skip the frame when the previous one has not drained, report the skip to the receiver as its one honest congestion signal, and close only on a real error or a FIN.
+On a lossy stream, drop at the source and let TCP pace the rest. Write only what the socket takes now, skip the frame when the previous one has not drained, report the skip to the receiver as its one honest congestion signal when the transport's turn left bytes of the previous frame, never while the frame only waits for that turn, and close only on a real error or a FIN.
 
 Treating a slow socket as a fault is the trap: it converts ordinary congestion into disconnects, disconnects into re-primed state, and re-primed state into more congestion. Every give-up budget must bound *lack of progress* rather than elapsed total, or a slow-but-healthy transfer is truncated.
 
@@ -114,7 +114,7 @@ The UI is **MoonModule-driven**. It contains no hard-coded knowledge of specific
 
 Adding a new MoonModule with controls needs **zero changes** to the UI files. This extends to the tree-mutation affordances: which modules accept children (and of what role) comes from each type's `acceptsChildRoles()`, and whether a module can be deleted/replaced comes from its `userEditable()`: both declared on the C++ side and reported in `/api/types` + `/api/state`. The UI hardcodes no list of "which types are containers" or "which roles are editable"; a new container type or a fixed child is a one-line C++ override.
 
-The light domain plugs into the UI at three points. **A fixed top-level tree**: Layouts, Effects and Drivers are pinned in `main.cpp`, so root reorder is disabled while child reorder works by drag-and-drop. **A binary WebSocket preview channel**, [PreviewDriver](../../moonmodules/light/drivers.md#preview), sending a `0x03` coordinate table once per LUT rebuild plus per-frame `0x02` RGB point lists, so sparse layouts preview at their real positions. **Per-role emoji for the chip filter**, where the `ROLE_EMOJI` map in `app.js` is the single source of truth. Full UI spec: [docs/moonmodules/core/ui.md](../../moonmodules/core/ui.md).
+The light domain plugs into the UI at three points. **A fixed top-level tree**: Layouts, Effects and Drivers are pinned in `main.cpp`, so root reorder is disabled while child reorder works by drag-and-drop. **A binary WebSocket preview channel**, [PreviewDriver](../../moonmodules/light/drivers.md#preview), sending the lights' positions in `0x03` chunks the browser asks one at a time, plus per-frame `0x02` RGB point lists, so sparse layouts preview at their real positions. **Per-role emoji for the chip filter**, where the `ROLE_EMOJI` map in `app.js` is the single source of truth. Full UI spec: [docs/moonmodules/core/ui.md](../../moonmodules/core/ui.md).
 
 ## Platform abstraction
 

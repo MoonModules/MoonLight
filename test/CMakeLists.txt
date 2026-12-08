@@ -319,6 +319,7 @@ add_executable(mm_tests
     unit/light/unit_SwirlEffect.cpp
     unit/light/unit_PlasmaEffect.cpp
     unit/light/unit_PreviewDriver.cpp
+    unit/light/unit_PreviewDriver_lists.cpp
     unit/light/unit_RainbowEffect.cpp
     unit/light/unit_NetworkReceiveEffect.cpp
     unit/light/unit_NetworkReceiveEffect_protocols.cpp
