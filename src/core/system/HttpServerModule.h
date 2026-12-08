@@ -235,7 +235,9 @@ public:
     bool sendBufferedFrame(const uint8_t* header, size_t headerLen,
                            const uint8_t* body, size_t bodyLen) override;
     /// True when no preview frame is draining.
-    bool bufferedSendIdle() const override { return !previewFrame_.active; }
+    bool bufferedSendIdle() const MM_NONBLOCKING override { return !previewFrame_.active; }
+    /// True when a drain pass has run since the frame was armed and left bytes of it.
+    bool bufferedSendBackpressured() const MM_NONBLOCKING override { return previewFrame_.active && previewFrame_.backpressured; }
     /// Drop the in-flight frame, closing any client left mid-message, whose stream would desync.
     void cancelBufferedSend() override;
 
@@ -554,11 +556,12 @@ private:
 
     /// The preview frame in flight: a copied header and the caller's stable body, each preview client's send a span over both. @xref{why-the-preview-has-its-own-connections}
     struct PreviewFrame {
-        uint8_t hdr[24] = {};                 // WS + app header, copied (caller's may be a stack local); 24 not 16, as a payload over 64 KB needs the ten-byte length form
+        uint8_t hdr[10 + BinaryBroadcaster::kMaxHeaderLen] = {};   // the WebSocket header's ten-byte length form, then the app header, copied since the caller's may be a stack local
         size_t hdrLen = 0;
         const uint8_t* body = nullptr;        // the frame body, borrowed: the producer keeps it alive and cancels before a resize frees it
         size_t bodyLen = 0;
         bool active = false;
+        bool backpressured = false;           // a drain pass has run since the frame was armed and left bytes of it
     };
     PreviewFrame previewFrame_;
     Send previewSends_[kMaxPreviewClients];   ///< each preview client's share of the frame; a slow client lags

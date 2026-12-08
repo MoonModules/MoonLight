@@ -2397,8 +2397,8 @@ bool HttpServerModule::sendBufferedFrame(const uint8_t* header, size_t headerLen
     const size_t totalLen = headerLen + bodyLen;   // WS payload length = app header + body
     // Build the WS binary header into previewFrame_.hdr, followed by the app header, so each send streams them as one head.
     const size_t wsLen = writeWsFrameHeader(previewFrame_.hdr, 0x82, totalLen);
-    // sizeof(hdr)=24 holds the 10-byte WS form plus the preview app headers; the guard stops a larger header overrunning.
-    if (wsLen + headerLen > sizeof(previewFrame_.hdr)) return false;
+    // A header past the contract is a producer bug, refused rather than overrunning.
+    if (headerLen > kMaxHeaderLen) return false;
     // memcpy, not a byte loop: the compiler cannot see that wsLen is at most 10 and would warn (-Wstringop-overflow), while memcpy lets it check against the guard above.
     std::memcpy(previewFrame_.hdr + wsLen, header, headerLen);
 
@@ -2417,6 +2417,7 @@ bool HttpServerModule::sendBufferedFrame(const uint8_t* header, size_t headerLen
         s.lastActivityMs = now;
     }
     previewFrame_.active = true;
+    previewFrame_.backpressured = false;   // waiting for the transport's first turn is not backpressure
     // Do not drain here on the render thread, where a variable-cost writeSome would hitch the LEDs; drainSends() pushes bytes on tick20ms.
     return true;
 }
@@ -2674,6 +2675,8 @@ void HttpServerModule::drainSends() {
                 if (was && !previewClients_[i].valid() && clientSink_) clientSink_->onClientGone(i);
             }
             finishPreviewFrame();
+            // Still active after its turn: the turn left bytes, which the producer reads as congestion.
+            if (previewFrame_.active) previewFrame_.backpressured = true;
         }
     }
     // Control clients and answers take turns from a rotating start, so the tick's time budget favors no slot.

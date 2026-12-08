@@ -8,6 +8,8 @@
 #include "platform/platform_clock.h"   // millis
 #include "platform/platform_heap.h"   // alloc, free, maxAllocBlock
 
+#include <algorithm>  // min over the three axes
+#include <bit>     // endian, bit_floor, countr_zero: the position cache and its levels
 #include <limits>  // numeric_limits for the memory-derived point cap
 
 namespace mm {
@@ -27,13 +29,9 @@ namespace mm {
 ///
 /// ## It thins itself out
 ///
-/// The preview starts with every eighth light along each axis and refines to full detail within seconds when the connection carries it.
+/// The preview starts with every eighth light along each axis, jumps to the detail the last visit carried, and refines as far as the connection carries. Short of full detail it shows a regular sample: the status reads `2 watching · 1/4`.
 ///
-/// Where it cannot, it shows a regular sample of the real grid, including a grid wider than 255, and the status reads `2 watching · 1/4`.
-///
-/// Thinning stops while 24 lights still remain along the long edge, and the rate falls instead of the picture collapsing into a few tiles.
-///
-/// Drop-free stretches earn detail back step by step. A slow effect sends every frame, so it keeps its detail.
+/// It keeps at least 24 lights along the long edge; a slow link lowers the rate instead.
 ///
 /// ## If the preview looks choppy
 ///
@@ -48,13 +46,16 @@ namespace mm {
 /// --8<-- [start:wire-format]
 /// ```text
 /// 0x03 coordinate table, sent only in answer to a client's request:
-///      [0x03][count:u32][bx][by][bz][stride:u16][epoch:u8][w:u16][h:u16][d:u16][(x,y,z):u8x3 x count]
-///      w, h, d are the real grid. The bytes are drawing positions, scaled into a byte once an edge passes 255.
+///      [0x03][count:u32][bx:u16][by:u16][bz:u16][stride:u16][epoch:u8][flags:u8][(x,y,z):u16x3 x count]
+///      bx, by, bz are the largest coordinate on each axis. Flag bit 0, identity: light i sits at its raster place, so the body is empty
+///      and point k of the lattice at `stride` is x = (k % cx)·stride, y = (k / cx % cy)·stride, z = (k / (cx·cy))·stride, with cx = ceil((bx+1)/stride).
+///      Otherwise the body is every point's real position, coarsest level first (the lights stride 64 keeps, then those 32 adds, down to 1), so a coarser stride's table is a prefix of a finer one.
 /// 0x02 per-frame channels:
 ///      [0x02][count:u32][stride:u16][epoch:u8][drops:u8][(r,g,b) x count]
 /// 0x04 per-frame aim, only for a rig whose fixtures carry pan and tilt:
 ///      [0x04][count:u32][stride:u16][epoch:u8][reserved:u8][(pan,tilt):u8x2 x count]
-/// Client requests: [0x51][stride][fps] standing, [0x52] one-shot table. The table's own stride is memory-derived, so the request carries none.
+/// Client requests: [0x51][stride][fps] standing, [0x52] one-shot table, sent at the standing stride, coarser where memory binds, finer where that stride keeps no light.
+/// A new geometry (epoch) is served at stride 8 or coarser until a client asks again, so its first table and frame are small.
 /// ```
 /// --8<-- [end:wire-format]
 ///
@@ -79,11 +80,12 @@ public:
 
     /// Handle a client request, a standing frame request or a one-shot table request, which arrives on the transport thread; single-byte fields, so the encode reader tolerates the race.
     void onClientMessage(int slot, const uint8_t* payload, int len) override {
-        if (slot < 0 || slot >= kMaxRequestSlots || len < 2) return;
-        if (payload[0] == 0x51) {
+        if (slot < 0 || slot >= kMaxRequestSlots || len < 1) return;
+        if (payload[0] == 0x51 && len >= 2) {
             const uint8_t stride = payload[1];
             if (stride < 1 || stride > 64) return;
-            reqStride_[slot] = stride;
+            // Powers of two only, the strides the position cache holds as prefixes.
+            reqStride_[slot] = std::bit_floor(stride);
             reqFps_[slot] = (len >= 3 && payload[2] >= 1 && payload[2] <= 25) ? payload[2] : 0;
         } else if (payload[0] == 0x52) {
             tableRequested_ = true;
@@ -96,48 +98,10 @@ public:
         reqFps_[slot] = 0;
     }
 
-
-
-    /// Does this kept light survive a frame at `fs`? The device's own rule, on its own coordinates.
-    bool keptAtStride(nrOfLightsType k, nrOfLightsType fs) const {
-        const size_t at = static_cast<size_t>(k) * 3;
-        return keptPos_[at] % fs == 0 && keptPos_[at + 1] % fs == 0 && keptPos_[at + 2] % fs == 0;
-    }
-
-    /// The stride a color frame ships at: the link's pacing, never finer than the table's.
-    nrOfLightsType frameStride() const {
-        // Coarsening needs the kept-light cache, or the count and the gather filter differently and the browser rejects every frame.
-        const bool canCoarsen = denseGrid() || (keptPos_ && keptCount_ == coordCount_);
-        if (!canCoarsen) return previewStride_;
-        return downscale_ > previewStride_ ? downscale_ : previewStride_;
-    }
-
-    /// How many lights a frame at `frameStride()` carries, counted the way the table is.
-    nrOfLightsType frameCount() const {
-        const nrOfLightsType fs = frameStride();
-        if (fs == previewStride_) return coordCount_;
-        if (!layer_) return coordCount_;
-        const lengthType ax = layer_->physicalWidth()  > 0 ? layer_->physicalWidth()  : 1;
-        const lengthType ay = layer_->physicalHeight() > 0 ? layer_->physicalHeight() : 1;
-        const lengthType az = layer_->physicalDepth()  > 0 ? layer_->physicalDepth()  : 1;
-        if (denseGrid()) {
-            // Every fs-th light of the real grid. The table bytes are scaled once an edge passes 255, so the count is this lattice, not a modulo over those bytes.
-            const nrOfLightsType cx = (ax + fs - 1) / fs, cy = (ay + fs - 1) / fs,
-                                 cz = (az + fs - 1) / fs;
-            return static_cast<nrOfLightsType>(static_cast<uint32_t>(cx) * cy * cz);
-        }
-        // From the CACHE, never a placeLights walk: this runs per frame on a nonblocking tick.
-        if (!keptPos_ || keptCount_ != coordCount_) return coordCount_;
-        nrOfLightsType out = 0;
-        for (nrOfLightsType k = 0; k < keptCount_; k++) if (keptAtStride(k, fs)) out++;
-        return out;
-    }
-
     /// Test-only: the currently served downsample factor, 1 being full resolution.
     nrOfLightsType downscaleForTest() const { return downscale_; }
-    /// Test-only: how many lights the index cache holds, which equals the table's count while frames take the cached path.
+    /// Test-only: how many lights the position cache holds, the finest table's count.
     nrOfLightsType keptCountForTest() const { return keptCount_; }
-
 
     /// Preview shows the raw logical buffer, no correction.
     bool hasCorrectionControls() const override { return false; }
@@ -161,31 +125,18 @@ public:
         else freePreviewBuffers();            // no broadcaster wired: nothing streams, release the buffers
         // A NEW epoch, so every client's table cache misses and each asks for a fresh one.
         epoch_++;
-        // Sized BEFORE the table is built, so the build fills the buffers it keeps; pre-sized for the FINEST stride, so a later stride change on the tick allocates nothing.
+        // Served coarse until each client asks again: a new layout's size is unknown to the browser, and its full table can take seconds.
+        for (volatile uint8_t& rs : reqStride_) if (rs && rs < kNewGeometryStride) rs = kNewGeometryStride;
+        // Staging is sized for the finest frame here, so a stride change on the tick reuses it.
         if (layer_ && layer_->layouts()) {
             const nrOfLightsType finest = layer_->layouts()->totalLightCount();
             const nrOfLightsType capPts = maxPreviewPoints();
             const size_t maxPts = finest < capPts ? finest : capPts;
             // Sized to this geometry, so a layout that shrank returns what a larger one grew.
             if (stagingCap_ > maxPts * 3u) freeStaging();
-            if (keptIdxCap_ > maxPts || denseGrid()) freeKeptIndex();
             ensureStaging(maxPts * 3u);
-            if (!denseGrid() && keptIdxCap_ < maxPts) {
-                auto* grown = static_cast<nrOfLightsType*>(platform::alloc(maxPts * sizeof(nrOfLightsType)));
-                auto* steps = static_cast<uint8_t*>(platform::alloc(maxPts * 3));
-                if (grown && steps) {
-                    if (keptIdx_) platform::free(keptIdx_);
-                    if (keptPos_) platform::free(keptPos_);
-                    keptIdx_ = grown;
-                    keptPos_ = steps;
-                    keptIdxCap_ = static_cast<nrOfLightsType>(maxPts);
-                } else {
-                    if (grown) platform::free(grown);
-                    if (steps) platform::free(steps);
-                }
-            }
-            publishHeapBytes();
         }
+        buildPositionCache();
         buildCoordTable();
         refreshStatus();   // surface an index-cache alloc miss in the tab
     }
@@ -225,7 +176,7 @@ public:
 
         lastSendTime_ = now;   // only after we own the sender: a skipped slot must retry next tick
 
-        // Gated on an idle slot only because the staging buffer must not be rewritten mid-drain.
+        // Gated on an idle slot, since the staging buffer and the position cache are the bodies a drain reads.
         const bool idle = broadcaster_->bufferedSendIdle();
         if ((wantStride != downscale_ || coordCount_ == 0) && idle) {
             downscale_ = wantStride;
@@ -251,149 +202,129 @@ public:
                 if (!sendFrame() && dropsSinceLast_ < 255) dropsSinceLast_++;
                 aimTurn_ = true;
             }
-        } else if (dropsSinceLast_ < 255) {
+        } else if (broadcaster_->bufferedSendBackpressured() && dropsSinceLast_ < 255) {
+            // Only a frame the transport's turn left bytes of counts: one waiting for that turn reflects a slow host loop, which coarsening leaves as slow.
             dropsSinceLast_++;
         }
     }
 
-    /// Build the cached coordinate table from the layout's real lights, sampling positions rather than indices so a downsampled preview shows no moiré.
+    /// Select the table for the served stride: closed-form for an identity-mapped layer, a prefix of the position cache otherwise, so a stride change is a lookup.
     void buildCoordTable() {
         coordCount_ = 0;
-        if (!layer_ || !layer_->layouts()) return;
-        Layouts* layouts = layer_->layouts();
-        nrOfLightsType n = layouts->totalLightCount();
-        if (n == 0) return;
+        if (!layer_ || !layer_->layouts() || layer_->layouts()->totalLightCount() == 0) return;
 
         // EXTENT, not size: an 8-wide grid spans 0 to 7, and the browser centers on this.
-        auto extent = [](lengthType size) -> lengthType { return size > 0 ? size - 1 : 0; };
-        const lengthType ex = extent(layer_->physicalWidth());
-        const lengthType ey = extent(layer_->physicalHeight());
-        const lengthType ez = extent(layer_->physicalDepth());
-        // Every axis scales by the same factor, so the aspect ratio survives a >255 extent.
-        lengthType maxEdge = ex;
-        if (ey > maxEdge) maxEdge = ey;
-        if (ez > maxEdge) maxEdge = ez;
-        if (maxEdge < 1) maxEdge = 1;
-        posScale_ = (maxEdge > 255) ? maxEdge : 0;   // 0 = no scaling (1:1)
-        bx_ = scaleAxis(ex);
-        by_ = scaleAxis(ey);
-        bz_ = scaleAxis(ez);
+        auto extent = [](lengthType size) -> uint16_t { return size > 0 ? static_cast<uint16_t>(size - 1) : 0; };
+        bx_ = extent(layer_->physicalWidth());
+        by_ = extent(layer_->physicalHeight());
+        bz_ = extent(layer_->physicalDepth());
 
-        // Grown only when the layout has more LIGHTS than the cap, never for its box size alone.
-        const lengthType ax = layer_->physicalWidth()  > 0 ? layer_->physicalWidth()  : 1;
-        const lengthType ay = layer_->physicalHeight() > 0 ? layer_->physicalHeight() : 1;
-        const lengthType az = layer_->physicalDepth()  > 0 ? layer_->physicalDepth()  : 1;
-        nrOfLightsType s = 1;
-        const nrOfLightsType cap = maxPreviewPoints();   // memory-derived this rebuild
-        if (n > cap) {
+        // The REQUESTED stride, so a coarse first picture costs a coarse table: a large mapped layout's full table takes seconds on a slow link.
+        nrOfLightsType s = std::bit_floor(downscale_ > 0 ? downscale_ : nrOfLightsType{1});
+        if (identityMapped()) {
+            const lengthType ax = layer_->physicalWidth()  > 0 ? layer_->physicalWidth()  : 1;
+            const lengthType ay = layer_->physicalHeight() > 0 ? layer_->physicalHeight() : 1;
+            const lengthType az = layer_->physicalDepth()  > 0 ? layer_->physicalDepth()  : 1;
             auto latticeCount = [&](nrOfLightsType step) {
-                nrOfLightsType cx = (ax + step - 1) / step, cy = (ay + step - 1) / step,
-                               cz = (az + step - 1) / step;
-                return static_cast<uint32_t>(cx) * cy * cz;
+                return static_cast<uint32_t>((ax + step - 1) / step) * ((ay + step - 1) / step) * ((az + step - 1) / step);
             };
-            while (latticeCount(s) > cap) s++;
+            // Memory coarsens it further, in powers of two so every stride the browser asks divides it.
+            const nrOfLightsType cap = maxPreviewPoints();
+            while (latticeCount(s) > cap) s *= 2;
+            coordCount_ = static_cast<nrOfLightsType>(latticeCount(s));
+        } else {
+            // The cache IS the table's body: when it failed to allocate, the status says so.
+            if (keptIdxAllocFailed_ || keptCount_ == 0) return;
+            if (s < cacheStride_) s = cacheStride_;
+            // A layout with no light on the asked lattice (a small ring at stride 8) is served at the coarsest stride that keeps one, or it would never preview.
+            while (s > cacheStride_ && keptAtLevel_[std::countr_zero(s)] == 0) s /= 2;
+            coordCount_ = keptAtLevel_[std::countr_zero(s)];
         }
-        // MEMORY bounds the table, never the link: geometry is sent once, and `downscale_` paces the colors instead.
         previewStride_ = s;
+        // The frames gather into staging, so it is sized for this table's full-detail frame.
+        if (coordCount_ && !ensureStaging(static_cast<size_t>(coordCount_) * 3)) coordCount_ = 0;
+    }
 
-        // A dense grid is closed-form; a mapped layout is counted by one placeLights pass.
-        if (denseGrid()) {
-            const nrOfLightsType cx = (ax + s - 1) / s, cy = (ay + s - 1) / s, cz = (az + s - 1) / s;
-            coordCount_ = static_cast<nrOfLightsType>(static_cast<uint32_t>(cx) * cy * cz);
-        } else {
-            struct CountCtx { nrOfLightsType s, out; };
-            CountCtx cc{s, 0};
-            // A gap is a real preview position, drawn dark, so it counts like any other light.
-            layouts->placeLights(CoordSink{[](void* c, nrOfLightsType, lengthType x, lengthType y, lengthType z) {
-                auto* p = static_cast<CountCtx*>(c);
-                if (validLayoutSlot(x, y, z) && x % p->s == 0 && y % p->s == 0 && z % p->s == 0) p->out++;
-            }, nullptr, &cc});
-            coordCount_ = cc.out;
-            // Sized to EXACTLY this count before the emit fills it, so the cache cannot truncate.
-            if (keptIdxCap_ < coordCount_) {
-                auto* grown = static_cast<nrOfLightsType*>(platform::alloc(coordCount_ * sizeof(nrOfLightsType)));
-                auto* steps = static_cast<uint8_t*>(platform::alloc(static_cast<size_t>(coordCount_) * 3));
-                if (grown && steps) {
-                    if (keptIdx_) platform::free(keptIdx_);
-                    if (keptPos_) platform::free(keptPos_);
-                    keptIdx_ = grown;
-                    keptPos_ = steps;
-                    keptIdxCap_ = coordCount_;
-                    keptIdxAllocFailed_ = false;
-                    publishHeapBytes();   // the index cache grew: refresh the memory readout
-                } else {
-                    if (grown) platform::free(grown);
-                    if (steps) platform::free(steps);
-                    keptIdxAllocFailed_ = true;   // degraded: the gather walks placeLights per frame
-                }
-            }
+    /// Walk the layout once per geometry into the position cache, coarsest level first, so every stride's table is a prefix of it.
+    void buildPositionCache() {
+        keptCount_ = 0;
+        cacheStride_ = 1;
+        keptIdxAllocFailed_ = false;
+        for (auto& k : keptAtLevel_) k = 0;
+        if (!layer_ || !layer_->layouts() || identityMapped()) { freeKeptIndex(); publishHeapBytes(); return; }
+        Layouts* layouts = layer_->layouts();
+        // A gap is a real preview position, drawn dark, so it counts like any other light.
+        nrOfLightsType perLevel[kLevels] = {};
+        layouts->placeLights(CoordSink{[](void* c, nrOfLightsType, lengthType x, lengthType y, lengthType z) {
+            if (validLayoutSlot(x, y, z)) static_cast<nrOfLightsType*>(c)[levelOf(x, y, z)]++;
+        }, nullptr, perLevel});
+        // keptAtLevel_[l] is what a stride of 2^l keeps: the lights of level l and every coarser one.
+        nrOfLightsType run = 0;
+        for (int l = kLevels - 1; l >= 0; l--) { run += perLevel[l]; keptAtLevel_[l] = run; }
+        // MEMORY sets the finest level cached; a coarser one only loses the finest detail.
+        const nrOfLightsType cap = maxPreviewPoints();
+        int finest = 0;
+        while (finest < kLevels - 1 && keptAtLevel_[finest] > cap) finest++;
+        cacheStride_ = nrOfLightsType{1} << finest;
+        const nrOfLightsType need = keptAtLevel_[finest];
+        if (need == 0) return;
+        if (keptIdxCap_ != need) {
+            // Sized to exactly this geometry, so a layout that shrank returns what a larger one grew.
+            freeKeptIndex();
+            keptIdx_ = static_cast<nrOfLightsType*>(platform::alloc(static_cast<size_t>(need) * sizeof(nrOfLightsType)));
+            keptPos_ = static_cast<uint16_t*>(platform::alloc(static_cast<size_t>(need) * kPosBytes));
+            if (keptIdx_ && keptPos_) keptIdxCap_ = need;
+            else freeKeptIndex();
+            publishHeapBytes();
         }
-        if (coordCount_ == 0) return;
+        keptIdxAllocFailed_ = keptIdxCap_ < need;
+        if (keptIdxAllocFailed_) return;
+        // Each level's bucket starts where the coarser ones end and bounds its fill, so a second walk that places differently (a script drawing at random) stays inside; within a level the lights keep their wiring order.
+        struct FillCtx { PreviewDriver* self; nrOfLightsType at[kLevels]; nrOfLightsType end[kLevels]; int finest; };
+        FillCtx fc{this, {}, {}, finest};
+        for (int l = finest; l < kLevels; l++) { fc.at[l] = keptAtLevel_[l] - perLevel[l]; fc.end[l] = keptAtLevel_[l]; }
+        layouts->placeLights(CoordSink{[](void* c, nrOfLightsType idx, lengthType x, lengthType y, lengthType z) {
+            auto* p = static_cast<FillCtx*>(c);
+            if (!validLayoutSlot(x, y, z)) return;
+            const int l = levelOf(x, y, z);
+            if (l < p->finest || p->at[l] == p->end[l]) return;
+            const nrOfLightsType k = p->at[l]++;
+            uint16_t* pos = p->self->keptPos_ + static_cast<size_t>(k) * 3;
+            pos[0] = static_cast<uint16_t>(x);
+            pos[1] = static_cast<uint16_t>(y);
+            pos[2] = static_cast<uint16_t>(z);
+            p->self->keptIdx_[k] = idx;
+        }, nullptr, &fc});
+        keptCount_ = need;
+    }
 
-        // Built COMPLETE into the staging buffer, which stays stable for a drain's lifetime.
-        if (!ensureStaging(static_cast<size_t>(coordCount_) * 3)) {
-            coordCount_ = 0;   // alloc miss: nothing previewable until memory frees; retried next adopt
-            return;
-        }
-        // BOTH paths visit the kept lights in the SAME order the color pass uses.
-        struct PosCtx {
-            PreviewDriver* self; uint8_t* out; size_t at; nrOfLightsType s;
-            void emit(lengthType x, lengthType y, lengthType z) {
-                out[at++] = self->scaleAxis(x);
-                out[at++] = self->scaleAxis(y);
-                out[at++] = self->scaleAxis(z);
-            }
-        };
-        PosCtx pc{this, staging_, 0, s};
-        keptCount_ = 0;   // rebuilt below for the sparse path; dense gathers closed-form, no index map
-        if (denseGrid()) {
-            for (lengthType z = 0; z < az; z += s)
-                for (lengthType y = 0; y < ay; y += s)
-                    for (lengthType x = 0; x < ax; x += s) pc.emit(x, y, z);
-        } else {
-            // CACHE the kept indices here: re-walking placeLights per frame measured ~8 ms at 12K.
-            layouts->placeLights(CoordSink{[](void* c, nrOfLightsType idx, lengthType x, lengthType y, lengthType z) {
-                auto* p = static_cast<PosCtx*>(c);
-                if (!validLayoutSlot(x, y, z) || x % p->s != 0 || y % p->s != 0 || z % p->s != 0) return;
-                PreviewDriver* self = p->self;
-                if (self->keptIdx_ && self->keptCount_ < self->keptIdxCap_) {
-                    // SCALED drawing bytes, matching the table. A dense grid's color pass and the browser's upsample use the real columns from the header instead; this cache is the sparse path.
-                    if (self->keptPos_) {
-                        const size_t at = static_cast<size_t>(self->keptCount_) * 3;
-                        self->keptPos_[at + 0] = self->scaleAxis(x);
-                        self->keptPos_[at + 1] = self->scaleAxis(y);
-                        self->keptPos_[at + 2] = self->scaleAxis(z);
-                    }
-                    self->keptIdx_[self->keptCount_++] = idx;
-                }
-                p->emit(x, y, z);
-            }, nullptr, &pc});
-        }
-        stagingUsed_ = pc.at;   // the built table's byte length, what sendCoordTable ships
+    /// The coarsest power-of-two stride, as a level 0 to 6 (1 to 64), that still keeps this position; 0 on an axis divides by any stride.
+    static int levelOf(lengthType x, lengthType y, lengthType z) {
+        auto tz = [](lengthType v) { return v == 0 ? kLevels - 1 : std::min(std::countr_zero(static_cast<unsigned>(v)), kLevels - 1); };
+        return std::min({tz(x), tz(y), tz(z)});
     }
 
     /// Answer a table request, returning whether the send was accepted or the slot was busy.
     bool sendCoordTable() {
-        if (!broadcaster_ || coordCount_ == 0 || !staging_) return false;
-        uint8_t h[17];
+        if (!broadcaster_ || coordCount_ == 0) return false;
+        uint8_t h[kTableHeader];
         h[0] = 0x03;
         h[1] = static_cast<uint8_t>(coordCount_ & 0xFF);
         h[2] = static_cast<uint8_t>((coordCount_ >> 8) & 0xFF);
         h[3] = static_cast<uint8_t>((coordCount_ >> 16) & 0xFF);
         h[4] = static_cast<uint8_t>((coordCount_ >> 24) & 0xFF);
-        h[5] = bx_; h[6] = by_; h[7] = bz_;
-        h[8] = static_cast<uint8_t>(previewStride_ & 0xFF);
-        h[9] = static_cast<uint8_t>(previewStride_ >> 8);
-        h[10] = epoch_;
-        // The real grid, so the browser rebuilds columns past 255. A missing axis is the one the gather uses.
-        auto dim = [](lengthType v) -> uint16_t { return v > 0 ? static_cast<uint16_t>(v) : 1; };
-        const uint16_t gw = layer_ ? dim(layer_->physicalWidth()) : 1;
-        const uint16_t gh = layer_ ? dim(layer_->physicalHeight()) : 1;
-        const uint16_t gd = layer_ ? dim(layer_->physicalDepth()) : 1;
-        h[11] = static_cast<uint8_t>(gw & 0xFF); h[12] = static_cast<uint8_t>(gw >> 8);
-        h[13] = static_cast<uint8_t>(gh & 0xFF); h[14] = static_cast<uint8_t>(gh >> 8);
-        h[15] = static_cast<uint8_t>(gd & 0xFF); h[16] = static_cast<uint8_t>(gd >> 8);
-        return broadcaster_->sendBufferedFrame(h, sizeof(h), staging_, stagingUsed_);
+        h[5] = static_cast<uint8_t>(bx_ & 0xFF); h[6] = static_cast<uint8_t>(bx_ >> 8);
+        h[7] = static_cast<uint8_t>(by_ & 0xFF); h[8] = static_cast<uint8_t>(by_ >> 8);
+        h[9] = static_cast<uint8_t>(bz_ & 0xFF); h[10] = static_cast<uint8_t>(bz_ >> 8);
+        h[11] = static_cast<uint8_t>(previewStride_ & 0xFF);
+        h[12] = static_cast<uint8_t>(previewStride_ >> 8);
+        h[13] = epoch_;
+        const bool identity = identityMapped();
+        h[14] = identity ? kFlagIdentity : 0;
+        // A mapped layout's body is its position cache as it is, little-endian on every target.
+        const auto* body = identity ? nullptr : reinterpret_cast<const uint8_t*>(keptPos_);
+        const size_t bodyLen = identity ? 0 : static_cast<size_t>(coordCount_) * kPosBytes;
+        return broadcaster_->sendBufferedFrame(h, sizeof(h), body, bodyLen);
     }
 
     /// Stream one aim message, so the preview can draw where each moving head points; it costs nothing on a rig without motion, where the first line is a flag test.
@@ -408,8 +339,7 @@ public:
         const uint8_t cpl = sourceBuffer_->channelsPerLight();
         const nrOfLightsType n = sourceBuffer_->count();
         if (cpl == 0 || n == 0) return false;
-        // Sized for RGB at the table build and aim needs less, so bail rather than overrun.
-        uint8_t header[9];
+        uint8_t header[kFrameHeader];
         header[0] = 0x04;
         header[1] = static_cast<uint8_t>(coordCount_ & 0xFF);
         header[2] = static_cast<uint8_t>((coordCount_ >> 8) & 0xFF);
@@ -422,6 +352,7 @@ public:
 
         // In the COORD TABLE's order, or a mapped layout pairs each beam with a different fixture.
         const size_t bodyBytes = static_cast<size_t>(coordCount_) * 2;
+        // Staging is sized for RGB at the table build and aim needs less, so a miss bails rather than overruns.
         if (!staging_ || stagingCap_ < bodyBytes) return false;
         const nrOfLightsType s = previewStride_;
         struct AimCtx {
@@ -436,7 +367,7 @@ public:
             }
         };
         AimCtx aim{staging_, 0, src, n, cpl, fc.pan, fc.tilt};
-        if (denseGrid()) {
+        if (identityMapped()) {
             const lengthType W = layer_->physicalWidth(), H = layer_->physicalHeight();
             const lengthType az = layer_->physicalDepth() > 0 ? layer_->physicalDepth() : 1;
             const lengthType ay = H > 0 ? H : 1, ax = W > 0 ? W : 1;
@@ -445,15 +376,8 @@ public:
                     for (lengthType x = 0; x < ax; x += s)
                         aim.emit(static_cast<nrOfLightsType>(static_cast<size_t>(z) * H * W
                                                              + static_cast<size_t>(y) * W + x));
-        } else if (keptIdx_ && keptCount_ == coordCount_) {
-            for (nrOfLightsType k = 0; k < keptCount_; k++) aim.emit(keptIdx_[k]);
         } else {
-            struct Skip { AimCtx* aim; nrOfLightsType s; } sk{&aim, s};
-            layer_->layouts()->placeLights(CoordSink{[](void* c, nrOfLightsType idx, lengthType x, lengthType y, lengthType z) {
-                auto* p = static_cast<Skip*>(c);
-                if (!validLayoutSlot(x, y, z) || x % p->s != 0 || y % p->s != 0 || z % p->s != 0) return;
-                p->aim->emit(idx);
-            }, nullptr, &sk});
+            for (nrOfLightsType k = 0; k < coordCount_; k++) aim.emit(keptIdx_[k]);
         }
         return broadcaster_->sendBufferedFrame(header, sizeof(header), staging_, aim.at);
     }
@@ -464,12 +388,12 @@ public:
         const uint8_t* src = sourceBuffer_->data();
         const uint8_t cpl = sourceBuffer_->channelsPerLight();
         const nrOfLightsType n = sourceBuffer_->count();
-        // The LINK's stride, coarser than the table's when the link is slow: the browser upsamples the colors back onto the full table it already holds.
-        const nrOfLightsType s = frameStride();
-        const nrOfLightsType sendCount = frameCount();
+        // The table's stride, which follows the request: one color per table point, in its order.
+        const nrOfLightsType s = previewStride_;
+        const nrOfLightsType sendCount = coordCount_;
 
         // The epoch and stride pair is the client's table-cache key; drops is its congestion signal.
-        uint8_t header[9];
+        uint8_t header[kFrameHeader];
         header[0] = 0x02;
         header[1] = static_cast<uint8_t>(sendCount & 0xFF);
         header[2] = static_cast<uint8_t>((sendCount >> 8) & 0xFF);
@@ -480,8 +404,8 @@ public:
         header[7] = epoch_;
         header[8] = dropsSinceLast_;
 
-        if (s == 1 && cpl == 3 && sendCount <= n) {
-            // Full resolution: the producer buffer IS the payload, drained with no copy at all.
+        if (s == 1 && cpl == 3 && sendCount <= n && identityMapped()) {
+            // Full resolution on the identity lattice: the producer buffer IS the payload, drained with no copy at all. A mapped table is in level order, so it gathers below.
             const bool ok = broadcaster_->sendBufferedFrame(header, sizeof(header),
                                                             src, static_cast<size_t>(sendCount) * 3);
             if (ok) dropsSinceLast_ = 0;
@@ -501,28 +425,19 @@ public:
             }
         };
         ColCtx col{staging_, 0, src, n, cpl};
-        if (denseGrid()) {
+        if (identityMapped()) {
             const lengthType W = layer_->physicalWidth(), H = layer_->physicalHeight();
             const lengthType az = layer_->physicalDepth() > 0 ? layer_->physicalDepth() : 1;
             const lengthType ay = H > 0 ? H : 1, ax = W > 0 ? W : 1;
-            // Every s-th light, in table order. Real columns, not the scaled drawing bytes: those bytes repeat and skip, and a stride over them paints a few large tiles.
+            // Every s-th light, in the lattice order the browser computes.
             for (lengthType z = 0; z < az; z += s)
                 for (lengthType y = 0; y < ay; y += s)
                     for (lengthType x = 0; x < ax; x += s)
                         col.emit(static_cast<nrOfLightsType>(static_cast<size_t>(z) * H * W
                                                              + static_cast<size_t>(y) * W + x));
-        } else if (keptIdx_ && keptCount_ == coordCount_) {
-            // The cached index map, filtered by the frame's stride on the same bytes the browser holds.
-            for (nrOfLightsType k = 0; k < keptCount_; k++)
-                if (!keptPos_ || s == previewStride_ || keptAtStride(k, s)) col.emit(keptIdx_[k]);   // the stride test, on the bytes the browser has
         } else {
-            // The alloc-miss fallback: the full lattice walk, at the same stride as the table's.
-            struct Skip { ColCtx* col; nrOfLightsType s; } sk{&col, s};
-            layer_->layouts()->placeLights(CoordSink{[](void* c, nrOfLightsType idx, lengthType x, lengthType y, lengthType z) {
-                auto* p = static_cast<Skip*>(c);
-                if (!validLayoutSlot(x, y, z) || x % p->s != 0 || y % p->s != 0 || z % p->s != 0) return;
-                p->col->emit(idx);
-            }, nullptr, &sk});
+            // The position cache's prefix for this stride, in the table's order.
+            for (nrOfLightsType k = 0; k < coordCount_; k++) col.emit(keptIdx_[k]);
         }
         const bool ok = broadcaster_->sendBufferedFrame(header, sizeof(header), staging_, col.at);
         if (ok) dropsSinceLast_ = 0;
@@ -538,13 +453,13 @@ private:
         publishHeapBytes();
     }
 
-    /// Free the non-grid index cache, which the next coordinate table regrows at its own size; the caller publishes the readout.
+    /// Free the non-grid index cache, which the next geometry's cache walk regrows at its own size; the caller publishes the readout.
     void freeKeptIndex() {
         if (keptIdx_) { platform::free(keptIdx_); keptIdx_ = nullptr; keptIdxCap_ = 0; keptCount_ = 0; }
         if (keptPos_) { platform::free(keptPos_); keptPos_ = nullptr; }
     }
 
-    /// Free the staging buffer, which the next frame or table regrows at its own size; the caller publishes the readout.
+    /// Free the staging buffer, which the next table regrows at its own size; the caller publishes the readout.
     void freeStaging() {
         if (staging_) { platform::free(staging_); staging_ = nullptr; stagingCap_ = 0; }
     }
@@ -561,12 +476,10 @@ private:
         return true;
     }
 
-
     /// Publish who is watching and at what stride, or warn when the index cache could not fit.
     void refreshStatus() {
         if (keptIdxAllocFailed_) {
-            setStatus("preview degraded — index cache alloc failed, gathering per frame (slower)",
-                      Severity::Warning);
+            setStatus("no memory for the preview positions", Severity::Warning);
         } else if (lastClients_ > 0) {
             // Who is watching, and at what resolution they asked to be served.
             mm::formatTo(statusBuf_, sizeof(statusBuf_), "%d watching · 1/%u",
@@ -590,31 +503,35 @@ private:
     int lastClients_ = 0;
     nrOfLightsType lastShownStride_ = 0;
     char statusBuf_[40]{};
-    bool keptIdxAllocFailed_ = false;     ///< index cache couldn't allocate → gather walks per frame
+    bool keptIdxAllocFailed_ = false;     ///< a mapped layout's position cache could not allocate, so the preview stays empty
     nrOfLightsType* keptIdx_ = nullptr;   ///< sparse layouts: kept lights' buffer indices, coord-table order
     nrOfLightsType keptIdxCap_ = 0, keptCount_ = 0;
-    /// Each kept light's (x,y,z): a coarser frame applies the device's own modulo test rather than re-walking placeLights (~8 ms at 12K lights, per frame).
-    uint8_t* keptPos_ = nullptr;
+    static constexpr int kLevels = 7;                       ///< strides 1 to 64, the browser's powers of two
+    nrOfLightsType keptAtLevel_[kLevels] = {};              ///< the cache prefix a stride of 2^l keeps
+    nrOfLightsType cacheStride_ = 1;                        ///< the finest stride memory let the cache hold
+    /// Each kept light's real (x,y,z): the table's body, so a table never re-walks placeLights.
+    uint16_t* keptPos_ = nullptr;
 
 protected:
     /// This driver's heap: the base scratch plus the kept-index cache, for the memory readout.
     HeapBytes driverHeapBytes() const override {
         return DriverBase::driverHeapBytes()
              + heapOf(keptIdx_, static_cast<size_t>(keptIdxCap_) * sizeof(nrOfLightsType))
-             + heapOf(keptPos_, static_cast<size_t>(keptIdxCap_) * 3)   // three bytes per kept light
+             + heapOf(keptPos_, static_cast<size_t>(keptIdxCap_) * kPosBytes)
              + heapOf(staging_, stagingCap_);
     }
 
 private:
 
-    /// Whether the source is a dense grid in natural order, which needs no placeLights walk: no LUT means Drivers passed the dense box buffer.
-    bool denseGrid() const { return layer_ && !layer_->lut().hasLUT(); }
+    /// Whether the layer is identity-mapped: light i sits at its raster place, so no placeLights walk and no positions are needed, and Drivers passed the box buffer.
+    bool identityMapped() const { return layer_ && !layer_->lut().hasLUT(); }
 
     /// How many points the table may hold: memory is the only bound, with a floor so any board previews something.
     nrOfLightsType maxPreviewPoints() const {
         // NO display cap: memory is the only bound, and everything else self-degrades where it binds.
         constexpr size_t kReserve = 32u * 1024u;     // leave this much contiguous headroom
-        constexpr size_t kBytesPerPoint = 3u;        // RGB on the wire / position bytes in the table
+        // RGB in staging, plus the position cache and its index on a mapped layout.
+        const size_t kBytesPerPoint = identityMapped() ? 3u : 3u + kPosBytes + sizeof(nrOfLightsType);
         constexpr nrOfLightsType kFloor = 1024;      // always previewable (hard-downsampled) on any board
         constexpr uint32_t kTypeMax = static_cast<uint32_t>(std::numeric_limits<nrOfLightsType>::max());
         const size_t block = platform::maxAllocBlock();
@@ -627,31 +544,30 @@ private:
         return static_cast<nrOfLightsType>(memPts);
     }
 
-    /// Scale a coordinate by the largest box edge, so a >255 axis is not flattened onto the 255 plane.
-    uint8_t scaleAxis(lengthType v) const {
-        if (v < 0) return 0;
-        int32_t s = posScale_ ? (static_cast<int32_t>(v) * 255 / posScale_) : v;
-        return s > 255 ? 255 : static_cast<uint8_t>(s);
-    }
-
     Buffer* sourceBuffer_ = nullptr;
     BinaryBroadcaster* broadcaster_ = nullptr;
     bool aimTurn_ = false;          ///< alternates color/aim so each gets its own send slot
-    uint8_t* staging_ = nullptr;           ///< stable body for table + gathered frames (see ensureStaging)
+    uint8_t* staging_ = nullptr;           ///< stable body for gathered frames (see ensureStaging)
     size_t stagingCap_ = 0;
     nrOfLightsType coordCount_ = 0;        ///< lights the lattice keeps = the streamed 0x03/0x02 count
     nrOfLightsType previewStride_ = 1;     ///< wire field: the lattice/downscale factor (1 = full res)
-    uint8_t bx_ = 0, by_ = 0, bz_ = 0;
-    int32_t posScale_ = 0;            ///< 0 = positions 1:1; else largest box edge (>255) to scale by
+    uint16_t bx_ = 0, by_ = 0, bz_ = 0;   ///< the largest coordinate on each axis
     uint32_t lastSendTime_ = 0;
+    static constexpr size_t kTableHeader = 15;          ///< [0x03][count:u32][bx:u16][by:u16][bz:u16][stride:u16][epoch][flags]
+    static constexpr uint8_t kFlagIdentity = 0x01;       ///< the table has no body: positions follow from the extents
+    static constexpr size_t kPosBytes = 3 * sizeof(uint16_t);   ///< one light's (x,y,z) in the cache and on the wire
+    static_assert(kTableHeader <= BinaryBroadcaster::kMaxHeaderLen, "the table header fits the transport's header");
+    static constexpr size_t kFrameHeader = 9;            ///< 0x02 and 0x04: [type][count:u32][stride:u16][epoch][drops or reserved]
+    static_assert(kFrameHeader <= BinaryBroadcaster::kMaxHeaderLen, "the frame header fits the transport's header");
+    static_assert(std::endian::native == std::endian::little, "the position cache goes on the wire as it is, little-endian");
     /// The client slots, written on the transport thread and read on the encode one: single bytes, benign to race.
     static constexpr int kMaxRequestSlots = 8;
+    static constexpr uint8_t kNewGeometryStride = 8;   ///< a new epoch's stride until a client asks again: the browser's coarse start
     volatile uint8_t reqStride_[kMaxRequestSlots] = {};   ///< 0 = no standing request in this slot
     volatile uint8_t reqFps_[kMaxRequestSlots] = {};      ///< 0 = use the targetFps control
     volatile bool tableRequested_ = false;                ///< a [0x52] is owed the table
     uint8_t epoch_ = 0;             ///< bumped per geometry rebuild; the table-cache key's half
     uint8_t dropsSinceLast_ = 0;    ///< frames discarded at the source since the last delivered one
-    size_t stagingUsed_ = 0;        ///< byte length of the last-built table in staging_
 
     /// The coarsest standing client request; 1 is full resolution and the value with no request.
     nrOfLightsType downscale_ = 1;

@@ -1,13 +1,15 @@
-// The preview's resolution controller: a pure function over 2-second windows, unit-tested in
-// test/js/preview-adapt.test.mjs. It reads ONE signal: the device's own drops counter (each 0x02
+// The preview's resolution controller and the table arithmetic it relies on, pure and unit-tested in
+// test/js/preview-adapt.test.mjs. The controller is a function over 2-second windows. It reads ONE signal: the device's own drops counter (each 0x02
 // frame reports how many frames were discarded at the source since the last delivered one). Drops
 // are ground truth for "the link cannot carry frames this big at this rate", so there is nothing
 // to probe and nothing to guess:
 //
 //   START COARSE (slow start, as TCP and ABR players do): the first request asks for 1/8 detail, a
 //   frame small enough for any link, and the refine rule below walks it up while frames arrive.
-//   The reached stride survives a layout rebuild and a reconnect (resumePullState): only a fresh
-//   page starts coarse.
+//   The reached stride survives a reconnect (resumePullState). A new page or a new layout starts
+//   coarse and then jumps to the light count the link last carried (budgetStride), the measured
+//   throughput a video player keeps rather than the quality level it reached. Full detail measures
+//   the layout, not the link, so it only raises that count (nextBudget).
 //   COARSEN while drops persist, or when a visible tab's window is silent (a stuck link is congestion).
 //   One window with drops is a hiccup and keeps the detail; two in a row (or a window where more
 //   frames were dropped than delivered) halves it.
@@ -43,6 +45,20 @@ export function initialPullState() {
         sinceRefine: -1,  // windows since the last refine (-1 = none pending judgment)
         request: false,   // this transition wants a new standing request announced
     };
+}
+
+/// The finest power-of-two stride whose frame stays within `budget` lights, estimated from a table of `count` lights at `stride` over `dims` axes; never coarser than `stride`, since coarsening is the drop rule's job. A missing or hand-edited budget keeps `stride`.
+export function budgetStride(count, stride, dims, budget) {
+    const b = Number(budget);
+    if (!Number.isInteger(b) || b < 1 || !(count > 0) || !(stride >= 1)) return stride;
+    const d = Math.max(1, Math.min(3, dims | 0));
+    for (let s = 1; s < stride; s *= 2) if (count * Math.pow(stride / s, d) <= b) return s;
+    return stride;
+}
+
+/// The budget after a clean window of `count` lights at `stride`: full detail measures the layout, not the link, so it only raises the budget; a coarser window is what the link carried.
+export function nextBudget(budget, count, stride) {
+    return stride === 1 ? Math.max(Number(budget) || 0, count) : count;
 }
 
 /// A new canvas or a new connection restarts the verdict counters and keeps the detail reached, at most the starting stride, so silence before a first layout costs no slow climb.
@@ -99,4 +115,39 @@ export function nextPullState(st, delivered, dropped, cap = 64) {
         }
     }
     return s;
+}
+
+// The table side: where each point sits, and which kept light colors it at a coarser stride.
+
+/// An identity-mapped layer's points at `stride`, as the device walks them: z, then y, then x,
+/// every stride-th light of a box whose largest coordinates are bx, by, bz.
+export function identityPositions(bx, by, bz, stride) {
+    const s = stride >= 1 ? stride : 1;
+    const cx = Math.floor(bx / s) + 1, cy = Math.floor(by / s) + 1, cz = Math.floor(bz / s) + 1;
+    const pos = new Uint16Array(cx * cy * cz * 3);
+    let at = 0;
+    for (let z = 0; z <= bz; z += s)
+        for (let y = 0; y <= by; y += s)
+            for (let x = 0; x <= bx; x += s) { pos[at++] = x; pos[at++] = y; pos[at++] = z; }
+    return pos;
+}
+
+/// The device keeps a light when x, y and z are all multiples of `stride`, in table order; every
+/// point takes the color of the kept light leading its block. A block whose leader holds no light,
+/// normal on a sparse layout, maps to UNMAPPED and draws dark rather than borrowing color 0.
+export const UNMAPPED = 0xffffffff;
+export function blockLeaders(pos, n, stride) {
+    const slot = new Map();
+    let kept = 0;
+    for (let i = 0; i < n; i++) {
+        const x = pos[i * 3], y = pos[i * 3 + 1], z = pos[i * 3 + 2];
+        if (x % stride === 0 && y % stride === 0 && z % stride === 0) slot.set(x + "," + y + "," + z, kept++);
+    }
+    const map = new Uint32Array(n);
+    for (let i = 0; i < n; i++) {
+        const x = pos[i * 3], y = pos[i * 3 + 1], z = pos[i * 3 + 2];
+        const k = slot.get((x - x % stride) + "," + (y - y % stride) + "," + (z - z % stride));
+        map[i] = k === undefined ? UNMAPPED : k;
+    }
+    return map;
 }

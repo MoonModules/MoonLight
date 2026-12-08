@@ -4,7 +4,7 @@
 // Run: `node --test "test/js/**/*.test.mjs"`.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { nextPullState, initialPullState, resumePullState, detailStrideCap } from "../../src/ui/preview-adapt.js";
+import { nextPullState, initialPullState, budgetStride, nextBudget, resumePullState, detailStrideCap, identityPositions, blockLeaders, UNMAPPED } from "../../src/ui/preview-adapt.js";
 
 // A link already refined to full detail: the starting point of the congestion tests.
 const fine = () => ({ ...initialPullState(), stride: 1 });
@@ -75,9 +75,40 @@ test("frames returning after silence refine back up one rung at a time", () => {
     assert.equal(s.stride, 2);
 });
 
-test("a fresh page starts coarse: 1/8 detail, small enough for any link", () => {
+test("a first visit starts coarse: 1/8 detail, small enough for any link", () => {
     const s = initialPullState();
     assert.equal(s.stride, 8);
+});
+
+test("a reload of the same layout jumps from the coarse start to the detail the link carried", () => {
+    // 64x64 at 1/8 is 64 lights; the link last carried the full 4,096.
+    assert.equal(budgetStride(64, 8, 2, 4096), 1);
+});
+
+test("a bigger layout stays as coarse as the link's light budget needs", () => {
+    // 260x260x2 at 1/8 is 1,089 lights; a 4,096 budget fits 1/8 but not 1/4 (8,712 estimated over three axes).
+    assert.equal(budgetStride(1089, 8, 3, 4096), 8);
+    // 384x256 at 1/8 is 1,536; 1/4 estimates 6,144, 1/2 24,576: a 10,000 budget lands on 1/4.
+    assert.equal(budgetStride(1536, 8, 2, 10000), 4);
+});
+
+test("a small layout at full detail keeps the budget a larger one earned", () => {
+    // An 8x8 grid at 1/1 shows 64 lights: the link carried 16,384 before and still can.
+    assert.equal(nextBudget(16384, 64, 1), 16384);
+    assert.equal(nextBudget(64, 4096, 1), 4096);
+});
+
+test("a clean window below full detail sets the budget to what the link carried", () => {
+    assert.equal(nextBudget(16384, 1089, 8), 1089);
+    assert.equal(nextBudget(0, 1536, 4), 1536);
+});
+
+test("a missing or hand-edited light budget keeps the coarse start", () => {
+    for (const b of [0, -5, 2.5, NaN, "abc", null]) assert.equal(budgetStride(64, 8, 2, b), 8, String(b));
+});
+
+test("the budget never coarsens: that stays the drop rule's job", () => {
+    assert.equal(budgetStride(5000, 8, 2, 100), 8);
 });
 
 test("a healthy link refines from the coarse start to full detail and stays there", () => {
@@ -190,4 +221,32 @@ test("a held refine is forgiven: later congestion coarsens without extra backoff
     s = step(s, 10, 5); s = step(s, 10, 5);          // unrelated congestion much later
     assert.equal(s.stride, 2);
     assert.equal(s.refineWait, 2);                   // coarsened, but not punished as a failed refine
+});
+
+test("an identity-mapped table lists its lattice in the device's order, z then y then x", () => {
+    const pos = identityPositions(4, 2, 0, 2);   // a 5x3 grid at stride 2: x 0, 2, 4 by y 0, 2
+    assert.deepEqual([...pos], [0, 0, 0, 2, 0, 0, 4, 0, 0, 0, 2, 0, 2, 2, 0, 4, 2, 0]);
+    assert.equal(identityPositions(383, 255, 0, 16).length / 3, 24 * 16);   // a 384x256 wall at the detail floor
+});
+
+test("a snaked grid at coarse detail colors each light from its own block, in wiring order", () => {
+    // A 4x2 panel wired snaked: row 0 left to right, row 1 right to left.
+    const pos = new Uint16Array([0,0,0, 1,0,0, 2,0,0, 3,0,0, 3,1,0, 2,1,0, 1,1,0, 0,1,0]);
+    const map = blockLeaders(pos, 8, 2);
+    // Kept at stride 2, in table order: (0,0) is color 0, (2,0) is color 1.
+    assert.deepEqual([...map], [0, 0, 1, 1, 1, 1, 0, 0]);
+});
+
+test("a wide mapped layout keeps every real column distinct, past 255", () => {
+    const n = 384;
+    const pos = new Uint16Array(n * 3);
+    for (let x = 0; x < n; x++) pos[x * 3] = x;
+    const map = blockLeaders(pos, n, 16);
+    assert.equal(Math.max(...map) + 1, 24);   // 24 kept columns, 0, 16, ... 368
+    for (let x = 0; x < n; x++) assert.equal(map[x], Math.floor(x / 16));
+});
+
+test("a block whose leader holds no light draws dark", () => {
+    const pos = new Uint16Array([1,1,0, 2,2,0]);   // (0,0) is empty, so (1,1) has no leader at stride 2
+    assert.deepEqual([...blockLeaders(pos, 2, 2)], [UNMAPPED, 0]);
 });

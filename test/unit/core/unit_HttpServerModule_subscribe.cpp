@@ -291,72 +291,6 @@ namespace {
 
 constexpr uint16_t kTestPort = 18092;   // 18090 and 18091 belong to the connections and SD card tests
 
-// One masked client frame, as a browser sends it (RFC 6455 §5.3): text by default, or a control opcode.
-std::vector<uint8_t> clientFrame(const char* text, uint8_t opcode = 0x1) {
-    const size_t n = std::strlen(text);
-    std::vector<uint8_t> f = {static_cast<uint8_t>(0x80 | opcode), static_cast<uint8_t>(0x80 | n), 1, 2, 3, 4};
-    for (size_t i = 0; i < n; i++) f.push_back(static_cast<uint8_t>(text[i]) ^ f[2 + (i & 3)]);
-    return f;
-}
-
-// A WebSocket client over loopback, reading the server's unmasked frames as the server ticks.
-struct WsClient {
-    mm::HttpServerModule& http;
-    mm::platform::TcpConnection conn;
-    std::vector<uint8_t> in;
-
-    bool open(uint16_t port, const char* path = "/ws") {
-        if (!connectAndAccept(http, conn, port)) return false;
-        const std::string upgrade = std::string("GET ") + path + " HTTP/1.1\r\nHost: test\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
-                                    "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n";
-        if (!conn.write(reinterpret_cast<const uint8_t*>(upgrade.data()), upgrade.size())) return false;
-        std::string handshake;
-        for (int i = 0; i < 300 && handshake.find("\r\n\r\n") == std::string::npos; i++) {
-            http.tick20ms();
-            char buf[512];
-            const int n = conn.read(reinterpret_cast<uint8_t*>(buf), sizeof(buf));
-            if (n > 0) handshake.append(buf, n);
-            mm::platform::delayMs(1);
-        }
-        return handshake.rfind("HTTP/1.1 101", 0) == 0;
-    }
-
-    bool send(const char* text, uint8_t opcode = 0x1) {
-        const auto f = clientFrame(text, opcode);
-        return conn.write(f.data(), f.size());
-    }
-
-    // Subscribe and take the whole first document until its stream ends: a client waiting for patches.
-    bool settleOn(const char* subscribe) {
-        std::vector<uint8_t> opcodes;
-        return send(subscribe) && message(opcodes).rfind("{\"modules\":[", 0) == 0 && message(opcodes, 20).empty();
-    }
-
-    // The next whole message and the opcode of each of its frames, empty when none arrives within `ticks`.
-    std::string message(std::vector<uint8_t>& opcodes, int ticks = 2000) {
-        std::string out;
-        opcodes.clear();
-        for (int i = 0; i < ticks; i++) {
-            http.tick20ms();
-            uint8_t buf[4096];
-            const int n = conn.read(buf, sizeof(buf));
-            if (n > 0) in.insert(in.end(), buf, buf + n);
-            while (in.size() >= 2) {
-                size_t len = in[1] & 0x7F, hdr = 2;
-                if (len == 126) { if (in.size() < 4) break; len = (size_t(in[2]) << 8) | in[3]; hdr = 4; }
-                if (in.size() < hdr + len) break;
-                opcodes.push_back(in[0] & 0x0F);
-                const bool fin = (in[0] & 0x80) != 0;
-                out.append(reinterpret_cast<const char*>(in.data() + hdr), len);
-                in.erase(in.begin(), in.begin() + static_cast<long>(hdr + len));
-                if (fin) return out;
-            }
-            if (n <= 0) mm::platform::delayMs(1);
-        }
-        return "";
-    }
-};
-
 // Released however the test ends: a live server left behind keeps the static hooks pointing at it.
 struct Served {
     Tree t;
@@ -641,20 +575,60 @@ TEST_CASE("a backlog that would take the send heap's headroom closes the client"
     CHECK(lastWideValue(b.c).empty());
 }
 
+// The head every preview offer below carries, as PreviewDriver's frames carry theirs.
+static constexpr uint8_t kPreviewHead[3] = {1, 2, 3};
+
+// Offer `body` behind kPreviewHead on the preview slot.
+static bool offerPreview(mm::HttpServerModule& http, const std::string& body) {
+    return http.sendBufferedFrame(kPreviewHead, sizeof(kPreviewHead), reinterpret_cast<const uint8_t*>(body.data()), body.size());
+}
+
 TEST_CASE("a preview frame arrives whole as one binary message, and an offer while it leaves is refused") {
     Served sv;
     WsClient c{sv.http, {}, {}};
     REQUIRE(c.open(kTestPort, "/wsp"));
-    const uint8_t head[3] = {1, 2, 3};
     const std::string body(20000, 'p');   // more than one tick's chunk on a small board
-    REQUIRE(sv.http.sendBufferedFrame(head, sizeof(head), reinterpret_cast<const uint8_t*>(body.data()), body.size()));
-    CHECK_FALSE(sv.http.sendBufferedFrame(head, sizeof(head), reinterpret_cast<const uint8_t*>(body.data()), body.size()));
+    REQUIRE(offerPreview(sv.http, body));
+    CHECK_FALSE(offerPreview(sv.http, body));
     std::vector<uint8_t> opcodes;
     const std::string message = c.message(opcodes);
     REQUIRE(opcodes.size() == 1);
     CHECK(opcodes[0] == 0x2);
     CHECK(message == std::string("\x01\x02\x03", 3) + body);
     CHECK(sv.http.bufferedSendIdle());
+}
+
+TEST_CASE("a preview message of 64 KiB or more arrives whole") {
+    Served sv;
+    WsClient c{sv.http, {}, {}};
+    REQUIRE(c.open(kTestPort, "/wsp"));
+    std::string body(200000, '\0');   // a 33,334-light table at 6 bytes a light
+    for (size_t i = 0; i < body.size(); i++) body[i] = static_cast<char>(i * 7);
+    REQUIRE(offerPreview(sv.http, body));
+    std::vector<uint8_t> opcodes;
+    const std::string message = c.message(opcodes, 20000);
+    REQUIRE(opcodes.size() == 1);
+    CHECK(opcodes[0] == 0x2);
+    CHECK(message.size() == body.size() + sizeof(kPreviewHead));
+    CHECK(message == std::string("\x01\x02\x03", 3) + body);
+    CHECK(sv.http.bufferedSendIdle());
+}
+
+// The producer's drop count follows this flag, so a frame waiting for its first transport turn must not read as a refusing link.
+TEST_CASE("a preview frame is backpressured only once a transport turn left bytes of it") {
+    Served sv;
+    WsClient c{sv.http, {}, {}};
+    REQUIRE(c.open(kTestPort, "/wsp"));
+    std::string body(8 * 1024 * 1024, '\x5a');   // more than a loopback socket and one tick's budget take
+    REQUIRE(offerPreview(sv.http, body));
+    CHECK_FALSE(sv.http.bufferedSendIdle());
+    CHECK_FALSE(sv.http.bufferedSendBackpressured());   // armed, no turn yet
+    sv.http.tick20ms();                                  // the client stays idle, so the turn leaves bytes
+    CHECK(sv.http.bufferedSendBackpressured());
+    std::vector<uint8_t> opcodes;
+    CHECK(c.message(opcodes, 200000).size() == body.size() + sizeof(kPreviewHead));
+    CHECK(sv.http.bufferedSendIdle());
+    CHECK_FALSE(sv.http.bufferedSendBackpressured());
 }
 
 TEST_CASE("GET /api/state answers the whole state, written a fragment at a time") {

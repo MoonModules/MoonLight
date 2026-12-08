@@ -31,11 +31,11 @@ For a device still on old firmware (no Backup button yet), the [installer page](
 
 ## v7.1.0
 
-### Preview coordinate tables name the real grid
+### The preview table carries real 16-bit positions
 
-**Action: *none*. A device or browser still on the older 11-byte table header draws no preview until both sides carry the 17-byte header.**
+**Action: *none*. A browser tab opened before the update draws no preview until it is reloaded.**
 
-The `0x03` coordinate table grows from 11 to 17 bytes: `w`, `h` and `d` as uint16 after the epoch, so a grid wider than 255 keeps its real columns when the browser rebuilds a coarse frame. The drawing positions stay uint8 bytes. An older UI reading a new table, or a new UI reading an older table, rejects the message and leaves the preview dark.
+The `0x03` coordinate table carries each light's real position as 16-bit x, y and z, and its header is 15 bytes with an `identity` flag. An identity-mapped layer sends no positions, since they follow from the extents and the stride. A layout wider than 255 keeps every column, at full and at coarse detail. A reader of `/wsp` other than the UI reads the [wire format](../moonmodules/light/drivers.md#preview).
 
 ### A password reaches the page as a fixed mask
 
@@ -54,7 +54,6 @@ The `minRefresh` dial picks the drive, and its default, the top, takes the faste
 **Action: *none*.**
 
 "incorrect password" reads "check the password, security and signal", "network not found" adds "(2.4 GHz only)", and "no answer: weak signal, or lower the TX power" is new. The log and MoonBase's access point page use the same words.
-
 
 ### Serpentine and `rotateP` count passes from where the data enters
 
