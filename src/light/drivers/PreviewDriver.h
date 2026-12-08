@@ -9,6 +9,7 @@
 #include "platform/platform_heap.h"   // alloc, free, maxAllocBlock
 
 #include <algorithm>  // min over the three axes
+#include <atomic>  // the asked offset crosses from the transport thread
 #include <bit>     // endian, bit_floor, countr_zero: the position cache and its levels
 #include <limits>  // numeric_limits for the memory-derived point cap
 
@@ -29,9 +30,9 @@ namespace mm {
 ///
 /// ## It thins itself out
 ///
-/// The preview starts with every eighth light along each axis, jumps to the detail the last visit carried, and refines as far as the connection carries. Short of full detail it shows a regular sample: the status reads `2 watching · 1/4`.
+/// The preview starts at every eighth light per axis, jumps to the detail the last visit carried, and refines as far as the connection allows; the status reads `2 watching · 1/4`. Every light shows, colored from a kept light near it.
 ///
-/// It keeps at least 24 lights along the long edge; a slow link lowers the rate instead.
+/// At least 576 lights keep their own color; a slow link lowers the rate instead.
 ///
 /// ## If the preview looks choppy
 ///
@@ -39,23 +40,28 @@ namespace mm {
 ///
 /// @technical
 ///
-/// **Point list.** The preview sends a point list, not a dense grid: positions once at mapping time, channels per frame. The browser posts the standing request it wants, in @xref{the-wire-format}; no request means no work.
+/// **Point list.** The preview sends a point list, not a dense grid: positions in chunks the browser pulls, once per layout, channels per frame. The browser posts the standing request it wants, in @xref{the-wire-format}; no request means no work.
 ///
 /// ## The wire format
 ///
 /// --8<-- [start:wire-format]
 /// ```text
-/// 0x03 coordinate table, sent only in answer to a client's request:
-///      [0x03][count:u32][bx:u16][by:u16][bz:u16][stride:u16][epoch:u8][flags:u8][(x,y,z):u16x3 x count]
-///      bx, by, bz are the largest coordinate on each axis. Flag bit 0, identity: light i sits at its raster place, so the body is empty
-///      and point k of the lattice at `stride` is x = (k % cx)·stride, y = (k / cx % cy)·stride, z = (k / (cx·cy))·stride, with cx = ceil((bx+1)/stride).
-///      Otherwise the body is every point's real position, coarsest level first (the lights stride 64 keeps, then those 32 adds, down to 1), so a coarser stride's table is a prefix of a finer one.
+/// 0x03 list chunk, one per client request:
+///      [0x03][count:u32][bx:u16][by:u16][bz:u16][stride:u16][epoch:u8][flags:u8][list:u8][offset:u32][total:u32][entries x count]
+///      bx, by, bz are the largest coordinate on each axis. Flag bit 0, identity: light i sits at its raster place, so no entries
+///      follow (count 0) and the client computes the positions; i is then also the light's driver index.
+///      Otherwise list 0 is every light's real position, (x,y,z):u16x3, coarsest level first (the lights stride 64 keeps, then those
+///      32 adds, down to `stride`, the finest the device holds), and list 1 each of those lights' driver index, in the same order:
+///      u32 when flag bit 1 is set, u16 otherwise. This chunk is `count` of the list's `total` entries from `offset`.
 /// 0x02 per-frame channels:
 ///      [0x02][count:u32][stride:u16][epoch:u8][drops:u8][(r,g,b) x count]
+///      At stride s a mapped layer colors the first `count` lights of the position list, those s keeps; an identity layer colors
+///      the lattice point k at x = (k % cx)·s, y = (k / cx % cy)·s, z = (k / (cx·cy))·s, with cx = ceil((bx+1)/s).
 /// 0x04 per-frame aim, only for a rig whose fixtures carry pan and tilt:
 ///      [0x04][count:u32][stride:u16][epoch:u8][reserved:u8][(pan,tilt):u8x2 x count]
-/// Client requests: [0x51][stride][fps] standing, [0x52] one-shot table, sent at the standing stride, coarser where memory binds, finer where that stride keeps no light.
-/// A new geometry (epoch) is served at stride 8 or coarser until a client asks again, so its first table and frame are small.
+/// Client requests: [0x51][stride][fps] standing, the stride rounded down to a power of two, served coarser where memory binds and
+/// finer where it keeps no light; [0x52][list:u8][offset:u32] the chunk of `list` from `offset`, [0x52] alone being list 0 from 0.
+/// A new geometry (epoch) is served at stride 8 or coarser until a client asks again, so its first frame is small.
 /// ```
 /// --8<-- [end:wire-format]
 ///
@@ -78,18 +84,27 @@ public:
         if (b) b->setClientMessageSink(this);
     }
 
-    /// Handle a client request, a standing frame request or a one-shot table request, which arrives on the transport thread; single-byte fields, so the encode reader tolerates the race.
+    /// Handle a client request, a standing frame request or a one-shot chunk request, which arrives on the transport thread: single-byte fields race benignly, and the chunk's offset is an atomic.
     void onClientMessage(int slot, const uint8_t* payload, int len) override {
         if (slot < 0 || slot >= kMaxRequestSlots || len < 1) return;
-        if (payload[0] == 0x51 && len >= 2) {
-            const uint8_t stride = payload[1];
-            if (stride < 1 || stride > 64) return;
-            // Powers of two only, the strides the position cache holds as prefixes.
-            reqStride_[slot] = std::bit_floor(stride);
-            reqFps_[slot] = (len >= 3 && payload[2] >= 1 && payload[2] <= 25) ? payload[2] : 0;
-        } else if (payload[0] == 0x52) {
-            tableRequested_ = true;
-        }
+        if (payload[0] == 0x51 && len >= 2) askFrames(slot, payload, len);
+        else if (payload[0] == 0x52) askChunk(payload, len);
+    }
+
+    /// A standing [0x51][stride][fps] request: powers of two only, the strides the position cache holds as prefixes.
+    void askFrames(int slot, const uint8_t* payload, int len) {
+        const uint8_t stride = payload[1];
+        if (stride < 1 || stride > 64) return;
+        reqStride_[slot] = std::bit_floor(stride);
+        reqFps_[slot] = (len >= 3 && payload[2] >= 1 && payload[2] <= 25) ? payload[2] : 0;
+    }
+
+    /// A one-shot [0x52][list][offset:u32] request, stored as one atomic word, so the send reads one request's list and offset together.
+    void askChunk(const uint8_t* payload, int len) {
+        const uint32_t list = len >= 2 && payload[1] == 1 ? 1 : 0;
+        const uint32_t offset = len >= 6 ? payload[2] | (payload[3] << 8) | (payload[4] << 16) | (static_cast<uint32_t>(payload[5]) << 24) : 0;
+        tableAsk_.store(list << 31 | (offset & kOffsetMask), std::memory_order_relaxed);
+        tableRequested_ = true;
     }
     /// Drop a departed client's standing request, so its slot stops being served.
     void onClientGone(int slot) override {
@@ -118,7 +133,7 @@ public:
         sourceBuffer_ = buf;
     }
 
-    /// Rebuild the coordinate table for the new geometry and start a fresh epoch, canceling any in-flight send first since a resize reallocs the buffer a half-sent frame reads.
+    /// Rebuild the position cache for the new geometry and start a fresh epoch, canceling any in-flight send first since a resize reallocs the buffer a half-sent frame reads.
     void prepare() override {
         // Cancel BEFORE the rebuild: an in-flight send holds a pointer about to dangle.
         if (broadcaster_) broadcaster_->cancelBufferedSend();
@@ -168,42 +183,47 @@ public:
         if (wantFps == 0) return;
 
         uint32_t now = platform::millis();
-        if (now - lastSendTime_ < 1000u / wantFps) return;              // rate: the served request
+        const bool frameDue = now - lastSendTime_ >= 1000u / wantFps;   // rate: the served request
+        // A requested chunk takes the first idle moment after a frame slot, so positions fill between frames at the link's own pace.
+        const bool chunkDue = tableRequested_ && !chunkSinceFrame_;
+        if (!frameDue && !chunkDue) return;
 
         // TRY-acquire, never block: a skipped preview frame is invisible, a blocked encode is not.
         SendLease lease{broadcaster_};
         if (!lease) return;
 
-        lastSendTime_ = now;   // only after we own the sender: a skipped slot must retry next tick
-
         // Gated on an idle slot, since the staging buffer and the position cache are the bodies a drain reads.
         const bool idle = broadcaster_->bufferedSendIdle();
+        // Only after we own the sender, so a skipped slot retries next tick; a chunk going now leaves the frame its slot.
+        if (frameDue && !(chunkDue && idle)) lastSendTime_ = now;
         if ((wantStride != downscale_ || coordCount_ == 0) && idle) {
             downscale_ = wantStride;
             buildCoordTable();
         }
-        if (coordCount_ == 0) return;   // nothing previewable (empty layout / staging alloc miss)
+        if (coordCount_ == 0) { tableRequested_ = false; return; }   // an empty layout or a staging alloc miss: the request is answered by the next layout's list
 
-        // A requested table outranks the next frame: the asker can render nothing until it lands.
-        if (tableRequested_) {
-            if (idle) {
-                buildCoordTable();
-                if (sendCoordTable()) tableRequested_ = false;
-            }
+        // A due chunk outranks the next frame, one per frame slot, so frames flow while a long list fills; the request is taken before the send reads its offset, so one arriving meanwhile is served next.
+        if (chunkDue && idle) {
+            tableRequested_ = false;
+            if (sendCoordTable()) { tableInFlight_ = true; chunkSinceFrame_ = true; }
+            else tableRequested_ = true;
             return;
         }
+        if (!frameDue) return;
 
         // Drop-new, and the drop is REPORTED, so the client adapts on a real congestion signal.
         if (idle) {
             // ALTERNATE: one send is in flight at a time, so back-to-back calls lose every aim frame.
+            tableInFlight_ = false;
+            chunkSinceFrame_ = false;   // a frame slot passed, sent or not, so the next chunk is free to go
             if (aimTurn_ && sendAim()) {
                 aimTurn_ = false;
             } else {
                 if (!sendFrame() && dropsSinceLast_ < 255) dropsSinceLast_++;
                 aimTurn_ = true;
             }
-        } else if (broadcaster_->bufferedSendBackpressured() && dropsSinceLast_ < 255) {
-            // Only a frame the transport's turn left bytes of counts: one waiting for that turn reflects a slow host loop, which coarsening leaves as slow.
+        } else if (!tableInFlight_ && broadcaster_->bufferedSendBackpressured() && dropsSinceLast_ < 255) {
+            // Only a frame the transport's turn left bytes of counts: one waiting for that turn reflects a slow host loop, and a table the client asked for is no congestion.
             dropsSinceLast_++;
         }
     }
@@ -279,6 +299,9 @@ public:
         }
         keptIdxAllocFailed_ = keptIdxCap_ < need;
         if (keptIdxAllocFailed_) return;
+        // A slot a disagreeing second walk leaves unfilled sends the origin and draws dark, not stale heap bytes.
+        std::fill(keptIdx_, keptIdx_ + need, std::numeric_limits<nrOfLightsType>::max());
+        std::fill(keptPos_, keptPos_ + static_cast<size_t>(need) * 3, uint16_t{0});
         // Each level's bucket starts where the coarser ones end and bounds its fill, so a second walk that places differently (a script drawing at random) stays inside; within a level the lights keep their wiring order.
         struct FillCtx { PreviewDriver* self; nrOfLightsType at[kLevels]; nrOfLightsType end[kLevels]; int finest; };
         FillCtx fc{this, {}, {}, finest};
@@ -304,27 +327,46 @@ public:
         return std::min({tz(x), tz(y), tz(z)});
     }
 
-    /// Answer a table request, returning whether the send was accepted or the slot was busy.
+    /// Answer a list request with the chunk from the asked offset, returning whether the send was accepted or the slot was busy.
     bool sendCoordTable() {
         if (!broadcaster_ || coordCount_ == 0) return false;
+        const bool identity = identityMapped();
+        const uint32_t ask = tableAsk_.load(std::memory_order_relaxed);
+        const bool indexes = (ask >> 31) != 0;
+        // An identity layer's positions and indexes follow from its extents; a mapped one's are its position cache, a chunk at a time so frames flow between chunks.
+        const uint32_t total = identity ? (uint32_t{bx_} + 1) * (uint32_t{by_} + 1) * (uint32_t{bz_} + 1) : keptCount_;
+        const uint32_t offset = identity ? 0 : std::min(ask & kOffsetMask, total);
+        // A chunk costs at most one frame's bytes (6 per position, 3 per color), at least kTableChunk positions.
+        const uint32_t count = identity ? 0 : std::min<uint32_t>(std::max<uint32_t>(kTableChunk, coordCount_ / 2), total - offset);
         uint8_t h[kTableHeader];
+        writeChunkHeader(h, count, identity, indexes, offset, total);
+        // The cache as it is, little-endian on every target: positions, or the driver indexes the frame gather reads.
+        if (!count) return broadcaster_->sendBufferedFrame(h, sizeof(h), nullptr, 0);
+        if (indexes) return broadcaster_->sendBufferedFrame(h, sizeof(h), reinterpret_cast<const uint8_t*>(keptIdx_ + offset), static_cast<size_t>(count) * sizeof(nrOfLightsType));
+        return broadcaster_->sendBufferedFrame(h, sizeof(h), reinterpret_cast<const uint8_t*>(keptPos_ + static_cast<size_t>(offset) * 3), static_cast<size_t>(count) * kPosBytes);
+    }
+
+    /// The 0x03 header for a chunk of `count` entries of the list from `offset`, of `total`.
+    void writeChunkHeader(uint8_t* h, uint32_t count, bool identity, bool indexes, uint32_t offset, uint32_t total) const {
         h[0] = 0x03;
-        h[1] = static_cast<uint8_t>(coordCount_ & 0xFF);
-        h[2] = static_cast<uint8_t>((coordCount_ >> 8) & 0xFF);
-        h[3] = static_cast<uint8_t>((coordCount_ >> 16) & 0xFF);
-        h[4] = static_cast<uint8_t>((coordCount_ >> 24) & 0xFF);
+        put32(h + 1, count);
         h[5] = static_cast<uint8_t>(bx_ & 0xFF); h[6] = static_cast<uint8_t>(bx_ >> 8);
         h[7] = static_cast<uint8_t>(by_ & 0xFF); h[8] = static_cast<uint8_t>(by_ >> 8);
         h[9] = static_cast<uint8_t>(bz_ & 0xFF); h[10] = static_cast<uint8_t>(bz_ >> 8);
-        h[11] = static_cast<uint8_t>(previewStride_ & 0xFF);
-        h[12] = static_cast<uint8_t>(previewStride_ >> 8);
+        const nrOfLightsType finest = identity ? 1 : cacheStride_;
+        h[11] = static_cast<uint8_t>(finest & 0xFF);
+        h[12] = static_cast<uint8_t>(finest >> 8);
         h[13] = epoch_;
-        const bool identity = identityMapped();
-        h[14] = identity ? kFlagIdentity : 0;
-        // A mapped layout's body is its position cache as it is, little-endian on every target.
-        const auto* body = identity ? nullptr : reinterpret_cast<const uint8_t*>(keptPos_);
-        const size_t bodyLen = identity ? 0 : static_cast<size_t>(coordCount_) * kPosBytes;
-        return broadcaster_->sendBufferedFrame(h, sizeof(h), body, bodyLen);
+        h[14] = (identity ? kFlagIdentity : 0) | (sizeof(nrOfLightsType) == 4 ? kFlagWideIndex : 0);
+        h[15] = indexes ? 1 : 0;
+        put32(h + 16, offset);
+        put32(h + 20, total);
+    }
+
+    /// Write `v` little-endian at `p`.
+    static void put32(uint8_t* p, uint32_t v) {
+        p[0] = static_cast<uint8_t>(v); p[1] = static_cast<uint8_t>(v >> 8);
+        p[2] = static_cast<uint8_t>(v >> 16); p[3] = static_cast<uint8_t>(v >> 24);
     }
 
     /// Stream one aim message, so the preview can draw where each moving head points; it costs nothing on a rig without motion, where the first line is a flag test.
@@ -476,14 +518,14 @@ private:
         return true;
     }
 
-    /// Publish who is watching and at what stride, or warn when the index cache could not fit.
+    /// Publish who is watching and at the stride served, or warn when the index cache could not fit.
     void refreshStatus() {
         if (keptIdxAllocFailed_) {
             setStatus("no memory for the preview positions", Severity::Warning);
         } else if (lastClients_ > 0) {
             // Who is watching, and at what resolution they asked to be served.
             mm::formatTo(statusBuf_, sizeof(statusBuf_), "%d watching · 1/%u",
-                          lastClients_, static_cast<unsigned>(downscale_));
+                          lastClients_, static_cast<unsigned>(previewStride_));
             setStatus(statusBuf_, Severity::Status);
         } else {
             clearStatus();
@@ -493,9 +535,9 @@ private:
     /// Refresh the watcher count in the status when it changes, and only then.
     void tick1s() MM_NONBLOCKING override {
         const int c = broadcaster_ ? broadcaster_->subscriberCount() : 0;
-        if (c != lastClients_ || downscale_ != lastShownStride_) {
+        if (c != lastClients_ || previewStride_ != lastShownStride_) {
             lastClients_ = c;
-            lastShownStride_ = downscale_;
+            lastShownStride_ = previewStride_;
             refreshStatus();
         }
         MoonModule::tick1s();
@@ -547,25 +589,31 @@ private:
     Buffer* sourceBuffer_ = nullptr;
     BinaryBroadcaster* broadcaster_ = nullptr;
     bool aimTurn_ = false;          ///< alternates color/aim so each gets its own send slot
+    bool tableInFlight_ = false;    ///< the send in flight is a table the client asked for, so a frame it delays is no drop
+    bool chunkSinceFrame_ = false;  ///< a chunk went since the last frame slot, so the next chunk waits for one
     uint8_t* staging_ = nullptr;           ///< stable body for gathered frames (see ensureStaging)
     size_t stagingCap_ = 0;
-    nrOfLightsType coordCount_ = 0;        ///< lights the lattice keeps = the streamed 0x03/0x02 count
+    nrOfLightsType coordCount_ = 0;        ///< lights the served stride keeps = the 0x02 count
     nrOfLightsType previewStride_ = 1;     ///< wire field: the lattice/downscale factor (1 = full res)
     uint16_t bx_ = 0, by_ = 0, bz_ = 0;   ///< the largest coordinate on each axis
     uint32_t lastSendTime_ = 0;
-    static constexpr size_t kTableHeader = 15;          ///< [0x03][count:u32][bx:u16][by:u16][bz:u16][stride:u16][epoch][flags]
+    static constexpr size_t kTableHeader = 24;          ///< [0x03][count:u32][bx:u16][by:u16][bz:u16][stride:u16][epoch][flags][list][offset:u32][total:u32]
+    static constexpr uint32_t kTableChunk = 4096;        ///< the fewest positions a chunk carries, 24 KB: chunks ride the render tick, so a small one fills a large list slowly
     static constexpr uint8_t kFlagIdentity = 0x01;       ///< the table has no body: positions follow from the extents
+    static constexpr uint8_t kFlagWideIndex = 0x02;      ///< driver indexes are u32 (a PSRAM build), else u16
+    static constexpr uint32_t kOffsetMask = 0x7FFFFFFF;  ///< tableAsk_'s offset bits; bit 31 names the list
     static constexpr size_t kPosBytes = 3 * sizeof(uint16_t);   ///< one light's (x,y,z) in the cache and on the wire
     static_assert(kTableHeader <= BinaryBroadcaster::kMaxHeaderLen, "the table header fits the transport's header");
     static constexpr size_t kFrameHeader = 9;            ///< 0x02 and 0x04: [type][count:u32][stride:u16][epoch][drops or reserved]
     static_assert(kFrameHeader <= BinaryBroadcaster::kMaxHeaderLen, "the frame header fits the transport's header");
     static_assert(std::endian::native == std::endian::little, "the position cache goes on the wire as it is, little-endian");
-    /// The client slots, written on the transport thread and read on the encode one: single bytes, benign to race.
+    /// The client slots, written on the transport thread and read on the encode one: single bytes, benign to race; the chunk offset is the one wider field, hence atomic.
     static constexpr int kMaxRequestSlots = 8;
     static constexpr uint8_t kNewGeometryStride = 8;   ///< a new epoch's stride until a client asks again: the browser's coarse start
     volatile uint8_t reqStride_[kMaxRequestSlots] = {};   ///< 0 = no standing request in this slot
     volatile uint8_t reqFps_[kMaxRequestSlots] = {};      ///< 0 = use the targetFps control
-    volatile bool tableRequested_ = false;                ///< a [0x52] is owed the table
+    volatile bool tableRequested_ = false;                ///< a [0x52] is owed a chunk
+    std::atomic<uint32_t> tableAsk_{0};                   ///< the list (bit 31) and offset it asked from, written on the transport thread
     uint8_t epoch_ = 0;             ///< bumped per geometry rebuild; the table-cache key's half
     uint8_t dropsSinceLast_ = 0;    ///< frames discarded at the source since the last delivered one
 

@@ -24,7 +24,7 @@ namespace mm {
 ///
 /// The browser still sees one message: resumable means delivered over wall-clock time, not split into several messages.
 ///
-/// ## The three calls that pace a link
+/// ## The calls that pace a link
 ///
 /// | Call | What it does |
 /// |------|--------------|
@@ -56,13 +56,13 @@ namespace mm {
 /// A single-threaded transport may return true unconditionally: with one producer thread there is no race to prevent.
 struct BinaryBroadcaster {
     /// The longest `header` a frame may carry, so a transport sizes its copy for it and a producer checks its own at compile time.
-    static constexpr size_t kMaxHeaderLen = 16;
-    /// Begin one @xref{why-a-send-is-resumable|resumable} frame, `header` copied and `body` kept stable by the caller, as @xref{the-three-calls-that-pace-a-link|the three calls} pace it.
+    static constexpr size_t kMaxHeaderLen = 24;
+    /// Begin one @xref{why-a-send-is-resumable|resumable} frame, `header` copied and `body` kept stable by the caller, as @xref{the-calls-that-pace-a-link|the calls} pace it.
     virtual bool sendBufferedFrame(const uint8_t* header, size_t headerLen,
                                    const uint8_t* body, size_t bodyLen) = 0;
     /// True when no send is in flight, the gate a producer paces itself on.
     virtual bool bufferedSendIdle() const MM_NONBLOCKING = 0;
-    /// True when a drain pass has run since the send began and left bytes of it, the backpressure @xref{the-three-calls-that-pace-a-link|a producer adapts to}.
+    /// True when a drain pass has run since the send began and left bytes of it, the backpressure @xref{the-calls-that-pace-a-link|a producer adapts to}.
     virtual bool bufferedSendBackpressured() const MM_NONBLOCKING = 0;
     /// Abandon the in-flight send now, before the `body` buffer goes away, at @xref{what-a-cancel-costs-a-client|a cost to a client mid-message}.
     virtual void cancelBufferedSend() = 0;

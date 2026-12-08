@@ -1,168 +1,21 @@
 /// @module PreviewDriver
 
 #include "doctest.h"
-#include "core/module/Scheduler.h"
-#include "light/drivers/PreviewDriver.h"
-#include "light/drivers/Drivers.h"
-#include "light/layers/Layer.h"
 #include "light/layers/Effects.h"
-#include "light/layouts/Layouts.h"
 #include "light/layouts/GridLayout.h"
 #include "light/layouts/PanelLayout.h"
 #include "light/layouts/RingLayout.h"
 #include "light/layouts/SphereLayout.h"
 #include "platform/platform_clock.h"   // setTestNowMs
 #include "platform/platform_heap.h"   // setTestMaxAllocBlock
-#include "core/system/HttpServerModule.h"
-#include "../core/http_loopback.h"   // WsClient: the browser's side of /wsp
 
 #include <algorithm>   // std::all_of
 #include <vector>
 #include <cstring>
 
-// PreviewDriver sends a 0x03 table of the real lights' positions, then per-frame 0x02 RGB indexed by light. Pinned here: the table holds exactly lightCount positions (a sphere's shell, not its box), and the frame agrees.
+// PreviewDriver's frames and their strides; the list chunks are pinned in unit_PreviewDriver_lists.cpp. Pinned here: the positions are exactly the lights (a sphere's shell, not its box), and the frame agrees.
 
-namespace {
-
-// Captures both message types by type byte: 0x03 tables (15-byte header) to lastCoord, 0x02 frames (9-byte header) to lastFrame; dropCoord and acceptNext report "slot busy" for the retry and drop paths.
-// -Wnon-virtual-dtor: the base's destructor is protected on purpose, and this stack-local double cannot copy that trick; MSVC carries no such flag, so the pragma is skipped there.
-#ifndef _MSC_VER
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wnon-virtual-dtor"
-#endif
-struct CaptureBroadcaster : mm::BinaryBroadcaster {
-    int coordMsgs = 0, frameMsgs = 0;
-    std::vector<uint8_t> lastCoord, lastFrame;
-    bool acceptNext = true;        // false → a color-frame send is refused (slot busy)
-    bool dropCoord = false;        // true → a coord-table send is refused (slot busy)
-    // The registered inbound-message sink (the driver): tests speak the pull protocol through it.
-    ClientMessageSink* sink = nullptr;
-    void setClientMessageSink(ClientMessageSink* s) override { sink = s; }
-    // Convenience: a client in `slot` posts a standing [0x51][stride][fps] frame request.
-    void ask(uint8_t stride, uint8_t fps = 0, int slot = 0) {
-        const uint8_t m[3] = {0x51, stride, fps};
-        if (sink) sink->onClientMessage(slot, m, 3);
-    }
-    // Convenience: a client asks for the coordinate table ([0x52], one byte).
-    void askTable(int slot = 0) {
-        const uint8_t m[1] = {0x52};
-        if (sink) sink->onClientMessage(slot, m, 1);
-    }
-    // Single-threaded test transport: one producer thread, so there is no race to exclude, grant unconditionally (the "may return true unconditionally" case in BinaryBroadcaster).
-    bool tryAcquireSend() override { return true; }
-    void releaseSend() override {}
-
-    // The one resumable send every /wsp message takes. `bufferedDrains` keeps a send in flight for that many bufferedSendIdle() polls, a slow link; bufferedDropped counts the newest-wins drops.
-    int bufferedFrames = 0, bufferedDropped = 0;
-    int bufferedDrains = 0;            // ticks a send stays active (set >0 to model a slow link)
-    int bufferedCanceled = 0;          // cancelBufferedSend() calls while a send was active
-    const uint8_t* lastBody = nullptr; // body pointer of the in-flight send (for resize-safety test)
-    bool sendBufferedFrame(const uint8_t* header, size_t headerLen,
-                           const uint8_t* body, size_t bodyLen) override {
-        if (active_) { bufferedDropped++; return false; }   // newest-wins backpressure
-        const uint8_t type = headerLen ? header[0] : 0;
-        if (type == 0x03) {
-            if (dropCoord) return false;       // simulate the table send refused (slot busy)
-            coordMsgs++;
-            lastCoord.assign(header, header + headerLen);
-            lastCoord.insert(lastCoord.end(), body, body + bodyLen);
-        } else {
-            if (!acceptNext) return false;     // simulate the color frame refused
-            bufferedFrames++; frameMsgs++;
-            lastFrame.assign(header, header + headerLen);
-            lastFrame.insert(lastFrame.end(), body, body + bodyLen);
-        }
-        lastBody = body;
-        remaining_ = bufferedDrains;       // >0 → stays "in flight" to model a slow link
-        active_ = (remaining_ > 0);
-        return true;
-    }
-    bool bufferedSendIdle() const MM_NONBLOCKING override {
-        if (active_ && remaining_ > 0) { --remaining_; if (remaining_ == 0) active_ = false; }
-        return !active_;
-    }
-    void cancelBufferedSend() override { if (active_) bufferedCanceled++; active_ = false; }
-    // Off models a send that only waits for the transport's turn; on, one the transport's turn left bytes of.
-    bool refusing = true;
-    bool bufferedSendBackpressured() const MM_NONBLOCKING override { return active_ && refusing; }
-
-    // 0x03 = [type][count:u32][bx:u16][by:u16][bz:u16][stride:u16][epoch][flags] (15-byte header), then (x,y,z):u16 per light unless the identity flag is set; 0x02 = [type][count:u32][stride:u16][epoch][drops] (9-byte header)
-    static uint32_t u32le(const std::vector<uint8_t>& b, size_t o) {
-        return b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (static_cast<uint32_t>(b[o + 3]) << 24);
-    }
-    int coordCount() const { return lastCoord.size() >= 5 ? static_cast<int>(u32le(lastCoord, 1)) : -1; }
-    int frameCount() const { return lastFrame.size() >= 5 ? static_cast<int>(u32le(lastFrame, 1)) : -1; }
-    int coordStride() const { return lastCoord.size() >= kCoordHeader ? lastCoord[11] | (lastCoord[12] << 8) : -1; }
-    static constexpr size_t kCoordHeader = 15;
-    // The table's extent on axis 0, 1 or 2: the real largest coordinate, never scaled.
-    int coordExtent(int axis) const { return lastCoord.size() >= kCoordHeader ? lastCoord[5 + 2 * axis] | (lastCoord[6 + 2 * axis] << 8) : -1; }
-    // Set when the layer is identity-mapped: the positions follow from the extents and the stride, so the body is empty.
-    bool coordIdentity() const { return lastCoord.size() >= kCoordHeader && (lastCoord[14] & 1); }
-    // The positions the body carries, six bytes each.
-    size_t coordBodyLights() const { return lastCoord.size() >= kCoordHeader ? (lastCoord.size() - kCoordHeader) / 6 : 0; }
-    // Light k's coordinate on axis 0, 1 or 2, from the body.
-    int coordPos(size_t k, int axis) const {
-        const size_t at = kCoordHeader + k * 6 + static_cast<size_t>(axis) * 2;
-        return lastCoord[at] | (lastCoord[at + 1] << 8);
-    }
-    // The color frame's own stride, which the link paces independently of the table's.
-    int frameStride() const { return lastFrame.size() >= 9 ? lastFrame[5] | (lastFrame[6] << 8) : -1; }
-    int coordEpoch() const { return lastCoord.size() >= kCoordHeader ? lastCoord[13] : -1; }
-    int frameEpoch() const { return lastFrame.size() >= 9 ? lastFrame[7] : -1; }
-    // The lights the BODY carries, which must equal what the header advertises or the browser misreads every frame.
-    int frameBodyLights() const { return lastFrame.size() >= 9 ? static_cast<int>((lastFrame.size() - 9) / 3) : -1; }
-    int frameDrops() const { return lastFrame.size() >= 9 ? lastFrame[8] : -1; }
-
-private:
-    mutable bool active_ = false;     // a buffered send is in flight
-    mutable int remaining_ = 0;       // bufferedSendIdle polls left before it goes idle
-};
-#ifndef _MSC_VER
-#pragma GCC diagnostic pop
-#endif
-
-// Wire PreviewDriver under Drivers, over a Layer + single layout, with a CaptureBroadcaster, the full real path (sparse driver buffer + layout coords).
-struct PreviewRig {
-    mm::Layouts group;
-    mm::Layer layer;
-    mm::Drivers drivers;
-    mm::PreviewDriver* preview;   // owned by drivers' child array
-    CaptureBroadcaster cap;
-
-    PreviewRig(mm::LayoutBase* layout, uint8_t cpl = 3) {
-        group.addChild(layout);
-        layer.setLayouts(&group);
-        layer.setChannelsPerLight(cpl);
-        layer.defineControls();
-        layer.applyState();
-
-        preview = new mm::PreviewDriver();
-        preview->setBroadcaster(&cap);
-        drivers.addChild(preview);
-        // Single-core: with the render split on, Drivers would own a handoff buffer and the preview would read that, a contract unit_Drivers_rendersplit.cpp tests; these cases pin the driver's own path.
-        drivers.multicore = false;
-        drivers.setLayer(&layer);          // passBufferToDrivers wires preview's source + layer
-        drivers.defineControls();
-        drivers.applyState();
-    }
-
-    // A client asks for `stride`, the tick serves the request, and the table and a frame follow.
-    void serve(uint8_t stride) {
-        cap.ask(stride);
-        mm::platform::setTestNowMs(2000); preview->tick();
-        mm::platform::setTestNowMs(0);
-        produce();
-    }
-
-    void produce() {
-        // Drives the build/send methods directly (bypassing tick), so no [0x52] is posted: a standing tableRequested_ flag would leak into the tick-driven tests that follow.
-        preview->buildCoordTable();
-        preview->sendCoordTable();
-        preview->sendFrame();
-    }
-};
-
-} // namespace
+#include "preview_rig.h"
 
 // A sphere sends its SHELL lights (210), not the dense 9x9x9 box (729).
 TEST_CASE("PreviewDriver coordinate table carries the real lights, not the box") {
@@ -237,9 +90,9 @@ TEST_CASE("PreviewDriver small grid sends all lights exactly") {
     PreviewRig rig(&g);
     rig.produce();
 
-    CHECK(rig.cap.coordCount() == 64);
+    CHECK(rig.cap.coordTotal() == 64u);
     CHECK(rig.cap.frameCount() == 64);
-    CHECK(rig.cap.coordStride() == 1);
+    CHECK(rig.cap.frameStride() == 1);
 }
 
 // Regression: the staging buffer only grew, so a layout that shrank kept the memory a larger one had taken (48 KB after 128x128 went back to 64x64).
@@ -283,12 +136,11 @@ TEST_CASE("PreviewDriver downsamples on a regular spatial lattice when a client 
 
     CHECK(rig.cap.frameStride() == 2);            // served exactly as asked
     CHECK(rig.cap.frameCount() == 100 * 100);     // ceil(200/2) per axis
-    CHECK(rig.cap.coordStride() == 2);            // the table follows the request
-    CHECK(rig.cap.coordCount() == 100 * 100);
 
-    // An identity-mapped grid sends no positions: the browser computes the lattice from the extents and the stride, as the device's loop walks it.
+    // An identity-mapped grid sends no positions: the browser computes every light from the extents, and the lattice of a stride as the device's loop walks it.
     CHECK(rig.cap.coordIdentity());
     CHECK(rig.cap.coordBodyLights() == 0u);
+    CHECK(rig.cap.coordTotal() == 200u * 200u);
     CHECK(rig.cap.coordExtent(0) == 199);
     CHECK(rig.cap.coordExtent(1) == 199);
     CHECK(rig.cap.coordExtent(2) == 0);
@@ -302,8 +154,8 @@ TEST_CASE("PreviewDriver keeps a sparse large-box layout at full resolution") {
     rig.produce();
 
     CHECK(rig.cap.coordCount() > 0);
-    CHECK(rig.cap.coordCount() <= 4096);          // the shell fits the display cap...
-    CHECK(rig.cap.coordStride() == 1);            // ...so it is sent whole, not downsampled
+    CHECK(rig.cap.coordCount() <= 4096);          // the shell is small...
+    CHECK(rig.cap.coordStride() == 1);            // ...and sent whole at the default stride
     CHECK(rig.cap.coordCount() == rig.cap.frameCount());
 }
 
@@ -326,7 +178,7 @@ TEST_CASE("a table request outranks frames, is retried while refused, and frames
     uint32_t t = 1000;
     auto tick = [&] { t += 100; mm::platform::setTestNowMs(t); rig.preview->tick(); };
 
-    // Pump tick(). The owed 0x03 outranks frames, so while it cannot go out, NOTHING does: a 0x02 now would carry a count the asker cannot map.
+    // Pump tick(). The owed 0x03 outranks frames, so while it cannot go out, the frames wait too: the asker can draw no frame before its first positions.
     for (int i = 0; i < 5; i++) tick();
     CHECK(rig.cap.frameMsgs == 0);
     CHECK(rig.cap.coordMsgs == 0);
@@ -336,7 +188,7 @@ TEST_CASE("a table request outranks frames, is retried while refused, and frames
     tick();                                    // and frames resume
     CHECK(rig.cap.coordMsgs == 1);             // sent exactly once, not spammed
     CHECK(rig.cap.frameMsgs > 0);
-    CHECK(rig.cap.coordCount() == rig.cap.frameCount());
+    CHECK(rig.cap.coordTotal() == static_cast<uint32_t>(rig.cap.frameCount()));
 
     mm::platform::setTestNowMs(0);
 }
@@ -411,7 +263,7 @@ TEST_CASE("PreviewDriver routes a dense full-res frame through the resumable buf
     rig.produce();
     CHECK(rig.cap.bufferedFrames == 1);                      // went through sendBufferedFrame
     CHECK(rig.cap.frameCount() == 256);                      // the full grid, full res
-    CHECK(rig.cap.frameCount() == rig.cap.coordCount());     // table + frame agree
+    CHECK(rig.cap.coordTotal() == 256u);                     // the frame colors every light the table counts
     CHECK(rig.cap.lastBody == rig.layer.buffer().data());    // body IS the dense box buffer (no copy)
 }
 
@@ -447,7 +299,7 @@ TEST_CASE("PreviewDriver dense downsample packs colors by closed-form index, in 
     buf[s * 3 + 1] = 150;                              // G at column x=s (the 2nd kept light)
 
     rig.preview->sendFrame();
-    // 0x02 = 7-byte hdr + (r,g,b)×kept. The 2nd kept light is the 2nd triple → its G byte at 7+3+1.
+    // 0x02 = 9-byte hdr + (r,g,b)×kept. The 2nd kept light is the 2nd triple → its G byte at 9+3+1.
     REQUIRE(rig.cap.lastFrame.size() == 9u + static_cast<size_t>(kept) * 3u);
     CHECK(rig.cap.lastFrame[9 + 3 + 1] == 150);        // painted column landed at the 2nd position
     CHECK(rig.cap.lastFrame[9 + 1] == 0);              // column 0 is black (1st position)
@@ -462,8 +314,8 @@ TEST_CASE("PreviewDriver coarse colors follow the real columns once an axis exce
     PreviewRig rig(&g);
     rig.serve(8);
 
-    CHECK(rig.cap.coordStride() == 8);
-    CHECK(rig.cap.coordCount() == 40 * 25);
+    CHECK(rig.cap.coordStride() == 1);        // the browser computes every light of an identity grid
+    CHECK(rig.cap.coordTotal() == 320u * 200u);
     REQUIRE(rig.cap.frameStride() == 8);
     CHECK(rig.cap.frameCount() == 40 * 25);   // ceil(320/8) by ceil(200/8)
 
@@ -487,12 +339,12 @@ TEST_CASE("PreviewDriver coarse colors follow the real columns once an axis exce
     mm::platform::setTestNowMs(0);
 }
 
-// At the browser's detail floor (24 lights on the long edge) a 384-wide wall still carries a readable lattice. Sampling the scaled drawing bytes at that stride collapses to far fewer unique columns.
+// At 1/16 a 384-wide wall still carries a readable lattice. Sampling the scaled drawing bytes at that stride collapses to far fewer unique columns.
 TEST_CASE("PreviewDriver coarse frame on a 384-wide wall keeps a uniform real-column lattice") {
     mm::GridLayout g;
     g.width = 384; g.height = 256; g.depth = 1;
     PreviewRig rig(&g);
-    const int s = 16;   // detailStrideCap(384): 384/16 = 24 lights along the long edge
+    const int s = 16;   // 384/16 = 24 lights along the long edge
     rig.serve(s);
 
     REQUIRE(rig.cap.frameStride() == s);
@@ -559,8 +411,8 @@ TEST_CASE("PreviewDriver strides a snaked 384-wide panel on its real columns") {
     rig.drivers.tick();
     mm::platform::setTestNowMs(0);
     REQUIRE(rig.cap.frameBodyLights() == 24);
-    REQUIRE(rig.cap.coordBodyLights() == 24u);
-    // Each color is the light at the table's position for it, whatever order the table holds.
+    REQUIRE(rig.cap.coordBodyLights() == 768u);   // the whole list fits one chunk; a stride's lights are its prefix
+    // Each color is the light at the list's position for it, whatever order the list holds.
     for (size_t i = 0; i < 24; i++) CHECK(rig.cap.lastFrame[9 + i * 3] == static_cast<uint8_t>(40 + rig.cap.coordPos(i, 0) / s));
 }
 
@@ -592,16 +444,15 @@ TEST_CASE("PreviewDriver sends a snaked panel's full-detail colors in its table'
     CHECK(wrong == 0);
 }
 
-// Memory can coarsen the table past the request; the browser asks powers of two and derives coarser frames from the finer tables it holds, so the table's stride must divide every one it asks.
-TEST_CASE("PreviewDriver keeps a memory-bound table's stride a power of two, so it divides every frame stride") {
+// Memory can coarsen the frame past the request; the browser asks powers of two and maps a frame onto the positions it holds by its stride, so a memory-bound stride stays a power of two.
+TEST_CASE("PreviewDriver keeps a memory-bound frame stride a power of two") {
     struct Block { Block() { mm::platform::setTestMaxAllocBlock(32768 + 15000); } ~Block() { mm::platform::setTestMaxAllocBlock(0); } } block;   // room for about 5,000 points
     mm::GridLayout g;
     g.width = 200; g.height = 200; g.depth = 1;
     PreviewRig rig(&g);
     rig.serve(1);
 
-    CHECK(rig.cap.coordStride() == 4);       // stride 3 would fit too, but 3 divides no stride the browser asks
-    REQUIRE(rig.cap.frameStride() == 4);
+    REQUIRE(rig.cap.frameStride() == 4);     // stride 3 would fit too, but 3 is no stride the browser asks
     CHECK(rig.cap.frameCount() == 50 * 50);
 }
 
@@ -626,8 +477,7 @@ TEST_CASE("PreviewDriver gates the next frame on the buffered send draining (ada
     mm::platform::setTestNowMs(0);
 }
 
-// The drop count is the browser's one congestion signal, so it counts only frames the transport's turn left bytes of: a host loop slower than the request leaves frames waiting for the transport's turn, and coarsening those would not help.
-// Eight ticks of a 16x16 grid at full detail whose sends each take three transport turns; `refusing` says whether a turn leaves bytes.
+// Drops over eight full-detail ticks whose sends take three transport turns each; only a turn that left bytes (`refusing`) counts, since a slow host loop is no congestion.
 static int dropsOverEightTicks(bool refusing) {
     mm::GridLayout g; g.width = 16; g.height = 16; g.depth = 1;
     PreviewRig rig(&g);
@@ -647,6 +497,22 @@ TEST_CASE("a frame due while the last one waits for the transport's turn is not 
 
 TEST_CASE("a frame due after a transport turn left bytes of the last one is counted as a drop") {
     CHECK(dropsOverEightTicks(true) > 0);
+}
+
+// A table the client asked for holds the slot for its whole transfer; frames it delays are the refine's own cost, not congestion, or every refine to an uncached stride would be taken back.
+TEST_CASE("frames due while a requested table drains are not counted as drops") {
+    mm::GridLayout g; g.width = 16; g.height = 16; g.depth = 1;
+    PreviewRig rig(&g);
+    rig.cap.ask(1);
+    rig.cap.askTable();
+    rig.cap.bufferedDrains = 6;
+    rig.cap.refusing = true;                          // every transport turn leaves bytes
+    uint32_t t = 1000;
+    for (int i = 0; i < 20 && rig.cap.frameMsgs == 0; i++) { t += 100; mm::platform::setTestNowMs(t); rig.preview->tick(); }
+    mm::platform::setTestNowMs(0);
+    REQUIRE(rig.cap.coordMsgs == 1);
+    REQUIRE(rig.cap.frameMsgs == 1);
+    CHECK(rig.cap.frameDrops() == 0);
 }
 
 TEST_CASE("PreviewDriver cancels an in-flight buffered send on rebuild (resize safety)") {
@@ -734,22 +600,6 @@ TEST_CASE("A rig with no moving heads sends no aim message at all") {
     CHECK(rig.cap.lastFrame.empty());                      // and nothing reached the wire
 }
 
-// The table follows the requested stride, so a coarse first picture costs a coarse table: a large mapped layout's full table took 21 s from a 3 fps board over WiFi.
-TEST_CASE("PreviewDriver sends the table at the requested stride, as small as the frame") {
-    mm::GridLayout g;
-    g.width = 16; g.height = 16; g.depth = 1;
-    PreviewRig rig(&g);
-    rig.cap.ask(4);                                   // a slow link: 1/4
-    mm::platform::setTestNowMs(2000); rig.preview->tick();
-    mm::platform::setTestNowMs(0);
-    rig.produce();
-
-    CHECK(rig.cap.coordStride() == 4);
-    CHECK(rig.cap.coordCount() == 4 * 4);             // ceil(16/4) per axis
-    CHECK(rig.cap.frameStride() == 4);
-    CHECK(rig.cap.frameCount() == rig.cap.coordCount());
-}
-
 // The position cache is walked once per geometry, coarsest level first, so a stride change serves a prefix of it: re-walking a 135,200-light mapped layout stalled the board's render for 175 ms.
 TEST_CASE("PreviewDriver changes stride on a mapped layout without walking the layout") {
     struct CountingGrid : mm::GridLayout {
@@ -765,11 +615,12 @@ TEST_CASE("PreviewDriver changes stride on a mapped layout without walking the l
         rig.cap.ask(static_cast<uint8_t>(s));
         t += 100; mm::platform::setTestNowMs(t); rig.preview->tick();
         rig.cap.askTable();
-        t += 100; mm::platform::setTestNowMs(t); rig.preview->tick();
-        CHECK(rig.cap.coordStride() == s);
-        CHECK(rig.cap.coordCount() == (32 / s) * (32 / s));
-        CHECK(rig.cap.coordBodyLights() == static_cast<size_t>(rig.cap.coordCount()));
-        for (size_t k = 0; k < rig.cap.coordBodyLights(); k++) {   // the prefix holds exactly this stride's lights
+        t += 100; mm::platform::setTestNowMs(t); rig.preview->tick();   // the chunk
+        t += 100; mm::platform::setTestNowMs(t); rig.preview->tick();   // a frame at s
+        REQUIRE(rig.cap.frameStride() == s);
+        CHECK(rig.cap.frameCount() == (32 / s) * (32 / s));
+        REQUIRE(rig.cap.coordBodyLights() == 32u * 32u);
+        for (size_t k = 0; k < static_cast<size_t>(rig.cap.frameCount()); k++) {   // the list's prefix holds exactly this stride's lights
             CHECK(rig.cap.coordPos(k, 0) % s == 0);
             CHECK(rig.cap.coordPos(k, 1) % s == 0);
         }
@@ -803,7 +654,7 @@ TEST_CASE("PreviewDriver serves a new geometry at 1/8 until the client asks agai
     mm::platform::setTestNowMs(0);
 }
 
-// A small ring has no light on the stride-8 lattice, and a browser that gets no table learns no edge, so it would sit dark at the coarse start: the table comes at the coarsest stride that keeps a light.
+// A small ring has no light on the stride-8 lattice, so a frame at 1/8 would color nothing and the preview would sit dark at the coarse start: frames come at the coarsest stride that keeps a light.
 TEST_CASE("PreviewDriver serves a layout with no light on the asked lattice at a stride that keeps one") {
     mm::RingLayout ring;                              // 24 lights within 0..7, none at the origin
     PreviewRig rig(&ring);
@@ -812,10 +663,10 @@ TEST_CASE("PreviewDriver serves a layout with no light on the asked lattice at a
     for (uint32_t t = 2000; t <= 2400; t += 100) { mm::platform::setTestNowMs(t); rig.preview->tick(); }
     mm::platform::setTestNowMs(0);
     REQUIRE(rig.cap.coordMsgs > 0);
-    CHECK(rig.cap.coordCount() > 0);
-    CHECK(rig.cap.coordStride() < 8);
+    CHECK(rig.cap.coordTotal() == 24u);
     CHECK(rig.cap.frameMsgs > 0);
-    CHECK(rig.cap.frameCount() == rig.cap.coordCount());
+    CHECK(rig.cap.frameStride() < 8);
+    CHECK(rig.cap.frameCount() > 0);
 }
 
 // The cache is sized by a counting walk and filled by a second one; a layout whose walks place differently (a script drawing at random) must not write past a level's bucket.
@@ -847,11 +698,11 @@ TEST_CASE("PreviewDriver strides a mapped layout's colors without re-walking the
     mm::platform::setTestNowMs(0);
     rig.produce();
 
-    CHECK(rig.cap.coordStride() == 2);
     CHECK(rig.cap.frameStride() == 2);
     CHECK(rig.cap.coordBodyLights() == static_cast<size_t>(rig.cap.coordCount()));
-    // The header's count IS the body's: a mismatch is the bug this pins.
-    CHECK(rig.cap.frameCount() == rig.cap.coordCount());
+    // The header's count IS the body's, and a frame colors a prefix of the list: a mismatch is the bug this pins.
+    CHECK(rig.cap.frameCount() > 0);
+    CHECK(static_cast<uint32_t>(rig.cap.frameCount()) < rig.cap.coordTotal());
     CHECK(rig.cap.frameBodyLights() == rig.cap.frameCount());
 }
 
@@ -889,56 +740,4 @@ TEST_CASE("PreviewDriver skips out-of-range invalid layout coordinates") {
     rig.produce();
     CHECK(rig.cap.coordCount() == 2);
     CHECK(rig.cap.frameCount() == 2);
-}
-
-// The browser's path end to end: a client on /wsp asks for the table and frames, and both cross the real server whole, past 64 KiB.
-namespace {
-// What a client on /wsp receives for a layout after asking for the table and full-detail frames.
-struct LiveReceipt { std::string table, frame; };
-LiveReceipt receiveOverServer(mm::LayoutBase& layout) {
-    using namespace http_loopback;
-    mm::Scheduler s;
-    s.setup();
-    struct Server {
-        mm::HttpServerModule http;
-        explicit Server(mm::Scheduler& s) { http.setScheduler(&s); http.port = 18099; http.setup(); }
-        ~Server() { http.release(); }
-    } sv(s);
-    PreviewRig rig(&layout);
-    rig.preview->setBroadcaster(&sv.http);
-    WsClient c{sv.http, {}, {}};
-    if (!c.open(18099, "/wsp")) return {};
-    const uint8_t askTable[1] = {0x52};
-    const uint8_t askFrames[3] = {0x51, 1, 25};
-    if (!c.sendBinary(askTable, sizeof(askTable)) || !c.sendBinary(askFrames, sizeof(askFrames))) return {};
-    std::string table, frame;
-    std::vector<uint8_t> opcodes;
-    for (int i = 0; i < 3000 && frame.empty(); i++) {
-        rig.preview->tick();
-        const std::string m = c.message(opcodes, 1);
-        if (m.empty()) { mm::platform::delayMs(1); continue; }
-        if (static_cast<uint8_t>(m[0]) == 0x03) table = m;
-        if (static_cast<uint8_t>(m[0]) == 0x02) frame = m;
-    }
-    rig.preview->setBroadcaster(nullptr);
-    return {table, frame};
-}
-}  // namespace
-
-TEST_CASE("a mapped layout's table and frames past 64 KiB reach a client through the server") {
-    mm::PanelLayout panel;
-    panel.panelWidth = 160; panel.panelHeight = 160;   // snaked, so mapped: 153,600 bytes of positions
-    const LiveReceipt r = receiveOverServer(panel);
-    const size_t lights = 160 * 160;
-    REQUIRE(r.table.size() == CaptureBroadcaster::kCoordHeader + lights * 6);
-    CHECK(CaptureBroadcaster::u32le(std::vector<uint8_t>(r.table.begin(), r.table.begin() + 5), 1) == lights);
-    CHECK(r.frame.size() == 9 + lights * 3);
-}
-
-TEST_CASE("an identity-mapped grid's table is its header alone, and its frames past 64 KiB reach the client") {
-    mm::GridLayout g;
-    g.width = 160; g.height = 160; g.depth = 1;
-    const LiveReceipt r = receiveOverServer(g);
-    CHECK(r.table.size() == CaptureBroadcaster::kCoordHeader);
-    CHECK(r.frame.size() == 9 + 160 * 160 * 3);
 }

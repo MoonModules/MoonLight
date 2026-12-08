@@ -9,7 +9,7 @@ never sees AND masks problems the user does see. Both failure modes burned real 
 this tool.
 
 What it replicates from the real client (src/ui/app.js connectWs):
-  - reads binary frames (0x03 coord table, 0x02 RGB color) — see src/light/drivers/PreviewDriver.h;
+  - reads binary frames (0x03 list chunk, 0x02 RGB color) — see src/light/drivers/PreviewDriver.h;
   - sends a "ping" TEXT frame every 25 s (app.js heartbeat — Safari reaps idle sockets otherwise);
   - AUTO-RECONNECTS on close with 500ms→5s backoff (app.js ws.onclose → connectWs). The browser never
     gives up, so a momentary device-side close shows as a brief visual blip, not a frozen preview. A
@@ -158,8 +158,8 @@ def _measure_loop(host, seconds, grid):
                     color += 1
                 elif payload[0] == 0x03:
                     coord += 1
-                    if len(payload) >= 5:
-                        pts = struct.unpack("<I", payload[1:5])[0]
+                    if len(payload) >= 24:   # the layout's total lights, at offset 20 of the chunk header
+                        pts = struct.unpack("<I", payload[20:24])[0]
             backoff = 0.5                    # a session that ran to the deadline resets the backoff
         except Exception:
             # Closed/timeout → reconnect like the browser, after the same 500ms→5s backoff it applies

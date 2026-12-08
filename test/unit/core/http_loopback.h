@@ -166,7 +166,7 @@ struct WsClient {
             while (in.size() >= 2) {
                 size_t len = in[1] & 0x7F, hdr = 2;
                 if (len == 126) { if (in.size() < 4) break; len = (size_t(in[2]) << 8) | in[3]; hdr = 4; }
-                if (len == 127) {   // the 64-bit form a message of 64 KiB or more takes (RFC 6455 §5.2)
+                else if (len == 127) {   // the 64-bit form a message of 64 KiB or more takes (RFC 6455 §5.2)
                     if (in.size() < 10) break;
                     len = 0;
                     for (int k = 0; k < 8; k++) len = (len << 8) | in[2 + k];

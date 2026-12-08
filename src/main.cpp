@@ -220,7 +220,7 @@ void mm_main(const std::atomic<bool>& keepRunning, uint16_t httpPort) {
     auto* httpServer = static_cast<mm::HttpServerModule*>(top("HttpServerModule"));
     httpServer->port = httpPort;
     httpServer->setScheduler(&scheduler);
-    // PreviewDriver pushes the coordinate table and per-frame RGB to the HTTP server's WS broadcaster.
+    // PreviewDriver pushes the list chunks and per-frame RGB to the HTTP server's WS broadcaster.
     if (auto* preview = static_cast<mm::PreviewDriver*>(wired(drivers, "PreviewDriver"))) preview->setBroadcaster(httpServer);
 
     // Registration order matters, and the scheduler walks the roots in it each tick: @xref{why-registration-order-matters}.

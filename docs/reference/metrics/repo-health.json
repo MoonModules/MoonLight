@@ -1,7 +1,7 @@
 {
-  "commit": "1ec10da3b",
+  "commit": "813fe2f3a",
   "flash": {
-    "esp32": 2564272,
+    "esp32": 2565408,
     "esp32s31": 2887824,
     "qemu": 1383648,
     "host-macos": 3078928,
@@ -13,8 +13,8 @@
     "esp32-lite": 2444384,
     "esp32-rev1-lite": 2441664,
     "esp32p4rev1": 3038272,
-    "esp32s3-opi": 2663296,
-    "esp32s3-opi-oflash": 2663552,
+    "esp32s3-opi": 2664496,
+    "esp32s3-opi-oflash": 2664976,
     "esp32s3-qspi": 2656240,
     "esp32s3-qspi-lite": 2437136,
     "esp32p4rev3": 3014416
@@ -22,7 +22,7 @@
   "measured": {
     "esp32p4rev1-eth": "2026-11-18",
     "esp32s31": "2026-11-22",
-    "esp32": "2026-12-07",
+    "esp32": "2026-12-08",
     "esp32-pico": "2026-11-18",
     "esp32s3-n16r8": "2026-11-20",
     "esp32s3-n8r8": "2026-10-30",
@@ -758,8 +758,8 @@
       }
     },
     "host-macos": {
-      "tick_us": 17,
-      "fps": 58823,
+      "tick_us": 8,
+      "fps": 125000,
       "scenario_p50": {
         "Effects_pipeline_builds_and_renders": {
           "p50": 7,
@@ -799,11 +799,11 @@
     }
   },
   "loc": {
-    "core": 45656,
-    "light": 42165,
+    "core": 45657,
+    "light": 42213,
     "platform": 36148,
-    "ui": 16237,
-    "test": 112130,
+    "ui": 16282,
+    "test": 111931,
     "moondeck": 37106
   },
   "comments": {
@@ -812,7 +812,7 @@
       "ratio": 0.203
     },
     "light": {
-      "lines": 8775,
+      "lines": 8788,
       "ratio": 0.234
     },
     "platform": {
@@ -820,11 +820,11 @@
       "ratio": 0.203
     },
     "ui": {
-      "lines": 3888,
-      "ratio": 0.255
+      "lines": 3878,
+      "ratio": 0.253
     },
     "test": {
-      "lines": 9169,
+      "lines": 9148,
       "ratio": 0.094
     },
     "moondeck": {
@@ -833,12 +833,12 @@
     }
   },
   "tests": {
-    "cases": 4297,
+    "cases": 4295,
     "scenarios": 37
   },
   "docs": {
     "md_files": 138,
-    "md_lines": 22132,
+    "md_lines": 22124,
     "plans_files": 21,
     "backlog_lines": 3147,
     "lessons_lines": 464,
@@ -846,7 +846,7 @@
     "moonwalk_kb": 51
   },
   "complexity": {
-    "functions": 8295,
+    "functions": 8300,
     "over_threshold": 309,
     "worst_ccn": 130
   }

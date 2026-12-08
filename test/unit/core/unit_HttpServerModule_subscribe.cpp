@@ -623,8 +623,10 @@ TEST_CASE("a preview frame is backpressured only once a transport turn left byte
     REQUIRE(offerPreview(sv.http, body));
     CHECK_FALSE(sv.http.bufferedSendIdle());
     CHECK_FALSE(sv.http.bufferedSendBackpressured());   // armed, no turn yet
-    sv.http.tick20ms();                                  // the client stays idle, so the turn leaves bytes
+    // The client stays idle, so the frame cannot finish and a turn that reaches it leaves bytes; the first tick may not reach it (the Windows loop's timer).
+    for (int i = 0; i < 50 && !sv.http.bufferedSendBackpressured(); i++) sv.http.tick20ms();
     CHECK(sv.http.bufferedSendBackpressured());
+    CHECK_FALSE(sv.http.bufferedSendIdle());
     std::vector<uint8_t> opcodes;
     CHECK(c.message(opcodes, 200000).size() == body.size() + sizeof(kPreviewHead));
     CHECK(sv.http.bufferedSendIdle());

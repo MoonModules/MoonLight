@@ -2675,8 +2675,9 @@ void HttpServerModule::drainSends() {
                 if (was && !previewClients_[i].valid() && clientSink_) clientSink_->onClientGone(i);
             }
             finishPreviewFrame();
-            // Still active after its turn: the turn left bytes, which the producer reads as congestion.
-            if (previewFrame_.active) previewFrame_.backpressured = true;
+            // Bytes still due after its turn are the congestion the producer reads; a turn whose budget ended on the last byte left none.
+            for (const auto& s : previewSends_)
+                if (s.busy && s.headLeft + s.bodyLeft > 0) previewFrame_.backpressured = true;
         }
     }
     // Control clients and answers take turns from a rotating start, so the tick's time budget favors no slot.

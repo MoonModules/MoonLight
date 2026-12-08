@@ -21,18 +21,29 @@
 // full detail, correctly held. targetFps stays outside this function: it is the rate half of
 // the standing request, and rate and size meet only at the device's send slot.
 //
-// The fourth argument of nextPullState is the coarsest stride that still leaves 24 lights along
-// the long edge. Past that the sample is a few tiles, so the rate falls instead. A caller that
-// omits the argument leaves the cap at 64.
+// The fourth argument of nextPullState is the coarsest stride that still keeps 576 lights (24 by 24),
+// the same count for a strip, a panel or a cube. Past that the sample is a few tiles, so the rate
+// falls instead. A caller that omits the argument leaves the cap at 64.
 
 const START_STRIDE = 8;
-const DETAIL_ACROSS = 24;   // lights kept along the long edge; fewer and the preview stops resembling the grid
+const DETAIL_LIGHTS = 576;   // lights kept, 24 by 24; fewer and the preview stops resembling the layout
 
-/// Coarsest power-of-two stride that still leaves DETAIL_ACROSS lights along `edge`. An unknown edge keeps the link cap.
-export function detailStrideCap(edge) {
-    if (!(edge > 1)) return 64;
+/// The lights an identity-mapped box whose largest coordinates are bx, by, bz keeps at stride `s`, exactly.
+export function latticeCount(bx, by, bz, s) {
+    return (Math.floor(bx / s) + 1) * (Math.floor(by / s) + 1) * (Math.floor(bz / s) + 1);
+}
+
+/// The lights a mapped layout keeps at stride `s`, estimated from its table of `count` lights at `stride` over `dims` axes.
+export function estimateAt(count, stride, dims) {
+    const d = Math.max(1, Math.min(3, dims | 0));
+    return (s) => count * Math.pow(stride / s, d);
+}
+
+/// Coarsest power-of-two stride that still keeps DETAIL_LIGHTS, `countAt(s)` giving the lights at stride s. No table yet keeps the link cap.
+export function detailStrideCap(countAt) {
+    if (!countAt) return 64;
     let cap = 1;
-    while (cap < 64 && edge / (cap * 2) >= DETAIL_ACROSS) cap *= 2;
+    while (cap < 64 && countAt(cap * 2) >= DETAIL_LIGHTS) cap *= 2;
     return cap;
 }
 
@@ -47,12 +58,11 @@ export function initialPullState() {
     };
 }
 
-/// The finest power-of-two stride whose frame stays within `budget` lights, estimated from a table of `count` lights at `stride` over `dims` axes; never coarser than `stride`, since coarsening is the drop rule's job. A missing or hand-edited budget keeps `stride`.
-export function budgetStride(count, stride, dims, budget) {
+/// The finest power-of-two stride whose frame stays within `budget` lights, `countAt(s)` giving the lights at stride s; at most `stride`, since coarsening is the drop rule's job. A missing or hand-edited budget keeps `stride`.
+export function budgetStride(countAt, stride, budget) {
     const b = Number(budget);
-    if (!Number.isInteger(b) || b < 1 || !(count > 0) || !(stride >= 1)) return stride;
-    const d = Math.max(1, Math.min(3, dims | 0));
-    for (let s = 1; s < stride; s *= 2) if (count * Math.pow(stride / s, d) <= b) return s;
+    if (!Number.isInteger(b) || b < 1 || !countAt || !(stride >= 1)) return stride;
+    for (let s = 1; s < stride; s *= 2) if (countAt(s) <= b) return s;
     return stride;
 }
 
@@ -117,14 +127,13 @@ export function nextPullState(st, delivered, dropped, cap = 64) {
     return s;
 }
 
-// The table side: where each point sits, and which kept light colors it at a coarser stride.
+// The position side: where each light sits, and which frame color it takes at a coarser stride.
 
 /// An identity-mapped layer's points at `stride`, as the device walks them: z, then y, then x,
 /// every stride-th light of a box whose largest coordinates are bx, by, bz.
 export function identityPositions(bx, by, bz, stride) {
     const s = stride >= 1 ? stride : 1;
-    const cx = Math.floor(bx / s) + 1, cy = Math.floor(by / s) + 1, cz = Math.floor(bz / s) + 1;
-    const pos = new Uint16Array(cx * cy * cz * 3);
+    const pos = new Uint16Array(latticeCount(bx, by, bz, s) * 3);
     let at = 0;
     for (let z = 0; z <= bz; z += s)
         for (let y = 0; y <= by; y += s)
@@ -132,22 +141,61 @@ export function identityPositions(bx, by, bz, stride) {
     return pos;
 }
 
-/// The device keeps a light when x, y and z are all multiples of `stride`, in table order; every
-/// point takes the color of the kept light leading its block. A block whose leader holds no light,
-/// normal on a sparse layout, maps to UNMAPPED and draws dark rather than borrowing color 0.
+/// Where lattice point `k` of an identity frame at stride `s` sits in the full z, y, x list of a box whose largest coordinates are `box`.
+export function latticePointIndex(k, box, s) {
+    const cx = Math.floor(box.x / s) + 1, cy = Math.floor(box.y / s) + 1;
+    const x = (k % cx) * s, y = (Math.floor(k / cx) % cy) * s, z = Math.floor(k / (cx * cy)) * s;
+    return (z * (box.y + 1) + y) * (box.x + 1) + x;
+}
+
+/// A light with no kept light near it, or whose leader lies past the known positions, draws dark rather than borrowing color 0.
 export const UNMAPPED = 0xffffffff;
-export function blockLeaders(pos, n, stride) {
-    const slot = new Map();
-    let kept = 0;
-    for (let i = 0; i < n; i++) {
-        const x = pos[i * 3], y = pos[i * 3 + 1], z = pos[i * 3 + 2];
-        if (x % stride === 0 && y % stride === 0 && z % stride === 0) slot.set(x + "," + y + "," + z, kept++);
+
+/// Fresh leader state for a layout of `total` lights.
+export function newLeaders(total) {
+    return { map: new Uint32Array(total), stride: 0, count: -1, done: 0, slot: null };
+}
+
+/// Which frame color each of the first `known` positions takes, written to `L.map`. A frame at `stride` colors the
+/// first `count` positions of a mapped list (the device orders it coarsest level first), or the z, y, x lattice of an
+/// identity box whose largest coordinates are `box`; every other light takes the color of the kept light at the
+/// corner of its block, or on a sparse layout whose corner is empty, of the nearest kept corner of its cell, else of the cells around it.
+/// `L` keeps the work, so each new chunk costs only its own positions, and a frame costs one lookup per light.
+export function extendLeaders(L, pos, known, identity, box, stride, count) {
+    const s = stride >= 1 ? stride : 1;
+    if (L.stride !== s || L.count !== count) { L.stride = s; L.count = count; L.done = 0; L.slot = null; }
+    if (identity) {
+        const cx = Math.floor(box.x / s) + 1, cy = Math.floor(box.y / s) + 1;
+        for (let i = L.done; i < known; i++) {
+            const k = (Math.floor(pos[i * 3 + 2] / s) * cy + Math.floor(pos[i * 3 + 1] / s)) * cx + Math.floor(pos[i * 3] / s);
+            L.map[i] = k < count ? k : UNMAPPED;
+        }
+    } else {
+        // A kept light leads its own block; the prefix it lives in is known before any light past it.
+        const key = (x, y, z) => x + y * 65536 + z * 4294967296;
+        for (let i = L.done; i < known; i++) {
+            if (i < count) { L.map[i] = i; continue; }
+            if (!L.slot) {
+                L.slot = new Map();
+                for (let j = 0; j < count; j++) L.slot.set(key(pos[j * 3], pos[j * 3 + 1], pos[j * 3 + 2]), j);
+            }
+            const x = pos[i * 3], y = pos[i * 3 + 1], z = pos[i * 3 + 2];
+            const cx = x - x % s, cy = y - y % s, cz = z - z % s;
+            let k = L.slot.get(key(cx, cy, cz));
+            // An empty corner: the nearest kept corner of the light's own cell, else of the ring of cells around it.
+            for (let lo = 0, hi = 1; k === undefined && lo >= -1; lo--, hi++) {
+                let best = Infinity;
+                for (let a = lo; a <= hi; a++) for (let b = lo; b <= hi; b++) for (let c = lo; c <= hi; c++) {
+                    const qx = cx + a * s, qy = cy + b * s, qz = cz + c * s;
+                    if (qx < 0 || qy < 0 || qz < 0) continue;
+                    const j = L.slot.get(key(qx, qy, qz));
+                    if (j === undefined) continue;
+                    const d = (qx - x) ** 2 + (qy - y) ** 2 + (qz - z) ** 2;
+                    if (d < best) { best = d; k = j; }
+                }
+            }
+            L.map[i] = k === undefined ? UNMAPPED : k;
+        }
     }
-    const map = new Uint32Array(n);
-    for (let i = 0; i < n; i++) {
-        const x = pos[i * 3], y = pos[i * 3 + 1], z = pos[i * 3 + 2];
-        const k = slot.get((x - x % stride) + "," + (y - y % stride) + "," + (z - z % stride));
-        map[i] = k === undefined ? UNMAPPED : k;
-    }
-    return map;
+    L.done = Math.max(L.done, known);
 }

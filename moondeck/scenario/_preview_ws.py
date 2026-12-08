@@ -5,14 +5,13 @@ uv runs, with no third-party deps. Sibling-private helper like _observed.py.
 
 The device serves TWO WebSocket paths: `/ws` (control plane, JSON state) and `/wsp`
 (the lossy preview channel, binary only). This reader takes `/wsp`, so it sees
-PreviewDriver binary frames — 0x03 coordinate tables and 0x02 RGB frames
+PreviewDriver binary frames — 0x03 list chunks and 0x02 RGB frames
 (`[0x02][count u32 LE][stride u16 LE][epoch u8][drops u8][rgb x count]`, a 9-byte header, see
 src/light/drivers/PreviewDriver.h). This reader skips everything except 0x02.
 
-Two simplifications the firmware guarantees (HttpServerModule.cpp):
-- frames are never fragmented (broadcastBinary always sends FIN frames), so a
-  frame is fully described by its header;
-- payloads stay far below 64 KiB, so the 127 (u64) length form never occurs.
+One simplification the firmware guarantees (HttpServerModule.cpp): frames are never
+fragmented (every message is one FIN frame), so a frame is fully described by its header.
+A large layout's frame passes 64 KiB, which the 127 (u64) length form carries.
 We never send a data frame (server pushes unprompted), so no client-side
 masking is needed; closing the TCP socket is how a vanishing browser behaves
 and the server reaps it the same way.
@@ -90,8 +89,9 @@ class PreviewSocket:
         opcode = b0 & 0x0F
         length = b1 & 0x7F  # server→client frames are unmasked (mask bit 0)
         if length == 126:
-            ext = self._read_exact(2, deadline)
-            length = (ext[0] << 8) | ext[1]
+            length = int.from_bytes(self._read_exact(2, deadline), "big")
+        elif length == 127:
+            length = int.from_bytes(self._read_exact(8, deadline), "big")
         payload = self._read_exact(length, deadline)
         if opcode == 0x8:
             raise ConnectionError("WS close frame from device")
@@ -113,7 +113,7 @@ def wait_for_solid(host: str, rgb, tolerance: int = 0, min_match_pct: float = 10
             except TimeoutError:    # socket.timeout is an alias since Python 3.10
                 break
             if opcode != 0x2 or not payload or payload[0] != 0x02:
-                continue  # text/state frame or 0x03 coordinate table
+                continue  # text/state frame or 0x03 list chunk
             count = payload[1] | (payload[2] << 8) | (payload[3] << 16) | (payload[4] << 24)
             triples = payload[9:9 + count * 3]
             if count == 0 or len(triples) < count * 3:

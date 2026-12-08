@@ -4,7 +4,7 @@
 // Run: `node --test "test/js/**/*.test.mjs"`.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { nextPullState, initialPullState, budgetStride, nextBudget, resumePullState, detailStrideCap, identityPositions, blockLeaders, UNMAPPED } from "../../src/ui/preview-adapt.js";
+import { nextPullState, initialPullState, budgetStride, nextBudget, resumePullState, detailStrideCap, identityPositions, newLeaders, extendLeaders, UNMAPPED, latticePointIndex, latticeCount, estimateAt } from "../../src/ui/preview-adapt.js";
 
 // A link already refined to full detail: the starting point of the congestion tests.
 const fine = () => ({ ...initialPullState(), stride: 1 });
@@ -82,14 +82,20 @@ test("a first visit starts coarse: 1/8 detail, small enough for any link", () =>
 
 test("a reload of the same layout jumps from the coarse start to the detail the link carried", () => {
     // 64x64 at 1/8 is 64 lights; the link last carried the full 4,096.
-    assert.equal(budgetStride(64, 8, 2, 4096), 1);
+    assert.equal(budgetStride((s) => latticeCount(63, 63, 0, s), 8, 4096), 1);
+});
+
+test("an identity grid's budget counts its lattice exactly", () => {
+    // 65x65 keeps 81 at 1/8; the estimate would say 5,184 at full detail, the lattice says 4,225.
+    assert.equal(budgetStride((s) => latticeCount(64, 64, 0, s), 8, 4225), 1);
+    assert.equal(budgetStride(estimateAt(81, 8, 2), 8, 4225), 2);
 });
 
 test("a bigger layout stays as coarse as the link's light budget needs", () => {
     // 260x260x2 at 1/8 is 1,089 lights; a 4,096 budget fits 1/8 but not 1/4 (8,712 estimated over three axes).
-    assert.equal(budgetStride(1089, 8, 3, 4096), 8);
+    assert.equal(budgetStride(estimateAt(1089, 8, 3), 8, 4096), 8);
     // 384x256 at 1/8 is 1,536; 1/4 estimates 6,144, 1/2 24,576: a 10,000 budget lands on 1/4.
-    assert.equal(budgetStride(1536, 8, 2, 10000), 4);
+    assert.equal(budgetStride(estimateAt(1536, 8, 2), 8, 10000), 4);
 });
 
 test("a small layout at full detail keeps the budget a larger one earned", () => {
@@ -104,11 +110,11 @@ test("a clean window below full detail sets the budget to what the link carried"
 });
 
 test("a missing or hand-edited light budget keeps the coarse start", () => {
-    for (const b of [0, -5, 2.5, NaN, "abc", null]) assert.equal(budgetStride(64, 8, 2, b), 8, String(b));
+    for (const b of [0, -5, 2.5, NaN, "abc", null]) assert.equal(budgetStride(estimateAt(64, 8, 2), 8, b), 8, String(b));
 });
 
 test("the budget never coarsens: that stays the drop rule's job", () => {
-    assert.equal(budgetStride(5000, 8, 2, 100), 8);
+    assert.equal(budgetStride(estimateAt(5000, 8, 2), 8, 100), 8);
 });
 
 test("a healthy link refines from the coarse start to full detail and stays there", () => {
@@ -188,18 +194,15 @@ test("repeatedly failing refines back off exponentially and cap, so a borderline
     assert.deepEqual(waits, [4, 8, 16, 32, 32, 32]);  // 2x each failure, capped at 32
 });
 
-test("a large grid stops thinning once fewer than 24 lights would remain along its long edge", () => {
-    assert.equal(detailStrideCap(320), 8);     // 320/8 = 40 lights, 320/16 = 20
-    assert.equal(detailStrideCap(384), 16);    // 384×256 HUB75 wall: 384/16 = 24, not 12
-    assert.equal(detailStrideCap(1280), 32);   // 1280/32 = 40; 1280/64 = 20 would fall under the floor
-    assert.equal(detailStrideCap(16), 1);      // a small grid is already a picture at full detail
-    assert.equal(detailStrideCap(0), 64);      // unknown edge: the link cap, as before
-    for (const edge of [320, 384, 1280]) {
-        const cap = detailStrideCap(edge);
-        assert.ok(edge / cap >= 24, `edge ${edge} at stride ${cap} keeps ${edge / cap} lights`);
-    }
+test("a layout stops thinning once fewer than 576 lights would remain, strip, panel or cube alike", () => {
+    // From the 1/8 table each one arrives with: count lights at stride 8.
+    assert.equal(detailStrideCap((s) => latticeCount(383, 255, 0, s)), 8);   // 384x256 wall: 1,536 at 1/8, 384 at 1/16
+    assert.equal(detailStrideCap((s) => latticeCount(1919, 1079, 0, s)), 32);   // 1920x1080: 2,040 at 1/32, 510 at 1/64
+    assert.equal(detailStrideCap(estimateAt(5 * 5 * 5, 8, 3)), 4);   // a mapped 40x40x40 cube: 1,000 at 1/4, 125 at 1/8
+    assert.equal(detailStrideCap((s) => latticeCount(63, 63, 0, s)), 2);   // 64x64: 1,024 at 1/2, 256 at 1/4
+    assert.equal(detailStrideCap(null), 64);   // no table yet: the link cap, as before
     let s = { ...initialPullState(), stride: 8 };
-    for (let i = 0; i < 10; i++) s = nextPullState(s, 2, 20, detailStrideCap(320));
+    for (let i = 0; i < 10; i++) s = nextPullState(s, 2, 20, detailStrideCap((s) => latticeCount(383, 255, 0, s)));
     assert.equal(s.stride, 8);                 // heavy drops coarsen no further; the rate falls
     assert.equal(s.request, false);
 });
@@ -226,27 +229,79 @@ test("a held refine is forgiven: later congestion coarsens without extra backoff
 test("an identity-mapped table lists its lattice in the device's order, z then y then x", () => {
     const pos = identityPositions(4, 2, 0, 2);   // a 5x3 grid at stride 2: x 0, 2, 4 by y 0, 2
     assert.deepEqual([...pos], [0, 0, 0, 2, 0, 0, 4, 0, 0, 0, 2, 0, 2, 2, 0, 4, 2, 0]);
-    assert.equal(identityPositions(383, 255, 0, 16).length / 3, 24 * 16);   // a 384x256 wall at the detail floor
+    assert.equal(identityPositions(383, 255, 0, 16).length / 3, 24 * 16);   // a 384x256 wall at 1/16
 });
 
-test("a snaked grid at coarse detail colors each light from its own block, in wiring order", () => {
-    // A 4x2 panel wired snaked: row 0 left to right, row 1 right to left.
-    const pos = new Uint16Array([0,0,0, 1,0,0, 2,0,0, 3,0,0, 3,1,0, 2,1,0, 1,1,0, 0,1,0]);
-    const map = blockLeaders(pos, 8, 2);
-    // Kept at stride 2, in table order: (0,0) is color 0, (2,0) is color 1.
-    assert.deepEqual([...map], [0, 0, 1, 1, 1, 1, 0, 0]);
+// A 4x2 panel wired snaked, listed as the device's cache holds it: the coarsest level first, then the rest in wiring order.
+const SNAKED_4x2 = new Uint16Array([0,0,0, 2,0,0, 1,0,0, 3,0,0, 3,1,0, 2,1,0, 1,1,0, 0,1,0]);
+
+test("a mapped layout at coarse detail colors each light from the kept light leading its block", () => {
+    const L = newLeaders(8);
+    extendLeaders(L, SNAKED_4x2, 8, false, null, 2, 2);   // a 1/2 frame colors the first 2 positions
+    assert.deepEqual([...L.map], [0, 1, 0, 1, 1, 1, 0, 0]);
+});
+
+test("positions that arrive later take their color without redoing the ones before", () => {
+    const L = newLeaders(8);
+    extendLeaders(L, SNAKED_4x2, 1, false, null, 2, 2);   // one position known: it leads itself
+    assert.equal(L.map[0], 0);
+    extendLeaders(L, SNAKED_4x2, 8, false, null, 2, 2);   // the rest arrive
+    assert.deepEqual([...L.map], [0, 1, 0, 1, 1, 1, 0, 0]);
+    assert.equal(L.done, 8);
+});
+
+test("a new frame stride recolors every known light from the new blocks", () => {
+    const L = newLeaders(8);
+    extendLeaders(L, SNAKED_4x2, 8, false, null, 2, 2);
+    extendLeaders(L, SNAKED_4x2, 8, false, null, 1, 8);   // full detail: every light its own color
+    assert.deepEqual([...L.map], [0, 1, 2, 3, 4, 5, 6, 7]);
 });
 
 test("a wide mapped layout keeps every real column distinct, past 255", () => {
-    const n = 384;
-    const pos = new Uint16Array(n * 3);
-    for (let x = 0; x < n; x++) pos[x * 3] = x;
-    const map = blockLeaders(pos, n, 16);
-    assert.equal(Math.max(...map) + 1, 24);   // 24 kept columns, 0, 16, ... 368
-    for (let x = 0; x < n; x++) assert.equal(map[x], Math.floor(x / 16));
+    const pos = new Uint16Array(384 * 3);
+    let at = 0;
+    for (let x = 0; x < 384; x += 16) pos[at++ * 3] = x;                 // the 24 kept columns lead the list
+    for (let x = 0; x < 384; x++) if (x % 16) pos[at++ * 3] = x;
+    const L = newLeaders(384);
+    extendLeaders(L, pos, 384, false, null, 16, 24);
+    for (let i = 0; i < 384; i++) assert.equal(L.map[i], Math.floor(pos[i * 3] / 16));
 });
 
-test("a block whose leader holds no light draws dark", () => {
-    const pos = new Uint16Array([1,1,0, 2,2,0]);   // (0,0) is empty, so (1,1) has no leader at stride 2
-    assert.deepEqual([...blockLeaders(pos, 2, 2)], [UNMAPPED, 0]);
+test("a light whose block corner holds no light takes the nearest kept corner around it", () => {
+    // (0,0) is empty, so (1,1) borrows from (2,2), and (3,0) from (4,0), its nearer kept neighbor.
+    const pos = new Uint16Array([2,2,0, 4,0,0, 1,1,0, 3,0,0]);
+    const L = newLeaders(4);
+    extendLeaders(L, pos, 4, false, null, 2, 2);
+    assert.deepEqual([...L.map], [0, 1, 0, 1]);
+});
+
+test("a light with no kept light one block around draws dark", () => {
+    const pos = new Uint16Array([8,8,0, 1,1,0]);   // the only kept light is three blocks away at stride 2
+    const L = newLeaders(2);
+    extendLeaders(L, pos, 2, false, null, 2, 1);
+    assert.deepEqual([...L.map], [0, UNMAPPED]);
+});
+
+test("an identity grid colors every light from its block's lattice point, in the device's z, y, x order", () => {
+    const pos = identityPositions(3, 1, 0, 1);      // a 4x2 grid
+    const L = newLeaders(8);
+    extendLeaders(L, pos, 8, true, { x: 3, y: 1, z: 0 }, 2, 2);
+    assert.deepEqual([...L.map], [0, 0, 1, 1, 0, 0, 1, 1]);
+});
+
+test("an identity frame with fewer colors than its lattice draws the rest dark", () => {
+    const pos = identityPositions(3, 1, 0, 1);
+    const L = newLeaders(8);
+    extendLeaders(L, pos, 8, true, { x: 3, y: 1, z: 0 }, 2, 1);   // a stale frame: one color
+    assert.deepEqual([...L.map], [0, 0, UNMAPPED, UNMAPPED, 0, 0, UNMAPPED, UNMAPPED]);
+});
+
+test("an identity frame's lattice point names its light in the full list, z then y then x", () => {
+    const box = { x: 4, y: 2, z: 1 };                       // a 5x3x2 box: 15 lights per layer
+    const full = identityPositions(4, 2, 1, 1);
+    const lattice = identityPositions(4, 2, 1, 2);          // stride 2: x 0, 2, 4 by y 0, 2 by z 0
+    for (let k = 0; k < lattice.length / 3; k++) {
+        const i = latticePointIndex(k, box, 2);
+        assert.deepEqual([...full.slice(i * 3, i * 3 + 3)], [...lattice.slice(k * 3, k * 3 + 3)]);
+    }
 });
