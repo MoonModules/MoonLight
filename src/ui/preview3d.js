@@ -213,7 +213,7 @@ function initWebGL() {
     glMaxPointSize = (gl.getParameter(gl.ALIASED_POINT_SIZE_RANGE) || [1, 64])[1] || 64;
 
     glBuffer = gl.createBuffer();
-    vertsDirty_ = true;   // a new buffer holds nothing yet
+    vertsDirty_ = true;   // a new buffer starts empty
     glLocs = {
         aPos:      gl.getAttribLocation(glProgram,  "aPos"),
         aCol:      gl.getAttribLocation(glProgram,  "aCol"),
