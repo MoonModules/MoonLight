@@ -87,6 +87,8 @@ constexpr bool hasHdmiBridge = false;
 constexpr uint8_t hdmiDefaultMode = 0;
 /// False: no HDMI, so no desktop to cover.
 constexpr bool hasHdmiOwnScreen = false;
+/// False: the Teensy has no MIPI-DSI controller.
+constexpr bool hasDsi = false;
 /// No RTSP server.
 constexpr bool hasRtsp = false;
 /// No USB MIDI host.

@@ -157,6 +157,7 @@
 #include "light/drivers/NdiDriver.h"
 #include "light/drivers/HlsDriver.h"
 #include "light/drivers/HdmiDriver.h"
+#include "light/drivers/DsiDriver.h"
 #include "light/drivers/RtspDriver.h"
 #include "light/drivers/PreviewDriver.h"
 /// LED drivers are compiled in per chip, gated on the peripheral each one needs, so a board carries only the drivers its silicon can run: @xref{why-led-drivers-are-gated-by-the-preprocessor}.
@@ -382,6 +383,8 @@ void mm::registerModuleTypes() {
         mm::ModuleFactory::registerType<mm::RtspDriver>("RtspDriver", "light/drivers.md#rtsp");
     if constexpr (mm::platform::hasHdmi)
         mm::ModuleFactory::registerType<mm::HdmiDriver>("HdmiDriver", "light/drivers.md#hdmi");
+    if constexpr (mm::platform::hasDsi)
+        mm::ModuleFactory::registerType<mm::DsiDriver>("DsiDriver", "light/drivers.md#dsi");
     // Same firmware gate as the include above.
 #if defined(MM_PANEL_CARDS) || MM_LINKS_ALL_LED_DRIVERS
     if constexpr (mm::platform::hasRawEthernet)   // a panel card needs a raw socket, which Android withholds from an app

@@ -262,6 +262,7 @@ nav:
           - LightCrafter 16: reference/hardware/lightcrafter-16.md
           - MHC-WLED ESP32-P4 shield: reference/hardware/mhc-wled-esp32-p4-shield.md
           - Waveshare ESP32-P4-ETH: reference/hardware/esp32-p4-eth.md
+          - Guition JC8012P4A1: reference/hardware/guition-jc8012.md
           - Teensy 4.1: reference/hardware/teensy-4-1.md
           - NanoPi boards: reference/hardware/nanopi-boards.md
           - Light fixtures and DMX nodes: reference/hardware/light-fixtures.md

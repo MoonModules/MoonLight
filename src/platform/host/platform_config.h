@@ -124,6 +124,8 @@ constexpr bool hasHdmiOwnScreen = true;
 #else
 constexpr bool hasHdmiOwnScreen = false;
 #endif
+/// False: a computer has no MIPI-DSI glass. The host seam records frames for tests, and the picker does not offer the driver.
+constexpr bool hasDsi = false;
 
 /// False: a desk on the computer reaches the MIDI service through the browser.
 constexpr bool hasUsbMidiHost = false;

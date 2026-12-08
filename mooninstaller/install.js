@@ -1450,6 +1450,7 @@ document.addEventListener("DOMContentLoaded", () => {
         Audio:    m => /^Audio/.test(m.type || ""),
         MIDI:     m => m.type === "MidiService",
         HDMI:     m => m.type === "HdmiDriver",
+        DSI:      m => m.type === "DsiDriver",
       };
       function capActive(b, cap) {
         const test = CAP_MODULE[cap];

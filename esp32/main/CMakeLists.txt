@@ -43,6 +43,7 @@ idf_component_register(
         "../../src/platform/esp32/platform_esp32_es8311.cpp"
         "../../src/platform/esp32/platform_esp32_hdmi.cpp"
         "../../src/platform/esp32/platform_esp32_hdmi_modes.c"
+        "../../src/platform/esp32/platform_esp32_dsi.cpp"
     INCLUDE_DIRS
         "../../src"
         "../../src/platform/esp32"
