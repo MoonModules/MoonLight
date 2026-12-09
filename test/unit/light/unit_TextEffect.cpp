@@ -10,6 +10,7 @@
 #include "golden_frame.h"
 
 #include <chrono>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -265,13 +266,13 @@ TEST_CASE("TextEffect: a released effect's font menu still names its files") {
     s.text.release();
     CHECK(fontIndex(s.text, "bang.wbf") > 0);
     // The names live in the effect itself, so no release frees them.
-    const auto* lo = reinterpret_cast<const char*>(&s.text);
+    const auto lo = reinterpret_cast<uintptr_t>(&s.text);
     for (uint8_t i = 0; i < s.text.controls().count(); i++) {
         const ControlDescriptor& c = s.text.controls()[i];
         if (std::strcmp(c.name, "font") != 0) continue;
-        const char* name = reinterpret_cast<const char* const*>(c.aux)[fontIndex(s.text, "bang.wbf")];
-        CHECK(name >= lo);
-        CHECK(name < lo + sizeof(s.text));
+        const auto at = reinterpret_cast<uintptr_t>(reinterpret_cast<const char* const*>(c.aux)[fontIndex(s.text, "bang.wbf")]);
+        CHECK(at >= lo);
+        CHECK(at - lo < sizeof(s.text));
     }
     (void)root;
 }
@@ -294,6 +295,27 @@ TEST_CASE("TextEffect: the font menu lists /fonts") {
     // The 4x6 bang lights this same pixel, so a clear status is what shows the file opened.
     CHECK(s.text.status() == nullptr);
     CHECK(s.litAt(2, 0));
+    (void)root;
+}
+
+TEST_CASE("TextEffect: the font menu takes a file name up to 63 characters, sorted among the short ones, and warns of the longer one") {
+    FsRoot root;
+    Scene s(16, 8);
+    s.text.defineControls();
+    const std::string longName = std::string(59, 'a') + ".wbf";   // 63 characters
+    const std::string tooLong = std::string(60, 'b') + ".wbf";    // 64 characters: past a menu row
+    for (const char* name : {"zz.wbf", "bang.wbf"}) REQUIRE(platform::fsWriteAtomic((std::string("/fonts/") + name).c_str(), reinterpret_cast<const char*>(kBang), sizeof(kBang)));
+    REQUIRE(platform::fsWriteAtomic(("/fonts/" + longName).c_str(), reinterpret_cast<const char*>(kBang), sizeof(kBang)));
+    REQUIRE(platform::fsWriteAtomic(("/fonts/" + tooLong).c_str(), reinterpret_cast<const char*>(kBang), sizeof(kBang)));
+    s.text.onFileChanged("/fonts/bang.wbf");
+    CHECK(fontIndex(s.text, longName.c_str()) == 1);
+    CHECK(fontIndex(s.text, "bang.wbf") == 2);
+    CHECK(fontIndex(s.text, "zz.wbf") == 3);
+    CHECK(fontIndex(s.text, tooLong.c_str()) < 0);
+    s.text.prepare();
+    REQUIRE(s.text.status() != nullptr);
+    CHECK(std::string(s.text.status()).find("left out") != std::string::npos);
+    CHECK(s.text.severity() == mm::MoonModule::Severity::Warning);
     (void)root;
 }
 

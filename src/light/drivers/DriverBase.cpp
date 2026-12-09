@@ -4,6 +4,7 @@
 #include "core/module/Scheduler.h"   // the render rate, the pace of an output that keeps no count
 #include "platform/platform_heap.h"   // freeInternalHeap, internalFreeFloor: where the correction buffer goes
 
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 
@@ -65,6 +66,65 @@ void DriverBase::onListChanged(const MoonModule& owner) {
         rebuildCorrection(lastGlobalBrightness_);
 }
 
+DriverBase::CurrentLimit DriverBase::currentLimitFor(nrOfLightsType lights) const {
+    CurrentLimit c;
+    if (!limitsCurrent() || maxCurrent_ <= 0 || lightCurrent_ == 0 || lights == 0) return c;
+    const float perLight = lightCurrent_ * load();   // one light at full white, above its idle draw
+    const float available = static_cast<float>(maxCurrent_) - static_cast<float>(lights) * idleCurrent();
+    // A budget below the idle draw is not the supply's rating, since the lights idle whatever they show: the floor count comes from the budget alone.
+    const float spend = available > 0 ? available : static_cast<float>(maxCurrent_);
+    c.limit = std::min(1.0f, spend / (perLight * static_cast<float>(lights)));
+    if (c.limit < kLimitFloor) {
+        c.limit = kLimitFloor;
+        c.lit = static_cast<nrOfLightsType>(spend / (perLight * kLimitFloor));
+        c.verdict = LimitVerdict::Floor;
+    }
+    if (available <= 0) c.verdict = LimitVerdict::Idle;
+    return c;
+}
+
+void DriverBase::applyCurrentLimit(nrOfLightsType lights) {
+    const CurrentLimit c = currentLimitFor(lights);
+    limitVerdict_ = c.verdict;
+    litLights_ = c.lit;
+    maxWhite_ = static_cast<int8_t>(std::lround(c.limit * 100.0f));
+    // Rebaked only when the limit moved: a driver that dims by time takes it in its on-time, the rest in its table.
+    if (c.limit != limit_) {
+        limit_ = c.limit;
+        correction_.limit = dimsByTime() ? 1.0f : c.limit;
+        rampBrightness(lastGlobalBrightness_);
+    }
+    writeLimitLine(lights);
+}
+
+void DriverBase::writeLimitLine(nrOfLightsType lights) {
+    if (limitVerdict_ == LimitVerdict::None) { freeLimitLine(); return; }
+    if (!ensureLine(limitBuf_)) return;
+    // Tenths of an amp from integers, since a board's printf may carry no float.
+    const auto amps = [](uint32_t mA, unsigned& whole, unsigned& tenth) {
+        const uint32_t t = (mA + 50) / 100;
+        whole = static_cast<unsigned>(t / 10);
+        tenth = static_cast<unsigned>(t % 10);
+    };
+    unsigned bw, bt;
+    amps(static_cast<uint32_t>(maxCurrent_), bw, bt);
+    if (limitVerdict_ == LimitVerdict::Idle) {
+        unsigned iw, it;
+        amps(static_cast<uint32_t>(lights) * idleCurrent(), iw, it);
+        std::snprintf(limitBuf_, kFailBufLen, "maxCurrent %u.%u A is below the %u.%u A these lights idle at: set it to the supply's rating", bw, bt, iw, it);
+    } else {
+        std::snprintf(limitBuf_, kFailBufLen, "%u of %u lights lit: %u.%u A carries no more at 10%%, set maxCurrent to the supply's rating",
+                      static_cast<unsigned>(std::min(litLights_, lights)), static_cast<unsigned>(lights), bw, bt);
+    }
+}
+
+void DriverBase::freeLimitLine() {
+    if (!limitBuf_) return;
+    if (status() == limitBuf_) clearStatus();
+    platform::free(limitBuf_);
+    limitBuf_ = nullptr;
+}
+
 void DriverBase::release() {
     freeWire();          // the shared correction scratch: owned here, so no driver re-frees it
     correction_.lut16 = nullptr;   // the table goes with the module's scratch buffers below
@@ -72,6 +132,7 @@ void DriverBase::release() {
     correction_.gainLut16 = nullptr;
     correction_.resolveTables();   // back onto the curve, so no row points into a freed table
     clearFailBuf();
+    freeLimitLine();
     clearConfigErr();
     setConfigWarn(nullptr);
     MoonModule::release();
@@ -125,6 +186,15 @@ void DriverBase::defineCorrectionControls() {
     buildFixtureOptions();                        // fill fixtureOptions_ from the library, sync id and row
     controls_.addSelect("fixture", fixtureSel_, fixtureOptions_, fixtureOptionCount_);
     controls_.setPersistLabel(controls_.count() - 1);   // saved by name, so a longer or reordered library leaves it in place
+    if (limitsCurrent()) {
+        controls_.addControl("maxCurrent", maxCurrent_, 0, 1000000);
+        controls_.setUnit(controls_.count() - 1, "mA");
+        controls_.setNumberField(controls_.count() - 1);   // typed: a supply's rating is a number to read, not a slider position
+        controls_.addControl("lightCurrent", lightCurrent_, 1, 1000);
+        controls_.setUnit(controls_.count() - 1, "mA");
+        controls_.setAdvanced(controls_.count() - 1);
+        controls_.addReadOnlyInt("maxWhite", maxWhite_, "%");
+    }
     controls_.addSelect("whiteMode", whiteMode_, kWhiteModeOptions, kWhiteModeCount);
     // Hidden unless the referenced profile carries a channel there is something to synthesize for.
     auto* lib = FixtureProfilesModule::active();
@@ -216,9 +286,9 @@ void DriverBase::setConfigWarn(const char* warn) {
     }
 }
 
-char* DriverBase::failBufEnsure() {
-    if (!failBuf_) failBuf_ = static_cast<char*>(platform::alloc(kFailBufLen));
-    return failBuf_;
+char* DriverBase::ensureLine(char*& line) {
+    if (!line) line = static_cast<char*>(platform::alloc(kFailBufLen));
+    return line;
 }
 
 void DriverBase::clearFailBuf() {
@@ -231,6 +301,7 @@ void DriverBase::clearFailBuf() {
 
 void DriverBase::setDrivingInfo(unsigned driven, unsigned total, unsigned channels, const char* mode) {
     if (gainsDropped_) { setStatus(kNoGainMemory, Severity::Warning); return; }
+    if (showCurrentLimit()) return;
     if (char* buf = failBufEnsure()) {
         int n;
         if (channels > 1)

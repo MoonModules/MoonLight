@@ -114,8 +114,26 @@ public:
     /// Rebake only the brightness table for a level that moves every tick, the soft start, leaving the resolved profile as it is.
     void rampBrightness(uint8_t globalBrightness) MM_NONBLOCKING { correction_.rebuildBrightness(adoptBrightness(globalBrightness)); }
 
+    /// Whether this driver's lights draw a current worth a budget: every LED output, and no screen, stream or smart-light bridge.
+    virtual bool limitsCurrent() const { return drivesLights(); }
+    /// The share of its lights lit at once at full white: 1 for a strip, while a HUB75 panel lights one row in its scan.
+    virtual float load() const { return 1.0f; }
+    /// One light's draw while black, in mA, which the budget pays before any light: FastLED's power model counts 1 mA as an addressable LED's dark draw.
+    virtual uint16_t idleCurrent() const { return 1; }
+    /// Recompute the current limit for `lights`, the count the driver's prepare resolved, from the budget and the light's current.
+    void applyCurrentLimit(nrOfLightsType lights);
+    /// How many lights of the window are lit: every one unless the budget carries fewer at the floor; a driver sends black past it.
+    nrOfLightsType litLights() const MM_NONBLOCKING { return litLights_; }
+    /// The share of full white the limit allows, 1 when the budget carries every light at full white.
+    float currentLimit() const { return limit_; }
+    /// The lowest share of full white the limit goes to, keeping about 25 levels in an 8-bit table; a smaller budget lights fewer lights instead.
+    static constexpr float kLimitFloor = 0.1f;
+
     /// Clear every shared status string, so a stopped driver leaves nothing behind; the owner calls it before destroying the driver, since a base destructor cannot prevent the vptr race.
     void release() override;
+
+    /// Test-only: set the current budget as the card's control does, 0 for none, so a test of another behavior reads frames at full white.
+    void setMaxCurrentForTest(int32_t milliamps) { maxCurrent_ = milliamps; }
 
     /// Test-only: the driver's own Correction, mutable so a test can set a wiring directly.
     Correction& correctionForTest() { return correction_; }
@@ -263,6 +281,24 @@ protected:
         return std::strcmp(name, "fixture") == 0 || std::strcmp(name, "fixtureRef") == 0 || std::strcmp(name, "localBrightness") == 0
             || std::strcmp(name, "whiteMode") == 0 || std::strcmp(name, "curve") == 0;
     }
+    /// Whether `name` is one of the current limit's controls.
+    static bool isCurrentControl(const char* name) {
+        return std::strcmp(name, "maxCurrent") == 0 || std::strcmp(name, "lightCurrent") == 0;
+    }
+
+    /// The supply's rating less the board's own draw, in mA, per output; 0 for no limit.
+    int32_t maxCurrent_ = 2000;
+    /// One light at full white in mA: 60 is a WS2812B's 3 × 20; higher acts sooner.
+    uint16_t lightCurrent_ = 60;
+    /// The share of full white the limit allows, in percent, shown on the card.
+    int8_t maxWhite_ = 100;
+
+    /// Show the current limit's warning or error, when the budget lights fewer lights; true when it took the status. The line is written when the limit is applied, and a tick points the status at it.
+    bool showCurrentLimit() MM_NONBLOCKING {
+        if (limitVerdict_ == LimitVerdict::None || !limitBuf_) return false;
+        setStatus(limitBuf_, limitVerdict_ == LimitVerdict::Idle ? Severity::Error : Severity::Warning);
+        return true;
+    }
 
 private:
     /// Add the two window controls, which defineControls places after the correction block.
@@ -272,9 +308,32 @@ private:
     uint8_t adoptBrightness(uint8_t globalBrightness) MM_NONBLOCKING {
         lastGlobalBrightness_ = globalBrightness;
         effectiveBrightness_ = static_cast<uint8_t>((globalBrightness * localBrightness_) / 255);
-        // A driver that dims by on-time keeps full values in its table, so the colors keep every level.
+        // A driver that dims by on-time keeps full values in its table, so the colors keep every level, and takes the current limit in its time, a lit level staying at 1 or more.
+        if (dimsByTime() && effectiveBrightness_) effectiveBrightness_ = static_cast<uint8_t>(std::max(1.0f, effectiveBrightness_ * limit_ + 0.5f));
         return dimsByTime() ? 255 : effectiveBrightness_;
     }
+    /// Why the budget lights fewer lights than the window holds.
+    enum class LimitVerdict : uint8_t {
+        None,    ///< every light is lit
+        Floor,   ///< the budget carries fewer lights at the floor
+        Idle,    ///< the budget is below the lights' idle draw, so it cannot be the supply's rating
+    };
+    /// What the budget allows `lights`: the share of full white, how many are lit, and why fewer.
+    struct CurrentLimit {
+        float limit = 1.0f;   ///< the share of full white
+        nrOfLightsType lit = static_cast<nrOfLightsType>(~nrOfLightsType{0});   ///< every light unless the floor says fewer
+        LimitVerdict verdict = LimitVerdict::None;   ///< why fewer
+    };
+    /// The model: the idle draw first, then full white within what is left, the floor, then fewer lights.
+    CurrentLimit currentLimitFor(nrOfLightsType lights) const;
+    /// Write the verdict's status line for `lights` into limitBuf_, or free it when no verdict stands.
+    void writeLimitLine(nrOfLightsType lights);
+    void freeLimitLine();
+    LimitVerdict limitVerdict_ = LimitVerdict::None;
+    char* limitBuf_ = nullptr;   ///< the limit's status line, held while a verdict stands
+    nrOfLightsType litLights_ = static_cast<nrOfLightsType>(~nrOfLightsType{0});   ///< every light until a budget says otherwise
+    float limit_ = 1.0f;   ///< the share of full white the limit allows
+
     /// Borrowed pointers into the library's own name storage, which outlives the control list.
     const char* fixtureOptions_[FixtureProfilesModule::kMaxProfiles] = {};
     uint8_t fixtureOptionCount_ = 0;
@@ -301,6 +360,8 @@ protected:
     static bool isWindowControl(const char* name) {
         return std::strcmp(name, "start") == 0 || std::strcmp(name, "count") == 0;
     }
+    /// Whether `name` changes which lights a frame drives, the window or the current budget, which a driver's prepare derives with its status.
+    static bool isLightsControl(const char* name) { return isWindowControl(name) || isCurrentControl(name); }
 
     /// Resolve the window against a buffer, writing the clamped first light and the length.
     void windowSlice(nrOfLightsType bufN, nrOfLightsType& outStart,
@@ -319,8 +380,8 @@ protected:
     static constexpr const char* kNoGainMemory = "out of memory for the color balance, gains off";
     bool gainsDropped_ = false;
     char* failBuf_ = nullptr;
-    /// The status buffer size: the widest verdict is the loopback's worst case, which a narrower buffer clips.
-    static constexpr size_t kFailBufLen = 64;
+    /// The status buffer size: the widest verdict is the current limit's floor line, 111 bytes at its widest numbers.
+    static constexpr size_t kFailBufLen = 112;
 
     /// Show an error status and remember it, so clearConfigErr can later retract exactly this one.
     void setConfigErr(const char* err);
@@ -330,8 +391,10 @@ protected:
     void setConfigWarn(const char* warn);
 
     /// The status buffer, allocated on first use; null on an allocation failure, where the caller falls back to a literal status.
-    char* failBufEnsure();
+    char* failBufEnsure() { return ensureLine(failBuf_); }
     void clearFailBuf();
+    /// A status line of kFailBufLen bytes in `line`, allocated on first use; null on an allocation failure.
+    static char* ensureLine(char*& line);
 
     /// Show how many lights are driven, set last so an error or warning from earlier in the same parse still wins.
     void setDrivingInfo(unsigned driven, unsigned total, unsigned channels = 1,

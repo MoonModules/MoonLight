@@ -108,7 +108,7 @@ public:
     /// Which controls re-run the prepare sweep: the geometry, the window and the interface.
     bool affectsPrepare(const char* name) const override {
         return std::strcmp(name, "interface") == 0
-               || isWindowControl(name) || isCorrectionControl(name);
+               || isLightsControl(name) || isCorrectionControl(name);
     }
 
     /// Drop back to capture mode so a disabled driver holds no raw socket, then chain to the base.
@@ -213,13 +213,16 @@ public:
             const uint8_t srcCh = sourceBuffer_->channelsPerLight();
             uint8_t* dst = corrected_.data();
             if (frameLayoutChanged()) corrected_.clear();   // once per profile change: a channel with no role sends 0
-            for (nrOfLightsType i = 0; i < nLights; i++) {
+            const nrOfLightsType lit = std::min(nLights, litLights());   // the current budget's lights; the rest are sent black
+            for (nrOfLightsType i = 0; i < lit; i++) {
                 // srcCh carries a wide light's motion channels through, as NetworkSendDriver does.
                 correction_.apply(src + (winStart + i) * srcCh, dst + i * outCh, srcCh);
             }
+            if (lit < nLights) std::memset(dst + static_cast<size_t>(lit) * outCh, 0, static_cast<size_t>(nLights - lit) * outCh);
             data = dst;
             stride = outCh;
         } else {
+            if (currentLimit() < 1.0f) return;   // raw bytes would pass the current budget: the frame waits for the corrected buffer
             const uint8_t srcCh = sourceBuffer_->channelsPerLight();
             data = sourceBuffer_->data() + static_cast<size_t>(winStart) * srcCh;
             stride = srcCh;
@@ -367,7 +370,7 @@ public:
             mm::formatTo(statusBuf_, sizeof(statusBuf_), "%u Mbit - %u packets/s",
                           static_cast<unsigned>(mbps), static_cast<unsigned>(sent));
         }
-        setStatus(statusBuf_, Severity::Status);
+        if (!showCurrentLimit()) setStatus(statusBuf_, Severity::Status);
     }
 
     /// Test-only accessor for the corrected buffer, pinning the no-allocation contract.
@@ -397,6 +400,7 @@ private:
         if (!sourceBuffer_ || !effectivelyEnabled()) return;   // a driver that is off holds no frame
         nrOfLightsType winStart, n;
         windowSlice(sourceBuffer_->count(), winStart, n);
+        applyCurrentLimit(n);
         const uint8_t ch = correction_.outChannels;
         if (n == 0 || ch == 0) return;
         if (corrected_.count() >= n && corrected_.channelsPerLight() >= ch) return;

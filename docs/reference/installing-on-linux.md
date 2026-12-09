@@ -35,7 +35,7 @@ The package installs MoonLight as `moonlight.service` and starts it, so the mach
 
 ### HUB75 panels over GPIO on a Pi
 
-The Pi 3/4 GPIO output ([Raspberry Pi 3/4](hardware/hub75-panels.md#raspberry-pi-34-pi-gpio)) opens `/dev/mem` and asks for a realtime thread, which the packaged service, unprivileged with one capability, cannot do. A Pi 3 or 4 that drives panels this way takes an opt-in drop-in, `/etc/systemd/system/moonlight.service.d/hub75-gpio.conf`:
+The Pi 3/4 GPIO output ([Raspberry Pi 3/4](hardware/hub75-panels.md#raspberry-pi-34-pi-gpio)) opens `/dev/mem` and asks for a realtime thread, which the packaged service, unprivileged with one capability, cannot do. A Pi 5 drives panels through its PIO instead and needs no drop-in: the package gives the service user the node's group ([Access to the node](hardware/hub75-panels.md#access-to-the-node)). A Pi 3 or 4 that drives panels this way takes an opt-in drop-in, `/etc/systemd/system/moonlight.service.d/hub75-gpio.conf`:
 
 ```ini
 [Service]

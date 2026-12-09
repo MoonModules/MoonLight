@@ -187,6 +187,19 @@ TEST_CASE("GifSource decodes on the worker task, loops by clock, pauses, and ign
 
 namespace {
 
+// Two GIFs, a.gif and b.gif, so a kept selection shows by being the second.
+void writeTwoGifs(TempFs& fs) {
+    const uint8_t red[3] = {220, 0, 0};
+    fs.writeGif("/gifs/a.gif", makeSolidGif(4, 3, red, nullptr, 2));
+    fs.writeGif("/gifs/b.gif", makeSolidGif(4, 3, red, nullptr, 2));
+}
+
+// The service's `file` control, or nullptr.
+const mm::ControlDescriptor* fileControl(mm::PictureService& svc) {
+    const int i = controlIndex(svc, "file");
+    return i >= 0 ? &svc.controls()[static_cast<uint8_t>(i)] : nullptr;
+}
+
 // The service set to GIF, shown and prepared, as a layer playing it has it.
 mm::GifSource* playGif(mm::PictureService& svc) {
     REQUIRE(svc.selectSourceByName("gif"));
@@ -231,27 +244,42 @@ TEST_CASE("Static GIF with disposal 2 keeps its frame, frees decoder RAM, and pr
 // A disabled service is released and keeps its card: the file menu names the picked file, kept past the list, so the state saves it and enabling plays it again.
 TEST_CASE("a disabled GIF service's file menu holds the picked file alone, and enabling it again plays that file") {
     TempFs fs;
-    const uint8_t red[3] = {220, 0, 0};
-    fs.writeGif("/gifs/a.gif", makeSolidGif(4, 3, red, nullptr, 2));
-    fs.writeGif("/gifs/b.gif", makeSolidGif(4, 3, red, nullptr, 2));
+    writeTwoGifs(fs);
     mm::PictureService svc;
     auto* gif = playGif(svc);
     REQUIRE(gif->scannedFileCount() == 2);
     gif->setFileIndexForTest(1);
     svc.setEnabled(false);
     svc.applyState();   // a disabled module is released
-    bool sawFile = false;
-    for (uint8_t i = 0; i < svc.controls().count(); i++) {
-        const mm::ControlDescriptor& c = svc.controls()[i];
-        if (std::strcmp(c.name, "file") != 0) continue;
-        sawFile = true;
-        auto* opts = reinterpret_cast<const char* const*>(c.aux);
-        REQUIRE(c.max == 1);
-        CHECK(std::strcmp(opts[0], "/gifs/b.gif") == 0);   // the label the state persists
-    }
-    CHECK(sawFile);
+    const mm::ControlDescriptor* file = fileControl(svc);
+    REQUIRE(file != nullptr);
+    CHECK(file->type == mm::ControlType::Text);
+    CHECK(file->readonly);
+    CHECK(std::strcmp(static_cast<const char*>(file->ptr), "/gifs/b.gif") == 0);   // the path the state persists
     svc.setEnabled(true);
     svc.applyState();
+    REQUIRE(gif->scannedFileCount() == 2);
+    CHECK(std::strcmp(gif->scannedFile(gif->fileIndex()), "/gifs/b.gif") == 0);
+    svc.release();
+}
+
+// A device that boots with its GIF service disabled loads the saved file into the released list's control, and enabling plays that file.
+TEST_CASE("a GIF service disabled at boot keeps its saved file, and enabling it plays that file") {
+    TempFs fs;
+    writeTwoGifs(fs);
+    mm::PictureService svc;
+    REQUIRE(svc.selectSourceByName("gif"));
+    svc.setEnabled(false);
+    svc.defineControls();
+    const mm::ControlDescriptor* file = fileControl(svc);
+    REQUIRE(file != nullptr);
+    CHECK(mm::applyControlValue(*file, "{\"file\":\"/gifs/b.gif\"}", "file", mm::ApplyPolicy::Clamp) == mm::ApplyResult::Ok);
+    svc.setEnabled(true);
+    svc.setShownForTest(true);
+    svc.applyState();
+    svc.prepare();
+    auto* gif = static_cast<mm::GifSource*>(svc.activeSourceForTest());
+    REQUIRE(gif != nullptr);
     REQUIRE(gif->scannedFileCount() == 2);
     CHECK(std::strcmp(gif->scannedFile(gif->fileIndex()), "/gifs/b.gif") == 0);
     svc.release();

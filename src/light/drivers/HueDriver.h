@@ -63,8 +63,7 @@ public:
     void onControlChanged(const char* controlName) override {
         if (controlName && std::strcmp(controlName, "pair") == 0) {
             pairTicksLeft_ = kPairWindowTicks;   // begin: poll the bridge for ~30 s on tick1s
-            std::snprintf(statusBuf_, sizeof(statusBuf_), "pairing: press the bridge button");
-            setStatus(statusBuf_);
+            setStatus("pairing: press the bridge button");
         } else if (controlName &&
                    (std::strcmp(controlName, "bridgeIp") == 0 || std::strcmp(controlName, "appKey") == 0)) {
             resetLightCache();   // re-fetch the light list + groups for the new bridge/key
@@ -238,8 +237,6 @@ private:
     int      pairTicksLeft_ = 0;
     /// Counts tick1s ticks toward kReportEverySec, for the periodic DevicesModule announce.
     uint16_t reportTick_ = 0;
-    /// The status line shown on the driver's card; refreshStatus() rewrites it in place.
-    char     statusBuf_[40] = "unpaired";
     // Grow-and-retry from a small first try, and heap-allocated: an inline member would overflow.
     static constexpr size_t kLightsBufInitial = 2048;
     static constexpr size_t kLightsBufMax     = 16384;
@@ -279,17 +276,19 @@ private:
 
     /// Rebuild the status line: the pairing state, and the light count as driven of total.
     void refreshStatus() {
-        if (!appKey[0]) std::snprintf(statusBuf_, sizeof(statusBuf_), "unpaired");
-        else if (!lightCount_) std::snprintf(statusBuf_, sizeof(statusBuf_), "paired");
-        else if (drivenLightCount_ < lightCount_)
-            std::snprintf(statusBuf_, sizeof(statusBuf_), "paired, %u-%u lights", drivenLightCount_, lightCount_);
-        else std::snprintf(statusBuf_, sizeof(statusBuf_), "paired, %u lights", lightCount_);
-        setStatus(statusBuf_);
+        if (!appKey[0]) { setStatus("unpaired"); return; }
+        char* buf = lightCount_ ? failBufEnsure() : nullptr;   // the driver's status buffer, on the heap while a count is shown
+        if (!buf) setStatus("paired");
+        else {
+            if (drivenLightCount_ < lightCount_) std::snprintf(buf, kFailBufLen, "paired, %u-%u lights", drivenLightCount_, lightCount_);
+            else std::snprintf(buf, kFailBufLen, "paired, %u lights", lightCount_);
+            setStatus(buf);
+        }
     }
 
     /// One pairing attempt, keeping the app key if the link button has been pressed.
     void pollPairing() {
-        if (!haveBridge()) { pairTicksLeft_ = 0; mm::formatTo(statusBuf_, sizeof(statusBuf_), "set bridge IP first"); setStatus(statusBuf_); return; }
+        if (!haveBridge()) { pairTicksLeft_ = 0; setStatus("set bridge IP first"); return; }
         char host[16]; bridgeStr(host);
         // Headers and body share one buffer, and the bridge's headers alone run ~700 bytes.
         char resp[1024];
@@ -312,10 +311,7 @@ private:
             }
         }
         // "link button not pressed" → keep polling until the window elapses.
-        if (--pairTicksLeft_ <= 0) {
-            std::snprintf(statusBuf_, sizeof(statusBuf_), "pairing timed out");
-            setStatus(statusBuf_);
-        }
+        if (--pairTicksLeft_ <= 0) setStatus("pairing timed out");
     }
 
     /// Drop the learned light list + room list + push cache so tick1s re-fetches (bridge/key change).

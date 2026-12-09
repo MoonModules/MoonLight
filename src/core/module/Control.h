@@ -259,8 +259,8 @@ public:
     /// Bind an index as a palette dropdown, whose options carry their own swatch colors.
     void addPalette(const char* name, uint8_t& var, PaletteOptionsFn optionsFn, uint8_t optionCount);
 
-    /// Bind an index as a dropdown over the options array the caller owns.
-    void addSelect(const char* name, uint8_t& var, const char* const* options, uint8_t optionCount);
+    /// Bind an index as a dropdown over the options array the caller owns. With `optionsUnit` the array holds the unit one entry past the last option, which the UI draws after the field; given with the add, it lands on this Select alone.
+    void addSelect(const char* name, uint8_t& var, const char* const* options, uint8_t optionCount, bool optionsUnit = false);
 
     /// Bind a value as a progress bar against a total, both counted in `unit`.
     void addProgress(const char* name, uint32_t& var, uint32_t total, ProgressUnit unit = ProgressUnit::Bytes);
@@ -314,7 +314,7 @@ public:
     /// Render a numeric as a hexadecimal number input, as `0x18`.
     void setHexField(uint8_t i);
 
-    /// Give a numeric or a Select its unit, a flash literal such as "ms", which the UI draws after the field: the name stays the quantity. A Select's unit is the entry after its last option: its array holds one more, which the call marks.
+    /// Give a numeric its unit, a flash literal such as "ms", which the UI draws after the field: the name stays the quantity. A Select names its unit with addSelect.
     void setUnit(uint8_t i, const char* unit);
 
     /// Persist a Select by its label, for options enumerated fresh each boot.

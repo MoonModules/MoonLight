@@ -89,6 +89,8 @@ protected:
 private:
     /// Effective scan rate: explicit override when chosen, else rows / 2 (@xref{scan-rate|scan rate}).
     uint8_t scanRate() const { return owner_->resolvedScan(panelRows()); }
+    /// The scan rate the panel runs at.
+    uint8_t scan() const override { return scanRate(); }
 };
 
 } // namespace mm

@@ -60,6 +60,8 @@ struct CorrectionData {
     uint16_t* gainLut16 = nullptr;
     /// Which curve the brightness rebuild fills through; a driver's setting, not a global one.
     Curve curve = Curve::Cie;
+    /// The current limit: the share of full white this output may emit, applied after the curve beside the gain, so the current follows it whatever the curve.
+    float limit = 1.0f;
     /// Output byte position of the red role; each color role's position is recomputed from the role array.
     uint8_t offRed = 1;
     /// Output byte position of the green role.
@@ -128,11 +130,11 @@ struct Correction : CorrectionData {
         return gainRed != 255 || gainGreen != 255 || gainBlue != 255 || gainWhite != 255;
     }
 
-    /// Refresh the brightness LUT alone, leaving the channel offsets untouched; order is the design: brightness is a linear pre-scale, the curve lands next, and the gain last, on emitted light.
+    /// Refresh the brightness LUT alone, leaving the channel offsets untouched; order is the design: brightness is a linear pre-scale, the curve lands next, then the current limit and the gain, on emitted light.
     void rebuildBrightness(uint8_t brightness) MM_NONBLOCKING {
         const uint8_t gain[kGainRows] = {gainRed, gainGreen, gainBlue, gainWhite};
         for (int v = 0; v < 256; v++) {
-            const float out = shape(static_cast<float>(v) * brightness / 255.0f);   // scale first, then curve
+            const float out = shape(static_cast<float>(v) * brightness / 255.0f) * limit;   // scale first, then curve, then the limit
             const bool lit = v > 0 && brightness > 0;
             briLut[v] = static_cast<uint8_t>(quantize(out, 255, lit));
             if (wantsTable() && lut16) lut16[v] = static_cast<uint16_t>(quantize(out * 257.0f, 65535, lit));   // 255 * 257 = 65535

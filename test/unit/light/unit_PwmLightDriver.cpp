@@ -115,6 +115,21 @@ TEST_CASE("pins past the last whole light idle and the status says so") {
     CHECK(std::strstr(rig.d.status(), "idle") != nullptr);
 }
 
+// A budget that carries fewer lights than the pins make lights the first ones and leaves the rest dark, and says so.
+TEST_CASE("the lights past the current budget's stay dark, and the status names how many it carries") {
+    Rig rig("10,11,12,13,14,15,16,17,18", 3, kRGB, 3);
+    rig.d.setMaxCurrentForTest(9);   // 3 lights idle at 3 mA, which leaves 6: one light at a tenth of 60 mA
+    rig.d.applyState();
+    REQUIRE(rig.d.litLights() == 1);
+    REQUIRE(rig.d.status() != nullptr);
+    CHECK(std::strstr(rig.d.status(), "1 of 3 lights lit") != nullptr);
+    for (mm::nrOfLightsType i = 0; i < 3; i++) rig.light(i, 255, 255, 255);
+    rig.d.tick();
+    CHECK(rig.duty(0) > 0);
+    CHECK(rig.duty(0) < rig.d.maxDutyForTest());   // at the limit
+    for (uint8_t out = 3; out < 9; out++) CHECK(rig.duty(out) == 0);
+}
+
 // The chip has a fixed number of channels, and asking for more is an error rather than a silent truncation.
 TEST_CASE("more pins than the chip has channels is an error") {
     Rig rig("0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16", 5, kRGB, 3);

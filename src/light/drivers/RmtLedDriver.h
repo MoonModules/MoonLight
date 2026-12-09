@@ -117,7 +117,7 @@ public:
             || std::strcmp(name, "t1h") == 0 || std::strcmp(name, "period") == 0
             // Not to rebuild: only a prepare sweep re-runs defineControls, which shows the pins.
             || std::strcmp(name, "loopbackTest") == 0
-            || isWindowControl(name);
+            || isLightsControl(name);
     }
 
     /// React to a control change off the render loop, in the API handler context, re-running the loopback while its mode is on; a blocking self-test is fine there.
@@ -205,9 +205,11 @@ public:
         const uint8_t srcCh = sourceBuffer_->channelsPerLight();
         // The bit expansion happens on the way out, so this buffer is outCh bytes per light.
         if (frameLayoutChanged()) std::memset(frame_, 0, frameCap_);   // once per profile change: a channel with no role sends 0
-        for (nrOfLightsType i = 0; i < n; i++) {
+        const nrOfLightsType lit = std::min(n, litLights());   // the current budget's lights; the rest are sent black
+        for (nrOfLightsType i = 0; i < lit; i++) {
             correction_.apply(src + (winStart_ + i) * srcCh, frame_ + static_cast<size_t>(i) * outCh, srcCh);
         }
+        if (lit < n) std::memset(frame_ + static_cast<size_t>(lit) * outCh, 0, static_cast<size_t>(n - lit) * outCh);
         // Start every pin before waiting on any, so the tick costs the longest strand not the sum.
         const size_t bytesPerLight = static_cast<size_t>(outCh);
         bool started[kMaxPins] = {};
@@ -370,6 +372,7 @@ private:
             off += static_cast<size_t>(pinCounts_[i]) * outCh;   // BYTES: frame_ holds wire bytes
             txLightCount_ = static_cast<nrOfLightsType>(txLightCount_ + pinCounts_[i]);
         }
+        applyCurrentLimit(std::min(txLightCount_, winLen_));
         clearConfigErr();
         // A clamp is a Warning, not an idling error: the output still runs, so it says so.
         setConfigWarn(warn);

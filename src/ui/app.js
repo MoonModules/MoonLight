@@ -2710,8 +2710,23 @@ function renderEmojiTags(el, list) {
 // paths (renderCards's initial build + updateModuleControls's WS live-patch) so they agree.
 function controlRendersGenerically(mod, ctrl) {
     if (ctrl.hidden) return false;
-    if ((ctrl.minMode | 0) > uiMode()) return false;   // above the reader's mode
-    return true;
+    return (ctrl.minMode | 0) <= uiMode() || controlHeld(mod, ctrl);
+}
+
+// A control above the reader's mode that holds a value other than its type's default: a setting made in a higher mode keeps its value
+// when the mode drops, so the lower mode shows it read-only, and the reader sees why the device behaves as it does.
+function controlHeld(mod, ctrl) {
+    if ((ctrl.minMode | 0) <= uiMode()) return false;
+    const def = defaultFor(mod.type, ctrl.name, ctrl);
+    return def !== undefined && !controlValuesEqual(ctrl, def);
+}
+
+// A held control's value as the reader reads it: a choice by its option, a switch as on or off, a number with its unit.
+function heldText(ctrl) {
+    if (ctrl.type === "bool") return ctrl.value ? "on" : "off";
+    const unit = ctrl.unit ? " " + ctrl.unit : "";
+    if (ctrl.type === "select" && typeof ctrl.value === "number") return String((ctrl.options || [])[ctrl.value] ?? ctrl.value) + unit;
+    return String(ctrl.value ?? "") + (typeof ctrl.value === "number" ? unit : "");
 }
 
 // `write` is where an edit goes: the module's control by default, or a list row's field, so a row field is the same control with the same behavior.
@@ -2731,6 +2746,11 @@ function createControl(moduleName, moduleType, ctrl, writeTo = (name, value) => 
     } else if ((ctrl.minMode | 0) >= 2) {
         row.classList.add("control-developer");
         row.title = "Developer mode control";
+    }
+    // A control rendering above the reader's mode is held (controlRendersGenerically): its value as a readout, which its own mode edits.
+    if ((ctrl.minMode | 0) > uiMode()) {
+        row.title += ", read-only here: it holds a value other than its default";
+        ctrl = { ...ctrl, type: "display", value: heldText(ctrl), readonly: true, displayStrip: false, fader: false, encoder: false, switchRow: false };
     }
     // A switch-row control renders as a strip like an encoder or fader, so switch N sits in the
     // same column as encoder N and fader N: a surface reads down a channel, not across a list.
@@ -5021,6 +5041,15 @@ function updateModuleControls(mod) {
         // landed. The read-only types (display/display-int/time/progress) and the
         // composite `list` aren't in this set: they always reflect the latest push.
         if (userActive && EDITABLE_CONTROL_TYPES.has(ctrl.type)) continue;
+        // A held control is a readout whatever its type, so its text is what changes.
+        if (controlHeld(mod, ctrl)) {
+            // The display's two shapes: a url value renders as a link.
+            const link = queryByName(`a.control-url[data-mid="${cssEscape(mid)}"][data-key="${k}"]`, "data-mid", mid);
+            const span = queryByName(`span.display[data-mid="${cssEscape(mid)}"][data-key="${k}"]`, "data-mid", mid);
+            if (link) setUrlDisplay(link, heldText(ctrl));
+            else if (span) setText(span, heldText(ctrl));
+            continue;
+        }
 
         switch (ctrl.type) {
             case "uint8":

@@ -505,7 +505,7 @@
   "PanelsLayout": {
    "line": "An M × N grid of matrix panels, tiled into one large display for a video wall.",
    "summary": "The wiring is two walks, each set on its own: an outer one over the panel grid and an inner one over each panel's lights, as [Panel](https://moonmodules.org/MoonLight/moonmodules/light/layouts.html#panel) wires one.",
-   "attribution": "[Boustrophedon](https://moonmodules.org/MoonLight/reference/attributions.html#boustrophedon)",
+   "attribution": "[Boustrophedon](https://moonmodules.org/MoonLight/reference/attributions.html#boustrophedon), [mrcodetastic](https://moonmodules.org/MoonLight/reference/attributions.html#mrcodetastic)",
    "guide": [
     {
      "title": "Reading the panel order off your wall",
@@ -4150,6 +4150,15 @@
      "line": "The fixture profile applied per light, for channel order and white.",
      "more": "A reorder or a reboot keeps it. After renaming the profile, re-pick it: the next reboot falls back to the default."
     },
+    "maxCurrent": {
+     "line": "The supply's rating less the board's own draw, in mA, per output; 0 for no limit."
+    },
+    "lightCurrent": {
+     "line": "One light at full white in mA: 60 is a WS2812B's 3 × 20; higher acts sooner."
+    },
+    "maxWhite": {
+     "line": "The share of full white the limit allows, in percent, shown on the card."
+    },
     "whiteMode": {
      "line": "How the white channel is derived, shown when the profile carries one."
     },
@@ -4625,6 +4634,15 @@
      "line": "The fixture profile applied per light, for channel order and white.",
      "more": "A reorder or a reboot keeps it. After renaming the profile, re-pick it: the next reboot falls back to the default."
     },
+    "maxCurrent": {
+     "line": "The supply's rating less the board's own draw, in mA, per output; 0 for no limit."
+    },
+    "lightCurrent": {
+     "line": "One light at full white in mA: 60 is a WS2812B's 3 × 20; higher acts sooner."
+    },
+    "maxWhite": {
+     "line": "The share of full white the limit allows, in percent, shown on the card."
+    },
     "whiteMode": {
      "line": "How the white channel is derived, shown when the profile carries one."
     },
@@ -4662,7 +4680,7 @@
   },
   "Hub75Driver": {
    "line": "Drives HUB75 LED panels straight from the board's own pins, with no receiving card in between.",
-   "summary": "The sibling of [PanelCard](https://moonmodules.org/MoonLight/moonmodules/light/drivers.html#panelcard), which drives the same panels over Ethernet. A [MoonHub75](https://moonmodules.org/projects/hardware/#moonhub75-pcb) runs a 64x64 1/32-scan panel at 6-bit and 1,508 Hz; larger walls wait on reports.",
+   "summary": "The sibling of [PanelCard](https://moonmodules.org/MoonLight/moonmodules/light/drivers.html#panelcard), which drives the same panels over Ethernet. A [MoonHub75](https://moonmodules.org/projects/hardware/#moonhub75-pcb) runs a 64x64 1/32-scan panel at 6-bit and 1,627 Hz; larger walls wait on reports.",
    "attribution": "[LostHope](https://moonmodules.org/MoonLight/reference/attributions.html#soren), [Delphium](https://moonmodules.org/MoonLight/reference/attributions.html#delphium), [RobWomp](https://moonmodules.org/MoonLight/reference/attributions.html#robwomp), [mrcodetastic](https://moonmodules.org/MoonLight/reference/attributions.html#mrcodetastic), [hzeller](https://moonmodules.org/MoonLight/reference/attributions.html#hzeller), [ESPHome](https://moonmodules.org/MoonLight/reference/attributions.html#esphome), [Adafruit](https://moonmodules.org/MoonLight/reference/attributions.html#adafruit), [Waveshare](https://moonmodules.org/MoonLight/reference/attributions.html#waveshare)",
    "guide": [
     {
@@ -4681,6 +4699,15 @@
     "fixture": {
      "line": "The fixture profile applied per light, for channel order and white.",
      "more": "A reorder or a reboot keeps it. After renaming the profile, re-pick it: the next reboot falls back to the default."
+    },
+    "maxCurrent": {
+     "line": "The supply's rating less the board's own draw, in mA, per output; 0 for no limit."
+    },
+    "lightCurrent": {
+     "line": "One light at full white in mA: 60 is a WS2812B's 3 × 20; higher acts sooner."
+    },
+    "maxWhite": {
+     "line": "The share of full white the limit allows, in percent, shown on the card."
     },
     "whiteMode": {
      "line": "How the white channel is derived, shown when the profile carries one."
@@ -4763,6 +4790,15 @@
      "line": "The fixture profile applied per light, for channel order and white.",
      "more": "A reorder or a reboot keeps it. After renaming the profile, re-pick it: the next reboot falls back to the default."
     },
+    "maxCurrent": {
+     "line": "The supply's rating less the board's own draw, in mA, per output; 0 for no limit."
+    },
+    "lightCurrent": {
+     "line": "One light at full white in mA: 60 is a WS2812B's 3 × 20; higher acts sooner."
+    },
+    "maxWhite": {
+     "line": "The share of full white the limit allows, in percent, shown on the card."
+    },
     "whiteMode": {
      "line": "How the white channel is derived, shown when the profile carries one."
     },
@@ -4827,6 +4863,15 @@
      "line": "The fixture profile applied per light, for channel order and white.",
      "more": "A reorder or a reboot keeps it. After renaming the profile, re-pick it: the next reboot falls back to the default."
     },
+    "maxCurrent": {
+     "line": "The supply's rating less the board's own draw, in mA, per output; 0 for no limit."
+    },
+    "lightCurrent": {
+     "line": "One light at full white in mA: 60 is a WS2812B's 3 × 20; higher acts sooner."
+    },
+    "maxWhite": {
+     "line": "The share of full white the limit allows, in percent, shown on the card."
+    },
     "whiteMode": {
      "line": "How the white channel is derived, shown when the profile carries one."
     },
@@ -4878,6 +4923,15 @@
     "fixture": {
      "line": "The fixture profile applied per light, for channel order and white.",
      "more": "A reorder or a reboot keeps it. After renaming the profile, re-pick it: the next reboot falls back to the default."
+    },
+    "maxCurrent": {
+     "line": "The supply's rating less the board's own draw, in mA, per output; 0 for no limit."
+    },
+    "lightCurrent": {
+     "line": "One light at full white in mA: 60 is a WS2812B's 3 × 20; higher acts sooner."
+    },
+    "maxWhite": {
+     "line": "The share of full white the limit allows, in percent, shown on the card."
     },
     "whiteMode": {
      "line": "How the white channel is derived, shown when the profile carries one."
@@ -5085,7 +5139,7 @@
     },
     "mode": {
      "line": "How much of the UI is shown, cumulative.",
-     "more": "User shows the essentials, expert adds the 🎚️ controls, developer the 🔧 ones and the cards of hardware this build lacks, and offers every new `latest` build as an update."
+     "more": "User shows the essentials, expert adds the 🎚️ controls, developer the 🔧 ones and the cards of hardware this build lacks, and offers every new `latest` build as an update. A control set away from its default in a higher mode keeps its value and shows read-only in a lower one."
     },
     "factory reset": {
      "line": "Delete every setting and preset and restart as freshly installed.",
@@ -5326,7 +5380,7 @@
      "more": "The test pattern is a test card in the layout of Philips' PM5544, drawn at any size. With **usb capture**, MJPEG from an HDMI grabber fills the picture; the status names the grabber's mode. **gif** and **video** play a file from the filesystem."
     },
     "file": {
-     "line": "The value the one kept row binds while the list is empty, a disabled service's."
+     "line": "Recursive sorted file list scanned for matching media extensions."
     },
     "speed": {
      "line": "Playback speed in percent of the file's own."

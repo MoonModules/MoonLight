@@ -51,8 +51,7 @@ TEST_CASE("a dropdown's unit rides after its last option, and the options carry 
     mm::ControlList controls;
     uint8_t turn = 0, plain = 0;
     static constexpr const char* kTurns[] = {"0", "90", "180", "270", "°"};
-    controls.addSelect("rotate", turn, kTurns, 4);
-    controls.setUnit(controls.count() - 1, kTurns[4]);
+    controls.addSelect("rotate", turn, kTurns, 4, /*optionsUnit=*/true);
     controls.addSelect("plain", plain, kTurns, 4);   // the same array, its unit left unmarked
 
     char buf[128];
@@ -67,6 +66,21 @@ TEST_CASE("a dropdown's unit rides after its last option, and the options carry 
     mm::ControlCursor at{};
     while (mm::writeControlPiece(sink, controls[0], at)) {}
     CHECK(std::strstr(whole, "\"unit\":\"°\"") != nullptr);
+}
+
+TEST_CASE("a dropdown that finds no room leaves its unit off the dropdown before it, whose options hold no unit entry") {
+    mm::ControlList controls;
+    static uint8_t vars[255] = {};
+    static constexpr const char* kTwo[] = {"a", "b"};   // no entry past the last option
+    static constexpr const char* kTurns[] = {"0", "90", "°"};
+    for (int i = 0; i < 254; i++) controls.addControl("n", vars[i]);
+    controls.addSelect("last", vars[254], kTwo, 2);
+    REQUIRE(controls.count() == 255);   // full: the next add finds no room
+    controls.addSelect("rotate", vars[0], kTurns, 2, /*optionsUnit=*/true);
+    CHECK(controls.count() == 255);
+    CHECK_FALSE(controls[254].optionsUnit);
+    controls.setUnit(254, "°");   // a dropdown takes no unit from the setter, so a stale index cannot mark one either
+    CHECK_FALSE(controls[254].optionsUnit);
 }
 
 TEST_CASE("a text and a password tell the UI the longest value their buffer holds") {

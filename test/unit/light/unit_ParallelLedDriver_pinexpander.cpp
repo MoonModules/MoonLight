@@ -73,6 +73,7 @@ private:
 // A ParallelLedDriver subclass that exposes the protected lane-math internals a test needs (physPins_, encodeRows), keeping the production class's public surface narrow, as unit_MultiPinLedDriver.cpp's `Expose` does.
 class MockShiftDriver : public mm::ParallelLedDriver {
 public:
+    MockShiftDriver() { setMaxCurrentForTest(0); }   // these tests read exact wire bytes, not the current limit
     // The streaming ring encodes one SLICE at a time into the small buffer the DMA reads next, which is sound only if a sliced encode is byte-identical to the whole-frame encode; this exposes the encoder to pin that.
     template <class Slot>
     void encodeSliceForTest(uint8_t outCh, uint8_t* dst, mm::nrOfLightsType first,

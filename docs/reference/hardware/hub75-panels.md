@@ -10,7 +10,7 @@ A [MoonHub75](https://moonmodules.org/projects/hardware/#moonhub75-pcb) drives a
 
 ## Which board
 
-The chip needs an LCD_CAM or a Parlio block, which the S3, the P4 and the S31 carry and the classic ESP32 lacks. Its 13 usable output GPIOs are all a 1/16 port needs, so a strand, a button or a microphone has no pin left.
+The chip needs an LCD_CAM or a Parlio block, which the S3, the P4 and the S31 carry and the classic ESP32 lacks. The LCD_CAM drive is built for all three and its panel figures come from the S3. Its 13 usable output GPIOs are all a 1/16 port needs, so a strand, a button or a microphone has no pin left.
 
 A Raspberry Pi 5 drives panels through its RP1 PIO from the 40-pin header instead: [Raspberry Pi 5](#raspberry-pi-5-rp1-pio). A Pi 3 or 4 drives them through its GPIO: [Raspberry Pi 3/4](#raspberry-pi-34-pi-gpio).
 
@@ -53,7 +53,7 @@ On LCD_CAM the driver offers a dial between two drives. At its default, the top 
 | 6-bit | 1,627 Hz, 33% duty | 1,395 Hz, 56% | 976 Hz, 78% | 305 Hz, 97% | 155 Hz, 98% |
 | 8-bit | 1,085 Hz, 44% | 1,085 Hz, 44% | 813 Hz, 65% | 513 Hz, 83% | 76 Hz, 98% |
 
-Lower it for a bright room or daylight, for dark fades that show steps at 6-bit, and on one to four panels, where refresh has room to spend. Lowering it draws up to three times the current: [Power](#power). Leave it at the top for a filmed wall, a long chain and fast motion close by. The measured `refresh` matches the computed one; the 8-bit row's first three columns are computed, the plain drive having measured 605 Hz at 25%. One frame buffer serves both ends, so a frame drawn while the panel scans can tear. 8-bit costs about 3 ms more render tick than 6-bit. Parlio and the Raspberry Pi outputs drive the windowed planes only.
+Lower it for a bright room or daylight, for dark fades that show steps at 6-bit, and on one to four panels, where refresh has room to spend. Lowering it raises the duty and the current with it, three times on this panel at 6-bit: [Power](#power). Leave it at the top for a filmed wall, a long chain and fast motion close by. The measured `refresh` matches the computed one; the 8-bit row's first three columns are computed, the plain drive having measured 605 Hz at 25%. One frame buffer serves both ends, so a frame drawn while the panel scans can tear for one scan; none showed on the bench even at 8-bit and 76 Hz, and a second buffer would cost internal RAM per wall, along with a swap between two chains, the kind of [handshake that froze](../../contributing/lessons.md#lessons-from-the-parallel-led-driver-consolidation-branch) the MoonI80 double buffer. 8-bit costs about 3 ms more render tick than 6-bit. Parlio and the Raspberry Pi outputs drive the windowed planes only.
 
 On an ESP32 a panel opens at the `bitDepth` the card sets when its frame fits above the internal RAM floor, and one plane shallower at a time until it does. The card's status names the depth it runs. A Raspberry Pi has no such floor, so its panel runs the depth the card sets.
 
@@ -61,7 +61,7 @@ If a panel flickers, `refresh` is the measured rate to report. Flicker only in t
 
 ### Power
 
-**A panel takes its own 5 V supply on its power connector.** A lit row draws all its columns at once, so the peak current does not fall with brightness: a 64x64 panel at full red and blue pulls about 2.6 A. The duty sets the average: lowering `minRefresh` from the top to the bottom of its range lights the panel from about a third to nearly all of the time, up to three times the current at the same `brightness`. On a board powered over USB, such as the Waveshare ESP32-S3-RGB-Matrix, a 1/16-scan panel browned out at the lowest `minRefresh` above half brightness (reported on Discord, 2026-12-07): keep `brightness` down there, or give the panel its own supply. A supply that sags under it, such as a controller board's USB, drops the blue and green LEDs first, which need about 3 V where red needs 2, so a color with much red in it shows as red or orange. A 128x64 panel measured about 4 A at full white, and panels differ, so a supply is sized from each panel's rated maximum current times the panel count, and the voltage is checked at the far panel's connector under a white frame. A picture that holds on dark content and breaks up on bright content is a power fault, whatever it looks like.
+**A panel takes its own 5 V supply on its power connector.** A lit row draws all its columns at once, so the peak current does not fall with brightness: a 64x64 panel at full red and blue pulls about 2.6 A. The duty sets the average, so the current at the same `brightness` grows as the duty the status shows: on the bench's 64x64 1/32-scan panel at 6-bit, lowering `minRefresh` from the top to the bottom of its range took it from 33% to 98%, three times the current. On a board powered over USB, such as the Waveshare ESP32-S3-RGB-Matrix, a 1/16-scan panel browned out at the lowest `minRefresh` above half brightness (reported on Discord, 2026-12-07). The driver's `maxCurrent`, 2 A by default, caps the panel as if every lit row were lit all the time, so its card's `maxWhite` names the share of full white the supply carries; set `maxCurrent` to the supply's rating, or give the panel its own supply. A supply that sags under it, such as a controller board's USB, drops the blue and green LEDs first, which need about 3 V where red needs 2, so a color with much red in it shows as red or orange. A 128x64 panel measured about 4 A at full white, and panels differ, so a supply is sized from each panel's rated maximum current times the panel count, and the voltage is checked at the far panel's connector under a white frame. A picture that holds on dark content and breaks up on bright content is a power fault, whatever it looks like.
 
 ## Raspberry Pi 5 (RP1 PIO)
 
@@ -100,7 +100,17 @@ E carries row address bit 4, so a 1/32-scan panel needs it, on HUB75 pin 4 or 8 
 
 ### Geometry
 
-The layout supplies the panel size and chain order. Use Panel or Panels, or call `nextPanel()` between physical panels in a MoonLive layout. Two 128×64 panels stacked come as factory layouts on every device: `stacked128.mll`, and `stacked128_round.mll` with the corners outside a circle dark. Set `lanes` to the number of parallel ribbons, from one to three. Each lane takes the same number of panels of the same size. For example, six 128×64 panels across three lanes form a 256×192 lane canvas, with two panels per lane. The driver reports incompatible panel geometry or wiring order. With `scan` on `auto`, a 64-row panel scans at 1/32.
+The layout supplies the panel size and chain order, as it holds all geometry; the driver holds what the electronics define (lanes, scan, clock and depth), and the fixture profile the color order. Use Panel or Panels, or call `nextPanel()` between physical panels in a MoonLive layout. Two 128×64 panels stacked come as factory layouts on every device: `stacked128.mll`, and `stacked128_round.mll` with the corners outside a circle dark. Set `lanes` to the number of parallel ribbons, from one to three. Each lane takes the same number of panels of the same size. For example, six 128×64 panels across three lanes form a 256×192 lane canvas, with two panels per lane. The driver reports incompatible panel geometry or wiring order. With `scan` on `auto`, a 64-row panel scans at 1/32.
+
+| Wall | Layout |
+|--|--|
+| Two panels stacked, U-looped on one ribbon | one Panels card with `rotateP` on |
+| Identical panels in a pattern | one Panels card, its panel walk [read off the wall](../../moonmodules/light/layouts.md#panels) |
+| A few panels at mixed rotations | one Panel layout per panel, each placed and rotated |
+| A large irregular wall | one MoonLive layout, `nextPanel()` between panels |
+| A round or elliptical wall | the Layouts container's `shape`, or a script such as `stacked128_round.mll` |
+| A mirrored wall | the Layouts container's mirror |
+| A strip beside a panel | a SingleRow layout placed next to the Panel |
 
 ### Pins the kernel may own
 

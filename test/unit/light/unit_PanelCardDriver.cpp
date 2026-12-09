@@ -14,7 +14,7 @@
 #include "light/layouts/PanelsLayout.h"
 #include "core/util/JsonSink.h"   // writeControlMetadata: the schema the UI parses
 #include "platform/platform_clock.h"   // setTestNowMs
-#include "platform/platform_net.h"   // ethTestClearFrames, ethRawL2Claimed, ethClaimRawL2
+#include "platform/platform_net.h"   // ethTestClearFrames, ethRawL2Claimed, ethClaimRawL2, setTestEthIPv4, setTestDeviceNetwork
 #include <string>   // status() substring checks
 
 using mm::Wall;
@@ -37,6 +37,16 @@ void clearClaims() {
     mm::platform::setTestEthRestartFails(false);
     mm::platform::ethTestClearFrames();
 }
+
+// A faked cable for the case's lifetime, the test machine's own network left out, so a status past the link check holds on any machine.
+struct FakeCable {
+    FakeCable() {
+        const uint8_t ip[4] = {10, 0, 0, 2};
+        mm::platform::setTestDeviceNetwork(false);
+        mm::platform::setTestEthIPv4(ip);
+    }
+    ~FakeCable() { mm::platform::setTestEthIPv4(nullptr); mm::platform::setTestDeviceNetwork(true); }
+};
 
 // The packet-type byte of a captured frame (offset 12), which says row / sync / brightness.
 uint8_t frameType(size_t i) {
@@ -445,6 +455,7 @@ TEST_CASE("PanelCardDriver reports a failing transmit path instead of a healthy 
 // A card takes about 60 frames a second and drops the rest unevenly, so a wall sent more judders while every frame is right; the status says so and the rate stays the user's.
 TEST_CASE("PanelCardDriver warns when its fps is past the 60 most cards take, and leaves the rate as set") {
     clearClaims();
+    FakeCable cable;
     mm::Buffer source;
     mm::PanelCardDriver driver;
     Wall wall(64, 1);
@@ -464,6 +475,7 @@ TEST_CASE("PanelCardDriver warns when its fps is past the 60 most cards take, an
 // The lost total stays on the status while it rises, so a loss that stopped gives way to the frame-rate warning rather than hiding it for good.
 TEST_CASE("PanelCardDriver shows the fps warning again once packet loss has stopped") {
     clearClaims();
+    FakeCable cable;
     mm::Buffer source;
     mm::PanelCardDriver driver;
     Wall wall(64, 1);

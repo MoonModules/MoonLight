@@ -43,6 +43,8 @@ namespace mm {
 /// | `<w>x<h> on <mode>` | Live; orange when the display lacks that size |
 class HdmiDriver : public DriverBase {
 public:
+    /// A screen draws from its own supply, so its card carries no current budget.
+    bool limitsCurrent() const override { return false; }
     /// The catalog tag this driver carries.
     static constexpr const char* kTags = "🖥️";
 

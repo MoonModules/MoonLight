@@ -114,9 +114,10 @@ void ControlList::addPalette(const char* name, uint8_t& var, PaletteOptionsFn op
     controls_[count_++] = {&var, name, reinterpret_cast<uintptr_t>(optionsFn), ControlType::Palette, 0, optionCount};
 }
 
-void ControlList::addSelect(const char* name, uint8_t& var, const char* const* options, uint8_t optionCount) {
+void ControlList::addSelect(const char* name, uint8_t& var, const char* const* options, uint8_t optionCount, bool optionsUnit) {
     if (!grow(name)) return;
-    controls_[count_++] = {&var, name, reinterpret_cast<uintptr_t>(options), ControlType::Select, 0, optionCount};
+    controls_[count_] = {&var, name, reinterpret_cast<uintptr_t>(options), ControlType::Select, 0, optionCount};
+    controls_[count_++].optionsUnit = optionsUnit && options;
 }
 
 void ControlList::addProgress(const char* name, uint32_t& var, uint32_t total, ProgressUnit unit) {
@@ -192,9 +193,6 @@ void ControlList::setUnit(uint8_t i, const char* unit) {
     // A numeric leaves aux unused, so its unit fits the descriptor as it is.
     if (t == ControlType::Uint8 || t == ControlType::Uint16 || t == ControlType::Int16 || t == ControlType::Int32)
         controls_[i].aux = reinterpret_cast<uintptr_t>(unit);
-    // A Select's aux holds its options, so its unit is the array's entry past the last option, which the caller's array holds.
-    else if (t == ControlType::Select && controls_[i].aux)
-        controls_[i].optionsUnit = true;
 }
 
 void ControlList::setPersistLabel(uint8_t i, bool persistLabel) {

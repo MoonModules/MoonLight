@@ -155,14 +155,14 @@ def differences(docs: dict[str, str], folder: Path) -> list[str]:
     return sorted(out)
 
 
-CARD_LINK = re.compile(r"projects/\d+\?pane=issue&itemId=(\d+)")
+CARD_LINK = re.compile(r"projects/\d+(?:/views/\d+)?/?\?pane=issue&itemId=(\d+)")   # a link copied from a project view carries its view
 MIRROR_LINK = re.compile(r"\]\(([^)\s]*backlog_mirror/[a-z-]+\.(?:md|html)(?:#[\w-]+)?)\)")   # the source or its published page
 
 
-def unstable_links(docs_root: Path, on_board: set[str]) -> list[str]:
-    """A doc linking a card the board lacks, such as one a plan absorbed, `on_board` holding the item ids of the cards it shows; and a link into the generated mirror."""
+def unstable_links(docs_root: Path, on_board: set[str], pattern: str = "*.md") -> list[str]:
+    """A doc linking a card the board lacks, such as one a plan absorbed, `on_board` holding the item ids of the cards it shows; and a link into the generated mirror. `pattern` names the files read, the MoonWalk processes' prose being YAML."""
     out = []
-    for p in sorted(docs_root.rglob("*.md")):
+    for p in sorted(docs_root.rglob(pattern)):
         if p.parent.name == "backlog_mirror":
             continue
         text = p.read_text(encoding="utf-8")
@@ -219,7 +219,7 @@ def main() -> int:
 
     if args.check:
         on_board = {m.group(1) for it in items if (m := CARD_LINK.search(it["card"]))}
-        diff, dead = differences(docs, folder), unstable_links(ROOT / "docs", on_board) + unstable_links(ROOT / "moondeck", on_board) + missing_targets(items)
+        diff, dead = differences(docs, folder), unstable_links(ROOT / "docs", on_board) + unstable_links(ROOT / "moondeck", on_board) + unstable_links(ROOT / "moonwalk", on_board, "*.yaml") + missing_targets(items)
         if diff:
             print(f"FAIL: {len(diff)} backlog document(s) differ from the board: {', '.join(diff)}. Run project_mirror.py and stage the result.")
         for d in dead:

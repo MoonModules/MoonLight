@@ -49,8 +49,8 @@ public:
     const char* path(uint8_t index) const MM_NONBLOCKING;
     /// Return the array of display option labels matching `count()`.
     const char* const* options() const { return fileOpts_.data(); }
-    /// The one option a released list shows: the path kept at the release, or `none`.
-    const char* const* keptOption() const { return keptOpt_; }
+    /// The path a released list keeps, which the `file` control holds while the list is gone: kept at the release or loaded from the saved state, and the selection the next scan returns to.
+    char* keptPath() { return kept_; }
 
     /// Return the filename component after the last '/'.
     static const char* baseName(const char* path) MM_NONBLOCKING;
@@ -69,7 +69,6 @@ private:
     ScratchBuffer<char> fileNames_;
     ScratchBuffer<const char*> fileOpts_;
     char kept_[kPathCap] = {};
-    const char* keptOpt_[1] = {"none"};
     uint8_t fileCount_ = 0;
     bool scanned_ = false;
     bool scanSkipped_ = false;
@@ -211,10 +210,12 @@ protected:
     void addPlaybackControls(ControlList& controls) {
         if (files_.count() > 0 && files_.options()) {
             controls.addSelect("file", knobs_.fileIndex, files_.options(), files_.count());
+            controls.setPersistLabel(static_cast<uint8_t>(controls.count() - 1));
         } else {
-            controls.addSelect("file", noFile_, files_.keptOption(), 1);   // the selection stays in fileIndex for when the list returns
+            // The path itself, read-only, in the form a saved label takes: a state loaded while the list is gone lands here, and the next scan returns to it.
+            controls.addText("file", files_.keptPath(), MediaFileList::kPathCap);
+            controls.setReadOnly(static_cast<uint8_t>(controls.count() - 1), true);
         }
-        controls.setPersistLabel(static_cast<uint8_t>(controls.count() - 1));
         controls.addControl("speed", knobs_.speed, 10, 400);
         controls.setUnit(controls.count() - 1, "%");
         controls.addControl("loop", knobs_.loop);
@@ -227,8 +228,6 @@ protected:
     MediaClock clock_{};
     /// Playback controls and worker-safe atomic mirrors.
     PlaybackKnobs knobs_{};
-    /// The value the one kept row binds while the list is empty, a disabled service's.
-    uint8_t noFile_ = 0;
 };
 
 }  // namespace mm

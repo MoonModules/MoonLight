@@ -96,6 +96,10 @@ private:
 /// A wiring control, reversed, serpentine or an axis order, changes only the order the lights are emitted in, never a light's coordinate: the order is what the driver's index means. A layout counts by running its own walk without a sink, so the count and the lights cannot disagree. Float trig is fine here, since placement runs at rebuild, never in the render loop.
 ///
 /// A layout can be built from others: it makes one, sets its public settings and places it through `LightEmitter::place` as the next part, its numbering continuing. The Layouts container places its children through `LightEmitter::placePlaced`, applying each child's placement at build time. CarLights and Rings241 are made of rings, Tubes of columns, Panels of panels and GridBlacks of a grid.
+///
+/// Shapes come in three tiers. A common shape is a precompiled layout with simple controls, and earns its place by being a shape many people build. Different layouts combine by placement in the container.
+///
+/// An exotic shape is a MoonLive layout on the same `CoordSink` calls, a large irregular wall being one script looping over its panels. A per-panel table layout stays out: placement covers a few panels and a script covers many.
 class LayoutBase : public MoonModule {
 public:
     /// Placement offset along x, in lights.
@@ -127,8 +131,7 @@ public:
         controls_.addControl("positionY", positionY, 0, 2160);
         controls_.addControl("positionZ", positionZ, 0, 2160);
         for (uint8_t i = first; i < controls_.count(); i++) controls_.setNumberField(i);
-        controls_.addSelect("rotate", rotate, kRotateOptions, kRotateCount);
-        controls_.setUnit(controls_.count() - 1, kRotateOptions[kRotateCount]);
+        controls_.addSelect("rotate", rotate, kRotateOptions, kRotateCount, /*optionsUnit=*/true);
         controls_.addSelect("mirror", mirror, kMirrorOptions, kMirrorCount);
         for (uint8_t i = first; i < controls_.count(); i++) controls_.setAdvanced(i);
     }

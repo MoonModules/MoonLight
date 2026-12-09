@@ -78,8 +78,7 @@ public:
     /// Whole-wall orientation and shape, plus SuperSync and this device's place in a multi-device wall.
     void defineControls() override {
         const uint8_t wall = controls_.count();
-        controls_.addSelect("rotate", rotate, kRotateOptions, kRotateCount);
-        controls_.setUnit(controls_.count() - 1, kRotateOptions[kRotateCount]);
+        controls_.addSelect("rotate", rotate, kRotateOptions, kRotateCount, /*optionsUnit=*/true);
         controls_.addSelect("mirror", mirror, kMirrorOptions, kMirrorCount);
         controls_.addSelect("shape", shape, kShapeOptions, kShapeCount);
         for (uint8_t i = wall; i < controls_.count(); i++) controls_.setAdvanced(i);   // a layout turns and flips itself; the whole wall seldom needs to

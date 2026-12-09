@@ -7,6 +7,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <utility>
 
 namespace mm {
 
@@ -224,9 +225,14 @@ private:
     void loadFace() {
         if (!fontsScanned_) refreshFonts();
         face_ = {};
-        if (font == 0) { clearStatus(); return; }
-        if (openFile(static_cast<uint8_t>(font - 1))) { clearStatus(); return; }
+        if (font == 0 || openFile(static_cast<uint8_t>(font - 1))) { showSkipped(); return; }
         setStatus("custom font is missing or is not a .wbf file");
+    }
+
+    /// A clear status, or the warning that the last scan left fonts out of the menu.
+    void showSkipped() {
+        if (fontsSkipped_) setStatus("some fonts left out: the menu holds 32 names under 64 characters", Severity::Warning);
+        else clearStatus();
     }
 
     /// True when `path` is the font folder or a file inside it.
@@ -244,32 +250,29 @@ private:
         return n >= 5 && n < kNameCap && std::strcmp(name + n - 4, ".wbf") == 0;
     }
 
-    /// Keep a `.wbf` name that fits the menu.
+    /// Keep a `.wbf` name that fits the menu, appended to the name pool while the pool has room; one that does not fit marks the scan as skipping.
     void takeFile(const char* name) {
-        if (fileCount_ >= kMaxFiles || !isFontName(name)) return;
-        const size_t n = std::strlen(name);
+        const size_t n = name ? std::strlen(name) : 0;
+        if (n < 4 || std::strcmp(name + n - 4, ".wbf") != 0) return;
         for (uint8_t i = 0; i < fileCount_; ++i)
             if (std::strcmp(fileName(i), name) == 0) return;
-        std::memcpy(fileName(fileCount_), name, n);
-        fileName(fileCount_)[n] = '\0';
-        ++fileCount_;
+        if (fileCount_ >= kMaxFiles || !isFontName(name) || poolUsed_ + n + 1 > sizeof(pool_)) { fontsSkipped_ = true; return; }
+        char* at = pool_ + poolUsed_;
+        std::memcpy(at, name, n + 1);
+        poolUsed_ = static_cast<uint16_t>(poolUsed_ + n + 1);
+        options_[1 + fileCount_++] = at;
     }
 
-    /// Alphabetical, so the menu does not jump when the directory is listed in another order.
+    /// Alphabetical, so the menu does not jump when the directory is listed in another order: the menu's pointers sort, the names stay put.
     void sortFiles() {
         for (uint8_t i = 1; i < fileCount_; ++i)
-            for (uint8_t j = i; j > 0 && std::strcmp(fileName(j), fileName(j - 1)) < 0; --j) {
-                char tmp[kNameCap];
-                std::memcpy(tmp, fileName(j), kNameCap);
-                std::memcpy(fileName(j), fileName(j - 1), kNameCap);
-                std::memcpy(fileName(j - 1), tmp, kNameCap);
-            }
+            for (uint8_t j = i; j > 0 && std::strcmp(fileName(j), fileName(j - 1)) < 0; --j)
+                std::swap(options_[1 + j], options_[j]);
     }
 
     /// 4x6, then the files. The pointers stay valid until the next scan.
     void publishOptions() {
         options_[0] = "4x6";
-        for (uint8_t i = 0; i < fileCount_; ++i) options_[1 + i] = fileName(i);
         optionCount_ = static_cast<uint8_t>(1 + fileCount_);
     }
 
@@ -296,7 +299,8 @@ private:
         char keep[kNameCap] = {};
         remember(keep, sizeof(keep));
         fileCount_ = 0;
-        std::memset(names_, 0, sizeof(names_));
+        poolUsed_ = 0;
+        fontsSkipped_ = false;
         platform::fsList(kFontDir, [](const char* name, bool isDir, uint32_t, void* user) {
             if (!isDir) static_cast<TextEffect*>(user)->takeFile(name);
         }, this);
@@ -407,22 +411,22 @@ private:
     static constexpr char kFontDir[] = "/fonts";
     /// How many file rows the menu holds: the release offers 24 fonts.
     static constexpr uint8_t kMaxFiles = 32;
-    /// Bytes kept for one file name, including the terminator: `pixelfont_17x7_semibold.wbf` takes 28.
-    static constexpr uint8_t kNameCap = 32;
+    /// The longest file name a menu row takes, including the terminator.
+    static constexpr uint8_t kNameCap = 64;
 
-    /// One stored file name. Valid until the next scan.
-    char* fileName(uint8_t i) { return names_[i]; }
-    /// One stored file name, for a const menu read.
-    const char* fileName(uint8_t i) const { return names_[i]; }
+    /// One stored file name, the menu's row after 4x6. Valid until the next scan.
+    const char* fileName(uint8_t i) const { return options_[1 + i]; }
 
     Civil pinned_{};
     bool usePin_ = false;
     bool fontsScanned_ = false;
+    bool fontsSkipped_ = false;   ///< the last scan met a font the menu cannot hold
     uint8_t fileCount_ = 0;
     uint8_t optionCount_ = 0;
     const char* options_[1 + kMaxFiles] = {};
-    /// The `font` menu's names, a member array as control-backed storage is, since the menu points at them while the effect is released too.
-    char names_[kMaxFiles][kNameCap] = {};
+    /// The `font` menu's names end to end, a string table in a member array as control-backed storage is, since the menu points at them while the effect is released too: the release's 24 fonts take about 600 bytes.
+    char pool_[1024] = {};
+    uint16_t poolUsed_ = 0;
     Face src_{};
     Palette framePal_{};
     wbf::Font face_{};

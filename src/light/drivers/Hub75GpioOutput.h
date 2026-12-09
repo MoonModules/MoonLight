@@ -159,6 +159,8 @@ private:
         return static_cast<uint8_t>(platform::hub75GpioResolvedSlowdown(slowdownRequested()));
     }
 
+    /// The scan rate the panel runs at.
+    uint8_t scan() const override { return scanRate(); }
     /// Effective scan rate: explicit override when chosen, else rows/2 direct or rows/4 under Stripe (@xref{scan}).
     uint8_t scanRate() const {
         const uint16_t rows = panelRows();

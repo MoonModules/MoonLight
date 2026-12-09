@@ -31,6 +31,12 @@ For a device still on old firmware (no Backup button yet), the [installer page](
 
 ## v7.1.0
 
+### Every LED driver keeps its lights within a current budget, 2 A by default
+
+**Action: *re-set a control*. A driver whose lights at full white pass 2 A shows dimmer at every brightness, and one past the floor lights only its first lights, until `maxCurrent` is set to its supply's rating, or to 0 for no limit.**
+
+Each LED driver's card carries `maxCurrent` (mA, the supply's rating less the board's own draw; for a network output, its receivers' supply; a device model sets it for a board sold with its supply) and, in expert mode, `lightCurrent` (one light at full white, 60 mA). The driver pays the lights' idle draw first, about 1 mA each, then scales full white into what is left, so brightness 255 is the most the supply carries and `maxWhite` shows that share. Below a tenth of full white it lights the first lights in wire order, as many as the budget carries, and its status names the count; a budget below the lights' idle draw shows an error, since it cannot be the supply's rating. A HUB75 panel counts one row in its scan; screens, streams and Hue carry no budget.
+
 ### The preview's positions travel in chunks, as real 16-bit coordinates
 
 **Action: *none*. A browser tab opened before the update draws no preview until it is reloaded.**

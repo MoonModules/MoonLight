@@ -146,7 +146,6 @@ void MediaFileList::rescan(MatchFn match, uint8_t& selectedIndex) {
 
 void MediaFileList::release(uint8_t selectedIndex) {
     if (const char* cur = path(selectedIndex)) copyBounded(kept_, sizeof(kept_), cur);
-    keptOpt_[0] = kept_[0] ? kept_ : "none";
     scanned_ = false;
     scanSkipped_ = false;
     fileCount_ = 0;

@@ -403,6 +403,7 @@ struct PaceRig {
     mm::NetworkSendDriver driver;
     mm::platform::UdpSocket rx;
     PaceRig(mm::nrOfLightsType lights, uint16_t gapUs, uint8_t fps, uint16_t port = mm::DDP_PORT) {
+        driver.setMaxCurrentForTest(0);   // these tests read the send's own status, not the current limit's
         REQUIRE(source.allocate(lights, 3));
         REQUIRE(rx.open());
         REQUIRE(rx.bind(port));   // a running desktop app holds 4048: don't run it and the tests at once
@@ -648,4 +649,29 @@ TEST_CASE("NetworkSendDriver: its headroom is the pacing budget the gap leaves u
     rig.driver.tick();
     rig.driver.tick1s();
     CHECK(rig.driver.headroom() == 0);    // the gap would overrun the budget, so the task squeezes it
+}
+
+TEST_CASE("NetworkSendDriver sends the lights its current budget carries and sends the rest black") {
+    PaceRig rig(10, 0, 10, 4067);
+    rig.driver.setMaxCurrentForTest(16);   // 10 lights idle at 10 mA, which leaves 6: one light at a tenth of 60 mA
+    rig.driver.applyState();
+    rig.driver.rampBrightness(255);   // the level the container pushes, which the limit scales
+    REQUIRE(rig.driver.litLights() == 1);
+    REQUIRE(rig.driver.status() != nullptr);
+    CHECK(std::strstr(rig.driver.status(), "1 of 10 lights lit") != nullptr);
+    std::memset(rig.source.data(), 255, 30);
+    mm::platform::setTestNowMs(1200);
+    rig.driver.tick();
+    uint8_t buf[1500];
+    uint8_t ip[4];
+    int n = 0;
+    for (int i = 0; i < 5000 && n <= 0; i++) {
+        n = rig.rx.recvFrom(buf, sizeof(buf), ip);
+        if (n <= 0) mm::platform::delayUs(100);
+    }
+    REQUIRE(n == 10 + 30);   // the DDP header, then every light of the window
+    const uint8_t* lights = buf + 10;
+    CHECK(lights[0] > 0);
+    CHECK(lights[0] < 255);   // at the limit
+    for (int b = 3; b < 30; b++) CHECK(lights[b] == 0);
 }

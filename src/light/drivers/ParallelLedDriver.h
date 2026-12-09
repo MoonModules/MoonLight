@@ -238,7 +238,7 @@ public:
         return std::strcmp(name, "pins") == 0 || std::strcmp(name, "ledsPerPin") == 0
             || std::strcmp(name, "doubleBuffer") == 0
             || std::strcmp(name, "pinExpander") == 0 || std::strcmp(name, "latchPin") == 0
-            || isWindowControl(name)
+            || isLightsControl(name)
             || (peripheral_ && peripheral_->busControlTriggersBuild(name));   // clockPin/dcPin on i80
     }
 
@@ -570,6 +570,7 @@ public:
         std::memset(wire, 0, static_cast<size_t>(kMaxStrands) * outCh);
         const size_t stride = outCh;
         const bool shift = hot_.shift;
+        const nrOfLightsType lit = litLights();   // the current budget's lights; the rest are sent black
         // Bench diagnostic: gather-and-mask against transpose-and-emit, via ringDbg's sg/se.
         uint32_t segT0 = platform::cycleCount();
         // 64-bit because the expander drives more strands than the bus is wide.
@@ -581,8 +582,8 @@ public:
                 if (lane < 32) maskLo32 |= uint32_t(1) << lane;
                 else           maskHi32 |= uint32_t(1) << (lane - 32);
                 // The source holds RAW srcCh bytes either way, so correction runs here per light.
-                correction_.apply(src + (winStart_ + laneStart_[lane] + row) * srcCh,
-                                  wire + lane * stride, srcCh);
+                if (static_cast<nrOfLightsType>(laneStart_[lane] + row) >= lit) std::memset(wire + lane * stride, 0, stride);
+                else correction_.apply(src + (winStart_ + laneStart_[lane] + row) * srcCh, wire + lane * stride, srcCh);
             }
             const uint64_t mask = maskLo32 | (static_cast<uint64_t>(maskHi32) << 32);   // constant shift: cheap
             if (shift) {
@@ -1031,6 +1032,7 @@ protected:
             if (laneCounts_[i] > maxLaneLights_) maxLaneLights_ = laneCounts_[i];
         }
         hot_ = {pinExpanderMode(), outputsPerPin(), slotBytes()};
+        applyCurrentLimit(start);
         const uint8_t outCh = correction_.outChannels;
         // slotBytes() now reflects the real BUS width: the x8 lands in the slot COUNT instead.
         frameBytes_ = frameBytesFor(maxLaneLights_, outCh, slotBytes(), outputsPerPin());

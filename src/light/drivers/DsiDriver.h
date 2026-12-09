@@ -38,6 +38,8 @@ namespace mm {
 /// `fps` is the most frames a second handed to the panel. `shown` is how many it took in the last second. A frame the panel is still taking is tried on the next tick. The glass keeps two scan buffers and reads the one the enlargement is not writing.
 class DsiDriver : public DriverBase {
 public:
+    /// A screen draws from its own supply, so its card carries no current budget.
+    bool limitsCurrent() const override { return false; }
     /// The catalog tag this driver carries.
     static constexpr const char* kTags = "🖥️";
 

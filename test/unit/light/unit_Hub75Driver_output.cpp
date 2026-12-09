@@ -34,6 +34,7 @@ struct WiredDriver {
     mm::Hub75Driver driver;
 
     explicit WiredDriver(uint16_t height = 32) : wall(16, height) {
+        driver.setMaxCurrentForTest(0);   // these tests read the driver's status, not the current limit's
         REQUIRE(source.allocate(16 * height, 3));
         driver.setLayer(&wall.layer);
         driver.setSourceBuffer(&source);
@@ -78,6 +79,7 @@ struct CountedDriver {
     CountingOutput out;
 
     CountedDriver() {
+        driver.setMaxCurrentForTest(0);   // these tests read the driver's status, not the current limit's
         REQUIRE(source.allocate(16 * 32, 3));
         driver.outputForTest() = &out;
         driver.setLayer(&wall.layer);

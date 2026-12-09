@@ -422,19 +422,13 @@ Current is roughly linear in the control value, so the usable range is compresse
 the travel and the top of the slider is a power hazard rather than a setting. The board crashed
 twice during this session at brightnesses a user would reasonably try.
 
-**What prevents the crash: a power budget from measured values.** A board that measures its input voltage or current dims when the voltage sags below a threshold or the current passes a limit (see the power-monitoring entry below). A board without sensing relies on safe mode and the fade-in, which bring it back reachable after any supply failure.
+**What prevents the crash: a power budget from measured values.** A board that measures its input voltage or current dims when the voltage sags below a threshold or the current passes a limit (see the power-monitoring entry below). A board without sensing keeps each LED driver within the `maxCurrent` on its card, an estimate from its settings, and safe mode and the fade-in bring it back reachable after any supply failure.
 
 NOTE the rail sag above is NOT the supply's fault: an LRS-350-5 delivers 60 A, and this browned out
 at 4.3 A. Roughly 0.25 ohm of series resistance in the feed, so wiring and injection points, which
 is worth measuring before tuning anything in firmware.
 
 **Measured again 2026-10-09**, full white on all four channels: 4.7 V at 0.5 A, 4.1 V at 9 A, 3.3 V at 18.4 A, held for minutes while USB powered the board. The feed is now about 0.08 ohm (2.5 m of 2 mm² speaker cable each way), about 26 W of heat at full load. Powered from the feed alone, the board hangs under that sag rather than resetting, since the chip's supply stays above the brownout level; raising that level to 2.98 V, the S3's level 3, still hung without a reset. Two power cycles bring a hung board back dark and reachable through [safe mode](../../reference/troubleshooting.md) (bench-verified). What remains is the device acting on what it measures: dimming when the input sags or the current passes a limit, on boards that measure.
-
-**Boards that measure nothing, HUB75 included: an estimate (2026-12-07).** robwomp's Waveshare ESP32-S3-RGB-Matrix, powered over USB as Waveshare sells it, browns out with a 1/16-scan 64x32 panel at the lowest `minRefresh` above half brightness. Lowering `minRefresh` raises the duty from about 33% to 98% (the bench table in hub75-panels.md), so the same `brightness` draws up to three times the current. The textbook answer is WLED's automatic brightness limiter: estimate each frame's current from its pixel values and scale brightness down when it passes a budget.
-- **One estimate for every driver**: the sum of the channel values times a current per channel. A HUB75 panel also multiplies by the duty the driver reached and divides by its scan, since one row in `scan` is lit at a time.
-- **A budget in the deviceModel** where the board's supply is known, such as USB on the Waveshare, and a control to change it. A board that measures uses its measurement instead.
-- This one rule replaces robwomp's suggestion of a warning for 1/16 scan at low refresh plus a 75% brightness cut before lowering the refresh, which covers one case.
-- Test: a frame over the budget comes out at the budget, on a strip and on a HUB75 panel at two `minRefresh` settings; on the bench, the Waveshare at the lowest `minRefresh` and full brightness stays up on USB.
 
 ### Graceful blank-on-stall: a stalled bus darkens the strip (2026-07-15)
 
