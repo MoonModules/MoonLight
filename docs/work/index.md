@@ -25,3 +25,5 @@ The plans being built, each counted from its own step markers by `moondeck/repor
 | [Layouts that describe panels](Plan-20261202%20-%20Layouts%20that%20describe%20panels.md) | 20261202 | 0 | 0 | 5 | 0 | 5 |
 | [HUB75 brightness and depth on one LCD_CAM core](Plan-20261203%20-%20HUB75%20brightness%20and%20depth%20on%20one%20LCD_CAM%20core.md) | 20261203 | 0 | 0 | 8 | 0 | 8 |
 | [Passwords encrypted at rest](Plan-20261203%20-%20Passwords%20encrypted%20at%20rest.md) | 20261203 | 0 | 0 | 0 | 0 | 0 |
+| [Current limit per driver](Plan-20261207%20-%20Current%20limit%20per%20driver.md) | 20261207 | 0 | 0 | 0 | 7 | 7 |
+| [Release v8.0.0](Plan-20261207%20-%20Release%20v8.0.0.md) | 20261207 | 0 | 0 | 0 | 9 | 9 |

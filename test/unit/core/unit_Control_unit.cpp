@@ -1,6 +1,6 @@
 /// @module Control
 
-/// What a control tells the UI about drawing it, beyond its value: the unit after a number and the longest text a field takes.
+/// What a control tells the UI about drawing it, beyond its value: the unit after a number or a dropdown and the longest text a field takes.
 
 #include "doctest.h"
 #include "core/module/Control.h"
@@ -45,6 +45,28 @@ TEST_CASE("a numeric without a unit, and a pin given one, send none") {
     char buf[128];
     CHECK(std::strstr(metadataOf(controls, 0, buf, sizeof(buf)), "unit") == nullptr);
     CHECK(std::strstr(metadataOf(controls, 1, buf, sizeof(buf)), "unit") == nullptr);
+}
+
+TEST_CASE("a dropdown's unit rides after its last option, and the options carry the numbers alone") {
+    mm::ControlList controls;
+    uint8_t turn = 0, plain = 0;
+    static constexpr const char* kTurns[] = {"0", "90", "180", "270", "°"};
+    controls.addSelect("rotate", turn, kTurns, 4);
+    controls.setUnit(controls.count() - 1, kTurns[4]);
+    controls.addSelect("plain", plain, kTurns, 4);   // the same array, its unit left unmarked
+
+    char buf[128];
+    const char* meta = metadataOf(controls, 0, buf, sizeof(buf));
+    CHECK(std::strstr(meta, "\"options\":[\"0\",\"90\",\"180\",\"270\"]") != nullptr);
+    CHECK(std::strstr(meta, "\"unit\":\"°\"") != nullptr);
+    CHECK(std::strstr(metadataOf(controls, 1, buf, sizeof(buf)), "unit") == nullptr);
+
+    // The streamed state writes a select a piece at a time: the unit rides there too.
+    char whole[128];
+    mm::JsonSink sink(whole, sizeof(whole));
+    mm::ControlCursor at{};
+    while (mm::writeControlPiece(sink, controls[0], at)) {}
+    CHECK(std::strstr(whole, "\"unit\":\"°\"") != nullptr);
 }
 
 TEST_CASE("a text and a password tell the UI the longest value their buffer holds") {

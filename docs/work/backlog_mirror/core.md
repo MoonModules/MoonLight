@@ -558,3 +558,19 @@ What it takes: the ARP read already on the Discovery card, plus a table and the 
 What: the broadcast vision mixer's preview and program buses for a group: a second device (a small HUB75 panel, a monitor through a computer or Pi, or its web preview) builds the next look while the live rig plays, and Take (a cut) or Auto (a timed crossfade) sends it to the group, every device switching on the same fleet-clock frame. Madrix's and Resolume's preview work the same way; ewowi and Troy discussed it as a two-deck setup like DJs mixing (Discord, 2026-11-30).
 Why: a VJ or an operator prepares the next look without the audience seeing it being built.
 What it takes: what exists covers most of it: the group look push and its save on every member (#278), fleet-clock timed apply, the Control desk's pads for Take. Two new parts: a preview role on a group member, which pushes its look only on Take rather than on each edit, and a crossfade transition on a look change (useful for presets and playlists too). Two devices keep the live rig untouched; a one-device version, both buses on one board at double the render cost, can follow on a computer or a P4.
+
+### Drop the migrations older than v8.0.0 in v9.0.0
+
+Kind: Restructure · Trigger: the v9.0.0 release · Stage: Release · [Card](https://github.com/users/MoonModules/projects/5?pane=issue&itemId=332584581)
+
+**Why.** v8.0.0 announces that from v9.0.0 a device or a backup reaches a release from the major release before it, so v9 is the first release to drop older migrations (product owner, 2026-12-07, in the plan "Release v8.0.0"). The firmware's two temporary migrations then stop costing flash on every board, and migrate.js stops only growing.
+
+**What.**
+- **Verify the stepping stone first, on a bench board.** Flash v6.0.0, give it WiFi, a layout and a driver, update it over the air to v8.0.0, and check that its config files are state documents, that its network settings sit on the WiFi and Ethernet cards, and that it still joins WiFi. Then update it to the v9 build. Stop rule: if v8.0.0 converts a file only at its next save, MIGRATING's v9 entry adds "change any setting on v8.0.0 and set it back".
+- **The firmware's two temporary migrations go.** The flat-config conversion: `flatToStateDocument` and `isFlatConfig` in `StateDocument`, their callers in `FilesystemModule.cpp`, and `NetworkModule`'s include of them. The move of 6.0's network settings onto their cards: `NetworkModule`'s one-time move and `EthernetModule::adoptLegacy`. MIGRATING's intro then says the firmware ships no migration code. Measured: the flash each firmware gives back.
+- **migrate.js keeps one release of renames.** Delete the `TYPE_RENAMES`, `CONTROL_RENAMES` and file-rename entries dated before v8.0.0's tag, and `configToDocument` with them. The window rule goes in migrate.js's header.
+- **A backup older than the window.** Decide whether Restore recognizes the flat format, by the `enabled` at its root, and reports "restore it on v8.0.0 first", or applies the defaults. Robustness asks for the visible one.
+
+This card is the window part of "Renames migrate on the first page load after an update, within a two-release window"; that card keeps the migration on the first page load.
+
+**Out.** Migrations older than the previous major release.

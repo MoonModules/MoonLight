@@ -3163,6 +3163,7 @@ function createControl(moduleName, moduleType, ctrl, writeTo = (name, value) => 
             // A dropdown as wide as its longest option, as a native select sizes itself.
             if (choice.tagName === "SELECT") choice.classList.add("control-sized");
             row.appendChild(choice);
+            appendUnit(row, ctrl);
             if (ctrl.name === "font" && (ctrl.options || [])[0] === "4x6") offerReleaseFonts(row, ctrl);
             // The row's current choice, since a live patch may have swapped a dropdown for segments.
             resetButton(() => setChoice(row.querySelector("select, .segmented"), selectIndex({ ...ctrl, value: def })));
@@ -6864,22 +6865,27 @@ function galleryPage(list, page, per = GALLERY_PER_PAGE) {
     return { items: list.slice(at * per, at * per + per), page: at, pages };
 }
 
-/// An entry's moving preview: a picture, else a video, else a link to it, since the index does not say which the address is.
-function galleryMedia(url, alt) {
+/// An entry's preview by the index's `mediaType`: a video shows `poster` and downloads on play, a link opens in a new tab, and a picture that fails to load becomes the link.
+function galleryMedia(url, alt, type, poster) {
+    const watch = () => {
+        const a = document.createElement("a");
+        a.href = url; a.target = "_blank"; a.rel = "noopener";
+        a.textContent = "▶ watch";
+        return a;
+    };
+    if (type === "link") return watch();
+    if (type === "video") {
+        // The poster and the first bytes alone, so opening an entry costs a thumbnail and the video downloads on play.
+        const video = document.createElement("video");
+        Object.assign(video, { src: url, muted: true, loop: true, playsInline: true, controls: true, preload: "metadata" });
+        if (poster) video.poster = poster;
+        video.addEventListener("error", () => video.replaceWith(watch()));
+        return video;
+    }
     const img = document.createElement("img");
     img.src = url;
     img.alt = alt;
-    img.addEventListener("error", () => {
-        const video = document.createElement("video");
-        Object.assign(video, { src: url, muted: true, autoplay: true, loop: true, playsInline: true, controls: true });
-        video.addEventListener("error", () => {
-            const a = document.createElement("a");
-            a.href = url; a.target = "_blank"; a.rel = "noopener";
-            a.textContent = "▶ watch";
-            video.replaceWith(a);
-        });
-        img.replaceWith(video);
-    });
+    img.addEventListener("error", () => img.replaceWith(watch()));
     return img;
 }
 
@@ -6982,7 +6988,8 @@ function renderGallery(host, mod) {
             const card = document.createElement("div");
             card.className = "gallery-detail";
             const media = galleryUrl(e.media);
-            if (media) card.appendChild(galleryMedia(media, e.name));
+            const thumb = galleryPath(e.thumb);
+            if (media) card.appendChild(galleryMedia(media, e.name, e.mediaType, thumb ? GALLERY_RAW + thumb : null));
             const head = document.createElement("div");
             head.className = "gallery-entry-head";
             const name = document.createElement(galleryUrl(e.url) ? "a" : "span");

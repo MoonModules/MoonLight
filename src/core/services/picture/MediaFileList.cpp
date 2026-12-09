@@ -123,9 +123,8 @@ void MediaFileList::restoreSelection(const char* previous, uint8_t& selectedInde
 
 void MediaFileList::rescan(MatchFn match, uint8_t& selectedIndex) {
     char previous[kPathCap] = {};
-    if (const char* cur = path(selectedIndex)) {
-        copyBounded(previous, sizeof(previous), cur);
-    }
+    const char* cur = path(selectedIndex);
+    copyBounded(previous, sizeof(previous), cur ? cur : kept_);
     fileCount_ = 0;
     scanSkipped_ = false;
     scanned_ = true;
@@ -145,7 +144,9 @@ void MediaFileList::rescan(MatchFn match, uint8_t& selectedIndex) {
     restoreSelection(previous, selectedIndex);
 }
 
-void MediaFileList::release() {
+void MediaFileList::release(uint8_t selectedIndex) {
+    if (const char* cur = path(selectedIndex)) copyBounded(kept_, sizeof(kept_), cur);
+    keptOpt_[0] = kept_[0] ? kept_ : "none";
     scanned_ = false;
     scanSkipped_ = false;
     fileCount_ = 0;

@@ -9,8 +9,8 @@ namespace mm {
 
 /// Quarter-turn clockwise rotation steps a layout or the Layouts container offers, in option order.
 enum LayoutRotate : uint8_t { kRot0, kRot90, kRot180, kRot270, kRotateCount };
-/// Display labels for quarter-turn clockwise rotation.
-inline constexpr const char* kRotateOptions[kRotateCount] = {"0°", "90°", "180°", "270°"};
+/// Display labels for quarter-turn clockwise rotation, then their unit.
+inline constexpr const char* kRotateOptions[kRotateCount + 1] = {"0", "90", "180", "270", "°"};
 
 /// Mirror modes a layout or the Layouts container offers, in option order (bit 0 = X, bit 1 = Y).
 enum LayoutMirror : uint8_t { kMirrorNone, kMirrorX, kMirrorY, kMirrorXY, kMirrorCount };

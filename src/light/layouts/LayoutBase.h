@@ -128,6 +128,7 @@ public:
         controls_.addControl("positionZ", positionZ, 0, 2160);
         for (uint8_t i = first; i < controls_.count(); i++) controls_.setNumberField(i);
         controls_.addSelect("rotate", rotate, kRotateOptions, kRotateCount);
+        controls_.setUnit(controls_.count() - 1, kRotateOptions[kRotateCount]);
         controls_.addSelect("mirror", mirror, kMirrorOptions, kMirrorCount);
         for (uint8_t i = first; i < controls_.count(); i++) controls_.setAdvanced(i);
     }

@@ -76,9 +76,8 @@ HdmiMode hdmiActive_{};   // a test's display mode, 0 wide for the mode opened
 size_t hdmiFrames_ = 0;
 uint16_t hdmiW_ = 0, hdmiH_ = 0;
 bool hdmiFit_ = false;
-// Fixed, since the write is on the render path and records without allocating; a test's wall is small.
-uint8_t hdmiFrame_[16 * 1024];
-size_t hdmiFrameBytes_ = 0;
+// The driver's last frame, recorded rather than copied, so the write on the render path stays a store at any size: it stays the driver's until its release closes the output.
+const uint8_t* hdmiFrame_ = nullptr;
 
 // --- The output loop ---
 
@@ -563,17 +562,15 @@ bool hdmiOpen(uint8_t index, bool ownScreen) {
 
 void hdmiClose() {
     if (!hdmiStandIn_) outputClose();
-    else { hdmiOpenMode_ = -1; hdmiFrames_ = 0; hdmiFrameBytes_ = 0; }   // a closed output keeps no frames, so a test sees a restart
+    else { hdmiOpenMode_ = -1; hdmiFrames_ = 0; hdmiFrame_ = nullptr; }   // a closed output keeps no frames, so a test sees a restart
     dsiBusRelease(kHdmiOwner);
 }
 
 bool hdmiWrite(const uint8_t* rgb, uint16_t w, uint16_t h, bool fit) MM_NONBLOCKING {
     if (!rgb || w == 0 || h == 0) return false;
     if (!hdmiStandIn_) return outputWrite(rgb, w, h, fit);
-    const size_t bytes = static_cast<size_t>(w) * h * 3;
-    if (hdmiOpenMode_ < 0 || bytes > sizeof(hdmiFrame_)) return false;
-    std::memcpy(hdmiFrame_, rgb, bytes);
-    hdmiFrameBytes_ = bytes;
+    if (hdmiOpenMode_ < 0) return false;
+    hdmiFrame_ = rgb;
     hdmiW_ = w; hdmiH_ = h; hdmiFit_ = fit;
     hdmiFrames_++;
     return true;
@@ -628,10 +625,10 @@ size_t hdmiTestFrameCount() { return hdmiFrames_; }
 uint16_t hdmiTestFrameWidth() { return hdmiW_; }
 uint16_t hdmiTestFrameHeight() { return hdmiH_; }
 bool hdmiTestFrameFit() { return hdmiFit_; }
-const uint8_t* hdmiTestFrameData() { return hdmiFrameBytes_ ? hdmiFrame_ : nullptr; }
+const uint8_t* hdmiTestFrameData() { return hdmiFrame_; }
 void hdmiTestClear() {
     useStandIn();
-    hdmiFrames_ = 0; hdmiFrameBytes_ = 0; hdmiW_ = hdmiH_ = 0; hdmiOpenMode_ = -1; hdmiOwnScreen_ = false; hdmiDismissed_ = false; hdmiLink_ = HdmiLink::NoMonitor; hdmiMonitorRead_ = false; hdmiBridgeRead_ = false; hdmiActive_ = {};
+    hdmiFrames_ = 0; hdmiFrame_ = nullptr; hdmiW_ = hdmiH_ = 0; hdmiOpenMode_ = -1; hdmiOwnScreen_ = false; hdmiDismissed_ = false; hdmiLink_ = HdmiLink::NoMonitor; hdmiMonitorRead_ = false; hdmiBridgeRead_ = false; hdmiActive_ = {};
     dsiBusRelease(kHdmiOwner);   // a closed stand-in holds no PHY, so the next case finds the bus free
 }
 

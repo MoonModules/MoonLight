@@ -182,6 +182,13 @@ test("browsing loads thumbnails only, and the full-size preview waits until an e
     assert.ok(detail.includes("galleryMedia("));
 });
 
+test("an opened video shows its thumbnail and loads only its first bytes until played", () => {
+    const media = fnSource("galleryMedia");
+    assert.ok(media.includes('preload: "metadata"') && media.includes("video.poster = poster"));
+    assert.ok(!media.includes("autoplay"));
+    assert.ok(src.includes("galleryMedia(media, e.name, e.mediaType, thumb ? GALLERY_RAW + thumb : null)"));
+});
+
 test("a thumbnail path from the index stays inside the gallery repository", () => {
     assert.equal(g.galleryPath("thumbs/0003.webp"), "thumbs/0003.webp");
     assert.equal(g.galleryPath("../MoonLight/main/x.png"), null);

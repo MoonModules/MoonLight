@@ -195,13 +195,13 @@ private:
     }
 
     /// Close a running panel and say the pins are unset.
-    void refusePins() MM_NONBLOCKING {
+    void refusePins() {
         if (open_) { platform::dsiClose(); open_ = false; }
         setStatus("set the reset and backlight pins", Severity::Error);
     }
 
     /// Say which output holds the PHY, that our own close has not finished, or that this board has no panel.
-    void refuseOpen() MM_NONBLOCKING {
+    void refuseOpen() {
         const char* who = platform::dsiBusHolder();
         if (who && std::strcmp(who, platform::kDsiOwner) == 0) {
             setStatus("panel is still closing", Severity::Warning);

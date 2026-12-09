@@ -205,7 +205,7 @@ public:
 
 private:
     /// Say which output holds the PHY, or that this board has no HDMI output.
-    void refuseOpen() MM_NONBLOCKING {
+    void refuseOpen() {
         const char* who = platform::dsiBusHolder();
         if (who && std::strcmp(who, platform::kHdmiOwner) != 0) {
             mm::formatTo(statusBuf_, sizeof(statusBuf_), "DSI bus held by %s", who);

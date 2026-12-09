@@ -64,7 +64,7 @@ void VideoSource::releaseResources() {
     closeBackend();
     active_ = false;
     finished_ = false;
-    files_.release();
+    files_.release(knobs_.fileIndex);
 }
 
 void VideoSource::publishStatus(PictureSourceHost& host) MM_NONBLOCKING {

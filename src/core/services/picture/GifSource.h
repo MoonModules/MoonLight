@@ -28,7 +28,7 @@ public:
 
     /// Rescan the files when the list is stale, then publish the playback controls.
     void defineControls(ControlList& controls, PictureSourceHost& host) override {
-        if (host.owner().enabled() && !host.workerRunning() && files_.needsScan()) files_.rescan(&hasGifExtension, knobs_.fileIndex);
+        if (host.owner().effectivelyEnabled() && !host.workerRunning() && files_.needsScan()) files_.rescan(&hasGifExtension, knobs_.fileIndex);
         addPlaybackControls(controls);
     }
     /// Return true when changing `controlName` requires re-opening the GIF stream.

@@ -20,12 +20,6 @@ Every driver runs `Correction::apply` on every light, even when the correction c
 The hottest-path rule says that case is a copy: `Correction` knows at rebuild whether it is the identity, and a driver that sends its buffer whole (Network Send, the panel cards) copies the layer's bytes instead of looking each one up.
 The default CIE curve is not the identity at 255, so the skip applies only with the linear curve. It applies to every driver once the sender already sends the output's byte order; network and panel drivers then send one copy, while LED strips still encode bits but drop the per-byte lookup and reordering.
 
-### Stop reading fixtureRef after the release that follows 2026-10-05
-
-Kind: Restructure · Trigger: the release after 2026-10-05 · [Card](https://github.com/users/MoonModules/projects/5?pane=issue&itemId=287077925)
-
-- **Stop reading `fixtureRef` after the release that follows 2026-10-05.** A driver saves its profile's name in `fixture` since then, and `DriverBase` still reads the hidden `fixtureRef` an older config saved beside a row number. With the next release out, remove the control and `DriverBase::adoptLegacyName` with its two calls, and add a `migrate.js` entry mapping `fixtureRef` onto `fixture` so an older backup still restores.
-
 ## GpioDmaPeripheral
 
 ### A '595 expander on the Teensy's GPIO-DMA bus
@@ -436,6 +430,12 @@ is worth measuring before tuning anything in firmware.
 
 **Measured again 2026-10-09**, full white on all four channels: 4.7 V at 0.5 A, 4.1 V at 9 A, 3.3 V at 18.4 A, held for minutes while USB powered the board. The feed is now about 0.08 ohm (2.5 m of 2 mm² speaker cable each way), about 26 W of heat at full load. Powered from the feed alone, the board hangs under that sag rather than resetting, since the chip's supply stays above the brownout level; raising that level to 2.98 V, the S3's level 3, still hung without a reset. Two power cycles bring a hung board back dark and reachable through [safe mode](../../reference/troubleshooting.md) (bench-verified). What remains is the device acting on what it measures: dimming when the input sags or the current passes a limit, on boards that measure.
 
+**Boards that measure nothing, HUB75 included: an estimate (2026-12-07).** robwomp's Waveshare ESP32-S3-RGB-Matrix, powered over USB as Waveshare sells it, browns out with a 1/16-scan 64x32 panel at the lowest `minRefresh` above half brightness. Lowering `minRefresh` raises the duty from about 33% to 98% (the bench table in hub75-panels.md), so the same `brightness` draws up to three times the current. The textbook answer is WLED's automatic brightness limiter: estimate each frame's current from its pixel values and scale brightness down when it passes a budget.
+- **One estimate for every driver**: the sum of the channel values times a current per channel. A HUB75 panel also multiplies by the duty the driver reached and divides by its scan, since one row in `scan` is lit at a time.
+- **A budget in the deviceModel** where the board's supply is known, such as USB on the Waveshare, and a control to change it. A board that measures uses its measurement instead.
+- This one rule replaces robwomp's suggestion of a warning for 1/16 scan at low refresh plus a 75% brightness cut before lowering the refresh, which covers one case.
+- Test: a frame over the budget comes out at the budget, on a strip and on a HUB75 panel at two `minRefresh` settings; on the bench, the Waveshare at the lowest `minRefresh` and full brightness stays up on USB.
+
 ### Graceful blank-on-stall: a stalled bus darkens the strip (2026-07-15)
 
 Kind: Feature · [Card](https://github.com/users/MoonModules/projects/5?pane=issue&itemId=287080268)
@@ -651,6 +651,13 @@ From the Streams plan, #215.
 
 An ESP32 has one HUB75 peripheral (LCD_CAM), so the gain there is one layout across several outputs, not two panels on one chip.
 
+**Tried 2026-12-09, reverted to revisit after v8.** The window as "every whole recorded panel inside start..start+count" ran on the bench S3 (a 128×128 Grid with a 64×64 Panel placed over it, start 0, count 4096). It left these open:
+- A window holding no whole panel is refused ("No whole panel lies inside start and count."), so most values are invalid. A Grid records no `nextPanel()` marks and counts as one panel.
+- `tick()` copied from `start` rather than from the first whole panel's start, so a misaligned start shifted the picture.
+- A run of light numbers is whole rows, never a quadrant: on a 128-wide grid, lights 4096–8191 are a 128×32 strip. A quadrant takes placement, or a 2×2 Panels layout with start 0, 4096, 8192 or 12288.
+- Options weighed: masking (show the panels the window touches, lights outside it black); a crop rectangle (x, y, width, height) for the raster outputs HUB75, HDMI and DSI; a box for every driver, which fails where drivers' lights share space (placement, spirals, a fixture inside a wall). Lighting standards (DMX start address, E1.31 universes, xLights start channels) select by index, and choose an area by placing the model in a canvas.
+- Open: a canvas larger than the lights owned, without spending memory on lights that have no hardware.
+
 ### Raspberry Pi HUB75 outputs: mappings beyond Stripe and panel init
 
 [Card](https://github.com/users/MoonModules/projects/5?pane=issue&itemId=319210158)
@@ -687,4 +694,4 @@ Keep: `I80Peripheral` (the i80 bus esp_lcd drives, on LCD_CAM and on the classic
 
 [Card](https://github.com/users/MoonModules/projects/5?pane=issue&itemId=332237504)
 
-HUB75 on a P4's LCD_CAM is built in PR #286 (one circular DMA chain on the shared LCD_CAM core, repeated planes, the minRefresh dial, laps per end-of-chain interrupt) and traced in review, but has never run on hardware: no P4 HUB75 panel is on the bench. On a P4 with a HUB75 panel on LCD_CAM: the panel lights at 6-bit and 8-bit, the measured refresh matches the status line's computed one, a dragged minRefresh reopens the bus only when the drive changes, teardown leaves the panel dark, and a small layout keeps the interrupt rate bounded. docs/reference/hardware/light-outputs.md lists the path as existing; this card is its verification.
+HUB75 on a P4's LCD_CAM is built in PR #286 (one circular DMA chain on the shared LCD_CAM core, repeated planes, the minRefresh dial, laps per end-of-chain interrupt) and traced in review, but has never run on hardware: no P4 HUB75 panel is on the bench. On a P4 with a HUB75 panel on LCD_CAM: the panel lights at 6-bit and 8-bit, the measured refresh matches the status line's computed one, a dragged minRefresh reopens the bus only when the drive changes, teardown leaves the panel dark (after LCD_CAM and after a switch from Parlio to LCD_CAM on the same pins), and a small layout keeps the interrupt rate bounded. docs/reference/hardware/light-outputs.md lists the path as existing; this card is its verification.

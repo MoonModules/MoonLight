@@ -65,7 +65,7 @@ inline Hub75Output* asHub75Output(NoPiOutput& /*output*/) { return nullptr; }
 class Hub75Driver : public DriverBase, public Hub75Settings {
 public:
     /// What drives the panel: LCD_CAM, Parlio, a Pi 5's PIO or a Pi 3/4's GPIO.
-    /// @guide A P4 has one LCD_CAM and one Parlio, so a board already driving WS2812 strips from one needs the panel on the other. Only you know which way round.
+    /// @guide A P4 has one LCD_CAM and one Parlio: a board driving WS2812 strips from one takes the panel on the other.
     uint8_t peripheralSel_ = 0;
 
     /// Bind every output to this driver, which they read their settings through.

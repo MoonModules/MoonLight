@@ -61,7 +61,7 @@ void GifSource::releaseResources() {
     active_ = false;
     finished_ = false;
     isStatic_.store(false, std::memory_order_release);
-    files_.release();
+    files_.release(knobs_.fileIndex);
 }
 
 void GifSource::publishStatus(PictureSourceHost& host) MM_NONBLOCKING {

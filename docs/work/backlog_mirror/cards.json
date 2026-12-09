@@ -230,6 +230,16 @@
   "number": null
  },
  {
+  "title": "Drop the migrations older than v8.0.0 in v9.0.0",
+  "area": "Core",
+  "module": "",
+  "kind": "Restructure",
+  "status": "Backlog",
+  "process": "",
+  "card": "https://github.com/users/MoonModules/projects/5?pane=issue&itemId=332584581",
+  "number": null
+ },
+ {
   "title": "Effects and Drivers find their source one way, not two (2026-10-08)",
   "area": "Core",
   "module": "Scheduler",
@@ -937,16 +947,6 @@
   "status": "Backlog",
   "process": "",
   "card": "https://github.com/users/MoonModules/projects/5?pane=issue&itemId=287080849",
-  "number": null
- },
- {
-  "title": "Stop reading fixtureRef after the release that follows 2026-10-05",
-  "area": "Drivers",
-  "module": "DriverBase",
-  "kind": "Restructure",
-  "status": "Backlog",
-  "process": "",
-  "card": "https://github.com/users/MoonModules/projects/5?pane=issue&itemId=287077925",
   "number": null
  },
  {
@@ -1917,16 +1917,6 @@
   "status": "Backlog",
   "process": "",
   "card": "https://github.com/users/MoonModules/projects/5?pane=issue&itemId=287129420",
-  "number": null
- },
- {
-  "title": "A tagged release does not reach the web installer until the next main deploy",
-  "area": "Process and docs",
-  "module": "",
-  "kind": "Bug",
-  "status": "Backlog",
-  "process": "release",
-  "card": "https://github.com/users/MoonModules/projects/5?pane=issue&itemId=287128996",
   "number": null
  },
  {

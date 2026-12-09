@@ -20,7 +20,7 @@ For a device still on old firmware (no Backup button yet), the [installer page](
 
 | Action | Meaning |
 |---|---|
-| *nothing* | Self-heals. The value re-populates on next use, or the default is correct. |
+| *none* | Self-heals. The value re-populates on next use, or the default is correct. |
 | *re-set a control* | One value resets to its default; set it again in the UI if you had changed it. |
 | *re-add a module* | The module vanishes from the tree on boot; add it again and re-enter its controls. |
 | *update a file* | An on-device file must be edited or replaced. |
@@ -179,13 +179,13 @@ Every MoonLight device keeps a fleet clock, asking the lowest device that runs i
 
 ### MoonBase matches the app by handoff version
 
-**Action: *nothing*, or install MoonBase once.**
+**Action: *none*, or install MoonBase once.**
 
 The app reports MoonBase behind only when it speaks another handoff version, the number of the contract between the two images, rather than whenever their versions differ. A MoonBase installed before this release carries no handoff version, so the warning and the map's ⬆ stay until the MoonBase from this release or a later one is installed from the Firmware card's MoonBase tab; after that, a new release leaves it quiet unless the contract changed.
 
 ### A `receivers` field takes a device group's name, and holds up to 32
 
-**Action: *nothing*.**
+**Action: *none*.**
 
 The `receivers` of OSC, audio sync and Network Send take a device group's name beside addresses and names, reaching each member at its current address. Each holds up to 32 receivers, where OSC and audio sync held 8; a group past the bound has the rest left out, and the card says how many. A name equal to a group's now reaches the group rather than a host of that name.
 
@@ -203,19 +203,19 @@ A host, MoonLight as a program on macOS, Windows, Linux or Android, names its fi
 
 ### A new Network Send starts at the linear curve
 
-**Action: *nothing*; pick a curve on Network Send where its receivers drive their LEDs uncorrected.**
+**Action: *none*; pick a curve on Network Send where its receivers drive their LEDs uncorrected.**
 
 A Network Send added from now on starts with `curve` at linear, since Falcon, Advatek, WLED and MoonLight receivers apply their own curve and one on both ends darkens the low levels. A saved Network Send keeps the curve it has.
 
 ### MIDI invites its participant
 
-**Action: *nothing* after a Restore; a script or API call naming the old control uses the new name.**
+**Action: *none* after a Restore; a script or API call naming the old control uses the new name.**
 
 The MIDI service's `host` control, the address of the desk or board it invites over RTP-MIDI, is now `participant`, the session protocol's own term. A Restore renames it with its value.
 
 ### The devices a service sends to are receivers
 
-**Action: *nothing* after a Restore; a script or API call naming the old controls uses the new names.**
+**Action: *none* after a Restore; a script or API call naming the old controls uses the new names.**
 
 The `hosts` control of Network Send, the audio sync send and OSC feedback, and Network Send's `lightsPerHost`, are now `receivers` and `lightsPerReceiver`, the term sACN and Art-Net use for the devices a service sends to. A Restore renames them with their values. A script or API call that writes `hosts` or `lightsPerHost` writes `receivers` or `lightsPerReceiver`.
 
@@ -227,19 +227,19 @@ The `hosts` control of Network Send, the audio sync send and OSC feedback, and N
 
 ### A HUB75 row of 16 shift words or fewer sends a longer frame at 6 bit planes
 
-**Action: *nothing*; a wider layout or fewer planes if the refresh rate matters.**
+**Action: *none*; a wider layout or fewer planes if the refresh rate matters.**
 
 The HUB75 driver leads each plane's row with hold words when the row is 2^(`bitDepth`−2) shift words or fewer, so the lowest plane lights a whole word instead of rounding to zero ([HUB75 refresh](hardware/hub75-refresh.md#plane-weights-and-hold-words)). At the default 6 bit planes that is a layout 16 columns wide or less at one color pass a step, whose pass grows from its width to 33 words: at 16 columns the frame doubles and the refresh rate roughly halves, measured on a MatrixPortal S3 as 5,279 to 2,798 Hz, and a narrower layout slows more. A wider layout, and every plane count with a wider row, keeps its frame and its rate byte for byte. No setting changes.
 
 ### An install by URL takes https only
 
-**Action: *nothing* for updates from the Firmware card; host the image on https, or upload it, where a script or an MQTT command named an `http://` address.**
+**Action: *none* for updates from the Firmware card; host the image on https, or upload it, where a script or an MQTT command named an `http://` address.**
 
 `/api/firmware/url` and MoonBase's install field refuse an `http://` address with `400 url must start with https://`, since TLS is what authenticates an image in transit; ESP-IDF's `esp_https_ota` refuses it too from v6.1.1. A release on GitHub is already https. An image built on a computer reaches a board by upload instead: the Firmware card's file picker, `POST /api/firmware/upload`, or **Install local build** in a node's popup on MoonDeck's map, which uploads the build. A board's MoonBase follows once it is updated from the Firmware card's MoonBase tab: an app update leaves the MoonBase in place, and an older one still takes an `http://` address.
 
 ### A host updates itself as a board does, and the Debian package installs a service
 
-**Action: *nothing* on most hosts; *update a file* on a Linux install from the `.deb` with a systemd unit written from the install guide.**
+**Action: *none* on most hosts; *update a file* on a Linux install from the `.deb` with a systemd unit written from the install guide.**
 
 A host build names its firmware `host-<os>-<arch>`, such as `host-linux-arm64`, where it said `unknown`, and installs `firmware-<firmware>-v<version>.bin` from a release through the Firmware card, the Devices map and `/api/firmware/url`, as a board does. `/api/reboot` restarts a host where it ended the process: in place, in its terminal window, under systemd or in a container alike. A script that stopped a host through `/api/reboot` stops it with Ctrl+C or its service manager instead.
 
@@ -266,19 +266,19 @@ A Backup taken before the upgrade and restored after it carries them across too.
 
 ### The P4's radio chip status moves from System to the Firmware card
 
-**Action: *nothing*, unless a script reads it; read `version` on the Firmware module's WiFi coproc tab instead of `wifiCoproc` on System.**
+**Action: *none*, unless a script reads it; read `version` on the Firmware module's WiFi coproc tab instead of `wifiCoproc` on System.**
 
 On an ESP32-P4 with WiFi, the read-only line about the separate radio chip is now the WiFi coproc tab of the Firmware card, which also updates the chip's firmware. It reads `link not started` while Ethernet carries the device, `link down` until the chip completes its handshake, then the chip's firmware version, or `C6 too old to report` when the chip's firmware predates the version query. It is read-only and unsaved.
 
 ### A page from outside the local network is refused
 
-**Action: *nothing*, unless a page served from the internet drives your devices; serve it from the local network, or call the device from a script, which sends no Origin.**
+**Action: *none*, unless a page served from the internet drives your devices; serve it from the local network, or call the device from a script, which sends no Origin.**
 
 A browser request whose page comes from beyond the local network, by its `Origin` header, now gets 403 from MoonLight and MoonBase, reads and the WebSocket included. Before, any website open in a browser on the network could install firmware on a device or read its saved WiFi passwords. Pages served by a device, the desktop app, MoonDeck, Home Assistant and scripts are unaffected. A device answers by its address, `localhost`, a local name, or its own name under any domain, such as `mm-acfd.fritz.box`; under another name, such as a dynamic DNS name, it answers 403: open it by one of those instead.
 
 ### Discovery moves from Network to Devices
 
-**Action: *re-set a control* if you had changed Discovery's `addressing`; otherwise *nothing*. File Manager's `Network.Devices skipped at boot` clears once Network saves: change any Network setting, such as MQTT's port, and set it back.**
+**Action: *re-set a control* if you had changed Discovery's `addressing`; otherwise *none*. File Manager's `Network.Devices skipped at boot` clears once Network saves: change any Network setting, such as MQTT's port, and set it back.**
 
 The device list is the Discovery card in a top-level Devices container, where it was a card under Network. The device reads Discovery's settings from the Devices file, so `addressing` starts at its default, multicast and broadcast. The list itself is not saved: it fills within seconds of boot as devices announce themselves, and a saved `devices` entry is ignored. It has no fixed size: it holds as many devices as memory allows, where it stopped at 32.
 
@@ -286,13 +286,13 @@ A MoonLight or MoonBase board appends its page's port and its base MAC to its pr
 
 ### mDNS is always on
 
-**Action: *nothing*.**
+**Action: *none*.**
 
 The Network card's `mDNS` switch is gone: a board always answers on `<device name>.local` while it is on a WiFi network or Ethernet, since its name is its address. On its own access point it does not, and a desktop answers by its computer's own name. A saved `mDNS` setting is ignored, so a device that had it off is found by name again.
 
 ### The level spans from where the gate opens to its top
 
-**Action: *nothing*, or *re-set a control* on an effect whose look you tuned to the level.**
+**Action: *none*, or *re-set a control* on an effect whose look you tuned to the level.**
 
 The audio level, which volume-driven effects and AudioSpectrum's meter read, now maps from where the gate opens to the level's top, where it mapped from the room's floor: while music played the level never went under the gate, so the lower part of its scale stayed unused, about half of it at the default `squelch`. Effects driven by the level now swing over the whole scale and look livelier; a soft passage barely over the gate reads near zero. AudioSpectrum's level meter drops the gate's tick, its place now the meter's left edge. The frequency bands keep their window.
 
@@ -328,7 +328,7 @@ Fireworks fill any grid: the shells burst at `burstHeight`, a share of the grid'
 
 ### The audio effects read the drums, and four bar effects default to the third octaves
 
-**Action: *nothing*, or *re-set a control* to keep a look you tuned.**
+**Action: *none*, or *re-set a control* to keep a look you tuned.**
 
 An audio effect's hit is now a drum's: `onset` fires on the kick, the snare or a hat from their own detectors, once a drum, where it fired on any rise across the spectrum, and the level-against-its-average beat test is gone. Moving Head rolls its gobo on a hit, MoonInvaders marches on the kick, Radial Spectrum flashes the sectors of the range that was hit, and MoonLive's `audioBeat()` reads the same hit. Paint Brush follows troyhacks's original again: up to 16 strokes, one a band, where it drew 255, scattered by the bass, anti-aliased by default, at his rates and fade, with `minLength` on the endpoints' span from 0 to 31; a new `glide` sweeps the strokes smoothly instead, and a new `surge` stretches them on each drum hit; a saved `numLines`, `oscillatorOffset`, `fadeRate` or `minLength` above its new range is clamped into it. GEQ, GEQ 3D, Spectrum and Freq Saws gain AudioSpectrum's `bands` select and show the third octaves by default, the sixteen bands on a frame synced in the WLED format: set `bands` to `16` for the old bars. GEQ 3D shows all the bars the source has across the full width, where it showed sixteen, and its side faces show brighter through the new `sideFill`: set `numBands` to 16 for the old count. The sprite effects driven by sound slow with the music's level, so a quiet moment pauses them, where any sound over the floor kept them at the bands' speed.
 
@@ -352,7 +352,7 @@ The service learns the room's noise floor, gates silence and holds the loudest b
 
 ### AudioSpectrum's `levelBar` is `readouts`
 
-**Action: *nothing*; a restored backup or preset carries the setting over.**
+**Action: *none*; a restored backup or preset carries the setting over.**
 
 The switch that drew the level bar now draws every readout beside the bars: the dominant frequency, the gate, the bass, mids and treble, and the twelve pitch classes. A stored `levelBar` comes back as `readouts`, and the new `bands` starts on the 31 third octaves.
 
@@ -364,13 +364,13 @@ The audio measures third-octave bands, and 24 kHz carries the 28 of them up to 1
 
 ### E1.31 numbers its universes from 1 when `universe_start` is 0
 
-**Action: *nothing* for most setups. Where a MoonLight Network Send feeds a MoonLight Network Receive over E1.31 and only one end runs this version, update the other too. Where an E1.31 sender or receiver was set one universe off to make up for MoonLight's numbering, set it back.**
+**Action: *none* for most setups. Where a MoonLight Network Send feeds a MoonLight Network Receive over E1.31 and only one end runs this version, update the other too. Where an E1.31 sender or receiver was set one universe off to make up for MoonLight's numbering, set it back.**
 
 E1.31 has no universe 0, and standard senders and receivers such as xLights and FPP start at 1. With `universe_start` 0, Network Send sent E1.31 universe 0, which those receivers drop, and Network Receive placed an E1.31 sender's universe 1 one universe in, shifting the image. Both now start E1.31 at universe 1 when `universe_start` is 0; a start of 1 or more maps as it is, and Art-Net keeps its universe 0.
 
 ### The Adafruit MatrixPortal S3 has its own firmware, `esp32s3-n8r2`
 
-**Action: *nothing*; to use the board's whole 8 MB, *install over USB* once with *Erase chip first* ticked.**
+**Action: *none*; to use the board's whole 8 MB, *install over USB* once with *Erase chip first* ticked.**
 
 A MatrixPortal ran the `esp32s3-zero` image, which keeps working on it but uses 4 MB of its 8. The `esp32s3-n8r2` image has a 3 MB app slot and 4 MB of filesystem. Its partition table differs from the Zero's, which an update over the air never rewrites, so moving takes one install over USB, and the device comes back unprovisioned: take a backup first and restore it after.
 
@@ -396,20 +396,20 @@ Migration happens in the browser's Restore, so a module whose type a release ren
 
 ### The StadBeest autopilot builds its looks, a layer each
 
-**Action: *nothing*, unless a desk or a preset switched the looks on `switch3` to `switch5`: use `encoder6` to `encoder8`.**
+**Action: *none*, unless a desk or a preset switched the looks on `switch3` to `switch5`: use `encoder6` to `encoder8`.**
 
 `stadbeest-autopilot.mls` pushes every part its look at start, a layer per look. It crossfades between them through `encoder6` to `encoder8`, which set the three layers' opacity, where `switch3` to `switch5` turned three effects in one layer on and off, and it clears those three switch targets. The eyes and the mouth are reached by name, `MM-eye1.local`, `MM-eye2.local`, `MM-mouth.local` and `MM-mouth2.local`; a part named otherwise is renamed on its System card, or the names are edited in the script. [The StadBeest](examples/multi-board-installation.md#3-one-surface-layout-for-every-device) has the table.
 
 ### LCD-MM's ring is smaller, and refuses PSRAM
 
-**Action: *nothing*, unless `ringSnapshot` was off on a board with PSRAM: turn it on.**
+**Action: *none*, unless `ringSnapshot` was off on a board with PSRAM: turn it on.**
 
 `ringAuto` now sizes the ring by the lead the wire needs, 3-row buffers, where it took every byte of internal RAM above 64 KB. On a 3,840-light S3 that is 21 small buffers instead of 28 large ones, a ring of 37 KB where it took about 112 KB. Turn `ringAuto` off to set `ringRows` and `ringBufs` by hand as before.
 The ring refuses to run when its refill would read PSRAM, since a flash save can cut PSRAM off in the middle of a refill and crash the board. With `ringSnapshot` off it reads the live frame, which a board with PSRAM keeps there, so the card shows `ring refused: … turn ringSnapshot on`.
 
 ### ESP32-S3 boards read their flash over four lines
 
-**Action: *install over USB* once, on an `esp32s3-n16r8`, `esp32s3-n8r8` or `esp32s3-zero` device; the others need *nothing*.**
+**Action: *install over USB* once, on an `esp32s3-n16r8`, `esp32s3-n8r8` or `esp32s3-zero` device; the others need *none*.**
 
 These three firmware images read code from flash over four data lines (QIO) where they used two (DIO), which makes an S3's tick about 16% faster.
 The flash mode is the bootloader's, and an update over the air replaces only the app, so ESP-IDF refuses an app whose mode differs from the running one.
@@ -419,13 +419,13 @@ The partition table is unchanged, so with *Erase chip first* left unticked the c
 
 ### Rings 241 places a few lights one unit over
 
-**Action: *nothing*.**
+**Action: *none*.**
 
 Every ring is now drawn by one ring geometry, the Ring layout's. So the Rings 241 disc places a few lights one unit from where they were, 7 of 241 on the default disc. Its count and wiring order are unchanged.
 
 ### A `/ws` client subscribes to the state it reads
 
-**Action: *nothing* for the web interface and the WLED app; a script reading `/ws` sends one message.**
+**Action: *none* for the web interface and the WLED app; a script reading `/ws` sends one message.**
 
 The control socket sends no module state until the client sends `{"subscribe":["<module>", …]}`, naming modules by name or type; `{"subscribe":["*"]}` receives the whole tree as before.
 A module outside the subscription arrives as an outline, without its controls, and its values are not patched.
@@ -446,7 +446,7 @@ A script function named after any builtin is refused too: the builtin was found 
 
 ### The access point carries the first known network's password, under an anonymous name
 
-**Action: *nothing*, unless someone joins the access point with a password of its own: they use the home WiFi's password instead.**
+**Action: *none*, unless someone joins the access point with a password of its own: they use the home WiFi's password instead.**
 
 The Access Point card's `password` is gone, and a saved one is ignored.
 The access point carries the first known WiFi network's password, so only someone who knows the home WiFi joins it.
@@ -457,7 +457,7 @@ MoonBase follows the same rule.
 
 ### `never` is `first setup only`, and switching on and off opens the access point
 
-**Action: *nothing*.**
+**Action: *none*.**
 
 The Access Point card's `never (not recommended)` is named `first setup only`, which is what it did: the access point opens until a network or Ethernet is configured, and stays closed after.
 Switching a device on and off four times, each within a few seconds, opens its access point for that boot without a password, in safe mode, and every setting stays.
@@ -465,7 +465,7 @@ Switching a device on and off four times, each within a few seconds, opens its a
 
 ### Every factory palette has a fixed number
 
-**Action: *nothing*.**
+**Action: *none*.**
 
 The palette picker lists every factory palette at its place in the catalog, held or not, and your own scripted palettes after them. A saved selection is kept by name.
 A knob or a slot that stepped to a scripted palette by number may land on another one. `stadbeest-fire` is 65 and `temperature` 64, since the StadBeest palette sits in its project folder.
@@ -479,7 +479,7 @@ The StadBeest's three looks each pair a legs effect with an eye effect, so the f
 
 ### Safe mode after two failed boots in a row
 
-**Action: *nothing*.**
+**Action: *none*.**
 
 Two failed boots in a row, crashes, brownouts or power losses within a minute of starting, start the next boot in [safe mode](../moonmodules/core/system.md#system).
 Every boot raises the lights to their brightness over five seconds.
@@ -488,7 +488,7 @@ A restart from the UI starts normally.
 
 ### Config files are state documents
 
-**Action: *nothing*.**
+**Action: *none*.**
 
 Each `/.config/<TypeName>.json` holds its module's [state document](integrating.md#setting-everything-at-once), the shape a preset and `PATCH /api/state` carry, with modules keyed by name, in place of the flat keys with numbered children.
 The first boot after the update reads each older file as the document it describes and saves it as one, naming each module as the device names it; the log says which files it converted.
@@ -512,7 +512,7 @@ A state document applied twice changes nothing, so a client that wants an idempo
 
 ### The MIDI service's `usb` switch is its `source`
 
-**Action: *nothing* when restoring a backup, which maps it; otherwise, on a device with a desk on its USB port, set the MIDI service's `source` to USB.**
+**Action: *none* when restoring a backup, which maps it; otherwise, on a device with a desk on its USB port, set the MIDI service's `source` to USB.**
 
 `source` names where a desk is plugged in: the computer showing the interface (`browser`), the device's own USB port (`USB`), or the network (`network`).
 
@@ -541,14 +541,14 @@ A board configured before this change has no codec set, and its microphone stays
 
 ### The I2C scan is the board's I2C bus
 
-**Action: *nothing* for a restored backup, which carries the pins over; on a running device, set `sda` and `scl` again under System, I2cBus.**
+**Action: *none* for a restored backup, which carries the pins over; on a running device, set `sda` and `scl` again under System, I2cBus.**
 
 The scan module became the owner of the board's I2C bus, which every device on it shares. A codec now names only its address, and the wires are stated once.
 A device's saved scan pins sit under the old module type and are not read at boot.
 
 ### The access point always broadcasts its name and follows the radio's channel
 
-**Action: *nothing*.**
+**Action: *none*.**
 
 The access point always broadcasts its name, and it takes channel 1 when it runs alone; beside a joined network it shares that network's channel, as one radio must.
 A hidden name was no protection, since any scanner shows it, and made first setup harder.
@@ -581,7 +581,7 @@ Back up the device and restore the backup: Restore rewrites each older preset as
 
 ### A MoonBase from before this release misses the Ethernet wiring and the power cap
 
-**Action: *nothing* on WiFi; on an Ethernet-only or power-capped board, install the matching MoonBase.**
+**Action: *none* on WiFi; on an Ethernet-only or power-capped board, install the matching MoonBase.**
 
 MoonBase reads the app's saved network settings, and the Ethernet wiring and the WiFi power cap moved under the new Ethernet and WiFi cards.
 A MoonBase from before this release still joins the first known WiFi network, but finds neither of those.
@@ -592,7 +592,7 @@ Before the next firmware update, install the matching MoonBase from the Firmware
 
 ### WiFi has its own card under Network, with a list of known networks
 
-**Action: *nothing*; update to this release before a later one.**
+**Action: *none*; update to this release before a later one.**
 
 The WiFi settings moved from the Network card to a new WiFi card below it: the network becomes the first row of `known`, with its IP settings, and `txPowerSetting` moved with it.
 A backup restored through the File Manager carries the network and the power cap across.
@@ -603,7 +603,7 @@ A MoonBase from before this release reads part of the new layout: see the MoonBa
 
 ### Ethernet has its own card under Network
 
-**Action: *nothing*; update to this release before a later one.**
+**Action: *none*; update to this release before a later one.**
 
 The Ethernet settings moved from the Network card to a new Ethernet card below it: `ethBoard`, `ethType`, `ethPhyAddr` and the pins.
 The wired interface has its own IP settings: `ipSettings` (DHCP or Static) with `ip`, `gateway`, `subnet` and `dns`.
@@ -627,7 +627,7 @@ An API client or an automation that sets `lightPreset` sets `fixture`.
 
 ### The palette is saved and reported by name
 
-**Action: *nothing*.**
+**Action: *none*.**
 
 `Drivers.palette` is saved by its name, such as `Ocean` or `fire.mlp`, so adding a palette script leaves a scripted choice in place after a reboot.
 A saved number still loads, and a write takes a number or a name.
@@ -655,14 +655,14 @@ OSC's `/mm/control/<Module>/<control>` address is gone for the same reason; send
 
 ### Pong keeps its own clock
 
-**Action: *nothing*.**
+**Action: *none*.**
 
 Pong's `audioReactive` is gone, since a ball that moved only on the beat read as a stalled game.
 The rally always runs on its clock, and a saved value is ignored.
 
 ### A v5 device updates through v6.0.0
 
-**Action: *nothing* on a device already on v6.0.0. A device on v5 installs v6.0.0 first, then this release.**
+**Action: *none* on a device already on v6.0.0. A device on v5 installs v6.0.0 first, then this release.**
 
 The firmware image now carries the name `MoonLight` where it carried `projectMM`, and a device checks that name before it installs anything.
 v5 knows only the old name, so it refuses this release with "that image is MoonLight, not this project"; v6.0.0 knows both, which is what it shipped for.
@@ -670,7 +670,7 @@ Update a v5 device to v6.0.0 from the Firmware card first, then to this release,
 
 ### The recovery image carries the new name too
 
-**Action: *nothing*, unless a device came from v5 over the air: install MoonBase images only from the Firmware card or the installer page, never from MoonBase's own page.**
+**Action: *none*, unless a device came from v5 over the air: install MoonBase images from the Firmware card or the installer page rather than from MoonBase's own page.**
 
 MoonBase, the recovery image on 4 MB devices, is now `MoonLight-moonbase` where it was `projectMM-moonbase`.
 An update over the air replaces only the app.

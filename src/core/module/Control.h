@@ -175,6 +175,8 @@ struct ControlDescriptor {
     bool receivers : 1 = false;
     /// Whether a text names a device-model catalog entry, so the UI links it to that entry and offers the catalog's defaults.
     bool catalog : 1 = false;
+    /// Whether a Select's options array holds its unit one entry past the last option, since `aux` already holds the array.
+    bool optionsUnit : 1 = false;
     /// What this surface control drives, one field because each kind drives exactly one thing.
     const char* surfaceTarget = nullptr;
     /// An optional check applied before every write, so the rule lives with the control.
@@ -312,7 +314,7 @@ public:
     /// Render a numeric as a hexadecimal number input, as `0x18`.
     void setHexField(uint8_t i);
 
-    /// Give a numeric its unit, a flash literal such as "ms", which the UI draws after the field: the name stays the quantity.
+    /// Give a numeric or a Select its unit, a flash literal such as "ms", which the UI draws after the field: the name stays the quantity. A Select's unit is the entry after its last option: its array holds one more, which the call marks.
     void setUnit(uint8_t i, const char* unit);
 
     /// Persist a Select by its label, for options enumerated fresh each boot.

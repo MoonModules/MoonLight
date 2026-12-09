@@ -255,6 +255,27 @@ TEST_CASE("TextEffect: scale draws each font pixel as a square") {
     CHECK(s.litPixels() == one * 4);
 }
 
+// A released effect keeps publishing its font menu, as a disabled layer's Text does in every state message, so each option stays a real name and the state stays valid text.
+TEST_CASE("TextEffect: a released effect's font menu still names its files") {
+    FsRoot root;
+    REQUIRE(platform::fsWriteAtomic("/fonts/bang.wbf", reinterpret_cast<const char*>(kBang), sizeof(kBang)));
+    Scene s(16, 8);
+    s.text.defineControls();
+    REQUIRE(fontIndex(s.text, "bang.wbf") > 0);
+    s.text.release();
+    CHECK(fontIndex(s.text, "bang.wbf") > 0);
+    // The names live in the effect itself, so no release frees them.
+    const auto* lo = reinterpret_cast<const char*>(&s.text);
+    for (uint8_t i = 0; i < s.text.controls().count(); i++) {
+        const ControlDescriptor& c = s.text.controls()[i];
+        if (std::strcmp(c.name, "font") != 0) continue;
+        const char* name = reinterpret_cast<const char* const*>(c.aux)[fontIndex(s.text, "bang.wbf")];
+        CHECK(name >= lo);
+        CHECK(name < lo + sizeof(s.text));
+    }
+    (void)root;
+}
+
 // The menu lists the files in the font folder, and a name that is not there is not a row.
 TEST_CASE("TextEffect: the font menu lists /fonts") {
     FsRoot root;

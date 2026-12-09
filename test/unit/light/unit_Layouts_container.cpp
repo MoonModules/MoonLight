@@ -304,7 +304,7 @@ struct CountingPanelLayout : mm::LayoutBase {
 
 } // namespace
 
-TEST_CASE("Every layout exposes expert-mode placement controls and Layouts exposes normal-mode orientation and shape") {
+TEST_CASE("Every layout and the Layouts container keep placement, orientation and shape for expert mode") {
     mm::PanelLayout panel;
     mm::RingLayout ring;
     mm::SingleRowLayout row;
@@ -331,7 +331,7 @@ TEST_CASE("Every layout exposes expert-mode placement controls and Layouts expos
     for (const char* name : {"rotate", "mirror", "shape"}) {
         const auto* c = findControl(layouts, name);
         REQUIRE(c != nullptr);
-        CHECK(c->minMode == mm::kModeUser);
+        CHECK(c->minMode == mm::kModeExpert);
         CHECK(layouts.affectsPrepare(name));
     }
     CHECK_FALSE(layouts.affectsPrepare("superSync"));

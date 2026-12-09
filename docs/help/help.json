@@ -11,7 +11,7 @@
     },
     {
      "title": "Whole-wall orientation and shape",
-     "text": "`rotate` and `mirror` turn or flip the assembled wall around its bounding box at mapping-build time, at zero per-frame cost. `shape` inscribes a rectangle, circle or ellipse in the wall's box and turns lights outside into dark gaps while keeping wire order intact."
+     "text": "In expert mode, `rotate` and `mirror` turn or flip the assembled wall around its bounding box at mapping-build time, at zero per-frame cost, and `shape` inscribes a rectangle, circle or ellipse in the wall's box and turns lights outside into dark gaps while keeping wire order intact."
     },
     {
      "title": "The status line",
@@ -4703,7 +4703,7 @@
     },
     "peripheral": {
      "line": "What drives the panel: LCD_CAM, Parlio, a Pi 5's PIO or a Pi 3/4's GPIO.",
-     "more": "A P4 has one LCD_CAM and one Parlio, so a board already driving WS2812 strips from one needs the panel on the other. Only you know which way round."
+     "more": "A P4 has one LCD_CAM and one Parlio: a board driving WS2812 strips from one takes the panel on the other."
     },
     "scan": {
      "line": "The panel's row address multiplexing: auto uses half the rows.",
@@ -5326,8 +5326,7 @@
      "more": "The test pattern is a test card in the layout of Philips' PM5544, drawn at any size. With **usb capture**, MJPEG from an HDMI grabber fills the picture; the status names the grabber's mode. **gif** and **video** play a file from the filesystem."
     },
     "file": {
-     "line": "The media file to play, from the filesystem.",
-     "more": "The list holds the matching files under the filesystem root, sorted by name: up to 64 files, in folders up to six deep, each path under 128 characters. A file added or removed shows on the next rescan, and the selection follows its file."
+     "line": "The value the one kept row binds while the list is empty, a disabled service's."
     },
     "speed": {
      "line": "Playback speed in percent of the file's own."

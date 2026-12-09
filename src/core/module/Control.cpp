@@ -192,6 +192,9 @@ void ControlList::setUnit(uint8_t i, const char* unit) {
     // A numeric leaves aux unused, so its unit fits the descriptor as it is.
     if (t == ControlType::Uint8 || t == ControlType::Uint16 || t == ControlType::Int16 || t == ControlType::Int32)
         controls_[i].aux = reinterpret_cast<uintptr_t>(unit);
+    // A Select's aux holds its options, so its unit is the array's entry past the last option, which the caller's array holds.
+    else if (t == ControlType::Select && controls_[i].aux)
+        controls_[i].optionsUnit = true;
 }
 
 void ControlList::setPersistLabel(uint8_t i, bool persistLabel) {
@@ -399,6 +402,13 @@ static void writeDefault(JsonSink& sink, const ControlDescriptor& c) {
     if (c.def != ControlDescriptor::kNoDefault) sink.appendf(",\"default\":%d", static_cast<int>(c.def));
 }
 
+// A Select's unit, the entry past its last option, after its options: one writer for the whole document and for its streamed pieces.
+static void writeOptionsUnit(JsonSink& sink, const ControlDescriptor& c) {
+    if (c.type != ControlType::Select || !c.optionsUnit) return;
+    sink.append(",\"unit\":");
+    sink.writeJsonString(reinterpret_cast<const char* const*>(c.aux)[c.max]);
+}
+
 void writeListDetail(JsonSink& sink, const ControlDescriptor& c) {
     const auto* src = static_cast<const ListSource*>(c.ptr);
     sink.append(",\"detail\":[");
@@ -446,6 +456,7 @@ void writeControlMetadata(JsonSink& sink, const ControlDescriptor& c) {
                 sink.writeJsonString(options[o] ? options[o] : "");
             }
             sink.append("]");
+            writeOptionsUnit(sink, c);
             return;
         }
         case ControlType::Palette: {
@@ -564,6 +575,7 @@ bool writeOptionsPiece(JsonSink& sink, const ControlDescriptor& c, ControlCursor
     }
     if (writeOption(sink, c, at)) return true;
     sink.append("]");
+    writeOptionsUnit(sink, c);
     return false;
 }
 
