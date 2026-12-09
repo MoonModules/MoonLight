@@ -319,6 +319,32 @@ TEST_CASE("TextEffect: the font menu takes a file name up to 63 characters, sort
     (void)root;
 }
 
+// Sixteen names of 63 characters fill the menu's name pool; the selected font keeps its row as more files arrive, whichever order the folder lists them in.
+TEST_CASE("TextEffect: the selected font stays selected when more fonts arrive than the menu holds") {
+    FsRoot root;
+    Scene s(16, 8);
+    s.text.defineControls();
+    const auto longName = [](char c) { return std::string(59, c) + ".wbf"; };   // 63 characters
+    const auto write = [](const std::string& name) {
+        REQUIRE(platform::fsWriteAtomic(("/fonts/" + name).c_str(), reinterpret_cast<const char*>(kBang), sizeof(kBang)));
+    };
+    for (char c = 'a'; c < 'a' + 16; ++c) write(longName(c));
+    s.text.onFileChanged("/fonts/a.wbf");
+    const std::string picked = longName('p');   // the last of the sixteen in name order
+    const int at = fontIndex(s.text, picked.c_str());
+    REQUIRE(at > 0);
+    s.text.font = static_cast<uint8_t>(at);
+    for (char extra = '0'; extra <= '9'; ++extra) {   // digits: a case-insensitive file system holds them apart from the letters
+        const std::string added = longName(extra);
+        write(added);
+        write(picked);   // uploaded again, so a folder listed in name order or in write order meets it after the new file
+        s.text.onFileChanged(("/fonts/" + picked).c_str());
+        CAPTURE(added);
+        CHECK(fontIndex(s.text, picked.c_str()) == s.text.font);
+    }
+    (void)root;
+}
+
 // The 6x8 face is a file, and its golden is the frame the default text draws in it.
 TEST_CASE("TextEffect: fonts/6x8.wbf draws its golden frame" * doctest::skip(!sourceTreePresent())) {
     FsRoot root;

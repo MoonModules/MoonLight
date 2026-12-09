@@ -7,10 +7,6 @@
 # no hot path to protect. (-O2 -> -Os: 69 KB)
 CONFIG_COMPILER_OPTIMIZATION_SIZE=y
 
-# Link-time optimisation: cross-module dead-code elimination, the last big lever and the one
-# MycilaSafeBoot also pulls. Costs build time, not runtime.
-CONFIG_COMPILER_OPTIMIZATION_LTO=y
-
 # No log strings, no esp_err_to_name table, no assertion text, no console. Together ~117 KB.
 # The cost is real: a misbehaving MoonBase says nothing over serial. It is accepted because the
 # image is small enough to reason about whole, and because a board that cannot boot MoonBase is a

@@ -159,6 +159,20 @@ TEST_CASE("shift register: direct mode still drives one strand per pin") {
     CHECK(d.maxLaneLights() == 256);
 }
 
+// The budget counts every lane's lights together, and its line takes the resting status's place.
+TEST_CASE("ParallelLedDriver applies its current budget over all its lanes and shows the lights it carries") {
+    MockShiftDriver d;
+    MockPeripheral peripheral;
+    mm::Buffer src;
+    mm::Correction corr;
+    d.setMaxCurrentForTest(300);   // 256 lights idle at 256 mA, which leaves 44: seven lights at a tenth of 60 mA
+    wire(d, peripheral, src, corr, 4 * 64, "1,2,3,4", /*shiftOn=*/false, /*latch=*/-1);
+    CHECK(d.currentLimit() == doctest::Approx(0.1f));
+    CHECK(d.litLights() == 7);
+    REQUIRE(d.status() != nullptr);
+    CHECK(std::strstr(d.status(), "7 of 256 lights lit") != nullptr);
+}
+
 // The x8 fan-out multiplies the frame, but extra STRANDS are free (they ride the bus width): 15x256 and 48x256 lights cost the SAME DMA frame, the fact the memory model rests on.
 TEST_CASE("shift register: frame is set by strand LENGTH and the fan-out, not by strand COUNT") {
     mm::Correction corr;

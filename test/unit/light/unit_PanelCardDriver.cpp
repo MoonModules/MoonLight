@@ -17,6 +17,8 @@
 #include "platform/platform_net.h"   // ethTestClearFrames, ethRawL2Claimed, ethClaimRawL2, setTestEthIPv4, setTestDeviceNetwork
 #include <string>   // status() substring checks
 
+using mm::LayoutFace;
+using mm::paintLight;
 using mm::Wall;
 using mm::wire;
 
@@ -27,6 +29,14 @@ void setUp(mm::PanelCardDriver& driver, mm::Buffer& source, Wall& wall,
            mm::nrOfLightsType count) {
     wire(driver, source, wall, count);
     mm::platform::ethTestClearFrames();
+}
+
+// Tick one frame of a wall that fits one row packet, and return that row: frame 1, after the brightness packet and before the sync.
+const uint8_t* tickOneRow(mm::PanelCardDriver& driver) {
+    mm::platform::setTestNowMs(1000);
+    driver.tick();
+    REQUIRE(mm::platform::ethTestFrameCount() == 3);   // brightness + row + sync
+    return mm::platform::ethTestFrameData(1);
 }
 
 // Drop any raw-L2 claim left by an earlier test's driver. Test drivers are stack objects that are destroyed without release() being called, so the claim count would otherwise carry across cases.
@@ -121,18 +131,21 @@ TEST_CASE("PanelCardDriver sends a pre-v13 card one brightness and one sync") {
     CHECK(frameType(5) == mm::COLORLIGHT_TYPE_SYNC);
 }
 
-// A buffer smaller than the wall sends only the rows it covers, then latches, rather than reading past the buffer for the rows it does not have.
-TEST_CASE("PanelCardDriver stops at the last row its buffer covers") {
+// A buffer smaller than the wall sends the whole picture with the rows past it dark, reading no light the buffer lacks.
+TEST_CASE("PanelCardDriver sends the rows past its buffer dark") {
     mm::Buffer source;
     mm::PanelCardDriver driver;
     Wall wall(64, 8);            // wall is 8 rows high
     setUp(driver, source, wall, 128);   // buffer holds only 2 rows of it
+    std::memset(source.data(), 255, 128 * 3);
 
     mm::platform::setTestNowMs(1000);
     driver.tick();
 
-    REQUIRE(mm::platform::ethTestFrameCount() == 4);   // brightness + 2 rows + sync, not 8 rows
-    CHECK(frameType(3) == mm::COLORLIGHT_TYPE_SYNC);
+    REQUIRE(mm::platform::ethTestFrameCount() == 10);   // brightness + 8 rows + sync
+    CHECK(mm::platform::ethTestFrameData(2)[mm::COLORLIGHT_ROW_PREFIX] == 255);   // row 1, inside the buffer
+    CHECK(mm::platform::ethTestFrameData(3)[mm::COLORLIGHT_ROW_PREFIX] == 0);     // row 2, past it
+    CHECK(frameType(9) == mm::COLORLIGHT_TYPE_SYNC);
 }
 
 // A row wider than one packet splits into several, each carrying its own pixel offset, the wide-panel case, where 497 pixels is the per-packet ceiling.
@@ -167,11 +180,7 @@ TEST_CASE("PanelCardDriver puts rendered pixels on the wire") {
     px[0] = 10; px[1] = 20; px[2] = 30;
     px[3] = 40; px[4] = 50; px[5] = 60;
 
-    mm::platform::setTestNowMs(1000);
-    driver.tick();
-
-    REQUIRE(mm::platform::ethTestFrameCount() == 3);   // brightness + row + sync
-    const uint8_t* row = mm::platform::ethTestFrameData(1);
+    const uint8_t* row = tickOneRow(driver);
     CHECK(row[mm::COLORLIGHT_ROW_PREFIX + 0] == 10);
     CHECK(row[mm::COLORLIGHT_ROW_PREFIX + 1] == 20);
     CHECK(row[mm::COLORLIGHT_ROW_PREFIX + 2] == 30);
@@ -432,6 +441,60 @@ TEST_CASE("PanelCardDriver widens the row when a PanelsLayout chains panels acro
     CHECK(((row[17] << 8) | row[18]) == 256);   // pixels in this packet
 }
 
+// The card takes a picture, so each light goes where the layout puts it: a quarter-turned 4x2 grid reaches the card as 2 pixels by 4 rows, every pixel the light rotated onto it.
+TEST_CASE("PanelCardDriver sends a rotated layout as the picture the layout places") {
+    clearClaims();
+    LayoutFace<mm::GridLayout> face;
+    face.layout.width = 4;
+    face.layout.height = 2;
+    face.layout.depth = 1;
+    face.layout.rotate = mm::kRot90;
+    face.build();
+    REQUIRE(face.layer.physicalWidth() == 2);
+    REQUIRE(face.layer.physicalHeight() == 4);
+    mm::Buffer source;
+    mm::PanelCardDriver driver;
+    wire(driver, source, face.layer, 8);
+    for (mm::nrOfLightsType i = 0; i < 8; i++) paintLight(source, i, static_cast<uint8_t>(i + 1), 0, 0);
+    mm::platform::ethTestClearFrames();
+    mm::platform::setTestNowMs(1000);
+    driver.tick();
+    REQUIRE(mm::platform::ethTestFrameCount() == 6);   // brightness + 4 rows + sync
+    for (int y = 0; y < 4; y++) {
+        const uint8_t* row = mm::platform::ethTestFrameData(1 + y);
+        // A quarter turn puts grid light (lx, ly) at (1 - ly, lx): pixel x of row y shows light (1 - x) * 4 + y.
+        CHECK(row[mm::COLORLIGHT_ROW_PREFIX + 0] == 5 + y);
+        CHECK(row[mm::COLORLIGHT_ROW_PREFIX + 3] == 1 + y);
+    }
+}
+
+// A layout placed away from the corner leaves the card's pixels before it dark, where the lights alone would fill fewer pixels than the wall is wide.
+TEST_CASE("PanelCardDriver sends a placed layout at its position, the pixels before it dark") {
+    clearClaims();
+    LayoutFace<mm::GridLayout> face;
+    face.layout.width = 2;
+    face.layout.height = 1;
+    face.layout.depth = 1;
+    face.layout.positionX = 2;
+    face.build();
+    REQUIRE(face.layer.physicalWidth() == 4);
+    mm::Buffer source;
+    mm::PanelCardDriver driver;
+    wire(driver, source, face.layer, 2);
+    paintLight(source, 0, 10, 0, 0);
+    paintLight(source, 1, 20, 0, 0);
+    mm::platform::ethTestClearFrames();
+    mm::platform::setTestNowMs(1000);
+    driver.tick();
+    REQUIRE(mm::platform::ethTestFrameCount() == 3);   // brightness + row + sync
+    const uint8_t* row = mm::platform::ethTestFrameData(1);
+    CHECK(((row[17] << 8) | row[18]) == 4);   // the row is the wall's width
+    CHECK(row[mm::COLORLIGHT_ROW_PREFIX + 0] == 0);
+    CHECK(row[mm::COLORLIGHT_ROW_PREFIX + 3] == 0);
+    CHECK(row[mm::COLORLIGHT_ROW_PREFIX + 6] == 10);
+    CHECK(row[mm::COLORLIGHT_ROW_PREFIX + 9] == 20);
+}
+
 // A transmit path that refuses every frame must SAY so. It reads as a healthy link otherwise, the IDF driver keeps reporting the negotiated speed while rejecting every frame, so "0 packets/s at 1 Gbit" would look identical to an idle effect.
 TEST_CASE("PanelCardDriver reports a failing transmit path instead of a healthy link") {
     clearClaims();
@@ -493,6 +556,29 @@ TEST_CASE("PanelCardDriver shows the fps warning again once packet loss has stop
     CHECK(std::string(driver.status()) == "fps 120 past the 60 most cards take: lower it if the panel judders");
 }
 
+// A budget that carries fewer lights than the wall lights the first ones dimmed, sends the rest dark, and the status names how many it carries.
+TEST_CASE("PanelCardDriver lights only the lights its current budget carries, and its status names how many") {
+    clearClaims();
+    FakeCable cable;
+    mm::Buffer source;
+    mm::PanelCardDriver driver;
+    Wall wall(64, 1);
+    setUp(driver, source, wall, 64);
+    driver.setMaxCurrentForTest(100);   // 64 lights idle at 64 mA, which leaves 36: six lights at a tenth of 60 mA
+    driver.applyState();
+    driver.rampBrightness(255);   // the level the container pushes, which the limit scales
+    REQUIRE(driver.litLights() == 6);
+    std::memset(source.data(), 255, 64 * 3);
+    const uint8_t* row = tickOneRow(driver);
+    CHECK(row[mm::COLORLIGHT_ROW_PREFIX + 5 * 3] > 0);
+    CHECK(row[mm::COLORLIGHT_ROW_PREFIX + 5 * 3] < 255);   // at the limit
+    for (int i = 6; i < 64; i++) CHECK(row[mm::COLORLIGHT_ROW_PREFIX + i * 3] == 0);
+    driver.tick1s();
+    REQUIRE(driver.status() != nullptr);
+    CHECK(std::strstr(driver.status(), "6 of 64 lights lit") != nullptr);
+    CHECK(driver.severity() == mm::MoonModule::Severity::Warning);
+}
+
 // A link that fails every send must not latch: the sync frame tells the cards to show what they have, so emitting one after a frame where nothing arrived would blank a wall that was previously showing a good image.
 TEST_CASE("PanelCardDriver does not latch a frame that never reached the wire") {
     clearClaims();
@@ -511,17 +597,21 @@ TEST_CASE("PanelCardDriver does not latch a frame that never reached the wire") 
 }
 
 // A window covering no whole row sends nothing, rather than putting the brightness pair on the wire every tick for a wall it cannot fill.
-TEST_CASE("PanelCardDriver sends nothing when the buffer covers no row") {
+TEST_CASE("PanelCardDriver sends a buffer shorter than one row as its lights and dark pixels") {
     clearClaims();
     mm::Buffer source;
     mm::PanelCardDriver driver;
     Wall wall(64, 4);            // wall rows are 64 wide
     setUp(driver, source, wall, 10);   // buffer holds 10 lights: less than one row
+    std::memset(source.data(), 255, 10 * 3);
 
     mm::platform::setTestNowMs(1000);
     driver.tick();
 
-    CHECK(mm::platform::ethTestFrameCount() == 0);
+    REQUIRE(mm::platform::ethTestFrameCount() == 6);   // brightness + 4 rows + sync
+    const uint8_t* row = mm::platform::ethTestFrameData(1);
+    CHECK(row[mm::COLORLIGHT_ROW_PREFIX + 9 * 3] == 255);    // the last light the buffer holds
+    CHECK(row[mm::COLORLIGHT_ROW_PREFIX + 10 * 3] == 0);     // the first pixel past it
 }
 
 // Drive the failure streak past the wedge threshold. A helper, since a restart clears the streak: a test REBUILDS it between ticks, so the wedge branch is entered again and the one-attempt guard under test runs.

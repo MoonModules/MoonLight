@@ -2,7 +2,6 @@
 
 #include "light/drivers/DriverBase.h"
 #include "core/module/Scheduler.h"   // the render rate, the pace of an output that keeps no count
-#include "platform/platform_heap.h"   // freeInternalHeap, internalFreeFloor: where the correction buffer goes
 
 #include <cmath>
 #include <cstdio>
@@ -32,7 +31,6 @@ void DriverBase::rebuildCorrection(uint8_t globalBrightness) {
     correction_.curve = static_cast<Correction::Curve>(curveSel_);
     // A missing id falls back to the default, so a driver degrades rather than crashing.
     if (auto* lib = FixtureProfilesModule::active()) {
-        adoptLegacyName(*lib);   // an older config's name, whichever path applied it: boot, re-apply or restore
         if (profileId_ == 0) profileId_ = lib->defaultId();
         if (!lib->deriveCorrection(profileId_, tableBrightness, correction_)) {
             profileId_ = lib->defaultId();                       // dangling → re-point to default
@@ -98,8 +96,8 @@ void DriverBase::applyCurrentLimit(nrOfLightsType lights) {
 }
 
 void DriverBase::writeLimitLine(nrOfLightsType lights) {
-    if (limitVerdict_ == LimitVerdict::None) { freeLimitLine(); return; }
-    if (!ensureLine(limitBuf_)) return;
+    if (limitVerdict_ == LimitVerdict::None) { retractLimitLine(); return; }
+    if (!ensureLines()) return;
     // Tenths of an amp from integers, since a board's printf may carry no float.
     const auto amps = [](uint32_t mA, unsigned& whole, unsigned& tenth) {
         const uint32_t t = (mA + 50) / 100;
@@ -111,28 +109,24 @@ void DriverBase::writeLimitLine(nrOfLightsType lights) {
     if (limitVerdict_ == LimitVerdict::Idle) {
         unsigned iw, it;
         amps(static_cast<uint32_t>(lights) * idleCurrent(), iw, it);
-        std::snprintf(limitBuf_, kFailBufLen, "maxCurrent %u.%u A is below the %u.%u A these lights idle at: set it to the supply's rating", bw, bt, iw, it);
+        std::snprintf(limitLine(), kFailBufLen, "maxCurrent %u.%u A is below the %u.%u A these lights idle at: set it to the supply's rating", bw, bt, iw, it);
     } else {
-        std::snprintf(limitBuf_, kFailBufLen, "%u of %u lights lit: %u.%u A carries no more at 10%%, set maxCurrent to the supply's rating",
+        std::snprintf(limitLine(), kFailBufLen, "%u of %u lights lit: %u.%u A carries no more at 10%%, set maxCurrent to the supply's rating",
                       static_cast<unsigned>(std::min(litLights_, lights)), static_cast<unsigned>(lights), bw, bt);
     }
 }
 
-void DriverBase::freeLimitLine() {
-    if (!limitBuf_) return;
-    if (status() == limitBuf_) clearStatus();
-    platform::free(limitBuf_);
-    limitBuf_ = nullptr;
+void DriverBase::retractLimitLine() {
+    if (lines_ && status() == limitLine()) clearStatus();
 }
 
 void DriverBase::release() {
-    freeWire();          // the shared correction scratch: owned here, so no driver re-frees it
     correction_.lut16 = nullptr;   // the table goes with the module's scratch buffers below
     correction_.gainLut = nullptr;
     correction_.gainLut16 = nullptr;
     correction_.resolveTables();   // back onto the curve, so no row points into a freed table
     clearFailBuf();
-    freeLimitLine();
+    retractLimitLine();
     clearConfigErr();
     setConfigWarn(nullptr);
     MoonModule::release();
@@ -158,19 +152,10 @@ bool DriverBase::sizeLightScratch() {
     return false;
 }
 
-void DriverBase::ensureWire(size_t bytes, WireRam ram) {
-    if (wire_ && wireCap_ >= bytes) return;
-    freeWire();
-    // AboveFloor: internal RAM while the floor WiFi and the web UI need stays intact, PSRAM past it, since a DMA frame keeps first claim on internal RAM.
-    if (ram == WireRam::Internal || platform::internalAboveFloor() >= bytes) wire_ = static_cast<uint8_t*>(platform::allocInternal(bytes));
-    if (!wire_) wire_ = static_cast<uint8_t*>(platform::alloc(bytes));
-    wireCap_ = wire_ ? bytes : 0;
+void DriverBase::ensureWire(size_t bytes, ScratchRam ram) {
+    if (wire_.bytes() >= bytes) return;
+    wire_.resize(bytes, ram);   // a DMA frame keeps first claim on internal RAM, so a frame-sized scratch asks for AboveFloor
     frameReplaced();
-    publishHeapBytes();   // the scratch grew: refresh the memory readout
-}
-
-void DriverBase::freeWire() {
-    if (wire_) { platform::free(wire_); wire_ = nullptr; wireCap_ = 0; publishHeapBytes(); }
 }
 
 void DriverBase::publishHeapBytes() {
@@ -199,9 +184,6 @@ void DriverBase::defineCorrectionControls() {
     // Hidden unless the referenced profile carries a channel there is something to synthesize for.
     auto* lib = FixtureProfilesModule::active();
     controls_.setHidden(controls_.count() - 1, !(lib && lib->profileHasSynthChannel(profileId_)));
-    // Hidden, and only read: the name an older config saved.
-    controls_.addText("fixtureRef", fixtureRef_, sizeof(fixtureRef_));
-    controls_.setHidden(controls_.count() - 1, true);
 }
 
 bool DriverBase::resolveGainTables() {
@@ -240,22 +222,10 @@ void DriverBase::buildFixtureOptions() {
 }
 
 void DriverBase::reconcileProfile(const FixtureProfilesModule& lib, uint8_t n) {
-    if (fixtureRef_[0]) {
-        adoptLegacyName(lib);
-    } else if (fixtureSel_ < n && profileId_ != 0 && lib.idAt(fixtureSel_) != profileId_) {
+    if (fixtureSel_ < n && profileId_ != 0 && lib.idAt(fixtureSel_) != profileId_)
         profileId_ = lib.idAt(fixtureSel_);                 // a pick, by hand or by a saved name
-    }
     if (profileId_ == 0 && defaultFixture_) profileId_ = profileNamed(lib, defaultFixture_);
     if (profileId_ == 0) profileId_ = lib.defaultId();
-}
-
-void DriverBase::adoptLegacyName(const FixtureProfilesModule& lib) {
-    if (!fixtureRef_[0]) return;
-    if (const uint32_t id = profileNamed(lib, fixtureRef_)) {
-        profileId_ = id;
-        fixtureSel_ = lib.indexOfId(id);
-    }
-    fixtureRef_[0] = '\0';
 }
 
 uint32_t DriverBase::profileNamed(const FixtureProfilesModule& lib, const char* name) {
@@ -286,17 +256,8 @@ void DriverBase::setConfigWarn(const char* warn) {
     }
 }
 
-char* DriverBase::ensureLine(char*& line) {
-    if (!line) line = static_cast<char*>(platform::alloc(kFailBufLen));
-    return line;
-}
-
 void DriverBase::clearFailBuf() {
-    if (failBuf_) {
-        if (status() == failBuf_) clearStatus();
-        platform::free(failBuf_);
-        failBuf_ = nullptr;
-    }
+    if (lines_ && status() == failBuf()) clearStatus();
 }
 
 void DriverBase::setDrivingInfo(unsigned driven, unsigned total, unsigned channels, const char* mode) {

@@ -4,6 +4,7 @@
 #include "platform/nonblocking.h"   // MM_NONBLOCKING: the brightness table rebakes on the soft start's tick
 #include "platform_config.h"   // MM_RAMFUNC: the ring's refill interrupt corrects every light it encodes
 
+#include <algorithm>   // std::min, std::max: the synthesized emitters
 #include <cstdint>
 #include <initializer_list>   // anyPresent: the offsets a fixture may carry
 
@@ -133,17 +134,18 @@ struct Correction : CorrectionData {
     /// Refresh the brightness LUT alone, leaving the channel offsets untouched; order is the design: brightness is a linear pre-scale, the curve lands next, then the current limit and the gain, on emitted light.
     void rebuildBrightness(uint8_t brightness) MM_NONBLOCKING {
         const uint8_t gain[kGainRows] = {gainRed, gainGreen, gainBlue, gainWhite};
+        const int top8 = limitedTop(255), top16 = limitedTop(65535);
         for (int v = 0; v < 256; v++) {
             const float out = shape(static_cast<float>(v) * brightness / 255.0f) * limit;   // scale first, then curve, then the limit
             const bool lit = v > 0 && brightness > 0;
-            briLut[v] = static_cast<uint8_t>(quantize(out, 255, lit));
-            if (wantsTable() && lut16) lut16[v] = static_cast<uint16_t>(quantize(out * 257.0f, 65535, lit));   // 255 * 257 = 65535
+            briLut[v] = static_cast<uint8_t>(quantize(out, top8, lit));
+            if (wantsTable() && lut16) lut16[v] = static_cast<uint16_t>(quantize(out * 257.0f, top16, lit));   // 255 * 257 = 65535
             for (uint8_t g = 0; g < kGainRows; g++) {
                 // From the curve's own float, so the gain does not quantize a value the curve already rounded.
                 const float scaled = out * gain[g] / 255.0f;
                 const bool onAtAll = lit && gain[g] > 0;
-                if (gainLut) gainLut[g * 256 + v] = static_cast<uint8_t>(quantize(scaled, 255, onAtAll));
-                if (gainLut16) gainLut16[g * 256 + v] = static_cast<uint16_t>(quantize(scaled * 257.0f, 65535, onAtAll));
+                if (gainLut) gainLut[g * 256 + v] = static_cast<uint8_t>(quantize(scaled, top8, onAtAll));
+                if (gainLut16) gainLut16[g * 256 + v] = static_cast<uint16_t>(quantize(scaled * 257.0f, top16, onAtAll));
             }
         }
         resolveTables();
@@ -176,6 +178,9 @@ struct Correction : CorrectionData {
         }
         return linear;
     }
+
+    /// The highest entry a table of `full` holds under the limit, rounded down, so full white stays within the budget after rounding.
+    int limitedTop(int full) const MM_NONBLOCKING { return limit < 1.0f ? static_cast<int>(static_cast<float>(full) * limit) : full; }
 
     /// Round a curved value to an integer of at most `top`, keeping a lit input above zero so a fade-out does not snap off partway down.
     static int quantize(float out, int top, bool lit) MM_NONBLOCKING {
@@ -232,63 +237,77 @@ struct Correction : CorrectionData {
     /// The transform through a curve table of either width, so the 8-bit and 16-bit outputs share every line. A remap, not a copy: the layer's packed slots become the fixture's own offsets.
     template <typename T>
     inline void MM_RAMFUNC applyThrough(const Tables<T>& t, const uint8_t* src, T* out, uint8_t srcChannels) const {
-        const T* lut = t.base;
         // A plain strip: the curve on each color and nothing optional, the drivers' commonest light.
-        if (plainRgb) {
-            if (offRed != kAbsent)   out[offRed] = t.red[src[0]];
-            if (offGreen != kAbsent) out[offGreen] = t.green[src[1]];
-            if (offBlue != kAbsent)  out[offBlue] = t.blue[src[2]];
-            return;
-        }
-        constexpr T kFull = static_cast<T>(~T{0});   // 255 or 65535
+        if (plainRgb) { writeColors(t, src[0], src[1], src[2], out); return; }
         // Wide open, and written every frame, so a profile declaring one cannot be silently unlit.
-        if (offDimmer != kAbsent) out[offDimmer] = kFull;
-        // Unscaled and by ASSIGNMENT: additive semantics do not apply to positional signals.
-        if (hasMotion && srcChannels != 0 && !motionHeld) {
-            // Read the LAYER slot, write the FIXTURE channel: two layouts, mapped here.
-            const bool present[5] = {offPan != kAbsent, offTilt != kAbsent, offZoom != kAbsent,
-                                     offRotate != kAbsent, offGobo != kAbsent};
-            const uint8_t chan[5] = {offPan, offTilt, offZoom, offRotate, offGobo};
-            FixtureChannels::forEachMotionSlot(present, [&](uint8_t role, uint8_t slot) {
-                if (slot < srcChannels) out[chan[role]] = static_cast<T>(src[slot] * (kFull / 255));
-            });
-            // The 8-bit aim widened by repeating its byte, so 255 reaches the fixture's 65535 rather than 65280.
-            if (offPanFine != kAbsent && offPan != kAbsent)   out[offPanFine] = out[offPan];
-            if (offTiltFine != kAbsent && offTilt != kAbsent) out[offTiltFine] = out[offTilt];
-        }
+        if (offDimmer != kAbsent) out[offDimmer] = static_cast<T>(~T{0});
+        if (hasMotion && srcChannels != 0 && !motionHeld) writeMotion(src, out, srcChannels);
         // The white math runs on the LINEAR source: on curved values it would not mean what it says.
         uint8_t r = src[0];
         uint8_t g = src[1];
         uint8_t b = src[2];
-        uint8_t w = 0;   // the white component; stays 0 when no white is synthesized
-        // One gate for every synthesised emitter; None zeroes them, since the buffer is reused.
-        if (whiteMode == WhiteMode::None) {
-            if (offWhite != kAbsent)     out[offWhite] = 0;
-            if (offWarmWhite != kAbsent) out[offWarmWhite] = 0;
-            if (offYellow != kAbsent)    out[offYellow] = 0;
-            if (offUV != kAbsent)        out[offUV] = 0;
-        } else {
-            w = r < g ? (r < b ? r : b) : (g < b ? g : b);  // min(r,g,b): the white component
-            // Computed off the PRE-subtraction values, which only rebalance the RGB emitters.
-            if (offWarmWhite != kAbsent) out[offWarmWhite] = t.white[w];
-            // yellow ≈ min(R,G) (the shared red+green component).
-            if (offYellow != kAbsent)    out[offYellow] = lut[r < g ? r : g];
-            // Driven from the blue with no red or green to pair with, so it stays dark on warm colors.
-            if (offUV != kAbsent) {
-                const uint8_t rg = r > g ? r : g;
-                out[offUV] = lut[b > rg ? static_cast<uint8_t>(b - rg) : 0];
-            }
-            // White last: it is the only emitter that rebalances RGB.
-            if (offWhite != kAbsent) {
-                if (whiteMode == WhiteMode::Accurate) { r -= w; g -= w; b -= w; }  // pull white out of RGB
-                out[offWhite] = t.white[w];
-            }
-        }
-        // The curve, applied ONCE: everything above this line is linear light.
+        const uint8_t w = writeWhites(t, r, g, b, out);
+        writeColors(t, r, g, b, out);
+        if constexpr (sizeof(T) == 1) { if (hasFine) applyFine(r, g, b, w, out); }
+    }
+
+    /// Hot path step: the curve on each color, applied ONCE, since everything before it is linear light.
+    template <typename T>
+    inline void writeColors(const Tables<T>& t, uint8_t r, uint8_t g, uint8_t b, T* out) const {
         if (offRed != kAbsent)   out[offRed] = t.red[r];
         if (offGreen != kAbsent) out[offGreen] = t.green[g];
         if (offBlue != kAbsent)  out[offBlue] = t.blue[b];
-        if constexpr (sizeof(T) == 1) { if (hasFine) applyFine(r, g, b, w, out); }
+    }
+
+    /// Hot path step: the aim, unscaled and by ASSIGNMENT, since additive semantics do not apply to positional signals.
+    template <typename T>
+    inline void writeMotion(const uint8_t* src, T* out, uint8_t srcChannels) const {
+        constexpr T kFull = static_cast<T>(~T{0});   // 255 or 65535
+        // Read the LAYER slot, write the FIXTURE channel: two layouts, mapped here.
+        const bool present[5] = {offPan != kAbsent, offTilt != kAbsent, offZoom != kAbsent,
+                                 offRotate != kAbsent, offGobo != kAbsent};
+        const uint8_t chan[5] = {offPan, offTilt, offZoom, offRotate, offGobo};
+        FixtureChannels::forEachMotionSlot(present, [&](uint8_t role, uint8_t slot) {
+            if (slot < srcChannels) out[chan[role]] = static_cast<T>(src[slot] * (kFull / 255));
+        });
+        // The 8-bit aim widened by repeating its byte, so 255 reaches the fixture's 65535 rather than 65280.
+        if (offPanFine != kAbsent && offPan != kAbsent)   out[offPanFine] = out[offPan];
+        if (offTiltFine != kAbsent && offTilt != kAbsent) out[offTiltFine] = out[offTilt];
+    }
+
+    /// Hot path step: every synthesized emitter from the linear color, returning the white component (0 when none is synthesized). Accurate mode pulls it out of `r`, `g` and `b`.
+    template <typename T>
+    inline uint8_t writeWhites(const Tables<T>& t, uint8_t& r, uint8_t& g, uint8_t& b, T* out) const {
+        // One gate for every synthesised emitter; None zeroes them, since the buffer is reused.
+        if (whiteMode == WhiteMode::None) { zeroWhites(out); return 0; }
+        return mixWhites(t, r, g, b, out);
+    }
+
+    /// Hot path step: the synthesized emitters at 0, for a reused buffer with white synthesis off.
+    template <typename T>
+    inline void zeroWhites(T* out) const {
+        if (offWhite != kAbsent)     out[offWhite] = 0;
+        if (offWarmWhite != kAbsent) out[offWarmWhite] = 0;
+        if (offYellow != kAbsent)    out[offYellow] = 0;
+        if (offUV != kAbsent)        out[offUV] = 0;
+    }
+
+    /// Hot path step: warm white, yellow, UV and white from the linear color, returning the white component.
+    template <typename T>
+    inline uint8_t mixWhites(const Tables<T>& t, uint8_t& r, uint8_t& g, uint8_t& b, T* out) const {
+        const uint8_t w = std::min(r, std::min(g, b));   // the white component
+        // Computed off the PRE-subtraction values, which only rebalance the RGB emitters.
+        if (offWarmWhite != kAbsent) out[offWarmWhite] = t.white[w];
+        // yellow ≈ min(R,G) (the shared red+green component).
+        if (offYellow != kAbsent)    out[offYellow] = t.base[std::min(r, g)];
+        // Driven from the blue with no red or green to pair with, so it stays dark on warm colors.
+        if (offUV != kAbsent) out[offUV] = t.base[b - std::min(b, std::max(r, g))];
+        // White last: it is the only emitter that rebalances RGB.
+        if (offWhite != kAbsent) {
+            if (whiteMode == WhiteMode::Accurate) { r -= w; g -= w; b -= w; }  // pull white out of RGB
+            out[offWhite] = t.white[w];
+        }
+        return w;
     }
 
     /// Hot path, 16-bit profiles only: each color channel with a fine role as its high and low byte from the same table, and a fine dimmer wide open.

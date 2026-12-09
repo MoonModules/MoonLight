@@ -1,74 +1,45 @@
 # Plan: Release v8.0.0
 
-Plan of 2026-12-07, a Restructure, approved the same day. **Goal: v8.0.0 tagged and published with every binary, the installer, the help, the site and the MoonTube clips, after a smoke test on every platform, and with the one-release upgrade rule announced for v9.0.0.** The steps of the [Release](../moonwalk.md#release) process are its frame. This plan holds what v8 adds to them.
+Plan of 2026-12-07, a Restructure, approved the same day. **Goal: v8.0.0 tagged and published with every binary, the installer, the help, the site and the MoonTube clips, after an install tested on every platform, and with the one-release upgrade rule announced for v9.0.0.** The steps of the [Release](../moonwalk.md#release) process are its frame. This plan holds what v8 adds to them.
 
 ## Decisions
 
 - **The version is 8.0.0.** The tree carries 7.1.0 today. MIGRATING's section for the coming release holds 50 breaking changes, and a release with breaking changes takes a major number (product owner, 2026-12-07).
 - **From v9.0.0, upgrades go one major release at a time.** A device or a backup reaches vX.0.0 from v(X-1).0.0, and older ones step through each major release. v8 announces the rule and keeps every migration it has. v9 is the first release to enforce it: it drops the firmware's two temporary migrations and the migrate.js entries older than v8.0.0, as the card [Drop the migrations older than v8.0.0 in v9.0.0](https://github.com/users/MoonModules/projects/5?pane=issue&itemId=332584581) describes (product owner, 2026-12-07).
 - **The effect set's v8 steps are not bound to this release.** They land between v8 and v9 ([the effect set](Plan-20261129%20-%20The%20effect%20set%2C%20on%20strips%2C%20panels%20and%20cubes.md)).
+- **No release candidate for v8.** The `latest` build serves as one, tested through [the #forum post](https://discord.com/channels/700041398778331156/1579625680268697771); a release candidate tag comes in with v9 (product owner, 2026-12-09).
 - **The release notes are the GitHub draft** "8.0.0" (untagged, last edited 2026-11-30). They are edited on GitHub and kept nowhere else.
 
 ## Steps
 
+Each open step carries its estimate, measured where a number exists: about two working days in all, the bench installs the larger half, most of it the product owner's time at the bench.
+
 ### The tree
 
-1. ⏳ **The version line is 8.0.0.** Every place that names the coming release as 7.1.0: `library.json`, `docs/reference/openapi.yaml`, MIGRATING's `## v7.1.0` heading, and whatever a `git grep 7.1.0` finds that names the line rather than a past build. Dev builds then number as `8.0.0-dev.N`. Test: `compute_version.py` reports 8.0.0-dev.N, and the Android version code ranks above 7.1.0's.
-2. ⏳ **MIGRATING announces the upgrade rule.** Its intro states that from v9.0.0 a release is reached from the major release before it, so a device on v7 or older updates to v8.0.0 before it moves on to v9, and a backup is restored on v8.0.0 first. The release notes' "Before you update" says the same in one line.
-3. ⏳ **`fixtureRef` goes.** A driver saves its profile's name in `fixture` since 2026-10-05, and `DriverBase` still reads the hidden `fixtureRef` an older config saved beside a row number. Remove the hidden control and `DriverBase::adoptLegacyName` with its two calls, and add one migrate.js entry mapping `fixtureRef` onto `fixture`, so a backup from before 2026-10-05 still restores its profile. A device updated over the air straight from such a build sets its driver's profile again, and MIGRATING says so. Test: a migrate.js test restores a pre-2026-10-05 driver with its profile, and the `DriverBase` tests pass without the legacy path.
+1. ✅ **MIGRATING announces the upgrade rule** (2026-12-09; the release notes' line lands with step 3). Its intro states that from v9.0.0 a release is reached from the major release before it, so a device on v7 or older updates to v8.0.0 before it moves on to v9, and a backup is restored on v8.0.0 first. The release notes' "Before you update" says the same in one line.
+2. ✅ **`fixtureRef` goes** (2026-12-09: migrate.js maps `fixtureRef` and `presetRef` onto `fixture`, the name winning over the row, an empty one dropped). A driver saves its profile's name in `fixture` since 2026-10-05, and `DriverBase` still reads the hidden `fixtureRef` an older config saved beside a row number. Remove the hidden control and `DriverBase::adoptLegacyName` with its two calls, and add one migrate.js entry mapping `fixtureRef` onto `fixture`, so a backup from before 2026-10-05 still restores its profile. A device updated over the air straight from such a build sets its driver's profile again, and MIGRATING says so. Test: a migrate.js test restores a pre-2026-10-05 driver with its profile, and the `DriverBase` tests pass without the legacy path.
 
 ### The release
 
-4. ⏳ **Release notes up to date.** The draft covers merges up to #279. Merges #280 to #286 and everything after them up to the tag are still to add, among them the HUB75 brightness and depth work, MoonBase's join reason and TX cap, passwords as a mask, and FSEQ and E1.31 fixes. "Before you update" gains the upgrade rule from step 2.
-5. ⏳ **A release candidate, `v8.0.0-rc1`.** The tag runs the whole release workflow: every binary, the installer manifests, the site, and the pre-release channel. Check that the installer lists rc1 within the run:
+3. ⏳ **Release notes up to date** (about 1.5 hours: ten merges, #280 to #289, drafted by the agent, edited by the product owner on GitHub). The draft covers merges up to #289 and the upgrade rule from step 1 in "Before you update" (2026-12-09). What merges after it up to the tag is still to add, and the commit and PR counts in its first line are counted again at the tag.
+4. ⏳ **The version line is 8.0.0** (about 30 minutes with its test), the last change before the tag, so dev builds read 7.1.0-dev.N while main still announces 7.1 and MIGRATING's section has every entry. Every place that names the coming release as 7.1.0: `library.json`, `docs/reference/openapi.yaml`, MIGRATING's `## v7.1.0` heading, and whatever a `git grep 7.1.0` finds that names the line rather than a past build. Dev builds then number as `8.0.0-dev.N`. Test: `compute_version.py` reports 8.0.0-dev.N, and the Android version code ranks above 7.1.0's.
+5. ⏳ **Every row closed on `latest`**, on the build to be tagged: [Community testing](#community-testing) by reports in the #forum post, [Bench installs](#bench-installs) by runs here (a bench day, 6 to 8 hours: 14 rows on 18 machines at 15 to 25 minutes each).
+6. ⏳ **MoonTube clips** (3 to 4 hours; the product owner starts the series). Update the captions and steps that v8 made false. Add `moontube/clips/18-whats-new-in-8.json` for what v8 shows on a screen, and embed it at the top of [Videos](../videos.md) in place of version seven's. Re-record every clip on a fresh host build, with a bench board on the network for the install clip.
+7. ⏳ **Pre-release checks on the tagged tree** (1 to 1.5 hours: the commit checks run in about 11 minutes as measured, then the merge checks, the judgment gates and five ESP32 builds). Every commit and merge check, triggers ignored, and one ESP32 firmware per chip family, as [Release](../moonwalk.md#release) lists them.
+8. ⏳ **Tag `v8.0.0`** (about 1 hour: the release workflow ran 16 minutes on main on 2026-12-08, run twice for the Pages restage, then the checks). The tag runs the workflow's tag-only steps, which `latest` never runs, so check that the installer lists v8.0.0 within the run:
    - **Why it can lag.** The installer's release list is staged into the Pages site at deploy time, and `deploy-pages` in `.github/workflows/release.yml` runs only on `main`, the one ref the `github-pages` environment allows. On v4.0.0 (2026-08-24) a main deploy listed the releases a second before the new one existed, and the installer offered v3.0.0 for hours.
    - **What covers it.** `restage-pages-for-tag` re-invokes the workflow on `main` with the tag, so the deploy runs under the allowed ref. The open question is whether that second run can still list the releases before the new one exists.
-   - **If rc1 lags:** re-run the workflow with the tag, and fix it before step 9. One option is a branch policy on the `github-pages` environment that also allows `v*` tags (repo admin), which removes the second run.
+   - **If it lags:** re-run the workflow with the tag. A branch policy on the `github-pages` environment that also allows `v*` tags (repo admin) removes the second run, a fix for v9's release candidate to prove.
 
-   The device's own Firmware card reads `api.github.com` live and is unaffected.
-6. ⏳ **Smoke test on rc1**: the [smoke test](#smoke-test) below, every row.
-7. ⏳ **MoonTube clips** (product owner starts the series, a few hours). Update the captions and steps that v8 made false. Add `moontube/clips/18-whats-new-in-8.json` for what v8 shows on a screen, and embed it at the top of [Videos](../videos.md) in place of version seven's. Re-record every clip on a fresh host build, with a bench board on the network for the install clip.
-8. ⏳ **Pre-release checks on the tagged tree.** Every commit and merge check, triggers ignored, and one ESP32 firmware per chip family, as [Release](../moonwalk.md#release) lists them.
-9. ⏳ **Tag `v8.0.0`.** Afterwards, check four things:
+   The device's own Firmware card reads `api.github.com` live and is unaffected. Afterwards, check four more things:
    - the installer offers v8.0.0 as the newest stable release;
    - a v7.0.0 device sees the update offer on its Firmware card;
    - the docs site shows v8;
    - the clips play on the site.
 
-## Smoke test
-
-Each row is one install as a user makes it, from the published rc1 assets. A row passes on five checks:
-
-- it installs by the path named;
-- it boots;
-- the UI loads;
-- an effect runs on its lights, or on the preview where it drives none;
-- it updates itself to the next build where it can, or else from v7.0.0 over the air.
-
-The product owner's eyes judge the lights.
-
-| Platform | Install path | Machine | Also checks |
-|--|--|--|--|
-| ESP32 classic | Web installer, then over the air from v7.0.0 | A cube on `esp32`, and the MoonBase test board on `esp32-ethonly` | Ethernet only, MoonBase |
-| ESP32-S3 | Over the air from v7.0.0 | A cube on `esp32s3-qspi-lite`, and the HUB75 matrix on `esp32s3-opi-oflash` | HUB75 on LCD_CAM, pin expander on LCD-MM |
-| ESP32-C3 | Over the air from v7.0.0 | A cube on `esp32c3` | Flicker-free output with WiFi on |
-| ESP32-P4 | Web installer | The P4 testbench (`esp32p4rev1`) | WiFi through the C6 |
-| ESP32-P4 HDMI | Web installer | An Olimex ESP32-P4-PC with a screen on its HDMI port | The picture through the LT8912B bridge, on the output code it shares with the DSI panel since #287 |
-| ESP32-S31 | Web installer | The S31 Function-CoreBoard | Octal PSRAM boot |
-| Teensy 4.1 | `flash_teensy.py` from the release asset | The Teensy bench | Ethernet, GPIO-DMA output |
-| macOS | Release asset, by hand once, then the Firmware module | The product owner's MacBook | Self-update to rc2 |
-| Windows | Release asset, by hand once, then the Firmware module | The Windows mini PC | Self-update to rc2 |
-| Linux x86-64 | The `.deb` | A Linux live USB booted on the Windows mini PC, the bench's x86-64 machine | The installed service starts at boot |
-| Raspberry Pi | The `.deb` (arm64) | The Pi 5 | HDMI output, HUB75 on RP1 PIO |
-| Linux arm64 board | The `.deb` | The NanoPi R3S | HDMI output scaled by the display controller |
-| Container | The published image | The NanoPi R28S | A ColorLight PanelCard |
-| Android | The APK | The Meta Quest 3, or an Android phone | Self-update to rc2 |
-
-A failing row blocks the tag. It is fixed, and rc2 runs that row again, plus every row the fix's files touch.
-
 ## Community testing
 
-Users test the features they have hardware for on the `latest` build now and on rc1, posted as a test plan in [a #forum post](https://discord.com/channels/700041398778331156/1579625680268697771/1579625680268697771). The post lists the open rows, the replies report results, and this table records them. A row lists only what `main` holds: an open pull request's feature gets its row when it merges. A row keeps its number for good: a new row takes the next free number, and a removed row's number is never reused. A report names the row's number, the board, the firmware, the build number and what was seen. A row stays open until someone reports it. The smoke test above still runs on rc1.
+Users test the features they have hardware for on the `latest` build, posted as a test plan in [a #forum post](https://discord.com/channels/700041398778331156/1579625680268697771/1579625680268697771). The post lists the open rows, the replies report results, and this table records them. A row lists only what `main` holds: an open pull request's feature gets its row when it merges. A row keeps its number for good: a new row takes the next free number, and a removed row's number is never reused. A report names the row's number, the board, the firmware, the build number and what was seen. A row stays open until someone reports it. A failing row blocks the tag.
 
 | # | Feature | Hardware | What to check | Tested so far |
 |--|--|--|--|--|
@@ -80,16 +51,45 @@ Users test the features they have hardware for on the `latest` build now and on 
 | 6 | Audio sync | A board beside a WLED-MM or another MoonLight sending audio | Beat effects follow the sender | Open |
 | 7 | Devices map and moves | WLED, Tasmota or ESPHome devices on the network | They appear on the map; a move to MoonLight keeps its WiFi | Bench, 2026-11-22 |
 | 8 | Pictures on the device | Any board with a filesystem | A GIF and an MJPEG play by name | Open |
-| 9 | Hosts | Android, a `.deb` on Linux, the container | Install, run, update itself from the Firmware module | host-linux-arm64 runs on a NanoPC T4, dev.313 (Discord, 2026-12-08). Open: Android, the `.deb`, the container, the update |
 | 10 | Home Assistant | Home Assistant with HACS | Devices found, faders and pads as entities | Started on dev.300: a panel reacting to a radar sensor's distance (Discord, 2026-12-07) |
 | 11 | DSI panel | Guition JC8012P4A1 | Local effects and a DDP stream on the glass, solid red in RGB565 and RGB888, the rate on the card | Batch 2602 by the contributor, before the merge (#287), and on `latest` since dev.306 in his videos (Discord, 2026-12-08). Open: another batch |
 | 12 | Preview of a big layout | Any board or computer; a grid of 256x256 or more, or a mapped panel wall | Its shape at every detail level, the № numbers following the wiring, the preview's and the LEDs' frame rates | dev.313 build 32f5c641 on a NanoPC T4: an 800x600 grid passes; 1920x1800 slow but as designed (Discord, 2026-12-08). Open: a board, a panel wall |
-| 13 | Layouts | A panel wall, or a Colorlight card | `position`, `rotate`, `mirror` and `shape` place and mask the wall | Open: `rotate` and `position` reported breaking the output through a Colorlight card (Discord, 2026-12-03) |
+| 13 | Layouts | A panel wall, or a Colorlight card | `position`, `rotate`, `mirror` and `shape` place and mask the wall | `rotate` and `position` reported breaking the output through a Colorlight card (Discord, 2026-12-03): PanelCard sent the lights in wire order cut at the box's width; it now sends the layout's picture, pinned by host tests (2026-12-09). Open: a Colorlight wall on a build with the fix |
 | 14 | Restore a v7 Backup | A Backup saved on v7 | Restored on `latest`, every card comes back | Open |
+| 15 | Your update | Any board or computer on v7 | Update the way you normally do: the board, the path (web installer, over the air, a release asset, the `.deb`, the APK, the image) and the result | host-linux-arm64 runs on a NanoPC T4, dev.313 (Discord, 2026-12-08) |
+
+## Bench installs
+
+Each row is one install as a user makes it, from the published assets of the `latest` build, run on the bench here and numbered apart from the forum's rows. A row passes on five checks:
+
+- it installs by the path named;
+- it boots;
+- the UI loads;
+- an effect runs on its lights, or on the preview where it drives none;
+- it updates itself to the next build where it can, or else from v7.0.0 over the air.
+
+The product owner's eyes judge the lights. On every ESP32 row, the Firmware card and the Devices map's popup name the firmware the device's hardware facts name. A failing row blocks the tag. It is fixed, and the next `latest` build tests that row again, plus every row the fix's files touch.
+
+| # | Platform | Machine | Install path and checks | Tested so far |
+|--|--|--|--|--|
+| B1 | ESP32 classic | A cube on `esp32`, the MoonBase test board on `esp32-ethonly`, the IoTorero LS-3PS | Web installer, then over the air from v7.0.0; Ethernet only, MoonBase; each v7 name updates to its new one by the Firmware card and by MQTT, the LS-3PS from `esp32` to `esp32-lite` ([old names](../reference/MIGRATING.md#the-firmwares-take-the-names-the-silicon-decides)) | Open |
+| B2 | ESP32-S3 | A cube on `esp32s3-qspi-lite`, the HUB75 matrix on `esp32s3-opi-oflash` | Over the air from v7.0.0; HUB75 on LCD_CAM, pin expander on LCD-MM; each v7 name updates to its new one by the Firmware card and by MQTT | Open |
+| B3 | ESP32-C3 | A cube on `esp32c3` | Over the air from v7.0.0; flicker-free output with WiFi on | Open |
+| B4 | ESP32-P4 | The P4 testbench (`esp32p4rev1`) | Web installer; WiFi through the C6; the installer picks the P4's firmware and layout from what it measures | Open |
+| B5 | ESP32-P4 HDMI | An Olimex ESP32-P4-PC with a screen on its HDMI port | Web installer; the picture through the LT8912B bridge, on the output code it shares with the DSI panel since #287; the WiFi build boots on Ethernet with no C6 answering, and an LED driver on GPIO 14 to 19, which esp_hosted set up as SDIO at boot, lights its strand (where it stays dark, the fix is an `esp_hosted_deinit()` that is safe without a card, since today's asserts in `hosted_sdio_card_deinit`) | Open |
+| B6 | ESP32-S31 | The S31 Function-CoreBoard | Web installer; octal PSRAM boot | Open |
+| B7 | Teensy 4.1 | The Teensy bench and the regular 4.1 | The web installer, both boxes ticked; Ethernet, GPIO-DMA output | Open |
+| B8 | macOS | The product owner's MacBook | Release asset, by hand once, then the Firmware module; self-update to the next `latest` build | Open |
+| B9 | Windows | The Windows mini PC | Release asset, by hand once, then the Firmware module; self-update to the next `latest` build | Open |
+| B10 | Linux x86-64 | A Linux live USB on the Windows mini PC | The `.deb`; the installed service starts at boot | Open |
+| B11 | Raspberry Pi | A Pi 5 | The `.deb` (arm64); HDMI output, HUB75 on RP1 PIO | Open |
+| B12 | Linux arm64 board | The NanoPi R3S | The `.deb`; HDMI output scaled by the display controller | Open |
+| B13 | Container | The NanoPi R28S | The published image; a ColorLight PanelCard | Open |
+| B14 | Android | An Android phone, or the Meta Quest 3 | The APK; self-update to the next `latest` build | Open |
 
 ## Cards it absorbed
 
-Deleted on approval (2026-12-07): "Stop reading fixtureRef after the release that follows 2026-10-05", now step 3, and "A tagged release does not reach the web installer until the next main deploy", now step 5's check.
+Deleted on approval (2026-12-07): "Stop reading fixtureRef after the release that follows 2026-10-05", now step 2, and "A tagged release does not reach the web installer until the next main deploy", now step 8's check.
 
 ## Backlog
 
@@ -99,4 +99,5 @@ Deleted on approval (2026-12-07): "Stop reading fixtureRef after the release tha
 
 - The `fixtureRef` control and its legacy adoption.
 - Two cards.
+- The release candidate for v8, which `latest` already is.
 - The standing question of how far back an upgrade reaches, answered from v9 on.

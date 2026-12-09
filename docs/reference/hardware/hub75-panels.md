@@ -110,7 +110,6 @@ The layout supplies the panel size and chain order, as it holds all geometry; th
 | A large irregular wall | one MoonLive layout, `nextPanel()` between panels |
 | A round or elliptical wall | the Layouts container's `shape`, or a script such as `stacked128_round.mll` |
 | A mirrored wall | the Layouts container's mirror |
-| A strip beside a panel | a SingleRow layout placed next to the Panel |
 
 ### Pins the kernel may own
 

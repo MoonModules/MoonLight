@@ -88,12 +88,53 @@ test("light presets are fixture profiles: type, list key and the driver's Select
     assert.deepEqual(profiles.profiles, [{ id: 1, name: "GRB" }]);
     assert.equal(profiles.presets, undefined);
     const [drv] = kids(root, "RmtLedDriver");
-    assert.equal(drv.fixture, 3);
-    assert.equal(drv.fixtureRef, "RGBW");
+    assert.equal(drv.fixture, "RGBW");   // the saved name wins over the row number
+    assert.equal(drv.presetRef, undefined);
     assert.equal(drv.lightPreset, undefined);
     // A `presets` key on any other module (ControlModule's own) is not touched.
     const other = applyMigrations({ "/.config/Control.json": JSON.stringify({ enabled: true, presets: 1 }) });
     assert.equal(rootOf(other.files, "/.config/Control.json").presets, 1);
+});
+
+test("a driver saved before 2026-10-05 restores its profile by the name it saved, not the row", () => {
+    // Both key orders: the name wins whichever the file lists first.
+    for (const cfg of [{ "0.type": "RmtLedDriver", "0.fixture": 4, "0.fixtureRef": "GRBW" },
+                       { "0.type": "RmtLedDriver", "0.fixtureRef": "GRBW", "0.fixture": 4 }]) {
+        const { files } = applyMigrations({ "/.config/Drivers.json": JSON.stringify({ enabled: true, ...cfg }) });
+        const [drv] = kids(rootOf(files, "/.config/Drivers.json"), "RmtLedDriver");
+        assert.equal(drv.fixture, "GRBW");
+        assert.equal(drv.fixtureRef, undefined);
+    }
+    // A config saved after the name was adopted holds an empty fixtureRef: the saved fixture stands.
+    const { files } = applyMigrations({ "/.config/Drivers.json": JSON.stringify({ enabled: true, "0.type": "RmtLedDriver", "0.fixture": "RGBW", "0.fixtureRef": "" }) });
+    const [drv] = kids(rootOf(files, "/.config/Drivers.json"), "RmtLedDriver");
+    assert.equal(drv.fixture, "RGBW");
+    assert.equal(drv.fixtureRef, undefined);
+});
+
+test("a document backup's fixtureRef becomes its driver's fixture, an empty one dropped", () => {
+    const doc = { Drivers: { enabled: true,
+        Strip: { type: "RmtLedDriver", fixture: 4, fixtureRef: "GRBW" },
+        Send: { type: "NetworkSendDriver", fixture: "RGB", fixtureRef: "" } } };
+    const { files } = applyMigrations({ "/.config/Drivers.json": JSON.stringify(doc) });
+    const drivers = JSON.parse(files["/.config/Drivers.json"]).Drivers;
+    assert.equal(drivers.Strip.fixture, "GRBW");
+    assert.equal(drivers.Strip.fixtureRef, undefined);
+    assert.equal(drivers.Send.fixture, "RGB");
+    assert.equal(drivers.Send.fixtureRef, undefined);
+});
+
+test("a saved name listed before the row number wins, and the dropped row reports no rename", () => {
+    const flat = applyMigrations({ "/.config/Drivers.json": JSON.stringify({ enabled: true, "0.type": "RmtLedDriver", "0.presetRef": "RGBW", "0.lightPreset": 3 }) });
+    const [drv] = kids(rootOf(flat.files, "/.config/Drivers.json"), "RmtLedDriver");
+    assert.equal(drv.fixture, "RGBW");
+    assert.equal(drv.lightPreset, undefined);
+    assert.equal(flat.report.some((r) => r.detail.startsWith("lightPreset")), false);
+    const doc = { Drivers: { enabled: true, Strip: { type: "RmtLedDriver", presetRef: "RGBW", lightPreset: 3 } } };
+    const strip = JSON.parse(applyMigrations({ "/.config/Drivers.json": JSON.stringify(doc) }).files["/.config/Drivers.json"]).Drivers.Strip;
+    assert.equal(strip.fixture, "RGBW");
+    assert.equal(strip.lightPreset, undefined);
+    assert.equal(strip.presetRef, undefined);
 });
 
 test("a bundle carrying both old and new names reports the collision, never silent", () => {

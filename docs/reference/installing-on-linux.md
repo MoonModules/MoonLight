@@ -2,7 +2,7 @@
 
 MoonLight runs as an ordinary Linux application: the same effect pipeline, web UI and network drivers as on a board, with a real CPU behind them. A small always-on machine makes a good installation controller, whether a server, a Raspberry Pi or a NanoPi.
 
-The facts follow; the steps are MoonWalk's. [Install MoonLight](../moonwalk.md#install) with Linux or Docker picked. [Prepare a Linux board](../moonwalk.md#prepare-linux-board), and [keep MoonLight running](../moonwalk.md#run-linux-board) on it. When a container exits at once: [Start the container on an overlay root](../moonwalk.md#container-overlay-root).
+The facts follow; the steps are MoonWalk's. On a machine that is up and on the network, installing is one command, the package's `apt install` or the container's `docker run`: [Install MoonLight](../moonwalk.md#install) with Linux or Docker picked. [Prepare a Linux board](../moonwalk.md#prepare-linux-board), and [keep MoonLight running](../moonwalk.md#run-linux-board) on it. When a container exits at once: [Start the container on an overlay root](../moonwalk.md#container-overlay-root).
 
 ## The machine
 
@@ -35,7 +35,7 @@ The package installs MoonLight as `moonlight.service` and starts it, so the mach
 
 ### HUB75 panels over GPIO on a Pi
 
-The Pi 3/4 GPIO output ([Raspberry Pi 3/4](hardware/hub75-panels.md#raspberry-pi-34-pi-gpio)) opens `/dev/mem` and asks for a realtime thread, which the packaged service, unprivileged with one capability, cannot do. A Pi 5 drives panels through its PIO instead and needs no drop-in: the package gives the service user the node's group ([Access to the node](hardware/hub75-panels.md#access-to-the-node)). A Pi 3 or 4 that drives panels this way takes an opt-in drop-in, `/etc/systemd/system/moonlight.service.d/hub75-gpio.conf`:
+The Pi 3/4 GPIO output ([Raspberry Pi 3/4](hardware/hub75-panels.md#raspberry-pi-34-pi-gpio)) opens `/dev/mem` and asks for a realtime thread, which the packaged service, unprivileged with one capability, cannot do. A Pi 5 drives panels through its PIO instead and needs no drop-in: the package gives the service user the node's group where that group is other than root ([Access to the node](hardware/hub75-panels.md#access-to-the-node)). A Pi 3 or 4 that drives panels this way takes an opt-in drop-in, `/etc/systemd/system/moonlight.service.d/hub75-gpio.conf`:
 
 ```ini
 [Service]
@@ -76,7 +76,7 @@ then `sudo systemctl daemon-reload` and `sudo systemctl restart moonlight`. `CAP
 | Isolation | none: an ordinary program | its own filesystem and process space |
 | Debugging | logs in the terminal, files on disk | `docker logs`, and no shell inside the image |
 
-**Take the package** on a board you own and administer: it is smaller, it starts faster, and its files are where you expect them.
+**Take the package** on a board you own and administer. It updates itself from the Devices map as a board does, where a container waits for its host to pull a new image; it is also smaller, it starts faster, and its files are where you expect them.
 
 **Take Docker** where you would rather not install anything permanent, where the machine already runs containers, or where the distribution is too old for the package's glibc floor. A container carries its own libraries, so the host's age stops mattering.
 

@@ -64,30 +64,11 @@ The panel-card firmware is already on for these boards. A classic-ESP32 build do
 
 The driver has **no geometry controls**. The wall's shape lives in the Layout, once, so that everything else (effects, modifiers, the preview) sees the same picture.
 
-**A plain Grid is usually all you need.** Two 128x64 panels stacked is a 128x128 grid, and that is the whole configuration. The reason it is that simple is worth knowing: the driver reads only the wall's width and height and sends the image row by row. Which physical panel a row lands on, and in what order the HUB75 ribbons chain, was already settled on the card in [LEDVision](#8-set-the-card-up-in-ledvision). The card owns panel arrangement; MoonLight owns the picture.
+**A plain Grid is usually all you need.** Two 128x64 panels stacked is a 128x128 grid, and that is the whole configuration. The reason it is that simple is worth knowing: the driver sends the layout's picture row by row, each light at the position the layout gives it, so a layout's `position`, `rotate`, `mirror` and the Layouts card's `shape` show on the wall as they do in the preview. Which physical panel a row lands on, and in what order the HUB75 ribbons chain, was already settled on the card in [LEDVision](#8-set-the-card-up-in-ledvision). The card owns panel arrangement; MoonLight owns the picture.
 
 That is also why this needs none of the physical detail you may have filled in elsewhere. An output page that asks for scan rate, address lines and chain order is describing panels driven *directly*, where the software has to generate the HUB75 timing itself. Through a receiving card, none of that is the sender's business: the card generates the timing, and the sender hands it an image. That holds for any sender, [FPP](https://github.com/FalconChristmas/fpp) included, which reaches these cards over Ethernet exactly as MoonLight does.
 
-**When you need the Panels layout instead.** It exists for walls where MoonLight, not a card, owns the ordering: addressable panels wired as one long pixel strip, where the strip snakes from panel to panel and the layout has to undo that. Its controls are about **wiring order**, which a HUB75 ribbon does not have.
-
-| Control | Meaning |
-|---|---|
-| `horizontalPanels` / `verticalPanels` | How many panels across and down (1-32 each) |
-| `panelWidth` / `panelHeight` | One panel's pixels (default 16x16) |
-| `wiringOrder`, `X++`, `Y++`, `snake` | How pixels run *within* a panel |
-| `wiringOrderP`, `X++P`, `Y++P`, `snakeP` | How the panels themselves are ordered |
-| `rotateP` | Every second pass of panels turned 180°, for a stack U-looped on short ribbons |
-
-**Panel order.** The data's entry panel sets the corner: on the right, `X++P` goes off; at the bottom, `Y++P` goes off. A cable running sideways to panel 2 is rows first (`wiringOrderP` XY), up or down is columns first (YX). A row starting where the last one ended is `snakeP`.
-
-```text
-Panels numbered in chain order:
-
-rows, top-left        rows, top-left, snakeP     columns, bottom-left
-X++P on, Y++P on      X++P on, Y++P on           wiringOrderP YX, Y++P off
-  1 2                   1 2                        2 4
-  3 4                   4 3                        1 3
-```
+**A Panels layout draws the same picture.** Its wiring controls set the order the lights are numbered, for panels MoonLight drives itself as one long strip; a card takes each light by its position, so it shows the same picture whichever order they set. The panels' chain order is set on the card in LEDVision.
 
 **Do HUB75 panels snake?** Not in the sense these controls mean. A HUB75 panel is addressed by row and column over the ribbon, so its internal pixel order is fixed by the panel's own driver ICs and is not something a layout re-maps. A *chain* of panels can be arranged in any order, including a serpentine one, but that is configured on the card, not here. So if you are driving panels through a receiving card and every other row looks reversed, the setting to revisit is in LEDVision.
 

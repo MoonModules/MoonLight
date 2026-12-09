@@ -10,7 +10,6 @@
 #include "light/drivers/LayoutPicture.h"   // a screen or stream driver's picture, cropped to the window
 #include "light/drivers/LedPeripheral.h"         // LedHwBlock: the peripheral-block claim guard's vocabulary
 #include "light/drivers/FixtureProfilesModule.h"   // the shared fixture-profile library a driver references by id
-#include "platform/platform_heap.h"   // allocInternal, alloc, free
 
 #include <cstdio>       // std::snprintf for status strings
 #include <cstring>     // std::strcmp (onControlChanged) / memset (buffer clears)
@@ -194,23 +193,14 @@ protected:
             correctToRgb(src + static_cast<size_t>(i) * srcCh, srcCh, dst + static_cast<size_t>(i) * 3, ordered);
     }
 
-    /// The correction scratch; the size differs per driver, so the caller passes the byte count and the lifecycle lives here.
-    uint8_t* wire_ = nullptr;
-    size_t   wireCap_ = 0;   // bytes the allocation returned (0 when it failed)
+    /// The correction scratch; the size differs per driver, so the caller passes the byte count, and the module's release frees it.
+    ScratchBuffer<uint8_t> wire_{*this};
 
-    /// Where the correction scratch goes: internal RAM first, or internal RAM only while the free-heap floor stays intact.
-    enum class WireRam : uint8_t {
-        Internal,     ///< a small scratch an interrupt reads, which only PSRAM's absence moves
-        AboveFloor,   ///< a frame-sized scratch the CPU alone reads, which yields internal RAM to WiFi and the web UI
-    };
-
-    /// Grow the correction scratch to at least `bytes`, keeping a big-enough existing block, placed as `ram` says.
-    void ensureWire(size_t bytes, WireRam ram = WireRam::Internal);
-    /// Release the scratch (on the true teardown: release(), not a mid-life reinit).
-    void freeWire();
+    /// Grow the correction scratch to at least `bytes`, keeping a big-enough existing block, placed as `ram` says: internal RAM for a small scratch an interrupt reads, above the floor for a frame-sized one the CPU alone reads.
+    void ensureWire(size_t bytes, ScratchRam ram = ScratchRam::Internal);
 
     /// The heap bytes this driver holds beside its ScratchBuffers, which count themselves; one hook rather than setDynamicBytes at every alloc site, where one omission drifts the readout.
-    virtual HeapBytes driverHeapBytes() const { return heapOf(wire_, wireCap_); }
+    virtual HeapBytes driverHeapBytes() const { return {}; }
     /// Move the readout by the change in driverHeapBytes() since the last report, so every ScratchBuffer's own count stays in it. A driver reports through this alone, which keeps the total in step.
     void publishHeapBytes();
     HeapBytes reportedHeapBytes_;   ///< what driverHeapBytes() read at the last publish
@@ -249,8 +239,6 @@ protected:
     uint8_t lastGlobalBrightness_ = 0;  // last global brightness the container pushed (for self-rebuilds)
     uint8_t laidOutChannels_ = 0xFF;    // the channel count outChannelsChanged last saw, none yet
     uint8_t effectiveBrightness_ = 255; // global times local, for a driver that dims by time
-    /// The profile name an older config saved, read once and then emptied.
-    char fixtureRef_[16] = {};
     const char* defaultFixture_ = nullptr;   // the profile a new driver of this type starts on, by name
 
     /// Add the correction controls: brightness, the fixture selector, the curve and the white mode.
@@ -278,7 +266,7 @@ protected:
 
     /// Whether `name` is one of the correction controls, for a driver's own prepare test.
     static bool isCorrectionControl(const char* name) {
-        return std::strcmp(name, "fixture") == 0 || std::strcmp(name, "fixtureRef") == 0 || std::strcmp(name, "localBrightness") == 0
+        return std::strcmp(name, "fixture") == 0 || std::strcmp(name, "localBrightness") == 0
             || std::strcmp(name, "whiteMode") == 0 || std::strcmp(name, "curve") == 0;
     }
     /// Whether `name` is one of the current limit's controls.
@@ -295,8 +283,8 @@ protected:
 
     /// Show the current limit's warning or error, when the budget lights fewer lights; true when it took the status. The line is written when the limit is applied, and a tick points the status at it.
     bool showCurrentLimit() MM_NONBLOCKING {
-        if (limitVerdict_ == LimitVerdict::None || !limitBuf_) return false;
-        setStatus(limitBuf_, limitVerdict_ == LimitVerdict::Idle ? Severity::Error : Severity::Warning);
+        if (limitVerdict_ == LimitVerdict::None || !lines_ || !limitLine()[0]) return false;   // a line the limit could not write leaves the status as it is
+        setStatus(limitLine(), limitVerdict_ == LimitVerdict::Idle ? Severity::Error : Severity::Warning);
         return true;
     }
 
@@ -326,11 +314,12 @@ private:
     };
     /// The model: the idle draw first, then full white within what is left, the floor, then fewer lights.
     CurrentLimit currentLimitFor(nrOfLightsType lights) const;
-    /// Write the verdict's status line for `lights` into limitBuf_, or free it when no verdict stands.
+    /// Write the verdict's status line for `lights`, or retract it from the status when no verdict stands.
     void writeLimitLine(nrOfLightsType lights);
-    void freeLimitLine();
+    void retractLimitLine();
+    /// The limit's status line, the second of the two status lines; null before they are taken.
+    char* limitLine() { return lines_ ? lines_.data() + kFailBufLen : nullptr; }
     LimitVerdict limitVerdict_ = LimitVerdict::None;
-    char* limitBuf_ = nullptr;   ///< the limit's status line, held while a verdict stands
     nrOfLightsType litLights_ = static_cast<nrOfLightsType>(~nrOfLightsType{0});   ///< every light until a budget says otherwise
     float limit_ = 1.0f;   ///< the share of full white the limit allows
 
@@ -339,11 +328,8 @@ private:
     uint8_t fixtureOptionCount_ = 0;
     void buildFixtureOptions();
 
-    /// Settle which profile the driver references: an older config's saved name, else the row picked, else the type's default.
+    /// Settle which profile the driver references: the row picked, else the type's default.
     void reconcileProfile(const FixtureProfilesModule& lib, uint8_t n);
-
-    /// Adopt the profile an older config named in `fixtureRef`, select its row, and empty the field so a save writes only `fixture`. The name wins over the saved row, which a longer library moved.
-    void adoptLegacyName(const FixtureProfilesModule& lib);
 
     /// The id of the profile called `name`, or 0 when the library has none.
     static uint32_t profileNamed(const FixtureProfilesModule& lib, const char* name);
@@ -379,7 +365,8 @@ protected:
     /// The warning while a profile's gains have no table, which the driving line yields to.
     static constexpr const char* kNoGainMemory = "out of memory for the color balance, gains off";
     bool gainsDropped_ = false;
-    char* failBuf_ = nullptr;
+    /// The two status lines a driver formats, its own and the current limit's, kFailBufLen bytes each in one block taken on first use; the module's release frees it.
+    ScratchBuffer<char> lines_{*this};
     /// The status buffer size: the widest verdict is the current limit's floor line, 111 bytes at its widest numbers.
     static constexpr size_t kFailBufLen = 112;
 
@@ -391,10 +378,12 @@ protected:
     void setConfigWarn(const char* warn);
 
     /// The status buffer, allocated on first use; null on an allocation failure, where the caller falls back to a literal status.
-    char* failBufEnsure() { return ensureLine(failBuf_); }
+    char* failBufEnsure() { return ensureLines() ? failBuf() : nullptr; }
+    /// The driver's own status line, the first of the two; null before they are taken.
+    char* failBuf() { return lines_.data(); }
     void clearFailBuf();
-    /// A status line of kFailBufLen bytes in `line`, allocated on first use; null on an allocation failure.
-    static char* ensureLine(char*& line);
+    /// Take the two status lines on first use; false on an allocation failure.
+    bool ensureLines() { return lines_ || lines_.resize(2 * kFailBufLen); }
 
     /// Show how many lights are driven, set last so an error or warning from earlier in the same parse still wins.
     void setDrivingInfo(unsigned driven, unsigned total, unsigned channels = 1,

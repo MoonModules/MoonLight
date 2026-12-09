@@ -11,44 +11,19 @@
 #include <cstring>
 #include <vector>
 
-// The DOMAIN half of the MoonI80 streaming ring (the platform GDMA half is bench-verified on the S3, host stubs return false, so busIsRing() is false on host and tick() never routes here).
-// What this pins is the part where the prior ring attempt "rendered wrong": the slice tiling the platform's refill task drives through the encode seam.
-// The invariants:
-//
-// 1.
-// TILING, the slices, concatenated in frame-row order, are byte-identical to one whole-frame
-//      encode. (A slice writes to dst+0 for any firstRow, so a tiling bug shows as a shifted/duplicated
-//      block, exactly the "domino" artifact of the stashed attempt.)
-// 2.
-// ROWS-ONLY, no slice appends a latch pad; a buffer is zero past its rows.
-// The reset comes from
-//      stopping the peripheral, never a pad in a circulating buffer, so a pad byte would overrun.
-// 3.
-// RECYCLED == FRESH, driving the same buffers a SECOND time yields identical bytes.
-// Ring buffers
-//      are recycled, not zeroed, so a stale-constant bug (the prefill/pad not re-laid) shows only on the
-//      second frame. This is the invariant most likely to break, and the one no whole-frame test covers.
-// 4.
-// RAGGED, strands of DIFFERENT lengths (the `ledsPerPin` CSV, one entry per strand).
-// The shift
-//      constants carry the active mask, so an exhausted strand's mask change must be honoured per RUN of
-//      rows, INCLUDING when a strand ends mid-slice. Every invariant above is blind to this: a uniform
-//      frame's mask is one constant, so it passes even when the per-run split is broken (verified by
-//      injecting the bug, the uniform tiling test still passed while the ragged ones failed).
-//
-// The mock's "ring" is plain memory driven exactly as platform_esp32_moon_i80.cpp drives it: prime N buffers with the first N slices, then refill in ring order until the last slice, so the sequence the encode seam sees here is the sequence it sees on hardware.
+// The DOMAIN half of the MoonI80 streaming ring (the GDMA half is bench-verified on the S3): the slice tiling the platform's refill task drives through the encode seam, replayed on plain memory in the platform's prime-then-refill order.
 
 namespace {
 
 using mm::nrOfLightsType;
 
-// The mock's own geometry, deliberately SMALL and independent of the platform's (a runtime control, see ParallelLedDriver::ringRows/ringBufs). A 4-buffer pool forces buffer REUSE at few slices (a 200-light frame = 13 slices reuses buffers 0..4), which is the path the recycled / short-last-slice tests exist to exercise. 16 rows/buffer keeps a slice MULTI-row on purpose: a 1-row slice cannot express a tiling bug (every buffer would hold exactly one light, so a stride error has nowhere to show).
+// The mock's geometry is SMALL and independent of the platform's (a runtime control, see ParallelLedDriver::ringRows/ringBufs): 4 buffers force reuse at 13 slices, 16 rows per buffer keep a slice multi-row so a stride error shows.
 constexpr uint8_t kMockRingBufs = 4;
 constexpr uint32_t kMockRingRows = 16;
 
-class MockRingDriver;   // forward decl — the peripheral's ring hooks call back into the owner's encode
+class MockRingDriver;   // forward decl, the peripheral's ring hooks call back into the owner's encode
 
-// The ring-capable backend: a memory-only LedPeripheral (same shape as unit_ParallelLedDriver_doublebuffer's MockPeripheral) PLUS the ring hooks (busInitRing/busTransmitRing/busIsRing/wantsRing), which is what MoonI80Peripheral is on real hardware. Holds the ring buffer pool and geometry; the actual per-slice encode is the OWNER's (ParallelLedDriver::encodeRows), reached through owner_ exactly as MoonI80Peripheral::ringEncodeTrampoline does.
+// The ring-capable backend: a memory-only LedPeripheral plus the ring hooks MoonI80Peripheral has on hardware; the per-slice encode is the owner's (ParallelLedDriver::encodeRows), reached through owner_ as MoonI80Peripheral::ringEncodeTrampoline does.
 class MockRingPeripheral : public mm::LedPeripheral {
 public:
     uint8_t lanesAvailable() const MM_NONBLOCKING override { return 8; }   // 8 data lines (an 8-bit bus)
@@ -78,11 +53,10 @@ public:
     void busDeinit() override { cap_ = 0; buf_.clear(); ringActive_ = false; }
     mm::platform::RmtLoopbackResult busLoopback(const uint8_t*, size_t, size_t, uint8_t) override { return {}; }
 
-    // --- ring hooks (the seam the platform drives). The mock stores the geometry and hands out
-    //     plain-memory buffers; driveRingFrame() below replays the platform's prime+refill order. ---
+    // --- ring hooks (the seam the platform drives): the mock stores the geometry and hands out plain-memory buffers; driveRingFrame() replays the platform's prime+refill order. ---
     bool wantsRing() const override { return wantRing_; }
     void setWantRing(bool w) { wantRing_ = w; }
-    // Buffers are ROWS-ONLY, exactly as the platform allocates them: the WS2812 reset comes from stopping the peripheral, never from a pad inside a circulating buffer. Sizing these rows+pad here would let a pad-writing bug pass the tests and overrun on hardware.
+    // Buffers are ROWS-ONLY as on the platform: the WS2812 reset comes from stopping the peripheral, and rows+pad sizing would let a pad-writing bug pass here and overrun on hardware.
     bool busInitRing(size_t rowBytes, uint32_t totalRows) override {
         ringRowBytes_ = rowBytes;
         ringTotalRows_ = totalRows;
@@ -96,12 +70,10 @@ public:
     bool busIsRing() const MM_NONBLOCKING override { return ringActive_; }
     bool busTransmitRing() override { return true; }   // the wire itself is the platform's; the encode is what we test
 
-    // Replay one frame through the ring exactly as the platform does: prime the first min(N, needed) buffers, then refill in ring order until the slice that reaches totalRows. Returns the frame reassembled in ROW order (buffer contents concatenated in the order the DMA would clock them), WITHOUT the pad, so it lines up with a whole-frame encode's row region for a byte compare.
+    // Replay one frame as the platform does (prime the first min(N, needed) buffers, refill in ring order to the last slice) and return it in ROW order, the pad stripped, for a byte compare against a whole-frame encode.
     std::vector<uint8_t> driveRingFrame() { return driveRingFrameCoalesced(1); }
 
-    /// The v2 (clock-oracle) refill contract: the ISR may be invoked LATE, several drains coalesced into one firing, and then BATCH-encodes every slice the window allows.
-    /// The wire content must be byte-identical whatever the grouping: batching changes WHEN slices are written, never WHAT.
-    /// This drives the same per-slice body in groups of `batch` per simulated firing, pinning the prefill / short-slice / recycle lifecycle across batch boundaries (the coalesced-EOF regression the one-refill-per-interrupt design could not pass).
+    /// The v2 (clock-oracle) refill: the ISR may fire late with several drains coalesced and batch-encode every allowed slice, and the wire bytes stay identical whatever the grouping; this drives `batch` slices per simulated firing.
     std::vector<uint8_t> driveRingFrameCoalesced(uint32_t batch) {
         REQUIRE(ringActive_);
         REQUIRE(batch >= 1);
@@ -113,12 +85,12 @@ public:
         // The row region of one buffer (pad excluded), in bytes, for a `count`-row slice.
         auto rowBytesOf = [&](uint32_t count) { return static_cast<size_t>(count) * ringRowBytes_; };
         while (row < ringTotalRows_) {
-            // Group boundary: nothing observable happens between groups (the real ISR just returns and fires again later), the loop structure below is one slice of the batch.
+            // Group boundary: the real ISR returns between groups and fires again later, so the loop below is one slice of the batch.
             inBatch = (inBatch + 1u) % batch;
             uint32_t count = kMockRingRows;
             bool last = false;
             if (row + count >= ringTotalRows_) { count = ringTotalRows_ - row; last = true; }
-            // Short last slice into a rows-only, RECYCLED buffer: zero rows [count, kMockRingRows) first, exactly as the platform ISR does (moonI80EofCb) before encodeRingSlice. Those mounted bytes still hold this buffer's EARLIER full slice and would clock as ghost rows otherwise.
+            // A short last slice into a recycled rows-only buffer: zero rows [count, kMockRingRows) first as the platform ISR does (moonI80EofCb), since they hold the buffer's earlier slice and would clock as ghost rows.
             const bool shortSlice = count < kMockRingRows;
             if (shortSlice)
                 std::memset(ring_[slot].data() + static_cast<size_t>(count) * ringRowBytes_, 0,
@@ -139,11 +111,7 @@ public:
         return assembled;
     }
 
-    // NO ring buffer appends a latch pad, the buffers are rows-only, so past each buffer's actual rows every byte must be zero.
-    // The seam is called closeFrame=false for EVERY slice (encodeRingSlice), so the frame's reset comes from stopping the peripheral, never from a pad in a circulating buffer.
-    // A stray non-zero byte past a slice's rows would overrun the rows-only allocation on hardware.
-    // The last slice may be SHORT (lastRows < kMockRingRows), so its rows end at lastRows*rowBytes; a non-last slice always fills kMockRingRows rows.
-    // Everything past that must be zero.
+    // No ring buffer appends a latch pad (closeFrame=false for every slice), so every byte past a buffer's rows is zero: the short last slice ends at lastRows*rowBytes, the others fill kMockRingRows rows.
     bool noSliceWritesPad() const {
         if (lastSlot_ < 0) return false;
         const size_t lastRows = ringTotalRows_ - (nSlicesForTest() - 1) * kMockRingRows;
@@ -152,14 +120,12 @@ public:
                                          ? lastRows * ringRowBytes_
                                          : static_cast<size_t>(kMockRingRows) * ringRowBytes_;
             for (size_t i = rowRegion; i < ring_[s].size(); i++)
-                if (ring_[s][i] != 0) return false;   // a buffer wrote past its rows — a pad overrun
+                if (ring_[s][i] != 0) return false;   // a buffer wrote past its rows, a pad overrun
         }
         return true;
     }
 
-    // After driveRingFrame(), the LAST slice's buffer must be clean past its (possibly short) rows: the buffers are rows-only, so a short last slice's tail (rows [lastRows, kMockRingRows) of a REUSED buffer) must have been zeroed, otherwise its EARLIER full slice still sits there and clocks as ghost rows in place of the ≥300 µs LOW reset.
-    // The encoder never writes at or past rowRegion (closeFrame=false → no latch word), so the whole window [lastRows*rowBytes, buffer_end) must be zero.
-    // Returns the count of non-zero bytes in that window, 0 = clean.
+    // After driveRingFrame() the last slice's buffer is clean past its rows: a short last slice in a reused buffer zeroes its tail, else the earlier slice clocks as ghost rows in place of the 300 us LOW reset; returns the non-zero byte count, 0 = clean.
     size_t lastSliceStalePadBytes() const {
         if (lastSlot_ < 0) return SIZE_MAX;
         const size_t lastRows = ringTotalRows_ - (nSlicesForTest() - 1) * kMockRingRows;
@@ -174,27 +140,13 @@ public:
         return (ringTotalRows_ + kMockRingRows - 1) / kMockRingRows;
     }
 
-    // The trampoline the real driver registers is MoonI80Peripheral::ringEncodeTrampoline; the mock reproduces its body (recover the OWNER, this backend's attach()'d ParallelLedDriver, branch on bus width, call encodeRows) so the host drives the identical encode the seam does on device.
-    // `closeFrame` is ALWAYS false to the encoder.
-    // The platform (encodeRingSlice) never appends a latch pad to a rows-only ring buffer, the WS2812 reset comes from stopping the peripheral, not from a pad inside a circulating buffer.
-    // `needsPrefill` mirrors the real trampoline's prefill-skip: constants are laid only when the platform says the buffer's are gone (or the lanes are ragged), and the byte-compare tests prove a data-only refill of a recycled buffer is identical to a full one.
-    //
-    // Needs the owner's PROTECTED encodeRows/prefillShiftRows, which only a ParallelLedDriver subclass can reach, MockRingDriver (below) exposes them via a couple of one-line forwarders, mirroring how MoonI80Peripheral's real trampoline calls back through `owner_`.
+    // The mock reproduces MoonI80Peripheral::ringEncodeTrampoline (recover the owner, branch on bus width, call encodeRows with closeFrame=false and the prefill-skip gate) via MockRingDriver's forwarders, since encodeRows is protected.
     void ringEncodeTrampolineHost(uint8_t* dst, uint32_t firstRow, uint32_t count, bool /*last*/,
                                   bool needsPrefill);
 
     size_t rowBytesForTest() const { return ringRowBytes_; }
 
-    // --- TERMINATION MODEL (the DMA-chain half the byte-tiling tests do NOT cover) ---
-    //
-    // driveRingFrame() above models the ENCODE tiling: it writes each slice and stops the instant the last real row is encoded.
-    // The platform DMA does NOT stop there, the looping chain keeps clocking buffers until the EOF ISR calls gdma_stop on a DRAIN COUNTER (drained >= nSlices + kTailBufs).
-    // This model replays that: prime the pool, then for each EOF advance the drain, refill the drained buffer with the next slice (or ZEROS once past the last real slice), and stop after nSlices + kTailBufs drains, exactly moonI80EofCb.
-    // It records, in clock order, the row-region bytes of every buffer the DMA actually clocks to the wire (including the laps past the last real slice).
-    // This is what pins the termination CONTRACT: a clean LOW tail, and no wrap re-read of a buffer the refill is mid-write on.
-    //
-    // `bufs` is the physical pool depth to model (the platform's kRingBufs); pass kMockRingBufs for reuse, or a depth >= nSlices to model the no-reuse stopgap.
-    // `kTailBufs` mirrors the platform constant.
+    // TERMINATION MODEL (the DMA-chain half the tiling tests miss): prime the pool, per EOF refill the drained buffer with the next slice or zeros, stop after nSlices + kTailBufs drains as moonI80EofCb does; `bufs` is the pool depth (platform kRingBufs).
     struct ClockedFrame {
         std::vector<std::vector<uint8_t>> buffers;   // row-region bytes clocked, in DMA order
         bool tailIsLow = false;                      // every buffer clocked AFTER the last real slice is all-zero
@@ -210,7 +162,7 @@ public:
         for (auto& b : pool) b.assign(bufBytes, 0);
         const uint32_t nSlices = nSlicesForTest();
 
-        // Prime the first min(bufs, nSlices) buffers with slices 0..; a buffer past the frame's slices is zeroed (mirrors startRingTransfer). refilledRow / refillSlot advance exactly as the platform's, and so does the bufNeedsPrefill lifecycle (fresh pool = true; consumed per use; re-set on memset).
+        // Prime the first min(bufs, nSlices) buffers (one past the frame's slices is zeroed, as startRingTransfer does); refilledRow and the bufNeedsPrefill lifecycle advance as the platform's.
         std::vector<bool> poolNeedsPrefill(bufs, true);
         auto encodeSliceInto = [&](uint8_t slot, uint32_t firstRow) {
             uint32_t count = kMockRingRows;
@@ -238,10 +190,7 @@ public:
             }
         }
 
-        // Clock the looping chain.
-        // Each EOF drains buffer `slot`, we RECORD what it clocked, then the ISR refills that buffer with the next slice (or zeros past the last real slice).
-        // Stop on the drain counter.
-        // The wrap re-reads pool[slot] on later laps, recording BEFORE the refill is exactly what the DMA sees on the wire.
+        // Clock the looping chain: each EOF drains buffer `slot` and records what the DMA puts on the wire (wrap re-reads included) before the ISR refills it; the drain counter stops the loop.
         ClockedFrame out;
         uint8_t slot = 0;
         uint32_t drained = 0;
@@ -288,7 +237,7 @@ private:
     int32_t lastSlot_ = -1;
 };
 
-// A tiny ParallelLedDriver subclass that exposes the protected lane/encode/snapshot internals the ring tests need (encodeRows, prefillShiftRows/Frame, latchBit_'s bit position, the ensureSnapshotCap / snapshotSourceForRing / copyRange snapshot machinery) without widening the production class's public surface, same pattern as unit_ParallelLedDriver_pinexpander.cpp's Expose-style mocks. Everything else the tests use (laneCount, maxLaneLights, frameBytes, pins, ledsPerPin, pinExpander, latchPin, defineControls, setSourceBuffer, correctionForTest, applyState, severity, outputsPerPin, setWindow, tick) is already public on ParallelLedDriver itself.
+// A ParallelLedDriver subclass exposing the protected encode/snapshot internals the ring tests need (encodeRows, prefillShiftRows/Frame, latchBit, ensureSnapshotCap, snapshotSourceForRing, copyRange), the production class keeping them protected.
 class MockRingDriver : public mm::ParallelLedDriver {
 public:
     // The whole-frame reference: prefill constants + encode the entire frame in one call (what the ring must reproduce, slice by slice).
@@ -303,7 +252,7 @@ public:
     // Which bus bit the '595's latch rides (the ragged darkness test masks it out of its bit check).
     uint8_t latchBitForTest() const { return this->latchBit(); }
 
-    // The trampoline body itself (recover outCh/prefill-gate from this driver, branch on bus width, call encodeRows), MockRingPeripheral::ringEncodeTrampolineHost forwards here, mirroring how MoonI80Peripheral's real trampoline recovers `owner_` and calls straight into it.
+    // The trampoline body (recover outCh and the prefill gate, branch on bus width, call encodeRows); MockRingPeripheral::ringEncodeTrampolineHost forwards here, as MoonI80Peripheral's real trampoline calls into `owner_`.
     void encodeSliceForTest(uint8_t* dst, uint32_t firstRow, uint32_t count, bool needsPrefill) {
         const uint8_t outCh = this->correction().outChannels;
         const auto first = static_cast<nrOfLightsType>(firstRow);
@@ -318,15 +267,13 @@ public:
         }
     }
 
-    // Freeze the current source into the driver-owned snapshot and route the ring encode at it, the same call tickRing makes before kicking a frame.
-    // After this, encodeRows reads the snapshot, so mutating the live source (a resize / repaint on the render thread) can't tear or UAF the in-flight frame.
-    // Mirror production's reinit(): size the snapshot OFF the hot path (ensureSnapshotCap) THEN take the per-frame copy (snapshotSourceForRing, memcpy-only). tickRing does exactly this split on device.
+    // Freeze the source into the driver-owned snapshot as tickRing does: ensureSnapshotCap sizes it off the hot path, snapshotSourceForRing copies, and encodeRows then reads it so a live resize or repaint cannot tear the in-flight frame.
     bool snapshotForTest() { this->ensureSnapshotCap(); return this->snapshotSourceForRing(); }
     // Drop the source, as a refill that must not reach it: the source Buffer lives in a module, in PSRAM.
     void dropSourceForTest() { this->sourceBuffer_ = nullptr; }
 
     // Test hooks for the snapshot copy: expose the snapshot buffer and set what snapshotSourceForRing sets before it copies (a raw memcpy at the srcCh stride; correction fuses into encodeRows).
-    uint8_t* snapshotBufForTest() { return this->snapshotBuf_; }
+    uint8_t* snapshotBufForTest() { return this->snapshotBuf_.data(); }
     void setSnapCopyForTest() {
         this->snapCopySrc_ = this->sourceBuffer_->data()
                            + static_cast<size_t>(this->winStart_) * this->sourceBuffer_->channelsPerLight();
@@ -334,7 +281,7 @@ public:
     }
     void copyRangeForTest(mm::nrOfLightsType lo, mm::nrOfLightsType hi) { this->copyRange(lo, hi); }
     mm::nrOfLightsType winLenForTest() const { return this->winLen_; }
-    size_t snapshotCapForTest() const { return this->snapshotCap_; }
+    size_t snapshotCapForTest() const { return this->snapshotBuf_.bytes(); }
 };
 
 // Out-of-line: needs MockRingDriver's full definition (encodeSliceForTest), so it's defined after the class rather than inline in MockRingPeripheral.
@@ -343,11 +290,7 @@ inline void MockRingPeripheral::ringEncodeTrampolineHost(uint8_t* dst, uint32_t 
     static_cast<MockRingDriver*>(owner_)->encodeSliceForTest(dst, firstRow, count, needsPrefill);
 }
 
-// Bring the mock up on `lights` lights, shift mode (8 pins × 8 = 64 strands... capped; use fewer pins), with a correction so outChannels is known.
-// Mirrors the shiftregister test's setup.
-//
-// `ledsPerPin` is the per-STRAND light count, one CSV entry per strand (pins × 8 with the expander on), "" leaves every strand equal at `lights`.
-// Pass an explicit list for a RAGGED frame, where strands have different lengths (an end user's mix of strips and panels), which is what makes the active mask change mid-frame rather than being one constant.
+// Bring the mock up on `lights` lights in shift mode with a correction so outChannels is known; `ledsPerPin` is the per-strand CSV (pins × 8 with the expander), "" leaves strands equal, a list makes a RAGGED frame whose mask changes mid-frame.
 void wireShift(MockRingDriver& d, MockRingPeripheral& peripheral, mm::Buffer& src, mm::Correction& corr,
               nrOfLightsType lights, const char* pins, const char* ledsPerPin = "") {
     d.setPeripheralForTest(&peripheral);
@@ -355,7 +298,7 @@ void wireShift(MockRingDriver& d, MockRingPeripheral& peripheral, mm::Buffer& sr
     std::strcpy(d.ledsPerPin, ledsPerPin);
     d.pinExpander = true;
     d.latchPin = 20;
-    // Source must hold EVERY configured strand's `lights`, one strand per pin × the '595 fan-out (outputsPerPin), not a fixed ×8. A "1,2" 2-pin config is 2×8=16 strands, so 16×lights; under-sizing would clamp the window and silently test fewer strands than configured.
+    // The source holds EVERY configured strand's `lights` (pins × outputsPerPin of the '595), since under-sizing would clamp the window and silently test fewer strands.
     const int pinCount = 1 + static_cast<int>(std::count(pins, pins + std::strlen(pins), ','));
     REQUIRE(src.allocate(lights * pinCount * 8, 3) == true);
     mm::rebuildFromPreset(corr, 255, mm::PresetOrder::GRB);
@@ -381,10 +324,7 @@ bool wireRing(MockRingDriver& d, MockRingPeripheral& peripheral, mm::Buffer& src
 
 } // namespace
 
-// 1.
-// TILING, the ring's slices, concatenated in row order, reproduce a whole-frame encode byte for byte.
-// This is the invariant the prior attempt violated (the 16-stride "domino" repeat).
-// A slice writes to dst+0 for any firstRow, so if the tiling is right the reassembled buffer == the frame.
+// 1. TILING: the ring's slices concatenated in row order reproduce a whole-frame encode byte for byte, the invariant the prior attempt broke (the 16-stride "domino" repeat).
 TEST_CASE("MoonI80 ring: sliced encode tiles into a byte-identical whole frame") {
     MockRingDriver d;
     MockRingPeripheral peripheral;
@@ -420,9 +360,7 @@ TEST_CASE("MoonI80 ring: sliced encode tiles into a byte-identical whole frame")
     CHECK(std::memcmp(assembled.data(), whole.data(), whole.size()) == 0);
 }
 
-// 2.
-// ROWS-ONLY, no slice appends a latch pad; every buffer is zero past its rows.
-// The buffers are allocated rows-only (the WS2812 reset comes from stopping the peripheral, not a pad in a circulating buffer), so a slice that wrote a latch word past its rows would overrun the allocation on hardware.
+// 2. ROWS-ONLY: no slice appends a latch pad and every buffer is zero past its rows, since the WS2812 reset comes from stopping the peripheral and a pad word would overrun the rows-only allocation.
 TEST_CASE("MoonI80 ring: no slice writes past its rows (buffers are rows-only)") {
     MockRingDriver d;
     MockRingPeripheral peripheral;
@@ -438,9 +376,7 @@ TEST_CASE("MoonI80 ring: no slice writes past its rows (buffers are rows-only)")
     CHECK(peripheral.noSliceWritesPad());
 }
 
-// 3.
-// RECYCLED == FRESH, a second frame through the SAME (recycled, not zeroed) ring buffers produces byte-identical output to the first.
-// This catches a stale-constant / stale-pad bug that a single-frame test cannot see, the failure mode unique to a recycled ring.
+// 3. RECYCLED == FRESH: a second frame through the same recycled ring buffers is byte-identical to the first, catching the stale-constant bug a single-frame test cannot see.
 TEST_CASE("MoonI80 ring: a recycled buffer produces the same bytes as a fresh one") {
     MockRingDriver d;
     MockRingPeripheral peripheral;
@@ -449,14 +385,12 @@ TEST_CASE("MoonI80 ring: a recycled buffer produces the same bytes as a fresh on
     REQUIRE(wireRing(d, peripheral, src, corr));
 
     std::vector<uint8_t> first = peripheral.driveRingFrame();
-    std::vector<uint8_t> second = peripheral.driveRingFrame();   // same buffers, recycled — not re-init'd
+    std::vector<uint8_t> second = peripheral.driveRingFrame();   // same buffers, recycled, not re-init'd
     REQUIRE(first.size() == second.size());
     CHECK(std::memcmp(first.data(), second.data(), first.size()) == 0);
 }
 
-// 4.
-// NON-MULTIPLE-OF-16 STRAND LENGTH, the last slice is SHORT and lands in a REUSED buffer, so its pad window still holds that buffer's earlier full slice.
-// The pad-zero must scrub it, or ghost rows clock in place of the ≥300 µs LOW reset and a strand can miss its latch. 200 lights → 13 slices > 8 buffers (reuse) AND lastRows=8 (short), exactly the case 128/192/256 (all ×16) never hit.
+// 4. NON-MULTIPLE-OF-16 STRAND LENGTH: a short last slice in a REUSED buffer needs its pad window scrubbed, else ghost rows clock in place of the ≥300 µs LOW reset; 200 lights give 13 slices (reuse) and 8 last rows.
 TEST_CASE("MoonI80 ring: a short last slice in a reused buffer has a clean pad (no stale ghost rows)") {
     MockRingDriver d;
     MockRingPeripheral peripheral;
@@ -477,13 +411,10 @@ TEST_CASE("MoonI80 ring: a short last slice in a reused buffer has a clean pad (
     // Drive TWICE so the last-slice buffer is genuinely recycled (held an earlier frame's full slice).
     peripheral.driveRingFrame();
     peripheral.driveRingFrame();
-    CHECK(peripheral.lastSliceStalePadBytes() == 0);   // tail past the short slice's rows is zero — no ghost rows
+    CHECK(peripheral.lastSliceStalePadBytes() == 0);   // tail past the short slice's rows is zero, no ghost rows
 }
 
-// 5.
-// SOURCE SNAPSHOT, the ring encodes off the render thread across the ~6 ms wire, so it must read a frozen per-frame copy, not the live Layer buffer. tickRing calls snapshotSourceForRing() before kicking the frame; after that the render loop is free to overwrite (or free) the source.
-// This pins the invariant: once snapshotted, the encode's bytes track the SNAPSHOT, so mutating the live source mid-frame changes nothing on the wire.
-// (On device this is what stops a grid resize / RGBW switch mid-wire from tearing or reading freed memory.)
+// 5. SOURCE SNAPSHOT: the ring encodes off the render thread across the ~6 ms wire, so it reads the frozen copy snapshotSourceForRing() takes, and the wire carries the frozen frame while the live source changes mid-frame.
 TEST_CASE("MoonI80 ring: the encode reads a per-frame snapshot, not the live source") {
     MockRingDriver d;
     MockRingPeripheral peripheral;
@@ -507,7 +438,7 @@ TEST_CASE("MoonI80 ring: the encode reads a per-frame snapshot, not the live sou
     CHECK(std::memcmp(fromMutated.data(), fromSnapshot.data(), fromMutated.size()) != 0);
 }
 
-// The refill interrupt runs while a flash write on the other core can switch off the cache PSRAM sits behind, so on the snapshot it reads nothing of the source Buffer, a module's member in PSRAM, not even its channel count.
+// The refill interrupt runs while a flash write on the other core can switch off the cache PSRAM sits behind, so on the snapshot it reads the frozen copy alone, leaving the source Buffer, a module's member in PSRAM, and its channel count untouched.
 TEST_CASE("MoonI80 ring: a refill from the snapshot reads nothing of the source buffer") {
     MockRingDriver d;
     MockRingPeripheral peripheral;
@@ -540,9 +471,7 @@ TEST_CASE("MoonI80 ring: with the snapshot off and the frame in PSRAM, the ring 
     CHECK(std::strstr(d.status(), "ring refused") != nullptr);
 }
 
-// 6.
-// WINDOWED SNAPSHOT, the snapshot copies only THIS DRIVER'S WINDOW (winLen_ × srcCh from winStart_), not the whole source, then biases encodeSrc_ by -winStart_ so the encode's index math is unchanged.
-// With a NON-ZERO window start the bias is load-bearing (a plain full-copy would read the wrong pixels), so this drives the same content two ways, once through a windowed snapshot at start=W, once by hand-offsetting a whole-buffer source so the live read lands on the same pixels, and asserts they match.
+// 6. WINDOWED SNAPSHOT: it copies only this driver's window (winLen_ × srcCh from winStart_) and biases encodeSrc_ by -winStart_; with a non-zero start the same content via a window and via a hand-offset buffer must match.
 TEST_CASE("MoonI80 ring: the windowed snapshot bias reads this driver's slice, not from light 0") {
     // Reference: a driver whose window starts at 0 over a buffer sized for exactly its strands.
     MockRingDriver ref;
@@ -585,14 +514,9 @@ TEST_CASE("MoonI80 ring: the windowed snapshot bias reads this driver's slice, n
     CHECK(std::memcmp(refFrame.data(), winFrame.data(), refFrame.size()) == 0);
 }
 
-// 7.
-// TERMINATION, the DMA-chain contract the byte-tiling tests (1–6) never touch, and the exact site of the 2026-07-16 "green dot per panel" bug: the looping chain must clock past the last real slice into a clean LOW tail and stop deterministically, WITHOUT re-clocking a buffer that still holds a real (non-tail) slice at a tail clock position.
-// These drive the termination model, which replays moonI80EofCb's prime → refill-behind → stop-on-drain-counter, and records what the DMA actually clocks to the wire (including the laps past the last slice).
+// 7. TERMINATION: the looping chain clocks past the last real slice into a clean LOW tail and stops deterministically, each tail position clocking LOW rather than a real slice (the 2026-07-16 "green dot per panel" bug).
 
-// 7a.
-// CLEAN LOW TAIL, with enough buffers that the frame does NOT reuse (nSlices < bufs), every buffer
-//     clocked after the last real slice is all-LOW: the ≥300 µs WS2812 reset that latches the '595. This
-//     is the no-reuse stopgap's guarantee; it is what renders clean at ≤240 lights/strand (kRingBufs=16).
+// 7a. CLEAN LOW TAIL: with nSlices < bufs (no reuse) every buffer clocked after the last real slice is all-LOW, the ≥300 µs WS2812 reset that latches the '595 (clean up to 240 lights/strand, kRingBufs=16).
 TEST_CASE("MoonI80 ring: no-reuse frame clocks a clean LOW tail and stops deterministically") {
     MockRingDriver d;
     MockRingPeripheral peripheral;
@@ -620,16 +544,7 @@ TEST_CASE("MoonI80 ring: no-reuse frame clocks a clean LOW tail and stops determ
     CHECK(lastRealNonZero);
 }
 
-// 7b.
-// THE NO-REUSE STOPGAP SIZING, with bufs > nSlices the tail buffer is a distinct physical buffer the
-//     priming loop zeroed and the wrap re-clocks as a clean LOW; with bufs == nSlices there is NO spare
-//     buffer, so the tail clock wraps onto buffer 0. The BYTE model shows the wrap re-clocks buffer 0
-//     *after* the ISR has zeroed it on the very first drain's refill, so bytes alone stay LOW, but on
-//     HARDWARE the equal case STALLS ("output stalled") because the stop counter (nSlices + kTailBufs
-//     drains) needs a buffer the priming never left free, a DMA-timing property the byte model cannot see
-//     (256 lights at kRingBufs=16 is exactly this; the fix is kRingBufs >= 17). What this test CAN pin is
-//     the correct-sizing guarantee and the drain count, so a future change that breaks the tail or the
-//     stop timing at the correct sizing is caught here; the equal-case stall is covered in the backlog.
+// 7b. NO-REUSE STOPGAP SIZING: with bufs > nSlices the tail is a spare zeroed buffer, so it clocks LOW and stops on the drain count; bufs == nSlices stalls on hardware (a DMA-timing property the byte model misses, fix kRingBufs >= 17).
 TEST_CASE("MoonI80 ring: the no-reuse stopgap clocks a clean tail and stops on the drain counter") {
     MockRingDriver d;
     MockRingPeripheral peripheral;
@@ -657,24 +572,13 @@ TEST_CASE("MoonI80 ring: the no-reuse stopgap clocks a clean tail and stops on t
     CHECK(deep.drainsToStop == nSlices + 1);
 }
 
-// 9.
-// RAGGED TILING, the same byte-for-byte tiling invariant as test 1, but with strands of DIFFERENT lengths.
-// This is the case the uniform tests structurally cannot see, and it is a real end-user config: `ledsPerPin` takes one entry per STRAND (pins × 8 with the expander), precisely so two strands on the SAME '595 can differ, a strip on one output, a panel on the next.
-//
-// Why ragged is a distinct risk from uniform.
-// The shift constants (the pulse-start word) depend on the ACTIVE MASK, and a strand that runs out drops from that mask at the row where it ends.
-// So the constants stop being frame-uniform and must be laid per RUN of rows sharing a mask (ParallelLedDriver::prefillShiftRows).
-// Get it wrong, lay row 0's mask over every row, and an exhausted strand keeps its pulse-start asserted and FLASHES WHITE at full brightness.
-//
-// The lengths are chosen so a strand ends INSIDE a slice, not on a buffer boundary.
-// 16 rows/buffer and a strand ending at 100 puts the mask change in the middle of slice 6 (rows 96..111).
-// That is the composition, run-splitting × slice tiling, that neither the encoder-level ragged tests (which never slice) nor the driver-level ring tests (which are never ragged) reach on their own.
+// 9. RAGGED TILING: test 1 with strands of different lengths; the shift constants follow the active mask per run of rows (prefillShiftRows), or an exhausted strand flashes white, and a strand ending mid-slice (100 in slice 6) composes both.
 TEST_CASE("MoonI80 ring: a ragged frame tiles byte-identically (a strand ending mid-slice)") {
     MockRingDriver d;
     MockRingPeripheral peripheral;
     mm::Buffer src;
     mm::Correction corr;
-    // 16 strands (2 pins × 8). Strand 0 runs the full 200; strands 3 and 9 end at 100 and 57, both INSIDE a 16-row slice (100 = slice 6 row 4; 57 = slice 3 row 9), and 57 is not a multiple of anything convenient, which is the point.
+    // 16 strands (2 pins × 8): strand 0 runs the full 200, strands 3 and 9 end at 100 and 57, both inside a 16-row slice (slice 6 row 4, slice 3 row 9).
     wireShift(d, peripheral, src, corr, 200, "1,2",
               "200,200,200,100,200,200,200,200,200,57,200,200,200,200,200,200");
     uint8_t* s = src.data();
@@ -704,14 +608,7 @@ TEST_CASE("MoonI80 ring: a ragged frame tiles byte-identically (a strand ending 
     CHECK(std::memcmp(assembled.data(), whole.data(), whole.size()) == 0);
 }
 
-// 9a2.
-// COALESCED EOFs, THE v2 REGRESSION TEST.
-// The GDMA EOF interrupt is a latch, not a queue: under
-//      load two drains arrive as ONE firing, and the clock-oracle ISR then batch-refills both slices in
-//      that single invocation. The old one-refill-per-firing design shifted every later slice by one
-//      position when this happened (the shifted-region / wrong-color wall artifact); the batch contract
-//      requires the wire bytes to be IDENTICAL whatever the grouping. Deep-lapping geometry so batches
-//      cross the recycle boundary repeatedly.
+// 9a2. COALESCED EOFs, the v2 regression: the GDMA EOF interrupt is a latch, so two drains can arrive as one firing and the batch refill leaves every wire byte identical (one refill per firing shifted later slices).
 TEST_CASE("MoonI80 ring v2: coalesced EOFs (batched refill) are byte-identical to one-per-EOF") {
     MockRingDriver d;
     MockRingPeripheral peripheral;
@@ -739,13 +636,7 @@ TEST_CASE("MoonI80 ring v2: coalesced EOFs (batched refill) are byte-identical t
     CHECK(std::memcmp(coalesced5.data(), onePerEof.data(), onePerEof.size()) == 0);
 }
 
-// 9b.
-// EMPTY LANES ARE NOT RAGGED.
-// The prefill-skip gate (uniformLaneCounts) requires a frame-constant
-//     active mask, and a count-0 lane is in NO row's mask, so a source that fills only 15 of 16
-//     expander strands must count as uniform (skip allowed), not ragged (prefill every refill, ~1/3 of
-//     the refill cost). This pins BOTH halves: the gate says uniform, and the ring's recycled-buffer
-//     frames, which now skip the prefill, stay byte-identical to the whole-frame encode.
+// 9b. EMPTY LANES ARE NOT RAGGED: a count-0 lane is in no row's mask, so 15 of 16 filled strands count as uniform (the prefill-skip gate holds) and the recycled frames stay byte-identical to the whole-frame encode.
 TEST_CASE("MoonI80 ring: an EMPTY lane does not break uniformity (prefill-skip stays valid)") {
     MockRingDriver d;
     MockRingPeripheral peripheral;
@@ -779,20 +670,7 @@ TEST_CASE("MoonI80 ring: an EMPTY lane does not break uniformity (prefill-skip s
     CHECK(std::memcmp(assembled.data(), whole.data(), whole.size()) == 0);
 }
 
-// 10.
-// RAGGED, AN EXHAUSTED STRAND GOES DARK.
-// The tiling test above compares the ring against the
-//     whole-frame encode, so it catches any DISAGREEMENT between the two paths, but it would not notice
-//     both being wrong the same way. This one asserts the actual hardware requirement directly, with no
-//     reference frame: once a strand runs out, every byte it clocks is 0.
-//
-//     This is the bug's real-world face. The '595 is fed serially and every bus word is an SRCLK edge, so
-//     a strand cannot be "left alone", keeping it dark means clocking ZEROS into its shift position. The
-//     pulse-start word carries the active mask, so a stale mask re-asserts an exhausted strand and it
-//     FLASHES WHITE at full brightness. Driving the source all-0xFF makes any leak maximally visible.
-//
-//     Both frames are checked: the constants must be re-laid correctly on a RECYCLED buffer too (ring
-//     buffers are reused, not zeroed), which is where a "lay it once at init" shortcut breaks on frame 2.
+// 10. RAGGED, AN EXHAUSTED STRAND GOES DARK: once a strand runs out every byte it clocks is 0 (a stale mask re-asserts it as white), on a fresh and a recycled buffer, with an all-0xFF source so a leak is maximal.
 TEST_CASE("MoonI80 ring: an exhausted RAGGED strand clocks zeros, on a fresh AND a recycled buffer") {
     MockRingDriver d;
     MockRingPeripheral peripheral;
@@ -808,10 +686,7 @@ TEST_CASE("MoonI80 ring: an exhausted RAGGED strand clocks zeros, on a fresh AND
     peripheral.setWantRing(true);
     REQUIRE(peripheral.busInitRing(rowBytes, static_cast<uint32_t>(d.maxLaneLights())));
 
-    // Strand 0 is pin 0's shift position 0; the '595 shifts MSB-first, so that strand rides bit 0 of the bus word at cycle outputsPerPin-1.
-    // Every OTHER bus bit must be 0 for rows >= 8.
-    // Bit p is pin p's serial input, and pin 1 (bit 1) carries only exhausted strands, as do pin 0's other 7 positions.
-    // The latch (latchPin=20 → its own bus bit) rides word 0 of each slot, so mask it out before testing.
+    // Strand 0 rides bit 0 of the bus word at cycle outputsPerPin-1 ('595 shifts MSB-first), so every other bus bit is 0 from row 8: pin 1 (bit 1) carries only exhausted strands; the latch bit rides word 0 of each slot and is masked out.
     const uint8_t latchMask = static_cast<uint8_t>(1u << d.latchBitForTest());
     auto checkDark = [&](const std::vector<uint8_t>& frame, const char* which) {
         size_t leaked = 0;
@@ -834,22 +709,7 @@ TEST_CASE("MoonI80 ring: an exhausted RAGGED strand clocks zeros, on a fresh AND
     CHECK(std::memcmp(first.data(), second.data(), first.size()) == 0);
 }
 
-// 11.
-// THE RING MUST NOT SURVIVE A FAILED BUILD. reinit() builds the ring in two steps, the bus, then
-//     the source snapshot the ring's encode reads, and BOTH must hold or the driver falls back to
-//     whole-frame. The trap is the middle case: the bus builds (a GDMA channel, its EOF interrupt, and
-//     ~150 KB of internal DMA buffers are now live) and the snapshot then fails to allocate. That is not
-//     a hypothetical, it is the likeliest OOM in the whole driver, because the snapshot is asked for
-//     right after the ring took the scarcest memory on the chip.
-//
-//     If the fall-through path tears down conditionally (`if (inited_) busDeinit()`), it walks straight
-//     past that live ring: `inited_` is false by construction on this path, and the whole-frame build
-//     below then OVERWRITES the bus handle, leaking the channel, the ISR registration and the RAM, with
-//     no way back but a reboot. Worse, it repeats on every prepare rebuild, so a board tight enough to
-//     hit it once bleeds on every geometry change.
-//
-//     This pins the rule that makes it safe: after a failed ring build the bus is torn down
-//     UNCONDITIONALLY. The mock's busDeinit clears ringActive_, so a surviving ring is visible here.
+// 11. A FAILED RING BUILD TEARS THE BUS DOWN: when the bus builds and the snapshot allocation then fails, the fall-through deinits UNCONDITIONALLY (a gate on `inited_`, false here, leaks the channel, ISR and RAM); busDeinit clears ringActive_.
 TEST_CASE("MoonI80 ring: a failed ring build tears the bus down (no leaked ring)") {
     MockRingDriver d;
     MockRingPeripheral peripheral;
@@ -870,9 +730,7 @@ TEST_CASE("MoonI80 ring: a failed ring build tears the bus down (no leaked ring)
     CHECK_FALSE(peripheral.busIsRing());   // the ring is gone, not merely unreferenced
 }
 
-// The snapshot window clamp must key on the SOURCE stride (srcCh), not outCh, the buffer is a raw srcCh-strided memcpy.
-// With outCh > srcCh (an RGB source through an RGBW correction: srcCh=3, outCh=4) an outCh-based clamp would compute winLen*4 > winLen*3 and silently drop ~1/4 of the window, leaving its tail reading stale bytes.
-// This pins the full window survives.
+// The snapshot window clamp keys on the SOURCE stride (srcCh), since the buffer is a raw srcCh-strided memcpy: an outCh clamp (RGB source through RGBW, srcCh=3, outCh=4) would drop ~1/4 of the window, so the full window must survive.
 TEST_CASE("MoonI80 ring: snapshot keeps the whole window when outCh > srcCh (RGBW correction on RGB source)") {
     MockRingDriver d;
     MockRingPeripheral peripheral;
@@ -892,7 +750,7 @@ TEST_CASE("MoonI80 ring: snapshot keeps the whole window when outCh > srcCh (RGB
     const size_t rowBytes = static_cast<size_t>(outCh) * 24 * 1 * d.outputsPerPin();
     REQUIRE(peripheral.busInitRing(rowBytes, static_cast<uint32_t>(d.maxLaneLights())));
 
-    // Paint the source window's LAST light a distinct value; the snapshot must copy it. With the buggy outCh clamp the window shrinks to winLen*3/4, so the last quarter (including this light) is never copied and its snapshot bytes stay at the 0xEE sentinel below, the assertion then fails.
+    // Paint the window's LAST light a distinct value the snapshot must copy; an outCh clamp shrinks the window to winLen*3/4, leaving this light at the 0xEE sentinel below.
     const mm::nrOfLightsType N = d.winLenForTest();
     REQUIRE(N > 4);
     uint8_t* s = src.data();
@@ -903,7 +761,7 @@ TEST_CASE("MoonI80 ring: snapshot keeps the whole window when outCh > srcCh (RGB
     std::memset(d.snapshotBufForTest(), 0xEE, static_cast<size_t>(N) * srcCh);
     REQUIRE(d.snapshotForTest());                   // re-copy over the sentinel (state is set from above)
 
-    // The window's last light must be present in the snapshot at srcCh stride, proof the clamp didn't truncate the tail. (snapshotBuf_ is window-relative: light i at offset i×srcCh.)
+    // The window's last light is present at srcCh stride, so the clamp kept the tail (snapshotBuf_ is window-relative: light i at offset i×srcCh).
     const uint8_t* snap = d.snapshotBufForTest();
     CHECK(snap[last + 0] == 0x11);
     CHECK(snap[last + 1] == 0x22);
@@ -911,7 +769,7 @@ TEST_CASE("MoonI80 ring: snapshot keeps the whole window when outCh > srcCh (RGB
     CHECK(d.snapshotCapForTest() == static_cast<size_t>(N) * srcCh);
 }
 
-// ringSnapshot is meaningful ONLY when a ring runs (wantsRing()); the schema must hide it otherwise so the user never sees a control that does nothing on their config. wantsRing() reads plain flags (not the source buffer), so the gate resolves correctly even at defineControls() time before the buffer is wired.
+// ringSnapshot matters only when a ring runs (wantsRing()), so the schema hides it otherwise; wantsRing() reads plain flags, so the gate resolves at defineControls() time before the buffer is wired.
 TEST_CASE("MoonI80 ring: ringSnapshot control is hidden unless the ring is active") {
     auto ringSnapshotHidden = [](MockRingDriver& d) -> bool {
         d.defineControls();

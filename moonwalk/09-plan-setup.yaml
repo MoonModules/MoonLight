@@ -187,9 +187,9 @@ processes:
     steps:
       - id: pins
         say: Move the pin in its three places.
-        when: { manual: "build_esp32.py's PINNED_IDF_COMMIT and PINNED_IDF_VERSION; release.yml's esp_idf_version and its cache key; build-system.md's ESP-IDF version." }
+        when: { manual: "idf_env.py's PINNED_IDF_COMMIT and PINNED_IDF_VERSION; release.yml's esp_idf_version and its cache key; build-system.md's ESP-IDF version." }
         detail: |
-          In `moondeck/build/build_esp32.py`; in `.github/workflows/release.yml` the Docker tag `esp_idf_version` and the `esp-idf-v<version>` cache key; and the tag and commit [the build system](reference/build-system.md#esp-idf-version) names.
+          In `moondeck/build/idf_env.py`; in `.github/workflows/release.yml` the Docker tag `esp_idf_version` and the `esp-idf-v<version>` cache key; and the tag and commit [the build system](reference/build-system.md#esp-idf-version) names.
       - id: fetch
         say: Fetch the new tag into the IDF checkout.
         when: { run: { command: "git -C ~/esp/esp-idf fetch origin tag <PINNED_IDF_VERSION>" } }

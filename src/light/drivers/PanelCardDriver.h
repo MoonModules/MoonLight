@@ -4,6 +4,7 @@
 #include "light/drivers/DriverBase.h"
 
 #include "light/drivers/ColorLight5A75Packet.h"   // the first wire format (byte layout lives there)
+#include "light/drivers/LayoutPicture.h"   // which light each pixel of the card's picture shows
 #include "platform/platform_clock.h"   // millis
 #include "platform/platform_net.h"   // rawInterfaces, ethClaimRawL2, ethBindRawInterface
 
@@ -14,7 +15,7 @@ namespace mm {
 /// Streams the buffer to ColorLight 5A-75 receiving cards as raw Ethernet, taking the place of the sending card that normally feeds them.
 /// @card PanelCardDriver.png
 ///
-/// The board renders and sends, so it replaces a host PC driving the same wall. There are no geometry controls: the wall comes from the [Layout](https://moonmodules.org/MoonLight/moonmodules/light/layouts.html), cut into card rows.
+/// The board renders and sends, so it replaces a host PC driving the same wall. There are no geometry controls: the wall is the [Layout](https://moonmodules.org/MoonLight/moonmodules/light/layouts.html)'s picture, each light where the layout puts it, cut into card rows.
 ///
 /// @attribution FPP, Harald Kubota, mplayer-colorlight
 ///
@@ -174,8 +175,16 @@ public:
         MoonModule::tick1s();
     }
 
-    /// A fixture change changes correction_.outChannels without a structural rebuild.
-    void onCorrectionChanged() override { resizeCorrected(); }
+    /// A fixture change re-sizes only what the wiring's width sets, after the output task's frame; the picture follows the layout, placed in prepare.
+    void onCorrectionChanged() override {
+        if (!sourceBuffer_ || !effectivelyEnabled() || !layer()) return;
+        nrOfLightsType winStart, n;
+        windowSlice(sourceBuffer_->count(), winStart, n);
+        applyCurrentLimit(n);
+        if (!outChannelsChanged() && !lightScratchShort()) return;
+        if (parent()) parent()->quiesce();   // a resize frees the scratch the output task may be correcting through
+        sizeLightScratch();
+    }
 
     /// The cards it drives, a service rather than an edge: ColorLight frames go out as raw Ethernet, with no IP peer to draw a line to.
     void reportNetworkUse(NetworkUse& use) const override {
@@ -192,44 +201,22 @@ public:
         if (now - lastSendTime_ < interval) return;
         lastSendTime_ = now;
 
-        // The wall comes from the Layout, so this driver needs no panel geometry of its own.
-        if (!layer()) return;                       // no dimensions to send against
-        const lengthType wallW = layer()->physicalWidth();
-        const lengthType wallH = layer()->physicalHeight();
-        if (wallW == 0 || wallH == 0) return;
-
-        // A stale or unwired correction degrades to raw bytes, never overruns the allocation.
+        // The card takes a picture: the wall is the layout's face, each light where the layout puts it.
+        const lengthType wallW = picture_.width();
+        const lengthType wallH = picture_.height();
+        const size_t cells = static_cast<size_t>(wallW) * wallH;
         nrOfLightsType winStart, nLights;
         windowSlice(sourceBuffer_->count(), winStart, nLights);
-        if (nLights == 0) return;
+        const uint8_t srcCh = sourceBuffer_->channelsPerLight();
+        // The frame waits for its picture: no layer, no lights, a non-color buffer, or a buffer still being sized.
+        if (cells == 0 || nLights == 0 || srcCh < 3 || corrected_.count() < cells || lightScratchShort()) return;
 
-        const uint8_t* data;
-        uint8_t stride;
-        const uint8_t outCh = correction_.outChannels;
-        if (outCh != 0 && corrected_.data()
-            && corrected_.count() >= nLights
-            && corrected_.channelsPerLight() >= outCh) {
-            const uint8_t* src = sourceBuffer_->data();
-            const uint8_t srcCh = sourceBuffer_->channelsPerLight();
-            uint8_t* dst = corrected_.data();
-            if (frameLayoutChanged()) corrected_.clear();   // once per profile change: a channel with no role sends 0
-            const nrOfLightsType lit = std::min(nLights, litLights());   // the current budget's lights; the rest are sent black
-            for (nrOfLightsType i = 0; i < lit; i++) {
-                // srcCh carries a wide light's motion channels through, as NetworkSendDriver does.
-                correction_.apply(src + (winStart + i) * srcCh, dst + i * outCh, srcCh);
-            }
-            if (lit < nLights) std::memset(dst + static_cast<size_t>(lit) * outCh, 0, static_cast<size_t>(nLights - lit) * outCh);
-            data = dst;
-            stride = outCh;
-        } else {
-            if (currentLimit() < 1.0f) return;   // raw bytes would pass the current budget: the frame waits for the corrected buffer
-            const uint8_t srcCh = sourceBuffer_->channelsPerLight();
-            data = sourceBuffer_->data() + static_cast<size_t>(winStart) * srcCh;
-            stride = srcCh;
-        }
-
-        // Bail before the brightness pair, so a misconfigured window is silent.
-        if (nLights < static_cast<nrOfLightsType>(wallW)) return;
+        // Every pixel drawn from the light the layout puts there; a pixel no light reaches, or one past the current budget's lights, is black.
+        uint8_t* data = corrected_.data();
+        const nrOfLightsType have = static_cast<nrOfLightsType>(winStart + std::min(nLights, litLights()));
+        const bool ordered = rgbOrdered();
+        picture_.draw(sourceBuffer_->data(), srcCh, have, 1, data,
+                      [&](const uint8_t* s, uint8_t* rgb) MM_NONBLOCKING { correctToRgb(s, srcCh, rgb, ordered); });
 
         // Sending two to a card that acts on the first is not harmless, hence a choice.
         const int frameCopies = (firmware == kFirmwareV13) ? 2 : 1;
@@ -248,18 +235,11 @@ public:
         // One card row per wall row: the card numbers rows across its outputs, top to bottom.
         bool anyRowSent = false;
         for (lengthType row = 0; row < wallH; row++) {
-            if (static_cast<size_t>(row) * wallW >= nLights) break;   // buffer ran out before the wall
             for (lengthType off = 0; off < wallW; off += COLORLIGHT_MAX_PIXELS_PER_PACKET) {
-                lengthType n = static_cast<lengthType>(wallW - off);
-                if (n > COLORLIGHT_MAX_PIXELS_PER_PACKET) n = COLORLIGHT_MAX_PIXELS_PER_PACKET;
-
+                const lengthType n = std::min<lengthType>(static_cast<lengthType>(wallW - off), COLORLIGHT_MAX_PIXELS_PER_PACKET);
                 const size_t first = static_cast<size_t>(row) * wallW + off;
-                if (first >= nLights) break;                       // buffer ran out before the wall
-                if (first + n > nLights) n = static_cast<lengthType>(nLights - first);
-                if (n == 0) break;
-
-                const size_t len = packRow(static_cast<uint16_t>(row), static_cast<uint16_t>(off),
-                                           static_cast<uint16_t>(n), data + first * stride, stride);
+                const size_t len = buildColorLightRowPacket(packet_, static_cast<uint16_t>(row), static_cast<uint16_t>(off),
+                                                            static_cast<uint16_t>(n), data + first * COLORLIGHT_BYTES_PER_PIXEL);
                 // Set on a frame that reached the WIRE: latching after a mid-frame drop blanks the wall.
                 if (platform::ethSendRaw(packet_, len)) { framesSent_++; anyRowSent = true; }
                 else { framesDroppedTotal_++; refused = true; }
@@ -377,41 +357,25 @@ public:
     const Buffer& correctedBuffer() const { return corrected_; }
 
 private:
-    /// Build one row packet into the reused frame buffer; the source stride need not match the wire's 3 bytes, so a white channel has nowhere to go.
-    size_t packRow(uint16_t row, uint16_t pixelOffset, uint16_t pixelCount,
-                   const uint8_t* src, uint8_t stride) MM_NONBLOCKING {
-        if (stride == COLORLIGHT_BYTES_PER_PIXEL) {
-            // Dense already: one memcpy inside the builder.
-            return buildColorLightRowPacket(packet_, row, pixelOffset, pixelCount, src);
-        }
-        // Strided source: write the header with no data, then pack RGB out of each light.
-        buildColorLightRowPacket(packet_, row, pixelOffset, pixelCount, nullptr);
-        uint8_t* dst = packet_ + COLORLIGHT_ROW_PREFIX;
-        for (uint16_t i = 0; i < pixelCount; i++) {
-            dst[i * 3 + 0] = src[i * stride + 0];
-            dst[i * 3 + 1] = src[i * stride + 1];
-            dst[i * 3 + 2] = src[i * stride + 2];
-        }
-        return COLORLIGHT_ROW_PREFIX + static_cast<size_t>(pixelCount) * COLORLIGHT_BYTES_PER_PIXEL;
-    }
-
-    /// Size the corrected buffer, off the hot path, which is the no-allocation contract.
+    /// Place the layout as the card's picture and size its RGB frame, off the hot path, which is the no-allocation contract.
     void resizeCorrected() {
-        if (!sourceBuffer_ || !effectivelyEnabled()) return;   // a driver that is off holds no frame
+        if (!sourceBuffer_ || !effectivelyEnabled() || !layer()) return;   // a driver that is off holds no frame
         nrOfLightsType winStart, n;
         windowSlice(sourceBuffer_->count(), winStart, n);
         applyCurrentLimit(n);
-        const uint8_t ch = correction_.outChannels;
-        if (n == 0 || ch == 0) return;
-        if (corrected_.count() >= n && corrected_.channelsPerLight() >= ch) return;
-        corrected_.allocate(n, ch);
-        frameReplaced();
+        placeWindowed(picture_, *layer(), sourceBuffer_);
+        sizeLightScratch();
+        const size_t cells = static_cast<size_t>(picture_.width()) * picture_.height();
+        if (cells == 0 || corrected_.count() >= cells) return;
+        corrected_.allocate(static_cast<nrOfLightsType>(cells), COLORLIGHT_BYTES_PER_PIXEL);
         publishHeapBytes();
     }
 
     /// The shared frame this driver reads its window from; borrowed, not owned.
     Buffer* sourceBuffer_ = nullptr;
-    /// Owned: source bytes after brightness/order/white. Sized off the hot path.
+    /// Which light each pixel of the card's picture shows.
+    LayoutPicture picture_{*this};
+    /// Owned: the card's picture, RGB, each pixel corrected from its light. Sized off the hot path.
     Buffer corrected_;
     /// The staging frame beside the base's scratch, so the memory readout counts it.
     HeapBytes driverHeapBytes() const override { return DriverBase::driverHeapBytes() + corrected_.heap(); }

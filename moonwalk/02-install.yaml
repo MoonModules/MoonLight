@@ -386,7 +386,7 @@ processes:
     systems: [MoonCore]
     page: reference/installing-on-linux.md
     intro: |
-      For the package, a build from source, or Docker. Everything assumes a Debian-based system (Debian, Ubuntu, Raspberry Pi OS, Armbian); on another distribution, translate the package names. Allow an hour the first time, most of it waiting.
+      For the package, a build from source, or Docker. Everything assumes a Debian-based system (Debian, Ubuntu, Raspberry Pi OS, Armbian); on another distribution, translate the package names. Once the board is up, the package and the container install in one command; a build from source takes about an hour the first time, most of it waiting.
     steps:
       - id: image
         say: Write a Debian-based OS image to the card.

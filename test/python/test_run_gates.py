@@ -112,6 +112,18 @@ def test_the_longest_path_to_the_end_starts_first():
     assert prio == {"p/lint": 50.0, "p/build": 70.0, "p/test": 40.0}                 # the build heads the 70 s chain
 
 
+def test_a_gate_marked_first_starts_before_the_longest_path():
+    run = [{"id": "p/build", "needs": []}, {"id": "p/hook", "needs": [], "first": True}]
+    past = [{"gates": [{"id": "p/build", "result": "PASS", "seconds": 300.0}, {"id": "p/hook", "result": "PASS", "seconds": 30.0}]}]
+    prio = run_gates.priorities(run, past)
+    assert prio["p/hook"] > prio["p/build"]                                          # the 30 s hook ahead of the 300 s build
+
+
+def test_the_commit_process_starts_its_per_file_hook_first():
+    first = [g["id"] for g in run_gates.gates("commit", run_gates.processes()) if g.get("first")]
+    assert first == ["commit-every/hook"]
+
+
 def test_a_ratchet_rise_is_read_from_the_checks_own_report_with_its_whole_tree_mark():
     import _ratchet
     tail = ["Docgen check: 0 error(s), 5 warning(s).", "", "ROSE against the committed counts. These only shrink:",

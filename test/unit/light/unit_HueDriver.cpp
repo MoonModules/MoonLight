@@ -63,7 +63,7 @@ TEST_CASE("HueDriver: parseLights keeps only color-capable, reachable lights") {
     CHECK(hue.colorCountForTest() == 1);
 }
 
-// Room + light selection filters which color lights the driver actually drives. Both dropdowns default to "All" (index 0): then every color light is driven (unchanged behavior). Selecting a room narrows the driven set to that room's color lights; selecting a light drives just that one.
+// The room and light dropdowns pick the driven color lights: "All" drives every one, a room narrows to its lights, and a light drives that one alone.
 TEST_CASE("HueDriver: room/light selection filters the driven set") {
     mm::HueDriver hue;
     // Four color+reachable lights, ids 1..4.
@@ -103,6 +103,24 @@ TEST_CASE("HueDriver: room/light selection filters the driven set") {
     CHECK(hue.drivenCountForTest() == 4);
 }
 
+// A released driver's room and light menus still go out in every state message, so they keep "All" and null rows rather than names in the catalog the release freed.
+TEST_CASE("HueDriver: a released driver's menus hold no freed name") {
+    mm::HueDriver hue;
+    hue.parseLightsForTest("{\"1\":{\"state\":{\"hue\":1,\"reachable\":true},\"name\":\"Lamp A\"}}");
+    hue.parseGroupsForTest("{\"1\":{\"name\":\"Living\",\"lights\":[\"1\"],\"type\":\"Room\"}}");
+    hue.defineControls();
+    hue.release();
+    for (uint8_t i = 0; i < hue.controls().count(); i++) {
+        const mm::ControlDescriptor& c = hue.controls()[i];
+        if (std::strcmp(c.name, "room") != 0 && std::strcmp(c.name, "light") != 0) continue;
+        REQUIRE(c.max >= 2);   // the menu was built with the room and the lamp in it
+        const auto* options = reinterpret_cast<const char* const*>(c.aux);
+        CHECK(std::strcmp(options[0], "All") == 0);
+        for (int o = 1; o < c.max; o++) CHECK(options[o] == nullptr);
+    }
+    CHECK(hue.roomCountForTest() == 0);   // the catalog went, and the lists that point into it with it
+}
+
 // The single status line (folding what were the separate hueStatus / colorLights controls) shows the light count as driven-of-total: "N-M lights" while filtered, the plain "M lights" when not.
 TEST_CASE("HueDriver: status reports the driven-of-total light count") {
     mm::HueDriver hue;
@@ -127,7 +145,7 @@ TEST_CASE("HueDriver: status reports the driven-of-total light count") {
     CHECK(std::string(hue.status()) == "paired, 2-4 lights");
 }
 
-// fetchLights sizes its read buffer by growing while the body looks truncated. The signal is "does the body end in '}'": a too-small buffer cuts the JSON mid-content. (Regression: an earlier check tested strlen==cap-1, which never fires because httpRequest strips headers first, so a >2 KB bridge response was parsed truncated and lights silently disappeared.)
+// A fetch grows its buffer while the body misses its closing '}', since httpRequest strips the headers and a length test reads a cut 2 KB reply as whole, dropping lights.
 TEST_CASE("HueDriver: bodyLooksComplete is the truncation signal for the grow-and-retry fetch") {
     // Complete: a whole /lights object, with and without trailing whitespace.
     CHECK(mm::HueDriver::bodyLooksCompleteForTest("{\"5\":{\"state\":{\"hue\":1}}}"));

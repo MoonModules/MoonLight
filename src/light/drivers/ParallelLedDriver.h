@@ -68,7 +68,7 @@ public:
     /// Builds one backend: `#if`-gated per chip in main.cpp, so the select offers the linked-and-supported subset.
     using PeripheralFactory = LedPeripheral* (*)();
     struct PeripheralEntry { const char* label; PeripheralFactory make; };
-    /// How many backends can register, sized to the most any one chip links in.
+    /// How many backends can register, sized to the most any one chip links in. The registry is the class's, filled once at static init by each linked backend, the self-registration pattern a plugin table uses.
     static constexpr uint8_t kMaxPeripherals = 5;
     static inline PeripheralEntry peripheralRegistry_[kMaxPeripherals] = {};
     /// How many of the registry's slots are filled, so registration stops at the cap.
@@ -286,12 +286,12 @@ public:
     void release() override {
         deinit();   // drains in-flight first, so the ring's refill has stopped reading the snapshot
         freeSnapshot();
-        DriverBase::release();   // frees the correction scratch, clears failBuf_ + configErr_
+        DriverBase::release();   // clears the status lines and configErr_; the module's release frees the buffers
     }
 
     /// Free the ring snapshot buffer, clear the encode source, refresh the memory readout; the caller has drained any in-flight refill, so no ISR reads it.
     void freeSnapshot() {
-        if (snapshotBuf_) { platform::free(snapshotBuf_); snapshotBuf_ = nullptr; snapshotCap_ = 0; this->publishHeapBytes(); }
+        snapshotBuf_.resize(0);
         encodeSrc_ = nullptr;
     }
 
@@ -328,7 +328,7 @@ public:
         const uint8_t outCh = correction_.outChannels;
         if (outCh == 0) return;
         // Idle rather than overrun when the scratch is missing or pending a shrunk realloc.
-        if (!wire_ || wireCap_ < static_cast<size_t>(kMaxStrands) * outCh * platform::kMaxCores) return;
+        if (!wire_ || wire_.bytes() < static_cast<size_t>(kMaxStrands) * outCh * platform::kMaxCores) return;
 
         // The ring holds no whole frame, so the capacity guard below does not apply to it.
         if (peripheral_->busIsRing()) { tickRing(outCh); return; }
@@ -406,12 +406,12 @@ public:
         dbgTickPrimeUs = (tkW3 - tkW2) / kCyPerUs;
     }
 
-    /// Microseconds the ring tick spent waiting for the peripheral, for `ringDbg`.
-    static inline volatile uint32_t dbgTickWaitUs = 0;
-    /// Microseconds the ring tick spent snapshotting the frame, for `ringDbg`.
-    static inline volatile uint32_t dbgTickSnapUs = 0;
-    /// Microseconds the ring tick spent priming buffers, for `ringDbg`.
-    static inline volatile uint32_t dbgTickPrimeUs = 0;
+    /// Microseconds this driver's ring tick spent waiting for the peripheral, for `ringDbg`.
+    volatile uint32_t dbgTickWaitUs = 0;
+    /// Microseconds this driver's ring tick spent snapshotting the frame, for `ringDbg`.
+    volatile uint32_t dbgTickSnapUs = 0;
+    /// Microseconds this driver's ring tick spent priming buffers, for `ringDbg`.
+    volatile uint32_t dbgTickPrimeUs = 0;
 
     /// Refresh the `frameTime` KPI once a second: the measured wire time and its fps ceiling, the floor the render loop can never beat.
     void tick1s() MM_NONBLOCKING override {
@@ -566,7 +566,7 @@ public:
         const uint8_t srcCh = encodeSrc_ ? snapCopyCh_ : sourceBuffer_->channelsPerLight();
         auto* out = reinterpret_cast<Slot*>(dst);
         // This core's own scratch slice: the refill interrupt and the prime encode on different cores.
-        uint8_t* const wire = wire_ + static_cast<size_t>(platform::currentCore()) * kMaxStrands * outCh;
+        uint8_t* const wire = wire_.data() + static_cast<size_t>(platform::currentCore()) * kMaxStrands * outCh;
         std::memset(wire, 0, static_cast<size_t>(kMaxStrands) * outCh);
         const size_t stride = outCh;
         const bool shift = hot_.shift;
@@ -649,11 +649,11 @@ public:
     /// Lights on lane `i` (0 if out of range). Test-only.
     nrOfLightsType laneLightCount(uint8_t i) const { return i < laneCount_ ? laneCounts_[i] : 0; }
     /// Cycles spent gathering a row, accumulated for `ringDbg`; best-effort counters, not volatile, which is the wrong tool and deprecated on a compound assign.
-    static inline uint32_t dbgSegGatherCy = 0;
+    uint32_t dbgSegGatherCy = 0;
     /// Cycles spent transposing and emitting a row, accumulated for `ringDbg`.
-    static inline uint32_t dbgSegEmitCy = 0;
+    uint32_t dbgSegEmitCy = 0;
     /// How many rows the two counters above cover, so `ringDbg` can average them.
-    static inline uint32_t dbgSegRows = 0;
+    uint32_t dbgSegRows = 0;
 
     /// Are all POPULATED strands the same length? Gates the ring's prefill-skip, which needs a constant per-row mask: an empty lane is in no mask at all.
     bool MM_RAMFUNC uniformLaneCounts() const {
@@ -679,7 +679,7 @@ public:
     /// The live output Correction, which a backend's encode and prefill helpers read through.
     const Correction& correction() const { return correction_; }
     /// The ring snapshot buffer, null off the ring path; a backend's KPI reads its residency.
-    const uint8_t* snapshotBuf() const { return snapshotBuf_; }
+    const uint8_t* snapshotBuf() const { return snapshotBuf_.data(); }
     /// The wired source buffer (null before setSourceBuffer): same KPI-residency use as snapshotBuf().
     const Buffer* sourceBuffer() const { return sourceBuffer_; }
 
@@ -806,14 +806,13 @@ protected:
     size_t frameBytes_ = 0;
 
     /// Driver-owned copy of this driver's window alone, ring only, biased by -winStart_ so encodeRows' index is unchanged.
-    uint8_t* snapshotBuf_ = nullptr;
-    size_t   snapshotCap_ = 0;            ///< allocated capacity, grown to fit the window
+    ScratchBuffer<uint8_t> snapshotBuf_{*this};   ///< the ring's copy of the window, grown to fit it
 
     /// This driver's heap: the scratch, the ring snapshot, and the peripheral's DMA buffers, which is what choosing this driver costs.
     HeapBytes driverHeapBytes() const override {
         // The buffers that EXIST, as the bus counts them: a readout trusting the request reports unspent memory. The first one's address tells their type, since the bus takes them from one pool.
         const HeapBytes dma = peripheral_ ? heapOf(peripheral_->busBuffer(0), peripheral_->busHeapBytes()) : HeapBytes{};
-        return DriverBase::driverHeapBytes() + heapOf(snapshotBuf_, snapshotCap_) + dma;
+        return DriverBase::driverHeapBytes() + dma;
     }
     /// The snapshot copy's source, set before copyRange.
     const uint8_t* snapCopySrc_ = nullptr;
@@ -822,9 +821,9 @@ protected:
 
     /// Why the ring cannot run, else null: its refill would read PSRAM. A flash save on the other core switches that cache off mid-refill, a panic, so the ring refuses instead.
     const char* ringPsramRefusal() const {
-        if (platform::ptrIsPsram(wire_))
+        if (platform::ptrIsPsram(wire_.data()))
             return "ring refused: its scratch fell back to PSRAM, which a flash save cuts off mid-refill; free internal RAM";
-        if (ringSnapshot && platform::ptrIsPsram(snapshotBuf_))
+        if (ringSnapshot && platform::ptrIsPsram(snapshotBuf_.data()))
             return "ring refused: its snapshot fell back to PSRAM, which a flash save cuts off mid-refill; free internal RAM";
         if (!ringSnapshot && sourceBuffer_ && platform::ptrIsPsram(sourceBuffer_->data()))
             return "ring refused: with ringSnapshot off it reads the frame from PSRAM, which a flash save cuts off mid-refill; turn ringSnapshot on";
@@ -837,16 +836,9 @@ protected:
         // Sized by the SOURCE channel count: the copy is raw, with correction fused into the gather.
         const size_t srcCh = sourceBuffer_->channelsPerLight();
         const size_t bytes = static_cast<size_t>(winLen_) * (srcCh ? srcCh : correction_.outChannels);
-        if (bytes == 0 || snapshotCap_ >= bytes) return true;
+        if (bytes == 0 || snapshotBuf_.bytes() >= bytes) return true;
         // Internal RAM, which the refill interrupt needs; a PSRAM fallback is refused by ringPsramRefusal, which names the cause in the status.
-        uint8_t* grown = static_cast<uint8_t*>(platform::allocInternal(bytes));
-        if (!grown) grown = static_cast<uint8_t*>(platform::alloc(bytes));
-        if (!grown) return false;
-        if (snapshotBuf_) platform::free(snapshotBuf_);
-        snapshotBuf_ = grown;
-        snapshotCap_ = bytes;
-        this->publishHeapBytes();   // the snapshot grew: refresh the memory readout
-        return true;
+        return snapshotBuf_.resize(bytes, ScratchRam::Internal);
     }
 
     /// Freeze this driver's window into the snapshot and point the ring's encode at it; the bias pointer is only dereferenced past winStart_, so it never reads out of bounds.
@@ -863,8 +855,8 @@ protected:
                                        ? static_cast<nrOfLightsType>(count - winStart_)
                                        : winLen_;
         // Against the SOURCE stride: outCh would drop the tail whenever an RGB source feeds RGBW.
-        if (static_cast<size_t>(winLights) * srcCh > snapshotCap_)
-            winLights = static_cast<nrOfLightsType>(snapshotCap_ / srcCh);   // never overrun the sized buffer
+        if (static_cast<size_t>(winLights) * srcCh > snapshotBuf_.bytes())
+            winLights = static_cast<nrOfLightsType>(snapshotBuf_.bytes() / srcCh);   // clamped to the sized buffer
         if (winLights == 0) return false;
         // The ISR refill reads a frozen frame while the render loop overwrites the live buffer.
         snapCopySrc_ = sourceBuffer_->data() + static_cast<size_t>(winStart_) * srcCh;
@@ -881,12 +873,12 @@ protected:
             const nrOfLightsType laneRows = laneCounts_[lane];
             for (nrOfLightsType row = 0; row < laneRows; row++) {
                 if (static_cast<nrOfLightsType>(laneStart_[lane] + row) >= winLights) break;
-                std::memcpy(snapshotBuf_ + (static_cast<size_t>(laneStart_[lane]) + row) * srcCh,
+                std::memcpy(snapshotBuf_.data() + (static_cast<size_t>(laneStart_[lane]) + row) * srcCh,
                             patSrc, patCh);
             }
         }
         // Bias so encodeRows' unchanged index addresses into the windowed copy.
-        encodeSrc_ = snapshotBuf_ - static_cast<size_t>(winStart_) * srcCh;
+        encodeSrc_ = snapshotBuf_.data() - static_cast<size_t>(winStart_) * srcCh;
         return true;
     }
 
@@ -894,7 +886,7 @@ protected:
     void MM_RAMFUNC copyRange(nrOfLightsType lo, nrOfLightsType hi) {
         const size_t ch = snapCopyCh_;
         if (hi > lo)
-            std::memcpy(snapshotBuf_ + static_cast<size_t>(lo) * ch, snapCopySrc_ + static_cast<size_t>(lo) * ch,
+            std::memcpy(snapshotBuf_.data() + static_cast<size_t>(lo) * ch, snapCopySrc_ + static_cast<size_t>(lo) * ch,
                         static_cast<size_t>(hi - lo) * ch);
     }
 
@@ -1262,42 +1254,40 @@ protected:
         const size_t testFrameBytes = static_cast<size_t>(lights) * perLightBytes
                                       + (pinExpanderMode() ? sb : 0);
         // The genuine transfer, so the test covers what the render loop sends. Off the hot path.
-        auto* frame = static_cast<uint8_t*>(platform::alloc(testFrameBytes));
-        if (!frame) {
+        ScratchBuffer<uint8_t> frame{*this};
+        if (!frame.resize(testFrameBytes)) {
             clearFailBuf();
             setStatus("loopback: out of memory", Severity::Error);
             return;
         }
-        std::memset(frame, 0, testFrameBytes);
         // Indexed BY STRAND, and shift mode can use any strand, so size for the full range.
         const uint8_t patStrand = pinExpanderMode() && loopbackStrand < kMaxStrands ? loopbackStrand
                                                                               : uint8_t{0};
         const size_t wireBytes = static_cast<size_t>(patStrand + 1) * outCh;
-        auto* wire = static_cast<uint8_t*>(platform::alloc(wireBytes));
-        if (!wire) { platform::free(frame); clearFailBuf(); setStatus("loopback: out of memory", Severity::Error); return; }
-        std::memset(wire, 0, wireBytes);
-        uint8_t* pat = wire + static_cast<size_t>(patStrand) * outCh;   // the chosen strand's slot
+        ScratchBuffer<uint8_t> wire{*this};
+        if (!wire.resize(wireBytes)) { clearFailBuf(); setStatus("loopback: out of memory", Severity::Error); return; }
+        uint8_t* pat = wire.data() + static_cast<size_t>(patStrand) * outCh;   // the chosen strand's slot
         pat[0] = 0xA5; if (outCh > 1) pat[1] = 0x00; if (outCh > 2) pat[2] = 0xFF;   // R/G/B pattern
         // At the operational width; in shift mode strand 0 is that register's Q7, the pin to tap.
         if (pinExpanderMode()) {
-            if (sb == 1) encodeLoopbackFrameShift<uint8_t>(frame, wire, outCh, lights);
-            else         encodeLoopbackFrameShift<uint16_t>(frame, wire, outCh, lights);
+            if (sb == 1) encodeLoopbackFrameShift<uint8_t>(frame.data(), wire.data(), outCh, lights);
+            else         encodeLoopbackFrameShift<uint16_t>(frame.data(), wire.data(), outCh, lights);
         } else if (sb == 1) {
-            encodeLoopbackFrame<uint8_t>(frame, wire, outCh, lights);
+            encodeLoopbackFrame<uint8_t>(frame.data(), wire.data(), outCh, lights);
         } else {
-            encodeLoopbackFrame<uint16_t>(frame, wire, outCh, lights);
+            encodeLoopbackFrame<uint16_t>(frame.data(), wire.data(), outCh, lights);
         }
-        platform::free(wire);
+        wire.resize(0);
         // Width-INDEPENDENT: a wider bus fattens each slot but clocks the same bits out of lane 0.
         const size_t dataBytes = static_cast<size_t>(lights) * outCh * 24;
         deinit();   // free the live bus; the test builds its own on the data pins
         // DIRECT mode only: in shift mode the signal comes off a '595 output, not a GPIO.
         const uint16_t realLane0 = laneList_[0];
         if (loopbackTxPin >= 0 && !pinExpanderMode()) laneList_[0] = static_cast<uint16_t>(loopbackTxPin);
-        const auto r = peripheral_->busLoopback(frame, testFrameBytes, dataBytes,
+        const auto r = peripheral_->busLoopback(frame.data(), testFrameBytes, dataBytes,
                                                 static_cast<uint8_t>(outCh * 8));
         laneList_[0] = realLane0;
-        platform::free(frame);
+        frame.resize(0);
         // Result first, then reinit: an unusable driver matters more than a passed self-test.
         reportLoopbackResult(r, outCh);
         reinit();
@@ -1313,7 +1303,7 @@ protected:
             setStatus("loopback PASS", Severity::Status);
         } else if (failBufEnsure()) {
             if (r.bitsChecked == 0) {
-                std::snprintf(failBuf_, kFailBufLen,
+                std::snprintf(failBuf(), kFailBufLen,
                               "no capture: %u sym idle=%d tx %u/%uus",
                               static_cast<unsigned>(r.capturedSymbols),
                               static_cast<int>(r.rxIdleLevel),
@@ -1322,12 +1312,12 @@ protected:
             } else {
                 const unsigned rowBits = static_cast<unsigned>(outCh) * 8u;
                 const unsigned badLight = rowBits ? r.firstBadBit / rowBits : 0u;
-                std::snprintf(failBuf_, kFailBufLen,
+                std::snprintf(failBuf(), kFailBufLen,
                               "loopback FAIL: bad bit %u/%u (light %u)",
                               static_cast<unsigned>(r.firstBadBit),
                               static_cast<unsigned>(r.bitsChecked), badLight);
             }
-            setStatus(failBuf_, Severity::Error);
+            setStatus(failBuf(), Severity::Error);
         } else {
             setStatus("loopback FAIL", Severity::Error);
         }

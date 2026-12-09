@@ -27,10 +27,11 @@ struct BudgetDriver : mm::DriverBase {
         maxCurrent_ = maxMilliamps;
         lightCurrent_ = lightMilliamps;
     }
-    // The current all lights draw at full white and full brightness: the idle draw of every light, and the lit ones at the limit.
+    // The current all lights draw at full white and full brightness: the idle draw of every light, and the lit ones at the level the table emits.
     float drawAtFullWhite(mm::nrOfLightsType lights) const {
         const mm::nrOfLightsType lit = std::min(lights, litLights());
-        return static_cast<float>(lights) * idleCurrent() + static_cast<float>(lit) * lightCurrent_ * load() * currentLimit();
+        const float emitted = correction().briLut[255] / 255.0f;
+        return static_cast<float>(lights) * idleCurrent() + static_cast<float>(lit) * lightCurrent_ * load() * emitted;
     }
 };
 
@@ -65,12 +66,13 @@ TEST_CASE("the current limit scales every table entry after the curve, and a lim
     CHECK(std::memcmp(one.briLut, untouched.briLut, sizeof(one.briLut)) == 0);
 }
 
-TEST_CASE("a driver whose lights pass the budget sends full white at full brightness at exactly the budget") {
+TEST_CASE("a driver whose lights pass the budget sends full white at full brightness at the budget, the last step rounded down") {
     BudgetDriver d;
     budget(d, 2000, 100);   // 100 lights idle at 0.1 A, and 6 A at full white is past what is left
     CHECK(d.currentLimit() < 1.0f);
-    CHECK(d.drawAtFullWhite(100) == doctest::Approx(2000.0f).epsilon(0.001));
-    CHECK(d.correction().briLut[255] == std::lround(255 * d.currentLimit()));
+    CHECK(d.drawAtFullWhite(100) <= 2000.0f);
+    CHECK(d.drawAtFullWhite(100) > 2000.0f - 100 * 60 / 255.0f);   // within one table step of it
+    CHECK(d.correction().briLut[255] == static_cast<int>(255 * d.currentLimit()));
 }
 
 TEST_CASE("a driver within its budget, or with the limit off, sends what it sends today") {
@@ -96,7 +98,7 @@ TEST_CASE("under a limit every slider position scales within it, so the whole tr
 
     // The soft start rebakes the table every tick and keeps the cap.
     capped.rampBrightness(255);
-    CHECK(capped.correction().briLut[255] == std::lround(255 * capped.currentLimit()));
+    CHECK(capped.correction().briLut[255] == static_cast<int>(255 * capped.currentLimit()));
 }
 
 TEST_CASE("a smaller window lifts the limit") {

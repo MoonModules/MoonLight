@@ -14,6 +14,9 @@ It works even on a freshly erased device: join its `MM-XXXX` access point, whose
 The bundle carries the WiFi credentials, so the device comes back on your network.
 For a device still on old firmware (no Backup button yet), the [installer page](https://moonmodules.org/MoonLight/install/) offers the same backup as a bookmarklet.
 
+**From v9.0.0, an upgrade goes one major release at a time.** A device or a backup reaches vX.0.0 from v(X-1).0.0, so a device on v7 or older updates to v8.0.0 before it moves on to v9, and a backup from v7 or older is restored on v8.0.0 first.
+v9.0.0 drops the firmware's two temporary migrations and the migrate.js entries older than v8.0.0.
+
 **Read this when upgrading a device that already holds persisted state.** Entries are newest first. Each says what changed and what to do; most need nothing at all, because the lost value re-populates on next use.
 
 **Action legend**, how much work an entry costs you:
@@ -31,11 +34,23 @@ For a device still on old firmware (no Backup button yet), the [installer page](
 
 ## v7.1.0
 
+### A driver saves its fixture profile only by name
+
+**Action: *re-set a control* only on a device updated over the air straight from a build before 2026-10-05: pick each driver's `fixture` again. A Backup from such a build restores the profiles by name.**
+
+A driver saves its fixture profile's name in `fixture`, and reads only that. Restore maps an older backup's hidden `fixtureRef`, the name saved beside a row number, onto `fixture`, the name winning over the row ([migrate.js](https://github.com/MoonModules/MoonLight/blob/main/src/ui/migrate.js)).
+
+### A panel card shows the layout's picture, each light at its position
+
+**Action: *re-set a control* only where a Panels layout's wiring was set to suit a card and its panels now show out of order: set the chain order in LEDVision instead.**
+
+The Panel Card driver draws each light where the layout puts it, as the HDMI and stream drivers do, so a layout's `position` and `rotate` reach the card as they show in the preview. A Panels layout's wiring order sets how the lights are numbered and leaves the card's picture as it is ([panel cards](hardware/panel-cards.md#4-describe-the-wall)).
+
 ### Every LED driver keeps its lights within a current budget, 2 A by default
 
 **Action: *re-set a control*. A driver whose lights at full white pass 2 A shows dimmer at every brightness, and one past the floor lights only its first lights, until `maxCurrent` is set to its supply's rating, or to 0 for no limit.**
 
-Each LED driver's card carries `maxCurrent` (mA, the supply's rating less the board's own draw; for a network output, its receivers' supply; a device model sets it for a board sold with its supply) and, in expert mode, `lightCurrent` (one light at full white, 60 mA). The driver pays the lights' idle draw first, about 1 mA each, then scales full white into what is left, so brightness 255 is the most the supply carries and `maxWhite` shows that share. Below a tenth of full white it lights the first lights in wire order, as many as the budget carries, and its status names the count; a budget below the lights' idle draw shows an error, since it cannot be the supply's rating. A HUB75 panel counts one row in its scan; screens, streams and Hue carry no budget.
+Each LED driver's card carries `maxCurrent` (mA, the supply's rating less the board's own draw; for a network output, its receivers' supply; a device model sets it for a board sold with its supply) and, in expert mode, `lightCurrent` (one light at full white, 60 mA). The driver pays the lights' idle draw first, about 1 mA each, then scales full white into what is left, so brightness 255 is the most the supply carries and `maxWhite` shows that share. Below a tenth of full white it lights the first lights in wire order, as many as the budget carries, and its status names the count; a budget below the lights' idle draw shows an error: the idle draw alone passes it, so the output stays past the budget until `maxCurrent` is set to the supply's rating. A HUB75 panel counts one row in its scan; screens, streams and Hue carry no budget.
 
 ### The preview's positions travel in chunks, as real 16-bit coordinates
 

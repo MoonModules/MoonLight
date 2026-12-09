@@ -231,7 +231,7 @@ private:
 
     /// A clear status, or the warning that the last scan left fonts out of the menu.
     void showSkipped() {
-        if (fontsSkipped_) setStatus("some fonts left out: the menu holds 32 names under 64 characters", Severity::Warning);
+        if (fontsSkipped_) setStatus("some fonts left out: the menu holds 32 names under 64 characters, 1,024 bytes of names in all", Severity::Warning);
         else clearStatus();
     }
 
@@ -250,17 +250,24 @@ private:
         return n >= 5 && n < kNameCap && std::strcmp(name + n - 4, ".wbf") == 0;
     }
 
-    /// Keep a `.wbf` name that fits the menu, appended to the name pool while the pool has room; one that does not fit marks the scan as skipping.
+    /// Keep a `.wbf` name that fits the menu, appended to the name pool while the pool has room; one that does not fit marks the scan as skipping. The selected font's row and bytes stay held until the listing reaches it.
     void takeFile(const char* name) {
         const size_t n = name ? std::strlen(name) : 0;
         if (n < 4 || std::strcmp(name + n - 4, ".wbf") != 0) return;
         for (uint8_t i = 0; i < fileCount_; ++i)
             if (std::strcmp(fileName(i), name) == 0) return;
-        if (fileCount_ >= kMaxFiles || !isFontName(name) || poolUsed_ + n + 1 > sizeof(pool_)) { fontsSkipped_ = true; return; }
+        if (heldName_ && std::strcmp(name, heldName_) == 0) heldName_ = nullptr;
+        if (!isFontName(name) || !hasRoom(n)) { fontsSkipped_ = true; return; }
         char* at = pool_ + poolUsed_;
         std::memcpy(at, name, n + 1);
         poolUsed_ = static_cast<uint16_t>(poolUsed_ + n + 1);
         options_[1 + fileCount_++] = at;
+    }
+
+    /// Whether the menu has a row and the pool the bytes for a name of `n` characters, beside the room the selected font holds.
+    bool hasRoom(size_t n) const {
+        const size_t held = heldName_ ? std::strlen(heldName_) + 1 : 0;
+        return fileCount_ + (held ? 1 : 0) < kMaxFiles && poolUsed_ + n + 1 + held <= sizeof(pool_);
     }
 
     /// Alphabetical, so the menu does not jump when the directory is listed in another order: the menu's pointers sort, the names stay put.
@@ -301,9 +308,11 @@ private:
         fileCount_ = 0;
         poolUsed_ = 0;
         fontsSkipped_ = false;
+        heldName_ = font > 0 && isFontName(keep) ? keep : nullptr;
         platform::fsList(kFontDir, [](const char* name, bool isDir, uint32_t, void* user) {
             if (!isDir) static_cast<TextEffect*>(user)->takeFile(name);
         }, this);
+        heldName_ = nullptr;
         sortFiles();
         publishOptions();
         bindChoice(keep);
@@ -421,6 +430,7 @@ private:
     bool usePin_ = false;
     bool fontsScanned_ = false;
     bool fontsSkipped_ = false;   ///< the last scan met a font the menu cannot hold
+    const char* heldName_ = nullptr;   ///< during a scan, the selected font's name, whose room is held until the listing reaches it
     uint8_t fileCount_ = 0;
     uint8_t optionCount_ = 0;
     const char* options_[1 + kMaxFiles] = {};

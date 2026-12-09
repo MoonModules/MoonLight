@@ -19,7 +19,8 @@ agent typing the chain by hand:
   names (`_budget.py`, GNU make's jobserver protocol), taken all at once or not at all: a compile takes every core, the Python suite and the KPI too (the KPI so no
   gate beside it skews a timing), a step naming no `cores` one. Its count reaches its builds (`CMAKE_BUILD_PARALLEL_LEVEL`) and its test workers.
   The ready gate on the longest path to the end goes first, each gate's time read from the earlier records, as critical-path list
-  scheduling does; a gate that does not fit holds back the ones behind it, so a compile is never starved. All of it at low priority.
+  scheduling does; a step marked `first` (the per-file hook) goes before all of them, so a missed finding fails in seconds rather than
+  after the builds. A gate that does not fit holds back the ones behind it, so a compile is never starved. All of it at low priority.
 - **Reported.** One line per gate, PASS, FAIL, CACHED or SKIP with the reason, and a line each minute naming what runs. A step that is
   judgment rather than a script is listed for the reader, since a judgment gate stays silent until someone asks.
 - **Plan-Do-Check-Act.** Each run writes a record to `build/gates/`: per gate its trigger, start, time, the load as it started, the
@@ -36,6 +37,7 @@ import ast
 import datetime as dt
 import hashlib
 import json
+import math
 import os
 import re
 import shlex
@@ -93,7 +95,7 @@ def gates(process_id: str, procs: dict, globs: tuple = (), seen: frozenset = fro
             out += gates(when["process"], procs, given, seen | {process_id})
         elif "run" in when and "script" in when["run"]:
             out.append({"id": gid, "script": when["run"]["script"], "args": when["run"].get("args", ""), "globs": list(given), "ci": bool(step.get("ci")),
-                        "generates": step.get("generates"), "cores": step.get("cores", 1), "outputs": step.get("outputs", []),
+                        "generates": step.get("generates"), "cores": step.get("cores", 1), "outputs": step.get("outputs", []), "first": bool(step.get("first")),
                         "needs": [n if "/" in n else f"{process_id}/{n}" for n in step.get("needs", [])]})
         elif "run" in when and "command" in when["run"]:
             out.append({"id": gid, "judgment": f"{step.get('say', step['id'])} (`{when['run']['command']}`)"})
@@ -303,7 +305,8 @@ def cores(gate: dict, budget: JobBudget) -> int:
 
 def priorities(run: list, history: list[dict]) -> dict:
     """Each gate's longest path to the end of the run, in seconds: its own median time from the records plus the longest path of the gates
-    that need it, the measure critical-path list scheduling orders by."""
+    that need it, the measure critical-path list scheduling orders by. A gate marked `first` ranks above every path, so its seconds-long
+    findings show before the builds take the cores."""
     est = {}
     for g in run:
         past = [h["seconds"] for r in history for h in r["gates"] if h["id"] == g["id"] and h["result"] == "PASS" and h.get("seconds")]
@@ -316,7 +319,7 @@ def priorities(run: list, history: list[dict]) -> dict:
             memo[gid] = est[gid] + max((path(d["id"]) for d in run if gid in d.get("needs", [])), default=0.0)
         return memo[gid]
 
-    return {g["id"]: path(g["id"]) for g in run}
+    return {g["id"]: math.inf if g.get("first") else path(g["id"]) for g in run}
 
 
 def unmet_needs(gate: dict, done: list) -> list[str]:

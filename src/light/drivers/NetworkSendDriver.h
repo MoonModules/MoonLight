@@ -227,11 +227,13 @@ public:
         // The identical rule, and helper, an LED driver uses to split its window across pins.
         nrOfLightsType winStart = 0, winLen = 0;
         if (sourceBuffer_) windowSlice(sourceBuffer_->count(), winStart, winLen);
-        applyCurrentLimit(winLen);
         nrOfLightsType counts[kMaxReceivers] = {};
         const char* warn = nullptr;
         const char* err = assignCounts(mode() == Addressing::Unicast ? lightsPerReceiver : "", n, winLen, counts, 0, &warn);
         if (err) { stopSendTask(); nDest_ = 0; setStatus(err, Severity::Error); return; }
+        nrOfLightsType sent = 0;   // the receivers' lights, the first of the window, which a short lightsPerReceiver makes fewer than the window
+        for (uint8_t k = 0; k < n; k++) sent += counts[k];
+        applyCurrentLimit(sent);
 
         publishDestinations(dest, counts, n);
         prepareWarn_ = warn;
@@ -597,6 +599,9 @@ private:
             setStatus("multicast blocked here: use unicast", Severity::Warning);
         } else if (prepareWarn_) {
             setStatus(prepareWarn_, Severity::Warning);
+        } else if (currentLimit() < 1.0f && !corrected_.data()) {
+            // The limited frame needs the corrected buffer and raw bytes would pass the budget, so frames pause until a rebuild allocates it.
+            setStatus("out of memory for the current-limited frame: sending paused", Severity::Error);
         } else {
             // What reached the wire this second, so a rate the receiver sees can be told from one the driver sends.
             const uint32_t spacing = packetSpacing_.load(std::memory_order_relaxed);

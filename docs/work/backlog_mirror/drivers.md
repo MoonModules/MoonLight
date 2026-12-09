@@ -90,6 +90,12 @@ Kind: Restructure · [Card](https://github.com/users/MoonModules/projects/5?pane
 
 `HueDriver::ensureNameBuffers()` / `freeNameBuffers()` is the alloc-in-build / free-in-release / null-guard bundle that `ScratchBuffer` absorbs — and it does **no** `dynamicBytes` accounting, so the module's memory readout under-reports its Hue-light name buffers. It was skipped in the ScratchBuffer migration (its buffers are `char[]` name tables, not the grid-sized state the sweep targeted). Now that `DriverBase::release()` chains to `MoonModule::release()` (fixed on PR #43), a `ScratchBuffer` member here would free correctly on disable and self-report its bytes. Mechanical, one-file, behaviour-preserving. Flagged by the 👾 Reviewer on PR #43.
 
+### Hue: check whether the bridge sends chunked bodies, and read them if so (2026-12-09)
+
+Kind: Investigation · [Card](https://github.com/users/MoonModules/projects/5?pane=issue&itemId=335641130)
+
+From the PR #289 review. platform::httpRequest asks for HTTP/1.1 and does not undo Transfer-Encoding: chunked (platform_esp32.cpp and platform_host.cpp take the body after the blank line). If the Hue bridge chunks its /lights and /groups answers, bodyLooksComplete fails at every size, the fetch grows to kLightsBufMax, and json::forEachMember reads the hex size line as no object: zero lights and rooms. The old strchr scan tolerated the size lines. Check with the bridge on: curl -i --http1.1 http://<bridge>/api/<key>/lights | head -12. If chunked, the textbook fix is in the platform layer: request HTTP/1.0, which a server never answers chunked (RFC 9112), one line per platform and every HTTP caller with it; or de-chunk in httpRequest (RFC 9112 section 7.1).
+
 ## MoonI80Peripheral
 
 ### The ring's refill jitter (2026-10-22, from the internal RAM plan)
@@ -279,6 +285,14 @@ What it costs:
 - A flashed card fetches its firmware over TFTP from ledwall's server on every boot, so a wall with MoonLight alone also needs MoonLight to serve TFTP.
 - The gateware is built per panel layout.
 - The protocol is one author's, copied by hand between his server and firmware, not a specification.
+
+## ParallelLedDriver
+
+### ParallelLed: split reinit and parseConfig, the loopback self-test in its own file (2026-12-09)
+
+Kind: Restructure · [Card](https://github.com/users/MoonModules/projects/5?pane=issue&itemId=335575588)
+
+From the PR #289 review: reinit() runs ~150 lines and parseConfig() ~73 in a 1,327-line ParallelLedDriver.h. Split each into named steps and move the loopback self-test into its own file. Not a bug: a restructure. Host tests cover the ring and the pin expander only, so it closes on a board: S3 LCD, P4 Parlio, shift mode and the loopback.
 
 ## ParlioPeripheral
 

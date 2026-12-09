@@ -690,6 +690,16 @@
   "number": null
  },
  {
+  "title": "Hue: check whether the bridge sends chunked bodies, and read them if so (2026-12-09)",
+  "area": "Drivers",
+  "module": "HueDriver",
+  "kind": "Investigation",
+  "status": "Backlog",
+  "process": "",
+  "card": "https://github.com/users/MoonModules/projects/5?pane=issue&itemId=335641130",
+  "number": null
+ },
+ {
   "title": "Migrate HueDriver's name buffers to ScratchBuffer (finish the ScratchBuffer sweep)",
   "area": "Drivers",
   "module": "HueDriver",
@@ -807,6 +817,16 @@
   "status": "Backlog",
   "process": "",
   "card": "https://github.com/users/MoonModules/projects/5?pane=issue&itemId=296929668",
+  "number": null
+ },
+ {
+  "title": "ParallelLed: split reinit and parseConfig, the loopback self-test in its own file (2026-12-09)",
+  "area": "Drivers",
+  "module": "ParallelLedDriver",
+  "kind": "Restructure",
+  "status": "Backlog",
+  "process": "",
+  "card": "https://github.com/users/MoonModules/projects/5?pane=issue&itemId=335575588",
   "number": null
  },
  {

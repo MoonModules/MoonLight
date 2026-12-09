@@ -6,7 +6,7 @@
 #include "light/drivers/PinList.h"         // parsePinList / assignCounts (shared with I80Peripheral)
 #include "light/drivers/RmtSymbol.h"       // makeRmtSymbol (the bit shapes the peripheral expands with)
 #include "platform/platform_clock.h"   // delayUs
-#include "platform/platform_heap.h"   // allocInternal, alloc, ptrIsPsram
+#include "platform/platform_heap.h"   // ptrIsPsram
 #include "platform/platform_leds.h"   // rmtWs2812Transmit, rmtWs2812Wait, RmtWs2812Handle
 
 namespace mm {
@@ -148,7 +148,7 @@ public:
     void release() override {
         deinitAll();
         freeFrame();
-        DriverBase::release();   // frees the correction scratch, clears failBuf_ + configErr_
+        DriverBase::release();   // clears the status lines and configErr_; the module's release frees the buffers
     }
 
     /// Re-parse, resize the frame buffer and re-init the channels, off the hot path.
@@ -198,18 +198,18 @@ public:
         const uint8_t outCh = correction_.outChannels;
         // Skip rather than overrun when the buffer is stale, the guard ArtNet uses.
         if (n == 0 || outCh == 0 || pinCount_ == 0
-            || !frame_ || frameCap_ < frameBytesFor(n, outCh)) return;   // buffer not ready
+            || frame_.bytes() < frameBytesFor(n, outCh)) return;   // buffer not ready
 
         // One pass: correct a light into wire bytes and encode them straight into the buffer.
         const uint8_t* src = sourceBuffer_->data();
         const uint8_t srcCh = sourceBuffer_->channelsPerLight();
         // The bit expansion happens on the way out, so this buffer is outCh bytes per light.
-        if (frameLayoutChanged()) std::memset(frame_, 0, frameCap_);   // once per profile change: a channel with no role sends 0
+        if (frameLayoutChanged()) std::memset(frame_.data(), 0, frame_.bytes());   // once per profile change: a channel with no role sends 0
         const nrOfLightsType lit = std::min(n, litLights());   // the current budget's lights; the rest are sent black
         for (nrOfLightsType i = 0; i < lit; i++) {
-            correction_.apply(src + (winStart_ + i) * srcCh, frame_ + static_cast<size_t>(i) * outCh, srcCh);
+            correction_.apply(src + (winStart_ + i) * srcCh, frame_.data() + static_cast<size_t>(i) * outCh, srcCh);
         }
-        if (lit < n) std::memset(frame_ + static_cast<size_t>(lit) * outCh, 0, static_cast<size_t>(n - lit) * outCh);
+        if (lit < n) std::memset(frame_.data() + static_cast<size_t>(lit) * outCh, 0, static_cast<size_t>(n - lit) * outCh);
         // Start every pin before waiting on any, so the tick costs the longest strand not the sum.
         const size_t bytesPerLight = static_cast<size_t>(outCh);
         bool started[kMaxPins] = {};
@@ -219,7 +219,7 @@ public:
             const nrOfLightsType pinLights =
                 (pinStart + pinCounts_[i] > n) ? static_cast<nrOfLightsType>(n - pinStart) : pinCounts_[i];
             if (pinLights == 0) continue;
-            started[i] = platform::rmtWs2812Transmit(rmt_[i], frame_ + pinOffsets_[i],
+            started[i] = platform::rmtWs2812Transmit(rmt_[i], frame_.data() + pinOffsets_[i],
                                         static_cast<size_t>(pinLights) * bytesPerLight);
         }
         for (uint8_t i = 0; i < pinCount_; i++) started_[i] = started[i];
@@ -263,9 +263,9 @@ public:
     }
 
     /// Test-only accessors, which pin the buffer lifecycle and the multi-pin slice arithmetic.
-    const uint8_t* frameBuffer() const { return frame_; }
+    const uint8_t* frameBuffer() const { return frame_.data(); }
     /// Bytes allocated in the symbol buffer. Test-only.
-    size_t frameCapacity() const { return frameCap_; }
+    size_t frameCapacity() const { return frame_.bytes(); }
     /// Number of parsed output pins (0 = idle). Test-only.
     uint8_t pinCount() const { return pinCount_; }
     /// Lights on pin `i` (0 if out of range). Test-only.
@@ -297,8 +297,7 @@ private:
     bool started_[kMaxPins] = {};              ///< which pins have a transmit still to be waited on
     bool frameUnusable_ = false;               ///< frame buffer missing, or in PSRAM where the refill cannot read
     bool txInFlight_ = false;                  ///< a frame is still clocking out of frame_
-    uint8_t* frame_ = nullptr;                 ///< owned; the wire bytes for the whole frame, outChannels per light
-    size_t frameCap_ = 0;                      ///< bytes allocated
+    ScratchBuffer<uint8_t> frame_{*this};      ///< the wire bytes for the whole frame, outChannels per light
 
     /// The RMT TX channel count, falling back to kMaxPins off RMT chips so the slicing stays host-testable.
     static constexpr uint8_t maxPinsForTarget() {
@@ -393,42 +392,32 @@ private:
         if (n == 0 || ch == 0) { frameUnusable_ = false; return; }
         // Sized to outChannels, so a correction wider than RGBW cannot overflow it.
         const size_t need = frameBytesFor(n, ch);
-        if (frame_ && frameCap_ >= need) { frameUnusable_ = false; return; }
-        freeFrame();
+        if (frame_.bytes() >= need) { frameUnusable_ = false; return; }
         // INTERNAL RAM deliberately: the refill reads these with the flash cache possibly off.
-        frame_ = static_cast<uint8_t*>(platform::allocInternal(need));
-        if (!frame_) frame_ = static_cast<uint8_t*>(platform::alloc(need));
-        frameCap_ = frame_ ? need : 0;
+        frame_.resize(need, ScratchRam::Internal);
         frameReplaced();
         // A failed or PSRAM allocation must SAY so, or the strip freezes under a healthy status.
-        frameUnusable_ = !frame_ || platform::ptrIsPsram(frame_);
+        frameUnusable_ = !frame_ || platform::ptrIsPsram(frame_.data());
         if (frameUnusable_) {
             if (failBufEnsure()) {
-                std::snprintf(failBuf_, kFailBufLen, frame_
+                std::snprintf(failBuf(), kFailBufLen, frame_
                                   ? "%u lights need %u KB of internal RAM"
                                   : "out of memory for %u lights (%u KB)",
                               static_cast<unsigned>(n),
                               static_cast<unsigned>((need + 1023) / 1024));
-                setStatus(failBuf_, Severity::Error);
+                setStatus(failBuf(), Severity::Error);
             } else {
                 setStatus(kNoFrameMemMsg, Severity::Error);
             }
             if (frame_) freeFrame();   // hand back memory the transmit will never read
-        } else if (status() == failBuf_ || status() == kNoFrameMemMsg) {
+        } else if (status() == failBuf() || status() == kNoFrameMemMsg) {
             clearStatus();   // the count came back down (or the heap freed up): retract our error
         }
-        publishHeapBytes();   // the frame buffer grew: refresh the memory readout
     }
 
-    void freeFrame() {
-        if (frame_) { platform::free(frame_); frame_ = nullptr; frameCap_ = 0; publishHeapBytes(); }
-    }
+    void freeFrame() { frame_.resize(0); }
 
 protected:
-    /// This driver's heap: the base scratch plus the frame buffer, for the memory readout.
-    HeapBytes driverHeapBytes() const override {
-        return DriverBase::driverHeapBytes() + heapOf(frame_, frameCap_);
-    }
 
 private:
 
@@ -477,20 +466,20 @@ private:
             setStatus("loopback PASS", Severity::Status);
         } else {
             failBufEnsure();
-            if (failBuf_ && loopbackFrame) {
+            if (failBuf() && loopbackFrame) {
                 // From the channel count the frame was built with, so RGBW indexes right too.
                 const unsigned bitsPerLight =
                     (correction_.outChannels ? correction_.outChannels : 3u) * 8u;
-                std::snprintf(failBuf_, kFailBufLen,
+                std::snprintf(failBuf(), kFailBufLen,
                               "loopback FAIL: bad bit %u/%u (light %u)",
                               static_cast<unsigned>(r.firstBadBit),
                               static_cast<unsigned>(r.bitsChecked),
                               static_cast<unsigned>(r.firstBadBit / bitsPerLight));
-                setStatus(failBuf_, Severity::Error);
-            } else if (failBuf_) {
-                std::snprintf(failBuf_, kFailBufLen, "loopback FAIL: sent %02X%02X%02X got %02X%02X%02X",
+                setStatus(failBuf(), Severity::Error);
+            } else if (failBuf()) {
+                std::snprintf(failBuf(), kFailBufLen, "loopback FAIL: sent %02X%02X%02X got %02X%02X%02X",
                               r.sent[0], r.sent[1], r.sent[2], r.got[0], r.got[1], r.got[2]);
-                setStatus(failBuf_, Severity::Error);
+                setStatus(failBuf(), Severity::Error);
             } else {
                 setStatus("loopback FAIL", Severity::Error);
             }
@@ -519,9 +508,9 @@ private:
             deinitAll();
             clearFailBuf();
             if (failBufEnsure()) {
-                std::snprintf(failBuf_, kFailBufLen, "RMT init failed on pin %u",
+                std::snprintf(failBuf(), kFailBufLen, "RMT init failed on pin %u",
                               static_cast<unsigned>(pinList_[i]));
-                setStatus(failBuf_, Severity::Error);
+                setStatus(failBuf(), Severity::Error);
             } else {
                 setStatus(kInitFailMsg, Severity::Error);
             }
@@ -529,7 +518,7 @@ private:
         }
         inited_ = true;
         // Guarded on the buffer error: an unguarded clear retracts it microseconds after it is set.
-        if (failBuf_ && status() == failBuf_ && !frameUnusable_) clearFailBuf();
+        if (failBuf() && status() == failBuf() && !frameUnusable_) clearFailBuf();
         if (status() == kInitFailMsg) clearStatus();
     }
 

@@ -159,7 +159,7 @@ public:
         lights_ = output_->lights();
         applyCurrentLimit(static_cast<nrOfLightsType>(lights_));
         // One whole frame of packed RGB: the output needs the frame, not one light at a time.
-        ensureWire(lights_ * 3, WireRam::AboveFloor);
+        ensureWire(lights_ * 3, ScratchRam::AboveFloor);
         if (!wire_) {
             setStatus("not enough memory for the correction buffer", Severity::Error);
             output_->close();
@@ -182,21 +182,21 @@ public:
         const uint8_t outCh = correction_.outChannels;
         const nrOfLightsType lights = static_cast<nrOfLightsType>(lights_);
         if (srcCh == 0 || outCh < 3 || lights == 0) return;
-        if (!wire_ || wireCap_ < static_cast<size_t>(lights) * 3) return;   // not ready
+        if (!wire_ || wire_.bytes() < static_cast<size_t>(lights) * 3) return;   // not ready
         // A layout with fewer lights than the panel's box leaves the rest of the panel dark.
         const nrOfLightsType have = std::min({sourceBuffer_->count(), lights, litLights()});   // past the current budget's lights, dark too
 
         // A plane reads (x, r) and the pixel half a panel below in one pass, so correct first: a 3-channel profile in its own order, the panel's lines, a wider one to its red, green and blue.
-        if (frameLayoutChanged()) std::memset(wire_, 0, wireCap_);   // once per profile change: a line the profile gives no color stays dark
+        if (frameLayoutChanged()) std::memset(wire_.data(), 0, wire_.bytes());   // once per profile change: a line the profile gives no color stays dark
         if (outCh == 3)
             for (nrOfLightsType i = 0; i < have; i++)
-                correction_.apply(sourceBuffer_->data() + static_cast<size_t>(i) * srcCh, wire_ + static_cast<size_t>(i) * 3, srcCh);
+                correction_.apply(sourceBuffer_->data() + static_cast<size_t>(i) * srcCh, wire_.data() + static_cast<size_t>(i) * 3, srcCh);
         else
-            correctFrameToRgb(sourceBuffer_->data(), srcCh, wire_, have);
-        std::memset(wire_ + static_cast<size_t>(have) * 3, 0, static_cast<size_t>(lights - have) * 3);
+            correctFrameToRgb(sourceBuffer_->data(), srcCh, wire_.data(), have);
+        std::memset(wire_.data() + static_cast<size_t>(have) * 3, 0, static_cast<size_t>(lights - have) * 3);
 
         // Brightness is the planes' lit time, read each frame so the slider applies on the next one.
-        output_->show(wire_, effectiveBrightness());
+        output_->show(wire_.data(), effectiveBrightness());
     }
 
     /// Resize the correction scratch when the wiring changes, once core 1 has finished the frame it writes through it.
@@ -205,9 +205,9 @@ public:
         const size_t frameBytes = lights_ * 3;
         const bool rewired = outChannelsChanged();
         // A brightness change moves no buffer; a light scratch still missing retries at the same width.
-        if (wireCap_ < frameBytes || rewired || lightScratchShort()) {
+        if (wire_.bytes() < frameBytes || rewired || lightScratchShort()) {
             if (parent()) parent()->quiesce();   // a resize frees the block the encode worker may be writing
-            ensureWire(frameBytes, WireRam::AboveFloor);
+            ensureWire(frameBytes, ScratchRam::AboveFloor);
             sizeLightScratch();
         }
         showStatus();   // the rebuild's verdicts take their place in the order

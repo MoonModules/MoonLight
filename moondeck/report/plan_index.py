@@ -4,7 +4,7 @@
 # ///
 """Write docs/work/index.md: every plan with its steps counted by their markers, so a plan's name stays its date and topic.
 
-A plan's progress lives in its step markers, 🚧 in progress, 🧪 built with its test open, ✅ done and ⏳ not started; a dropped step
+A plan's progress lives in its step markers, ⏳ not started, 🚧 in progress, 🧪 built with its test open and ✅ done; a dropped step
 (❌, ⏸) leaves the total. The index is generated from them, as the backlog mirror is from the Project's cards, so the counts cannot
 drift from the steps. `--check` renders without writing and fails when the index differs from what the plans render.
 
@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parent.parent.parent
 WORK = ROOT / "docs" / "work"
 INDEX = WORK / "index.md"
 
-MARKERS = ("🚧", "🧪", "✅", "⏳")
+MARKERS = ("⏳", "🚧", "🧪", "✅")   # a step's life in order, which the table's columns follow
 DROPPED = ("❌", "⏸")
 SECTION = re.compile(r"^## (Steps|The steps|Phases)\b")
 HEADING = re.compile(r"^(#{2,4}) (?:Step |Phase )?\d+[a-z]?[.:]\s")
@@ -98,12 +98,12 @@ def render() -> str:
         total = sum(c.values())
         title = plan.stem.split(" - ", 1)[1] if " - " in plan.stem else plan.stem
         link = quote(plan.name, safe="")
-        rows.append(f"| [{title}]({link}) | {plan.stem[5:13]} | {c['🚧']} | {c['🧪']} | {c['✅']} | {c['⏳']} | {total} |")
+        rows.append(f"| [{title}]({link}) | {plan.stem[5:13]} | {' | '.join(str(c[m]) for m in MARKERS)} | {total} |")
     head = ("# Plans\n\n"
-            "The plans being built, each counted from its own step markers by `moondeck/report/plan_index.py`: 🚧 in progress, "
-            "🧪 built with its test open, ✅ done, ⏳ not started. A dropped step (❌, ⏸) leaves the total. The script writes "
-            "this page; rerun it when a plan's steps change.\n\n"
-            "| Plan | Started | 🚧 | 🧪 | ✅ | ⏳ | Steps |\n|--|--|--|--|--|--|--|\n")
+            "The plans being built, each counted from its own step markers by `moondeck/report/plan_index.py`: ⏳ not started, "
+            "🚧 in progress, 🧪 built with its test open, ✅ done. A dropped step (❌, ⏸) leaves the total. The script writes "
+            "this page; run it again when a plan's steps change.\n\n"
+            f"| Plan | Started | {' | '.join(MARKERS)} | Steps |\n|--|--|--|--|--|--|--|\n")
     return head + "\n".join(rows) + "\n"
 
 

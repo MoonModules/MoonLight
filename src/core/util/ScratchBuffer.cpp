@@ -13,7 +13,16 @@ ScratchBufferBase::~ScratchBufferBase() {
     resizeBytes(0);   // frees raw_ + subtracts our bytes from owner_; ModuleResource's destructor unlinks it
 }
 
-bool ScratchBufferBase::resizeBytes(std::size_t bytes) {
+namespace {
+// Internal RAM where `ram` asks for it, else, or when internal RAM refuses, the heap's default.
+void* allocPlaced(std::size_t bytes, ScratchRam ram) {
+    const bool internal = ram == ScratchRam::Internal || (ram == ScratchRam::AboveFloor && platform::internalAboveFloor() >= bytes);
+    void* p = internal ? platform::allocInternal(bytes) : nullptr;
+    return p ? p : platform::alloc(bytes);
+}
+}  // namespace
+
+bool ScratchBufferBase::resizeBytes(std::size_t bytes, ScratchRam ram) {
     if (bytes == bytes_) return raw_ != nullptr || bytes == 0;  // no-op fast path
 
     const HeapBytes old = heapOf(raw_, bytes_);
@@ -21,7 +30,7 @@ bool ScratchBufferBase::resizeBytes(std::size_t bytes) {
     bytes_ = 0;
 
     if (bytes > 0) {
-        raw_ = platform::alloc(bytes);
+        raw_ = allocPlaced(bytes, ram);
         if (raw_) {
             std::memset(raw_, 0, bytes);
             bytes_ = bytes;

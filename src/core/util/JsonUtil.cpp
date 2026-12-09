@@ -23,6 +23,60 @@ int parseInt(const char* json, const char* key) {
 
 namespace {
 
+/// Past the string whose opening quote is at `p`, escapes included, or null when it is unterminated.
+const char* skipString(const char* p) {
+    for (p++; *p; p++) {
+        if (*p == '\\') {   // a backslash takes the next byte with it
+            p++;
+            if (!*p) return nullptr;
+        } else if (*p == '"') {
+            return p + 1;
+        }
+    }
+    return nullptr;
+}
+
+/// Whether `c` ends a literal: a separator, a close or whitespace.
+bool endsLiteral(char c) { return c == 0 || c == ',' || c == '}' || c == ']' || isJsonSpace(c); }
+
+/// Past the object or array opening at `p` to its matching close, or null when it runs off the end. Brackets are counted, not paired: a span reader, not a validator.
+const char* skipContainer(const char* p) {
+    int depth = 0;
+    while (p && *p) {
+        if (*p == '"') { p = skipString(p); continue; }
+        if (*p == '{' || *p == '[') depth++;
+        else if ((*p == '}' || *p == ']') && --depth == 0) return p + 1;
+        p++;
+    }
+    return nullptr;
+}
+
+/// Past the value at `p`: a string to its closing quote, a container to its close, a literal to its last byte; null when it runs off the end.
+const char* skipValue(const char* p) {
+    if (*p == '"') return skipString(p);
+    if (*p == '{' || *p == '[') return skipContainer(p);
+    const char* start = p;
+    while (!endsLiteral(*p)) p++;
+    return (p > start && *p) ? p : nullptr;   // a literal the text ends inside may be cut short
+}
+
+}  // namespace
+
+const char* readMember(const char* p, JsonMember& m) {
+    if (*p != '"') return nullptr;
+    const char* keyEnd = skipString(p);
+    if (!keyEnd) return nullptr;
+    m.key = p + 1;
+    m.keyLen = static_cast<size_t>(keyEnd - 1 - m.key);
+    p = skipSpace(keyEnd);
+    if (*p != ':') return nullptr;
+    m.begin = skipSpace(p + 1);
+    m.end = skipValue(m.begin);
+    return m.end;
+}
+
+namespace {
+
 /// Whether `c` is a decimal digit, as JSON's grammar spells one.
 bool isDigit(char c) { return c >= '0' && c <= '9'; }
 

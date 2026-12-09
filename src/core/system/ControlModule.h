@@ -821,7 +821,7 @@ public:
             // "control value", with the name first:
             if (isSelect && value < cs[i].max) {
                 const auto* opts = reinterpret_cast<const char* const*>(cs[i].aux);
-                writeStrip("%s %s", control, opts[value]);
+                writeStrip("%s %s", control, opts[value] ? opts[value] : "");   // a released list holds null rows
             } else if (cs[i].type == ControlType::Palette && cs[i].aux && value < cs[i].max
                        && paletteNameAt(cs[i].aux, value, paletteName, sizeof(paletteName))) {
                 // The NAME, not "37":

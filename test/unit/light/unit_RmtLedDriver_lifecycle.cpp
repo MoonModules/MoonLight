@@ -67,6 +67,22 @@ TEST_CASE("RmtLedDriver shows 'driving N of M' as the resting status after a bui
     CHECK(std::strstr(d.status(), "driving 64 of 256") != nullptr);
 }
 
+// A budget that carries fewer lights than the strand has takes the resting status's place, so the user reads how many lights it carries.
+TEST_CASE("RmtLedDriver applies its current budget at a build and shows the lights it carries in place of 'driving N of M'") {
+    mm::RmtLedDriver d;
+    mm::Buffer src;
+    mm::Correction corr;
+    std::strcpy(d.pins, "16");
+    std::strcpy(d.ledsPerPin, "64");
+    d.setMaxCurrentForTest(100);   // 64 lights idle at 64 mA, which leaves 36: six lights at a tenth of 60 mA
+    wire(d, src, corr, 64);
+    CHECK(d.currentLimit() == doctest::Approx(0.1f));
+    CHECK(d.litLights() == 6);
+    REQUIRE(d.status() != nullptr);
+    CHECK(std::strstr(d.status(), "6 of 64 lights lit") != nullptr);
+    CHECK(d.severity() == mm::MoonModule::Severity::Warning);
+}
+
 // The buffer sizes to the lights the pins clock out, not the window: one 64-light pin in a 5,740-light grid reserves 64, where sizing to the window asked ~550 KB and darkened a small-heap board.
 TEST_CASE("RmtLedDriver sizes symbols to the driven lights, not the whole window") {
     mm::RmtLedDriver d;

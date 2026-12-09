@@ -71,7 +71,9 @@ export const TYPE_RENAMES = {
 // rename applies to, exact names, or "*Suffix" matching any type ending in Suffix. Scoping is
 // mandatory: a bare-name rename is a landmine for every other module using that name (found on
 // the bench: a blanket fps → targetFps corrupted NetworkSendDriver's own `fps`). `review` marks
-// a value-semantics change: the name maps, the value needs the user's eye.
+// a value-semantics change: the name maps, the value needs the user's eye. `replaces` marks an old
+// name that outranks a saved value of the new one: it wins in either key order, and an empty one
+// is dropped, the saved value standing.
 // The audio service, HUB75 driver, and control module, which several entries below scope to.
 const AUDIO_SERVICE = ["AudioService"];
 const HUB75_DRIVER = ["Hub75Driver"];
@@ -102,7 +104,10 @@ export const CONTROL_RENAMES = {
     // Light presets are fixture profiles: the library's row list, and the Select every driver uses to pick a row.
     "presets": { name: "profiles", date: "2026-10-03", onTypes: ["FixtureProfilesModule"] },
     "lightPreset": { name: "fixture", date: "2026-10-03", onTypes: ["*Driver"] },
-    "presetRef": { name: "fixtureRef", date: "2026-10-03", onTypes: ["*Driver"] },
+    // The profile's name an older config saved beside a row number: the name wins, since a longer library moved the row.
+    // Jumps straight to the end state (presetRef → fixtureRef → fixture).
+    "presetRef": { name: "fixture", date: "2026-10-05", onTypes: ["*Driver"], replaces: true },
+    "fixtureRef": { name: "fixture", date: "2026-10-05", onTypes: ["*Driver"], replaces: true },
     // One rule for reaching many receivers: a list is `receivers`, and how packets travel is `addressing`.
     "ips": { name: "receivers", date: "2026-10-02", onTypes: ["NetworkSendDriver"] },
     "lightsPerIp": { name: "lightsPerReceiver", date: "2026-10-02", onTypes: ["NetworkSendDriver"] },
@@ -361,6 +366,7 @@ function renameKeys(obj, file, report) {
     // arbitrary, so this cannot ride the main loop). The top-level type is the filename stem.
     const stem = file.slice(file.lastIndexOf("/") + 1, -".json".length);
     const nodeTypes = { "": TYPE_RENAMES[stem] ? TYPE_RENAMES[stem].type : stem };
+    const replaced = new Set();   // keys a `replaces` rename wrote, which a plain key of the same name leaves alone
     for (const [key, value] of Object.entries(obj)) {
         if (key.endsWith(".type") && typeof value === "string") {
             nodeTypes[key.slice(0, -"type".length)] = TYPE_RENAMES[value] ? TYPE_RENAMES[value].type : value;
@@ -394,7 +400,10 @@ function renameKeys(obj, file, report) {
         }
         const cr0 = CONTROL_RENAMES[name];
         const cr = cr0 && typeInScope(cr0.onTypes, nodeType) ? cr0 : null;
+        if (cr?.replaces && isEmpty(value)) continue;
         const newName = cr ? cr.name : name;
+        const target = prefix + newName;
+        if (!cr?.replaces && replaced.has(target)) continue;   // a replacing key already set it: dropped before any report
         let newValue = cr?.values?.get(value) ?? value;
         const vmap = CONTROL_VALUE_RENAMES[newName];
         const vr = vmap && typeInScope(vmap.onTypes, nodeType) ? vmap.values[value] : null;
@@ -409,8 +418,9 @@ function renameKeys(obj, file, report) {
             report.push({ kind: "renamed", where: `${file} ${key}`, detail: `${name} → ${cr.name} (${cr.date})` });
             if (cr.review) report.push({ kind: "review", where: `${file} ${prefix}${cr.name}`, detail: cr.review });
         }
-        collide(prefix + newName);   // fires for either order: rename-then-plain or plain-then-rename
-        out[prefix + newName] = newValue;
+        if (cr?.replaces) replaced.add(target);
+        else collide(target);   // fires for either order: rename-then-plain or plain-then-rename
+        out[target] = newValue;
     }
     return out;
 }
@@ -439,11 +449,15 @@ function migrateDocument(doc, type, file, report) {
             if (retired && typeInScope(retired.onTypes, nodeType)) {
                 delete node[key];
                 report.push({ kind: "retired", where: `${file} ${where}.${key}`, detail: `${retired.detail} (${retired.date})` });
-            } else if (cr && typeInScope(cr.onTypes, nodeType) && !(cr.name in node)) {
+            } else if (cr && typeInScope(cr.onTypes, nodeType) && cr.replaces && isEmpty(value)) {
+                delete node[key];
+            } else if (cr && typeInScope(cr.onTypes, nodeType) && (cr.replaces || !(cr.name in node))) {
                 node[cr.name] = cr.values?.get(value) ?? value;
                 delete node[key];
                 report.push({ kind: "renamed", where: `${file} ${where}.${key}`, detail: `${key} → ${cr.name} (${cr.date})` });
                 if (cr.review) report.push({ kind: "review", where: `${file} ${where}.${cr.name}`, detail: cr.review });
+            } else if (cr && typeInScope(cr.onTypes, nodeType)) {
+                delete node[key];   // the new name already holds the value, so the old key is left over
             } else continue;
             changed = true;
         }
@@ -629,6 +643,8 @@ export function diffRestore(files, stateModules, typeNames = []) {
 
 /// A plain JSON object, neither null nor an array.
 const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+// A saved value that holds no name or number: an empty string, null or absent.
+const isEmpty = (v) => v === "" || v == null;
 
 // What makes a device itself rather than its configuration: a clone keeps the target's own, as a cloned disk image gets its own machine identity.
 // Each entry is a config file and the key paths in its document; a file listed with no paths is kept whole.

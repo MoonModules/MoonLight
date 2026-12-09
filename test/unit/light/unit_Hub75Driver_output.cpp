@@ -367,9 +367,8 @@ TEST_CASE("Hub75Driver takes its correction buffer from internal RAM while the f
 namespace {
 // A driver whose correction scratch a test sizes directly, with each placement.
 struct WireProbe : mm::DriverBase {
-    using DriverBase::WireRam;
     void setSourceBuffer(mm::Buffer* /*buf*/) override {}
-    bool take(size_t bytes, WireRam ram) { ensureWire(bytes, ram); const bool got = wire_ != nullptr; freeWire(); return got; }
+    bool take(size_t bytes, mm::ScratchRam ram) { ensureWire(bytes, ram); const bool got = static_cast<bool>(wire_); wire_.resize(0); return got; }
 };
 }  // namespace
 
@@ -378,8 +377,8 @@ TEST_CASE("A small scratch an interrupt reads stays in internal RAM below the fl
     WireProbe d;
     mm::platform::setTestAllocRefusedFrom(1);   // the PSRAM-first heap refuses every request, so only internal RAM answers
     mm::platform::setTestFreeInternalHeap(mm::platform::internalFreeFloor() + 100u);   // under the floor once 512 bytes are taken
-    CHECK(d.take(512, WireProbe::WireRam::Internal));          // the parallel driver's encode scratch: the ring refuses one in PSRAM
-    CHECK_FALSE(d.take(512, WireProbe::WireRam::AboveFloor));  // HUB75's frame: past the floor it goes to PSRAM, refused here
+    CHECK(d.take(512, mm::ScratchRam::Internal));          // the parallel driver's encode scratch: the ring refuses one in PSRAM
+    CHECK_FALSE(d.take(512, mm::ScratchRam::AboveFloor));  // HUB75's frame: past the floor it goes to PSRAM, refused here
 }
 
 TEST_CASE("Hub75Driver reads its output's lights again on every prepare, and the next frame has the new length") {
