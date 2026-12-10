@@ -72,6 +72,7 @@ TEST_CASE("the parallel driver on SPI answers a loopback request with a warning 
     mm::ParallelLedDriver d;
     mm::Buffer src;
     mm::Correction corr;
+    struct Release { mm::ParallelLedDriver& d; ~Release() { d.release(); } } release{d};   // frees the host's SPI bus for the next case
     mm::wireParallel(d, spi, src, corr, 64, "18");
     d.loopbackTest = true;
     d.onControlChanged("loopbackTest");   // runs the self-test, as a live toggle does

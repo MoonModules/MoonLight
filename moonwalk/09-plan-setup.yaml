@@ -53,7 +53,7 @@ processes:
         actor: product-owner
         when: { manual: "Once every step is built and verified, the judgment steps included, or once it is stopped, and the product owner says the docs hold everything: their call, never the agent's." }
         detail: |
-          A finished plan may stay in `docs/work/` a while. Before it goes, what only the plan holds goes home: a reason, a decision with its rejected alternatives, to the explanation; a fact to a reference page; a lesson to the lessons; analysis an open plan uses to a [design study](design/index.md). Its remaining backlog returns to the Project as cards, decided item by item, and every link to the plan moves to the page its content went to. Then the file is deleted, with plain `rm`, and git keeps its history: `git log --diff-filter=D -- docs/work/` lists every deleted plan.
+          A finished plan may stay in `docs/work/` a while. Before it goes, what only the plan holds goes home: a reason, a decision with its rejected alternatives, to the explanation; a fact to a reference page; a lesson to the lessons; analysis an open plan uses to a [design study](design/index.md). Its remaining backlog returns to the Project as cards, decided item by item, and every link to the plan moves: one to a step to the page that step's content went to, one to the whole plan to the explanation that took its reasons. Then the file is deleted, with plain `rm`, and git keeps its history: `git log --diff-filter=D -- docs/work/` lists every deleted plan.
   - id: branch
     title: Branch and work on it
     actor: product-owner
