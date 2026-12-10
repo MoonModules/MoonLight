@@ -45,6 +45,8 @@ namespace mm {
 /// **The runtime is the user's.** MoonLight is GPL-3.0 and the runtime is a proprietary closed binary, so it is never bundled or linked. The platform layer resolves it on demand, and no NDI type appears in this header.
 class NdiDriver : public DriverBase {
 public:
+    /// A stream is pictures on the network, so its card carries no current budget.
+    bool limitsCurrent() const override { return false; }
     /// The catalog tag this driver carries.
     static constexpr const char* kTags = "🖥️";
 

@@ -726,7 +726,7 @@ The MoonDeck button writes the file, prints a `MOONDECK_VIEW: /api/history-repor
 
 ### project_mirror
 
-Render the [GitHub Project](https://github.com/users/MoonModules/projects/5), the backlog's one home, to `docs/work/backlog_mirror/`, one Markdown document per Area grouped by module, so the repository versions every card edit and a reader reads the backlog as documents. It also writes `build/project.json` (gitignored) for an agent to search. Each card in a document carries its link. A doc links a backlog item by an issue, its own or a tracking issue listing its card, since GitHub keeps an issue's address and not a card's. `--check` writes nothing and fails when a document differs from what the board renders, when a doc links a card by its board address, or when it links a generated document's heading instead of the issue; it is the commit step, and without a network it skips. The Project is public, so any `gh` account reads it.
+Render the [GitHub Project](https://github.com/users/MoonModules/projects/5), the backlog's one home, to `docs/work/backlog_mirror/`, one Markdown document per Area grouped by module, so the repository versions every card edit and a reader reads the backlog as documents. It also writes `build/project.json` (gitignored) for an agent to search. Each card in a document carries its link. A doc links a backlog item by its card or its issue. `--check` only reads, and fails when a document differs from what the board renders, when a doc or a MoonWalk process links a card the board lacks, such as one a plan absorbed, a link copied from a project view included, or when it links a generated document's heading instead of the card; it is the commit step, and it skips offline. The Project is public, so any `gh` account reads it.
 
 ```bash
 uv run moondeck/report/project_mirror.py           # render the board into docs/work/backlog_mirror/
@@ -735,7 +735,7 @@ uv run moondeck/report/project_mirror.py --check   # the commit check: fail on a
 
 ### plan_index
 
-Write `docs/work/index.md`, every plan with its top-level steps counted by their markers (🚧 in progress, 🧪 built with its test open, ✅ done, ⏳ not started; a dropped ❌ or ⏸ step leaves the total), so a plan's name stays its date and topic while its progress lives in its steps. A plan's steps are the first structure in its steps section that carries a marker: step headings, numbered items, phase lines or a step table's rows. `--check` only renders, and fails when the index differs from what the plans render; it is the commit step.
+Write `docs/work/index.md`, every plan with its top-level steps counted by their markers (⏳ not started, 🚧 in progress, 🧪 built with its test open, ✅ done; a dropped ❌ or ⏸ step leaves the total), so a plan's name stays its date and topic while its progress lives in its steps. A plan's steps are the first structure in its steps section that carries a marker: step headings, numbered items, phase lines or a step table's rows, each row's first cell a step number and its status the last cell after it that carries a marker. `--check` only renders, and fails when the index differs from what the plans render; it is the commit step.
 
 ```bash
 uv run moondeck/report/plan_index.py           # render docs/work/index.md from the plans

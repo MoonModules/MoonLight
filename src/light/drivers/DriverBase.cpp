@@ -2,8 +2,9 @@
 
 #include "light/drivers/DriverBase.h"
 #include "core/module/Scheduler.h"   // the render rate, the pace of an output that keeps no count
-#include "platform/platform_heap.h"   // freeInternalHeap, internalFreeFloor: where the correction buffer goes
+#include "core/util/format.h"        // formatTo: the status line and its cap
 
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 
@@ -31,7 +32,6 @@ void DriverBase::rebuildCorrection(uint8_t globalBrightness) {
     correction_.curve = static_cast<Correction::Curve>(curveSel_);
     // A missing id falls back to the default, so a driver degrades rather than crashing.
     if (auto* lib = FixtureProfilesModule::active()) {
-        adoptLegacyName(*lib);   // an older config's name, whichever path applied it: boot, re-apply or restore
         if (profileId_ == 0) profileId_ = lib->defaultId();
         if (!lib->deriveCorrection(profileId_, tableBrightness, correction_)) {
             profileId_ = lib->defaultId();                       // dangling → re-point to default
@@ -48,6 +48,7 @@ void DriverBase::rebuildCorrection(uint8_t globalBrightness) {
     const bool firstGain = resolveGainTables();
     if (firstTable || firstGain) correction_.rebuildBrightness(tableBrightness);   // a table that existed was filled by the rebuild above
     showGainShortage();
+    if (budgetsCurrent() != budgeted_) applyCurrentLimit(limitLights_);   // a DMX head picked or left: the driver's prepare may not rerun
     onCorrectionChanged();      // let a driver resize its correction-applied buffer
 }
 
@@ -65,30 +66,110 @@ void DriverBase::onListChanged(const MoonModule& owner) {
         rebuildCorrection(lastGlobalBrightness_);
 }
 
+DriverBase::CurrentLimit DriverBase::currentLimitFor(nrOfLightsType lights) const {
+    CurrentLimit c;
+    if (!budgetsCurrent() || maxCurrent_ <= 0 || lightCurrent_ == 0 || lights == 0) return c;
+    const float perLight = lightCurrent_ * load();   // one light at full white, above its idle draw
+    const float available = static_cast<float>(maxCurrent_) - static_cast<float>(lights) * idleCurrent();
+    // A budget below the idle draw is not the supply's rating, since the lights idle whatever they show: the floor count comes from the budget alone.
+    const float spend = available > 0 ? available : static_cast<float>(maxCurrent_);
+    c.limit = std::min(1.0f, spend / (perLight * static_cast<float>(lights)));
+    if (c.limit < kLimitFloor) {
+        c.limit = kLimitFloor;
+        c.lit = static_cast<nrOfLightsType>(spend / (perLight * kLimitFloor));
+        c.verdict = LimitVerdict::Floor;
+    }
+    if (available <= 0) c.verdict = LimitVerdict::Idle;
+    return c;
+}
+
+bool DriverBase::budgetsCurrent() const {
+    const auto* lib = FixtureProfilesModule::active();
+    return limitsCurrent() && !(lib && lib->profileOwnsSupply(profileId_));
+}
+
+void DriverBase::applyCurrentLimit(nrOfLightsType lights) {
+    limitLights_ = lights;
+    budgeted_ = budgetsCurrent();
+    const CurrentLimit c = currentLimitFor(lights);
+    limitVerdict_ = c.verdict;
+    litLights_ = c.lit;
+    maxWhite_ = static_cast<int8_t>(std::lround(c.limit * 100.0f));
+    // Rebaked only when the limit moved: a driver that dims by time takes it in its on-time, the rest in its table.
+    if (c.limit != limit_) {
+        limit_ = c.limit;
+        correction_.limit = dimsByTime() ? 1.0f : c.limit;
+        rampBrightness(lastGlobalBrightness_);
+    }
+    writeLimitLine(lights);
+}
+
+void DriverBase::writeLimitLine(nrOfLightsType lights) {
+    // The lines are taken here, off the tick, whenever a status will carry the cap, so showStatusLine only formats into them.
+    if (limitVerdict_ == LimitVerdict::None) { retractLimitLine(); if (limit_ < 1.0f) ensureLines(); return; }
+    if (!ensureLines()) return;
+    // Tenths of an amp from integers, since a board's printf may carry no float.
+    const auto amps = [](uint32_t mA, unsigned& whole, unsigned& tenth) {
+        const uint32_t t = (mA + 50) / 100;
+        whole = static_cast<unsigned>(t / 10);
+        tenth = static_cast<unsigned>(t % 10);
+    };
+    unsigned bw, bt;
+    amps(static_cast<uint32_t>(maxCurrent_), bw, bt);
+    if (limitVerdict_ == LimitVerdict::Idle) {
+        unsigned iw, it;
+        amps(static_cast<uint32_t>(lights) * idleCurrent(), iw, it);
+        std::snprintf(limitLine(), kFailBufLen, "maxCurrent %u.%u A is below the %u.%u A these lights idle at: set it to the supply's rating", bw, bt, iw, it);
+    } else {
+        std::snprintf(limitLine(), kFailBufLen, "%u of %u lights lit: %u.%u A carries no more at 10%%, set maxCurrent to the supply's rating",
+                      static_cast<unsigned>(std::min(litLights_, lights)), static_cast<unsigned>(lights), bw, bt);
+    }
+}
+
+void DriverBase::showStatusLine(const char* line) MM_NONBLOCKING {
+    char* limit = limitLine();
+    if (limitVerdict_ != LimitVerdict::None && limit && limit[0]) {
+        setStatus(limit, limitVerdict_ == LimitVerdict::Idle ? Severity::Error : Severity::Warning);
+        return;
+    }
+    if (limit_ >= 1.0f || (limit && line == limit) || !lines_) { setStatus(line, Severity::Status); return; }
+    limit = limitLine();
+    // The limit slot is free while every light is lit, so the line and its cap are composed there.
+    const uint32_t tenths = (static_cast<uint32_t>(maxCurrent_) + 50) / 100;
+    formatTo(limit, kFailBufLen, "%s, white capped at %d%% for %u.%u A", line, maxWhite_,
+             static_cast<unsigned>(tenths / 10), static_cast<unsigned>(tenths % 10));
+    setStatus(limit, Severity::Status);
+}
+
+void DriverBase::retractLimitLine() {
+    if (lines_ && status() == limitLine()) clearStatus();
+}
+
 void DriverBase::release() {
-    freeWire();          // the shared correction scratch: owned here, so no driver re-frees it
     correction_.lut16 = nullptr;   // the table goes with the module's scratch buffers below
     correction_.gainLut = nullptr;
     correction_.gainLut16 = nullptr;
     correction_.resolveTables();   // back onto the curve, so no row points into a freed table
     clearFailBuf();
+    retractLimitLine();
+    claimRefused_ = false;
     clearConfigErr();
     setConfigWarn(nullptr);
     MoonModule::release();
 }
 
-bool DriverBase::siblingClaims(LedHwBlock block) const {
-    if (block == LedHwBlock::None) return false;
-    const MoonModule* p = parent();
-    if (!p) return false;
-    for (uint8_t i = 0; i < p->childCount(); i++) {
-        const MoonModule* sib = p->child(i);
-        if (sib == this || !sib || !sib->enabled()) continue;
-        // role() confirms it, so this static_cast needs no RTTI.
-        if (sib->role() != ModuleRole::Driver) continue;
-        if (static_cast<const DriverBase*>(sib)->hwBlock() == block) return true;
-    }
-    return false;
+uint8_t DriverBase::holdersOf(LedHwBlock block) const {
+    uint8_t holders = 0;
+    forEachDriverSibling([&](const DriverBase* sib) {
+        if (sib != this && sib->holdsHardware() && sib->hwBlock() == block) holders++;
+    });
+    return holders;
+}
+
+void DriverBase::onTreePrepared() {
+    if (!claimRefused_ || holdersOf(refusedBlock_) >= holdersAtRefusal_) return;
+    claimRefused_ = false;
+    if (effectivelyEnabled()) applyState();
 }
 
 bool DriverBase::sizeLightScratch() {
@@ -97,19 +178,10 @@ bool DriverBase::sizeLightScratch() {
     return false;
 }
 
-void DriverBase::ensureWire(size_t bytes, WireRam ram) {
-    if (wire_ && wireCap_ >= bytes) return;
-    freeWire();
-    // AboveFloor: internal RAM while the floor WiFi and the web UI need stays intact, PSRAM past it, since a DMA frame keeps first claim on internal RAM.
-    if (ram == WireRam::Internal || platform::internalAboveFloor() >= bytes) wire_ = static_cast<uint8_t*>(platform::allocInternal(bytes));
-    if (!wire_) wire_ = static_cast<uint8_t*>(platform::alloc(bytes));
-    wireCap_ = wire_ ? bytes : 0;
+void DriverBase::ensureWire(size_t bytes, ScratchRam ram) {
+    if (wire_.bytes() >= bytes) return;
+    wire_.resize(bytes, ram);   // a DMA frame keeps first claim on internal RAM, so a frame-sized scratch asks for AboveFloor
     frameReplaced();
-    publishHeapBytes();   // the scratch grew: refresh the memory readout
-}
-
-void DriverBase::freeWire() {
-    if (wire_) { platform::free(wire_); wire_ = nullptr; wireCap_ = 0; publishHeapBytes(); }
 }
 
 void DriverBase::publishHeapBytes() {
@@ -125,13 +197,25 @@ void DriverBase::defineCorrectionControls() {
     buildFixtureOptions();                        // fill fixtureOptions_ from the library, sync id and row
     controls_.addSelect("fixture", fixtureSel_, fixtureOptions_, fixtureOptionCount_);
     controls_.setPersistLabel(controls_.count() - 1);   // saved by name, so a longer or reordered library leaves it in place
+    const bool budgeted = budgetsCurrent();   // a DMX head hides the budget its own supply makes moot
+    if (limitsCurrent()) {
+        controls_.addControl("maxCurrent", maxCurrent_, 0, 1000000);
+        controls_.setUnit(controls_.count() - 1, "mA");
+        controls_.setNumberField(controls_.count() - 1);   // typed: a supply's rating is a number to read, not a slider position
+        controls_.setHidden(controls_.count() - 1, !budgeted);
+        controls_.addControl("lightCurrent", lightCurrent_, 1, 1000);
+        controls_.setUnit(controls_.count() - 1, "mA");
+        controls_.setAdvanced(controls_.count() - 1);
+        controls_.setHidden(controls_.count() - 1, !budgeted);
+    }
     controls_.addSelect("whiteMode", whiteMode_, kWhiteModeOptions, kWhiteModeCount);
     // Hidden unless the referenced profile carries a channel there is something to synthesize for.
     auto* lib = FixtureProfilesModule::active();
     controls_.setHidden(controls_.count() - 1, !(lib && lib->profileHasSynthChannel(profileId_)));
-    // Hidden, and only read: the name an older config saved.
-    controls_.addText("fixtureRef", fixtureRef_, sizeof(fixtureRef_));
-    controls_.setHidden(controls_.count() - 1, true);
+    if (limitsCurrent()) {
+        controls_.addReadOnlyInt("maxWhite", maxWhite_, "%");   // the readout after every control that moves it
+        controls_.setHidden(controls_.count() - 1, !budgeted);
+    }
 }
 
 bool DriverBase::resolveGainTables() {
@@ -170,22 +254,10 @@ void DriverBase::buildFixtureOptions() {
 }
 
 void DriverBase::reconcileProfile(const FixtureProfilesModule& lib, uint8_t n) {
-    if (fixtureRef_[0]) {
-        adoptLegacyName(lib);
-    } else if (fixtureSel_ < n && profileId_ != 0 && lib.idAt(fixtureSel_) != profileId_) {
+    if (fixtureSel_ < n && profileId_ != 0 && lib.idAt(fixtureSel_) != profileId_)
         profileId_ = lib.idAt(fixtureSel_);                 // a pick, by hand or by a saved name
-    }
     if (profileId_ == 0 && defaultFixture_) profileId_ = profileNamed(lib, defaultFixture_);
     if (profileId_ == 0) profileId_ = lib.defaultId();
-}
-
-void DriverBase::adoptLegacyName(const FixtureProfilesModule& lib) {
-    if (!fixtureRef_[0]) return;
-    if (const uint32_t id = profileNamed(lib, fixtureRef_)) {
-        profileId_ = id;
-        fixtureSel_ = lib.indexOfId(id);
-    }
-    fixtureRef_[0] = '\0';
 }
 
 uint32_t DriverBase::profileNamed(const FixtureProfilesModule& lib, const char* name) {
@@ -216,17 +288,8 @@ void DriverBase::setConfigWarn(const char* warn) {
     }
 }
 
-char* DriverBase::failBufEnsure() {
-    if (!failBuf_) failBuf_ = static_cast<char*>(platform::alloc(kFailBufLen));
-    return failBuf_;
-}
-
 void DriverBase::clearFailBuf() {
-    if (failBuf_) {
-        if (status() == failBuf_) clearStatus();
-        platform::free(failBuf_);
-        failBuf_ = nullptr;
-    }
+    if (lines_ && status() == failBuf()) clearStatus();
 }
 
 void DriverBase::setDrivingInfo(unsigned driven, unsigned total, unsigned channels, const char* mode) {
@@ -240,7 +303,7 @@ void DriverBase::setDrivingInfo(unsigned driven, unsigned total, unsigned channe
             n = std::snprintf(buf, kFailBufLen, "driving %u of %u lights", driven, total);
         if (mode && mode[0] && n > 0 && static_cast<size_t>(n) < kFailBufLen)
             std::snprintf(buf + n, kFailBufLen - static_cast<size_t>(n), ", %s", mode);
-        setStatus(buf, Severity::Status);
+        showStatusLine(buf);
     }
 }
 

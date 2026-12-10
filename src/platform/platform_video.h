@@ -124,7 +124,7 @@ uint16_t hdmiTestFrameWidth();
 uint16_t hdmiTestFrameHeight();
 /// Whether the last frame asked to keep its aspect.
 bool hdmiTestFrameFit();
-/// The last frame's tight-RGB bytes.
+/// The last frame's tight-RGB bytes, in the driver's own buffer: valid until the driver writes again, resizes or releases.
 const uint8_t* hdmiTestFrameData();
 /// Drop the recorded frames and close the output.
 void hdmiTestClear();
@@ -257,7 +257,7 @@ uint16_t dsiTestFrameHeight();
 uint8_t dsiTestTurn();
 /// Whether the last frame asked to keep its aspect.
 bool dsiTestFrameFit();
-/// The last frame's tight-RGB bytes.
+/// The last frame's tight-RGB bytes, in the driver's own buffer: valid until the driver writes again, resizes or releases.
 const uint8_t* dsiTestFrameData();
 /// Hold the panel open across close, so a reopen reports that the previous close has not finished.
 void dsiTestHoldClose(bool hold);

@@ -13,7 +13,7 @@ processes:
       properties:
         kind: { type: string, enum: [Feature, Restructure], description: "Does the topic add to the system, or reshape it?" }
     intro: |
-      A topic is one module, effect, driver or capability, picked from [the Project](https://github.com/users/MoonModules/projects/5): a card the product owner accepts moves from Backlog to Next and becomes an issue through the card's own Convert to issue, which an agent may pick up (a doc links an issue, the item's own or the tracking issue listing its card, since GitHub keeps an issue's address and not a card's), and moves to In progress when work starts. The plan is the contract for the branch. It absorbs the cards on its topic, which are deleted, so one topic has one home while it is being built and the Project keeps only what no plan covers. A topic the product owner picks directly starts as a plan the same way, with no card before it: a card is the backlog, a plan is the work. A small change rides the change at hand instead.
+      A topic is one module, effect, driver or capability, picked from [the Project](https://github.com/users/MoonModules/projects/5): a card the product owner accepts moves from Backlog to Next and becomes an issue through the card's own Convert to issue, which an agent may pick up, and moves to In progress when work starts. The plan is the contract for the branch. It absorbs the cards on its topic: a doc's link to one moves to the issue, or to the plan from a page inside `docs/work/`, then the card is deleted, so one topic has one home while it is being built and the Project keeps only what no plan covers. A topic the product owner picks directly starts as a plan the same way, with no card before it: a card is the backlog, a plan is the work. A small change rides the change at hand instead.
     steps:
       - id: pick
         say: Name one module, effect, driver or capability.
@@ -53,7 +53,7 @@ processes:
         actor: product-owner
         when: { manual: "Once every step is built and verified, the judgment steps included, or once it is stopped, and the product owner says the docs hold everything: their call, never the agent's." }
         detail: |
-          A finished plan may stay in `docs/work/` a while. Before it goes, what only the plan holds goes home: a reason, a decision with its rejected alternatives, to the explanation; a fact to a reference page; a lesson to the lessons; analysis an open plan uses to a [design study](design/index.md). Its remaining backlog returns to the Project as cards, decided item by item. Then the file is deleted, with plain `rm`, and git keeps its history: `git log --diff-filter=D -- docs/work/` lists every deleted plan.
+          A finished plan may stay in `docs/work/` a while. Before it goes, what only the plan holds goes home: a reason, a decision with its rejected alternatives, to the explanation; a fact to a reference page; a lesson to the lessons; analysis an open plan uses to a [design study](design/index.md). Its remaining backlog returns to the Project as cards, decided item by item, and every link to the plan moves: one to a step to the page that step's content went to, one to the whole plan to the explanation that took its reasons. Then the file is deleted, with plain `rm`, and git keeps its history: `git log --diff-filter=D -- docs/work/` lists every deleted plan.
   - id: branch
     title: Branch and work on it
     actor: product-owner
@@ -187,9 +187,9 @@ processes:
     steps:
       - id: pins
         say: Move the pin in its three places.
-        when: { manual: "build_esp32.py's PINNED_IDF_COMMIT and PINNED_IDF_VERSION; release.yml's esp_idf_version and its cache key; build-system.md's ESP-IDF version." }
+        when: { manual: "idf_env.py's PINNED_IDF_COMMIT and PINNED_IDF_VERSION; release.yml's esp_idf_version and its cache key; build-system.md's ESP-IDF version." }
         detail: |
-          In `moondeck/build/build_esp32.py`; in `.github/workflows/release.yml` the Docker tag `esp_idf_version` and the `esp-idf-v<version>` cache key; and the tag and commit [the build system](reference/build-system.md#esp-idf-version) names.
+          In `moondeck/build/idf_env.py`; in `.github/workflows/release.yml` the Docker tag `esp_idf_version` and the `esp-idf-v<version>` cache key; and the tag and commit [the build system](reference/build-system.md#esp-idf-version) names.
       - id: fetch
         say: Fetch the new tag into the IDF checkout.
         when: { run: { command: "git -C ~/esp/esp-idf fetch origin tag <PINNED_IDF_VERSION>" } }

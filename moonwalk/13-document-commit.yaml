@@ -94,6 +94,7 @@ processes:
     steps:
       - id: hook
         say: Check every changed file, and its rises.
+        first: true
         when: { run: { script: moondeck/check/hook_written.py, args: "--diff" } }
         detail: |
           First and in about half a minute, beside the builds: the prose, compile, pyflakes and backup checks on the whole diff, afresh, and each ratchet rule lizard and jscpd measure, a function past a limit, a file past its lines, a block copied over the changed lines, compared with HEAD over the touched files. A rise shows here, before the builds and the full code check report it minutes later.

@@ -2710,8 +2710,23 @@ function renderEmojiTags(el, list) {
 // paths (renderCards's initial build + updateModuleControls's WS live-patch) so they agree.
 function controlRendersGenerically(mod, ctrl) {
     if (ctrl.hidden) return false;
-    if ((ctrl.minMode | 0) > uiMode()) return false;   // above the reader's mode
-    return true;
+    return (ctrl.minMode | 0) <= uiMode() || controlHeld(mod, ctrl);
+}
+
+// A control above the reader's mode that holds a value other than its type's default: a setting made in a higher mode keeps its value
+// when the mode drops, so the lower mode shows it read-only, and the reader sees why the device behaves as it does.
+function controlHeld(mod, ctrl) {
+    if ((ctrl.minMode | 0) <= uiMode()) return false;
+    const def = defaultFor(mod.type, ctrl.name, ctrl);
+    return def !== undefined && !controlValuesEqual(ctrl, def);
+}
+
+// A held control's value as the reader reads it: a choice by its option, a switch as on or off, a number with its unit.
+function heldText(ctrl) {
+    if (ctrl.type === "bool") return ctrl.value ? "on" : "off";
+    const unit = ctrl.unit ? " " + ctrl.unit : "";
+    if (ctrl.type === "select" && typeof ctrl.value === "number") return String((ctrl.options || [])[ctrl.value] ?? ctrl.value) + unit;
+    return String(ctrl.value ?? "") + (typeof ctrl.value === "number" ? unit : "");
 }
 
 // `write` is where an edit goes: the module's control by default, or a list row's field, so a row field is the same control with the same behavior.
@@ -2731,6 +2746,11 @@ function createControl(moduleName, moduleType, ctrl, writeTo = (name, value) => 
     } else if ((ctrl.minMode | 0) >= 2) {
         row.classList.add("control-developer");
         row.title = "Developer mode control";
+    }
+    // A control rendering above the reader's mode is held (controlRendersGenerically): its value as a readout, which its own mode edits.
+    if ((ctrl.minMode | 0) > uiMode()) {
+        row.title += ", read-only here: it holds a value other than its default";
+        ctrl = { ...ctrl, type: "display", value: heldText(ctrl), readonly: true, displayStrip: false, fader: false, encoder: false, switchRow: false };
     }
     // A switch-row control renders as a strip like an encoder or fader, so switch N sits in the
     // same column as encoder N and fader N: a surface reads down a channel, not across a list.
@@ -3163,6 +3183,7 @@ function createControl(moduleName, moduleType, ctrl, writeTo = (name, value) => 
             // A dropdown as wide as its longest option, as a native select sizes itself.
             if (choice.tagName === "SELECT") choice.classList.add("control-sized");
             row.appendChild(choice);
+            appendUnit(row, ctrl);
             if (ctrl.name === "font" && (ctrl.options || [])[0] === "4x6") offerReleaseFonts(row, ctrl);
             // The row's current choice, since a live patch may have swapped a dropdown for segments.
             resetButton(() => setChoice(row.querySelector("select, .segmented"), selectIndex({ ...ctrl, value: def })));
@@ -5020,6 +5041,15 @@ function updateModuleControls(mod) {
         // landed. The read-only types (display/display-int/time/progress) and the
         // composite `list` aren't in this set: they always reflect the latest push.
         if (userActive && EDITABLE_CONTROL_TYPES.has(ctrl.type)) continue;
+        // A held control is a readout whatever its type, so its text is what changes.
+        if (controlHeld(mod, ctrl)) {
+            // The display's two shapes: a url value renders as a link.
+            const link = queryByName(`a.control-url[data-mid="${cssEscape(mid)}"][data-key="${k}"]`, "data-mid", mid);
+            const span = queryByName(`span.display[data-mid="${cssEscape(mid)}"][data-key="${k}"]`, "data-mid", mid);
+            if (link) setUrlDisplay(link, heldText(ctrl));
+            else if (span) setText(span, heldText(ctrl));
+            continue;
+        }
 
         switch (ctrl.type) {
             case "uint8":
@@ -6864,22 +6894,27 @@ function galleryPage(list, page, per = GALLERY_PER_PAGE) {
     return { items: list.slice(at * per, at * per + per), page: at, pages };
 }
 
-/// An entry's moving preview: a picture, else a video, else a link to it, since the index does not say which the address is.
-function galleryMedia(url, alt) {
+/// An entry's preview by the index's `mediaType`: a video shows `poster` and downloads on play, a link opens in a new tab, and a picture that fails to load becomes the link.
+function galleryMedia(url, alt, type, poster) {
+    const watch = () => {
+        const a = document.createElement("a");
+        a.href = url; a.target = "_blank"; a.rel = "noopener";
+        a.textContent = "▶ watch";
+        return a;
+    };
+    if (type === "link") return watch();
+    if (type === "video") {
+        // The poster and the first bytes alone, so opening an entry costs a thumbnail and the video downloads on play.
+        const video = document.createElement("video");
+        Object.assign(video, { src: url, muted: true, loop: true, playsInline: true, controls: true, preload: "metadata" });
+        if (poster) video.poster = poster;
+        video.addEventListener("error", () => video.replaceWith(watch()));
+        return video;
+    }
     const img = document.createElement("img");
     img.src = url;
     img.alt = alt;
-    img.addEventListener("error", () => {
-        const video = document.createElement("video");
-        Object.assign(video, { src: url, muted: true, autoplay: true, loop: true, playsInline: true, controls: true });
-        video.addEventListener("error", () => {
-            const a = document.createElement("a");
-            a.href = url; a.target = "_blank"; a.rel = "noopener";
-            a.textContent = "▶ watch";
-            video.replaceWith(a);
-        });
-        img.replaceWith(video);
-    });
+    img.addEventListener("error", () => img.replaceWith(watch()));
     return img;
 }
 
@@ -6982,7 +7017,8 @@ function renderGallery(host, mod) {
             const card = document.createElement("div");
             card.className = "gallery-detail";
             const media = galleryUrl(e.media);
-            if (media) card.appendChild(galleryMedia(media, e.name));
+            const thumb = galleryPath(e.thumb);
+            if (media) card.appendChild(galleryMedia(media, e.name, e.mediaType, thumb ? GALLERY_RAW + thumb : null));
             const head = document.createElement("div");
             head.className = "gallery-entry-head";
             const name = document.createElement(galleryUrl(e.url) ? "a" : "span");

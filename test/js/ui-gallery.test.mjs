@@ -182,6 +182,26 @@ test("browsing loads thumbnails only, and the full-size preview waits until an e
     assert.ok(detail.includes("galleryMedia("));
 });
 
+// galleryMedia over a stub document: each element records its properties, its listeners and what replaced it.
+const galleryMedia = new Function(`
+    const document = { createElement: (tag) => ({ tag, on: {}, addEventListener(e, f) { this.on[e] = f; }, replaceWith(x) { this.replacedBy = x; } }) };
+    ${fnSource("galleryMedia")}
+    return galleryMedia;
+`)();
+
+test("an opened video shows its thumbnail and loads only its first bytes until played", () => {
+    const video = galleryMedia("v.mp4", "clip", "video", "t.jpg");
+    assert.equal(video.tag, "video");
+    assert.equal(video.poster, "t.jpg");
+    assert.equal(video.preload, "metadata");
+    assert.ok(video.controls && !video.autoplay);
+    assert.equal(galleryMedia("v.mp4", "clip", "video", null).poster, undefined);   // no thumbnail, no poster
+    video.on.error();
+    assert.equal(video.replacedBy.tag, "a");   // a video the browser cannot play becomes a watch link
+    assert.equal(video.replacedBy.href, "v.mp4");
+    assert.ok(src.includes("galleryMedia(media, e.name, e.mediaType, thumb ? GALLERY_RAW + thumb : null)"));
+});
+
 test("a thumbnail path from the index stays inside the gallery repository", () => {
     assert.equal(g.galleryPath("thumbs/0003.webp"), "thumbs/0003.webp");
     assert.equal(g.galleryPath("../MoonLight/main/x.png"), null);

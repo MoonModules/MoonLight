@@ -185,19 +185,41 @@ TEST_CASE("GifSource decodes on the worker task, loops by clock, pauses, and ign
     svc.release();
 }
 
+namespace {
+
+// Two GIFs, a.gif and b.gif, so a kept selection shows by being the second.
+void writeTwoGifs(TempFs& fs) {
+    const uint8_t red[3] = {220, 0, 0};
+    fs.writeGif("/gifs/a.gif", makeSolidGif(4, 3, red, nullptr, 2));
+    fs.writeGif("/gifs/b.gif", makeSolidGif(4, 3, red, nullptr, 2));
+}
+
+// The service's `file` control, or nullptr.
+const mm::ControlDescriptor* fileControl(mm::PictureService& svc) {
+    const int i = controlIndex(svc, "file");
+    return i >= 0 ? &svc.controls()[static_cast<uint8_t>(i)] : nullptr;
+}
+
+// The service set to GIF, shown and prepared, as a layer playing it has it.
+mm::GifSource* playGif(mm::PictureService& svc) {
+    REQUIRE(svc.selectSourceByName("gif"));
+    svc.defineControls();
+    svc.setShownForTest(true);
+    svc.prepare();
+    auto* gif = static_cast<mm::GifSource*>(svc.activeSourceForTest());
+    REQUIRE(gif != nullptr);
+    return gif;
+}
+
+}  // namespace
+
 TEST_CASE("Static GIF with disposal 2 keeps its frame, frees decoder RAM, and preserves selection on upload") {
     TempFs fs;
     const uint8_t blue[3] = {10, 20, 240};
     fs.writeGif("/gifs/still.gif", makeSolidGif(4, 3, blue, nullptr, /*delayCs=*/2, /*disposal=*/2));
 
     mm::PictureService svc;
-    REQUIRE(svc.selectSourceByName("gif"));
-    svc.defineControls();
-    svc.setShownForTest(true);
-    svc.prepare();
-
-    auto* gif = static_cast<mm::GifSource*>(svc.activeSourceForTest());
-    REQUIRE(gif != nullptr);
+    auto* gif = playGif(svc);
     CHECK(gif->scannedFileCount() == 1);
 
     // Worker hits EOF after delay, frees decoder workspace, and keeps the blue frame intact despite disposal=2.
@@ -216,6 +238,50 @@ TEST_CASE("Static GIF with disposal 2 keeps its frame, frees decoder RAM, and pr
     CHECK(gif->scannedFileCount() == 2);
     CHECK(std::strcmp(gif->scannedFile(gif->fileIndex()), "/gifs/still.gif") == 0);
 
+    svc.release();
+}
+
+// A disabled service is released and keeps its card: the file menu names the picked file, kept past the list, so the state saves it and enabling plays it again.
+TEST_CASE("a disabled GIF service's file menu holds the picked file alone, and enabling it again plays that file") {
+    TempFs fs;
+    writeTwoGifs(fs);
+    mm::PictureService svc;
+    auto* gif = playGif(svc);
+    REQUIRE(gif->scannedFileCount() == 2);
+    gif->setFileIndexForTest(1);
+    svc.setEnabled(false);
+    svc.applyState();   // a disabled module is released
+    const mm::ControlDescriptor* file = fileControl(svc);
+    REQUIRE(file != nullptr);
+    CHECK(file->type == mm::ControlType::Text);
+    CHECK(file->readonly);
+    CHECK(std::strcmp(static_cast<const char*>(file->ptr), "/gifs/b.gif") == 0);   // the path the state persists
+    svc.setEnabled(true);
+    svc.applyState();
+    REQUIRE(gif->scannedFileCount() == 2);
+    CHECK(std::strcmp(gif->scannedFile(gif->fileIndex()), "/gifs/b.gif") == 0);
+    svc.release();
+}
+
+// A device that boots with its GIF service disabled loads the saved file into the released list's control, and enabling plays that file.
+TEST_CASE("a GIF service disabled at boot keeps its saved file, and enabling it plays that file") {
+    TempFs fs;
+    writeTwoGifs(fs);
+    mm::PictureService svc;
+    REQUIRE(svc.selectSourceByName("gif"));
+    svc.setEnabled(false);
+    svc.defineControls();
+    const mm::ControlDescriptor* file = fileControl(svc);
+    REQUIRE(file != nullptr);
+    CHECK(mm::applyControlValue(*file, "{\"file\":\"/gifs/b.gif\"}", "file", mm::ApplyPolicy::Clamp) == mm::ApplyResult::Ok);
+    svc.setEnabled(true);
+    svc.setShownForTest(true);
+    svc.applyState();
+    svc.prepare();
+    auto* gif = static_cast<mm::GifSource*>(svc.activeSourceForTest());
+    REQUIRE(gif != nullptr);
+    REQUIRE(gif->scannedFileCount() == 2);
+    CHECK(std::strcmp(gif->scannedFile(gif->fileIndex()), "/gifs/b.gif") == 0);
     svc.release();
 }
 
@@ -391,7 +457,7 @@ TEST_CASE("a folder full of other files hides no media file") {
     list.rescan(&isGifName, selected);
     CHECK(list.count() == 5);
     CHECK_FALSE(list.skipped());
-    list.release();
+    list.release(selected);
 }
 
 // A scan that runs out of memory for a folder's workspace has read part of the tree at most, so the list stays stale and the next open scans again.
@@ -412,7 +478,7 @@ TEST_CASE("a file scan cut short by memory stays stale, and the next scan fills 
     list.rescan(&isGifName, selected);
     CHECK(list.count() == 1);
     CHECK_FALSE(list.needsScan());
-    list.release();
+    list.release(selected);
 }
 
 // At a slow speed the clock holds a fraction of a media millisecond between ticks, and the wait to the next frame counts it: 9 ms at 10% is 0.9 ms played, so 1 ms of media is 1 ms of wall time away.

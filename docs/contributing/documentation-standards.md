@@ -134,7 +134,7 @@ Two scales below a page. **A module** has one reference card and one header (see
 
 **A plan is a working document, not testimony.** It may be edited or trimmed as it is built: whatever its PR or the docs already carry is duplication. A dated record of a past state, such as release notes or an inventory quoted from another project, stays as written.
 
-**A plan's name is its date and topic**, `Plan-<date> - <topic>.md`, and stays so while it is built. Its progress is its step markers, 🚧 in progress, 🧪 built with its test open, ✅ done, ⏳ not started, a dropped step (❌, ⏸) leaving the total; [plan_index](../../moondeck/MoonDeck.md#plan_index) counts them into `docs/work/index.md`. A plan is temporary, so only pages inside `docs/work/` link one.
+**A plan's name is its date and topic**, `Plan-<date> - <topic>.md`, and stays so while it is built. Its progress is its step markers, ⏳ not started, 🚧 in progress, 🧪 built with its test open, ✅ done, a dropped step (❌, ⏸) leaving the total; [plan_index](../../moondeck/MoonDeck.md#plan_index) counts them into `docs/work/index.md`. A plan is temporary, so only pages inside `docs/work/` link one.
 
 ## Writing
 

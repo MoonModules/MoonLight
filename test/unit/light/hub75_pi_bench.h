@@ -42,6 +42,7 @@ struct Hub75Bench {
         layer.setChannelsPerLight(3);
         layer.applyState();
         REQUIRE(source.allocate(lights, 3));
+        driver.setMaxCurrentForTest(0);   // a bench reads exact frames, not the current limit
         driver.setLayer(&layer);
         driver.setSourceBuffer(&source);
     }

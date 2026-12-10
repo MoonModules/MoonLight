@@ -141,7 +141,7 @@ public:
         return std::strcmp(name, "receivers") == 0 || std::strcmp(name, "lightsPerReceiver") == 0
                || std::strcmp(name, "protocol") == 0 || std::strcmp(name, "addressing") == 0
                || std::strcmp(name, "packet_gap") == 0   // starts or stops the send task
-               || isWindowControl(name) || isCorrectionControl(name);
+               || isLightsControl(name) || isCorrectionControl(name);
     }
 
     /// The mode the packets travel by, read through the protocol's own list.
@@ -231,6 +231,9 @@ public:
         const char* warn = nullptr;
         const char* err = assignCounts(mode() == Addressing::Unicast ? lightsPerReceiver : "", n, winLen, counts, 0, &warn);
         if (err) { stopSendTask(); nDest_ = 0; setStatus(err, Severity::Error); return; }
+        nrOfLightsType sent = 0;   // the receivers' lights, the first of the window, which a short lightsPerReceiver makes fewer than the window
+        for (uint8_t k = 0; k < n; k++) sent += counts[k];
+        applyCurrentLimit(sent);
 
         publishDestinations(dest, counts, n);
         prepareWarn_ = warn;
@@ -316,13 +319,16 @@ public:
             const uint8_t srcCh = sourceBuffer_->channelsPerLight();
             uint8_t* dst = corrected_.data();
             if (frameLayoutChanged()) corrected_.clear();   // once per profile change: a channel with no role sends 0
-            for (nrOfLightsType i = 0; i < nLights; i++) {
+            const nrOfLightsType lit = std::min(nLights, litLights());   // the current budget's lights; the rest are sent black
+            for (nrOfLightsType i = 0; i < lit; i++) {
                 // The source stride lets a wide light hand its motion channels through.
                 correction_.apply(src + (winStart + i) * srcCh, dst + i * outCh, srcCh);
             }
+            if (lit < nLights) std::memset(dst + static_cast<size_t>(lit) * outCh, 0, static_cast<size_t>(nLights - lit) * outCh);
             data = dst;
             totalBytes = static_cast<size_t>(nLights) * outCh;
         } else {
+            if (currentLimit() < 1.0f) return;   // raw bytes would pass the current budget: the frame waits for the corrected buffer
             // The same window as the corrected path, so a sliced sink sends only its lights.
             const uint8_t srcCh = sourceBuffer_->channelsPerLight();
             data = sourceBuffer_->data() + static_cast<size_t>(winStart) * srcCh;
@@ -593,6 +599,9 @@ private:
             setStatus("multicast blocked here: use unicast", Severity::Warning);
         } else if (prepareWarn_) {
             setStatus(prepareWarn_, Severity::Warning);
+        } else if (currentLimit() < 1.0f && !corrected_.data()) {
+            // The limited frame needs the corrected buffer and raw bytes would pass the budget, so frames pause until a rebuild allocates it.
+            setStatus("out of memory for the current-limited frame: sending paused", Severity::Error);
         } else {
             // What reached the wire this second, so a rate the receiver sees can be told from one the driver sends.
             const uint32_t spacing = packetSpacing_.load(std::memory_order_relaxed);
@@ -606,7 +615,7 @@ private:
                 mm::formatTo(statusBuf_, sizeof(statusBuf_), "%u fps, %u packets/s, %u each, a burst",
                              static_cast<unsigned>(framesLastSecond_), static_cast<unsigned>(packetsLastSecond_),
                              static_cast<unsigned>(packets));
-            setStatus(statusBuf_, Severity::Status);
+            showStatusLine(statusBuf_);
         }
     }
 

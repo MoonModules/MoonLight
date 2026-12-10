@@ -115,6 +115,17 @@ TEST_CASE("pins past the last whole light idle and the status says so") {
     CHECK(std::strstr(rig.d.status(), "idle") != nullptr);
 }
 
+// A PWM channel's current is set by its supply and its MOSFET, so the driver carries no budget: every light reaches full duty.
+TEST_CASE("a PWM light carries no current budget and drives every light to full duty") {
+    Rig rig("10,11,12,13,14,15,16,17,18", 3, kRGB, 3);
+    rig.d.setMaxCurrentForTest(9);   // a budget that would cap an LED strip
+    rig.d.applyState();
+    for (uint8_t i = 0; i < rig.d.controls().count(); i++) CHECK(std::strcmp(rig.d.controls()[i].name, "maxCurrent") != 0);
+    for (mm::nrOfLightsType i = 0; i < 3; i++) rig.light(i, 255, 255, 255);
+    rig.d.tick();
+    for (uint8_t out = 0; out < 9; out++) CHECK(rig.duty(out) == rig.d.maxDutyForTest());
+}
+
 // The chip has a fixed number of channels, and asking for more is an error rather than a silent truncation.
 TEST_CASE("more pins than the chip has channels is an error") {
     Rig rig("0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16", 5, kRGB, 3);

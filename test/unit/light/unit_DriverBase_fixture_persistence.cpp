@@ -74,11 +74,11 @@ std::string readDrivers(const char* root) {
 }
 }  // namespace
 
-// An older config saved the row number beside the name, and the number now points elsewhere: the name wins, on the wire as on the card.
+// The profile is saved by name, so a longer library that moves its row keeps the driver on it.
 TEST_CASE("A driver's fixture profile survives a reboot by name") {
     const std::string rootDir = mm::systemTempDir() + "/mm_fixture_by_name";
     const char* root = rootDir.c_str();
-    writeDrivers(root, R"("fixture":4,"fixtureRef":"GRBW")");   // row 4 of the built-in list is GBR
+    writeDrivers(root, R"("fixture":"GRBW")");
     CHECK(bootFixture(root, true) == kGrbw);
     CHECK(readDrivers(root).find(R"("fixture":"GRBW")") != std::string::npos);   // the name, never the row number
     CHECK(bootFixture(root) == kGrbw);
@@ -88,12 +88,12 @@ TEST_CASE("A driver's fixture profile survives a reboot by name") {
     std::filesystem::remove_all(root);
 }
 
-// A backup from before this release, restored on a running device, takes effect by name at once and saves the name.
-TEST_CASE("A restored older backup applies its fixture profile by name") {
+// A backup restored on a running device takes effect by name at once and saves the name.
+TEST_CASE("A restored backup applies its fixture profile by name") {
     const std::string rootDir = mm::systemTempDir() + "/mm_fixture_restore";
     const char* root = rootDir.c_str();
     writeDrivers(root, R"("fixture":"RGB")");
-    const char* backup = R"({"Drivers":{"$patch":"replace","enabled":true,"FixtureProfiles":{"type":"FixtureProfilesModule","enabled":true},"NetworkSend":{"type":"NetworkSendDriver","enabled":true,"fixture":4,"fixtureRef":"GRBW"}}})";
+    const char* backup = R"({"Drivers":{"$patch":"replace","enabled":true,"FixtureProfiles":{"type":"FixtureProfilesModule","enabled":true},"NetworkSend":{"type":"NetworkSendDriver","enabled":true,"fixture":"GRBW"}}})";
     CHECK(bootFixture(root, true, backup) == kGrbw);
     CHECK(readDrivers(root).find(R"("fixture":"GRBW")") != std::string::npos);
     CHECK(bootFixture(root) == kGrbw);

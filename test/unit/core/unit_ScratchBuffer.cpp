@@ -190,3 +190,20 @@ TEST_CASE("ScratchBuffer ensure refused by memory keeps the held block, trying t
     CHECK(o.buf[7] == 5);
     CHECK(o.dynamicBytes() == 12);
 }
+
+// A grow the reserve refuses keeps the held block whole, its bytes a fallback still, and a size already held needs no memory.
+TEST_CASE("ScratchBuffer grow refused by memory keeps the held block, and a smaller size still succeeds") {
+    struct CapGuard { ~CapGuard() { platform::setTestMaxAllocBlock(0); } } guard;
+    Owner o;
+    REQUIRE(o.buf.resize(8));
+    o.buf[7] = 5;
+    const uint8_t* held = o.buf.data();
+    platform::setTestMaxAllocBlock(1);   // every allocation refused
+    CHECK_FALSE(o.buf.grow(16));
+    CHECK(o.buf.data() == held);
+    CHECK(o.buf.count() == 8);
+    CHECK(o.buf[7] == 5);
+    CHECK(o.dynamicBytes() == 8);
+    CHECK(o.buf.grow(4));
+    CHECK(o.buf.data() == held);
+}

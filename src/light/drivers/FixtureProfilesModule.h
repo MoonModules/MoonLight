@@ -96,6 +96,13 @@ public:
         });
     }
 
+    /// Whether the profile is a DMX head, with motion or a dimmer channel: its own supply is sized for every channel at full, so no driver budgets its current.
+    bool profileOwnsSupply(uint32_t id) const {
+        return profileHasRole(id, [](ChannelRole r) {
+            return (r >= ChannelRole::Pan && r <= ChannelRole::Dimmer) || r >= ChannelRole::PanFine;
+        });
+    }
+
     /// Whether any of the profile's channels carries a role `wanted` accepts, the walk both role questions share.
     bool profileHasRole(uint32_t id, bool (*wanted)(ChannelRole)) const {
         const Profile* p = find(id);

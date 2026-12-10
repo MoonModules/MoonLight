@@ -163,6 +163,8 @@ public:
     virtual const char* warning() const MM_NONBLOCKING = 0;
     /// The lights in the layout's box while it runs: the length of the RGB frame show() takes, a size_t since a light type of 16 bits wraps at 65,536. It stays fixed from open() to close(), which the driver relies on to read it once.
     virtual size_t lights() const MM_NONBLOCKING = 0;
+    /// The scan rate of the drive it opened: one row in this many lit at a time, 1 where the output does not say, as if every row were lit.
+    virtual uint8_t scan() const { return 1; }
     /// Put one corrected RGB frame of lights() lights on the panel, lit at `brightness`.
     virtual void show(const uint8_t* rgb, uint8_t brightness) MM_NONBLOCKING = 0;
     /// Refresh the output's measured readouts, once a second while it runs.

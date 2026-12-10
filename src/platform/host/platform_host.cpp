@@ -2421,6 +2421,11 @@ int httpRequest(const char* method, const char* host, uint16_t port, const char*
                 const char* reqBody, uint32_t timeoutMs, char* body, size_t bodyLen) {
     if (body && bodyLen) body[0] = '\0';
     if (!method || !host || !path) return 0;
+    if (HttpFetchFn fn = testHttpFetch.load(std::memory_order_relaxed)) {   // a test answers instead of the network
+        char url[128];
+        std::snprintf(url, sizeof(url), "http://%s:%u%s", host, static_cast<unsigned>(port), path);
+        return fn(method, url, reqBody, body, bodyLen);
+    }
 
     // One budget shared by every phase, so the total cannot exceed the caller's timeout. The remainder is floored above zero (zero blocks forever) and tracked as elapsed time, which survives counter rollover.
     const uint32_t start = millis();
@@ -2919,22 +2924,34 @@ uint32_t pwmPhaseForTest(int channel) {
     return (channel >= 0 && channel < kHostPwmChannels) ? g_pwmChannels[channel].phase : 0;
 }
 
-// The symbol-based output on the host is accepted and counted, since refusing left that driver inert off device. The resolution is echoed so its timing arithmetic works on real numbers.
+// The host accepts symbol output with the resolution echoed, and allocates transmit memory as ESP-IDF does, n blocks from a free channel on, so a starving driver fails here too.
 namespace {
-struct HostRmt { uint32_t resolutionHz = 0; };
-HostRmt* hostRmt(void*& impl) {
-    if (!impl) impl = new HostRmt();
-    return static_cast<HostRmt*>(impl);
+struct HostRmt { uint32_t resolutionHz = 0; uint8_t first = 0; uint8_t blocks = 0; };
+bool g_rmtBlockUsed[rmtTxBlocks] = {};
+
+// The first channel whose `blocks` blocks are all free, or -1.
+int freeRmtRun(uint8_t blocks) {
+    for (uint8_t start = 0; start < rmtTxChannels && start + blocks <= rmtTxBlocks; start++) {
+        bool free = true;
+        for (uint8_t b = start; b < start + blocks; b++) free = free && !g_rmtBlockUsed[b];
+        if (free) return start;
+    }
+    return -1;
 }
 }  // namespace
 
 bool rmtWs2812Init(RmtWs2812Handle& h, uint8_t /*gpio*/, uint32_t resolutionHz,
-                   bool /*invert*/, uint8_t /*memBlocks*/) {
+                   bool /*invert*/, uint8_t memBlocks) {
     // A zero resolution would make the driver divide by zero, so refuse it rather than hand back an unusable channel.
-    if (resolutionHz == 0) return false;
-    hostRmt(h.impl)->resolutionHz = resolutionHz;
+    if (resolutionHz == 0 || h.impl) return false;
+    const uint8_t blocks = memBlocks ? memBlocks : 1;
+    const int start = freeRmtRun(blocks);
+    if (start < 0) return false;
+    for (uint8_t b = 0; b < blocks; b++) g_rmtBlockUsed[start + b] = true;
+    h.impl = new HostRmt{resolutionHz, static_cast<uint8_t>(start), blocks};
     return true;
 }
+
 uint32_t rmtWs2812Resolution(const RmtWs2812Handle& h) MM_NONBLOCKING {
     return h.impl ? static_cast<HostRmt*>(h.impl)->resolutionHz : 0;
 }
@@ -2948,7 +2965,10 @@ bool rmtWs2812SetBitTiming(RmtWs2812Handle& h, uint32_t /*sym0*/, uint32_t /*sym
 }
 bool rmtWs2812Wait(RmtWs2812Handle& /*h*/, uint32_t /*timeoutMs*/) { return true; }
 void rmtWs2812Deinit(RmtWs2812Handle& h) {
-    delete static_cast<HostRmt*>(h.impl);
+    if (auto* r = static_cast<HostRmt*>(h.impl)) {
+        for (uint8_t b = 0; b < r->blocks; b++) g_rmtBlockUsed[r->first + b] = false;
+        delete r;
+    }
     h.impl = nullptr;
 }
 RmtRefillStats rmtWs2812RefillStats(RmtWs2812Handle&) MM_NONBLOCKING { return {}; }   // no peripheral refills off-target
@@ -3105,10 +3125,20 @@ bool parlioWs2812Wait(ParlioWs2812Handle& /*h*/, uint8_t /*buffer*/, uint32_t /*
 uint32_t parlioWs2812LastTransmitUs(const ParlioWs2812Handle& /*h*/) { return 0; }
 void parlioWs2812Deinit(ParlioWs2812Handle& h) { freeHostBus(h.impl); }
 
-// The SPI bus on the same memory-backed bus: no silicon, but the driver runs and its sizing is pinned by tests.
+// The SPI bus on the same memory-backed bus: no silicon, but the driver runs and its sizing is pinned by tests. The host offers two SPI hosts, as an ESP32 does, so a driver past them fails as it would there.
+namespace {
+constexpr uint8_t kHostSpiHosts = 2;
+uint8_t g_spiHostsOpen = 0;   // the LED buses open on a host
+uint8_t g_spiHostsHeld = 0;   // the hosts a test holds for another user
+}  // namespace
+
+void setTestSpiHostsHeld(uint8_t hosts) { g_spiHostsHeld = hosts; }
+
 bool spiWs2812Init(SpiWs2812Handle& h, const uint16_t* /*dataPins*/, uint8_t laneCount, uint32_t /*clockHz*/,
                    size_t bufferBytes, bool wantSecondBuffer) {
     if (bufferBytes == 0 || !spiLanesFit(laneCount)) return false;
+    if (!h.impl && g_spiHostsOpen + g_spiHostsHeld >= kHostSpiHosts) return false;   // every host taken
+    if (!h.impl) g_spiHostsOpen++;
     return hostBus(h.impl)->init(bufferBytes, wantSecondBuffer);
 }
 uint8_t* spiWs2812Buffer(const SpiWs2812Handle& h, uint8_t buffer) {
@@ -3123,7 +3153,10 @@ bool spiWs2812Transmit(SpiWs2812Handle& h, uint8_t buffer, size_t bytes) {
 }
 bool spiWs2812Wait(SpiWs2812Handle& /*h*/, uint8_t /*buffer*/, uint32_t /*timeoutMs*/) { return true; }
 uint32_t spiWs2812LastTransmitUs(const SpiWs2812Handle& /*h*/) { return 0; }
-void spiWs2812Deinit(SpiWs2812Handle& h) { freeHostBus(h.impl); }
+void spiWs2812Deinit(SpiWs2812Handle& h) {
+    if (h.impl) g_spiHostsOpen--;
+    freeHostBus(h.impl);
+}
 
 // The GPIO-DMA bus on the same memory-backed bus: one buffer, as the Teensy's.
 bool gpioDmaWs2812Init(GpioDmaWs2812Handle& h, const uint16_t* /*dataPins*/, uint8_t /*laneCount*/,

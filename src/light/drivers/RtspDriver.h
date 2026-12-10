@@ -48,6 +48,8 @@ namespace mm {
 /// **Transport.** A player asking for interleaved TCP is refused by code, since this server speaks UDP only.
 class RtspDriver : public DriverBase {
 public:
+    /// A stream is pictures on the network, so its card carries no current budget.
+    bool limitsCurrent() const override { return false; }
     /// A destroyed driver releases the encoder, since nothing else can: a claim outliving its owner would refuse every later driver.
     ~RtspDriver() override { platform::encoderRelease(this); }
 

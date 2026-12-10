@@ -23,7 +23,7 @@ processes:
         given: [{ input: platform, in: [macOS, Linux] }]
         when: { run: { command: "git clone --depth 1 --recursive --shallow-submodules --branch <PINNED_IDF_VERSION> https://github.com/espressif/esp-idf.git ~/esp/esp-idf" } }
         detail: |
-          It takes about 2 GB, where the scripts look first. The tag is `PINNED_IDF_VERSION` in `moondeck/build/build_esp32.py`; setup moves a checkout that drifted from it.
+          It takes about 2 GB, where the scripts look first. The tag is `PINNED_IDF_VERSION` in `moondeck/build/idf_env.py`; setup moves a checkout that drifted from it.
       - id: long-paths
         say: Turn on Git's long paths.
         given: [{ input: platform, equals: Windows }]
@@ -35,7 +35,7 @@ processes:
         given: [{ input: platform, equals: Windows }]
         when: { run: { command: "git clone --depth 1 --recursive --shallow-submodules --branch <PINNED_IDF_VERSION> https://github.com/espressif/esp-idf.git \"$env:USERPROFILE\\esp\\esp-idf\"" } }
         detail: |
-          The tag is `PINNED_IDF_VERSION` in `moondeck/build/build_esp32.py`.
+          The tag is `PINNED_IDF_VERSION` in `moondeck/build/idf_env.py`.
       - id: setup
         say: Set up the IDF's environment and toolchains.
         when: { run: { script: moondeck/build/setup_esp_idf.py } }

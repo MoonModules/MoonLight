@@ -73,6 +73,7 @@ private:
 // A ParallelLedDriver subclass that exposes the protected lane-math internals a test needs (physPins_, encodeRows), keeping the production class's public surface narrow, as unit_MultiPinLedDriver.cpp's `Expose` does.
 class MockShiftDriver : public mm::ParallelLedDriver {
 public:
+    MockShiftDriver() { setMaxCurrentForTest(0); }   // these tests read exact wire bytes, not the current limit
     // The streaming ring encodes one SLICE at a time into the small buffer the DMA reads next, which is sound only if a sliced encode is byte-identical to the whole-frame encode; this exposes the encoder to pin that.
     template <class Slot>
     void encodeSliceForTest(uint8_t outCh, uint8_t* dst, mm::nrOfLightsType first,
@@ -156,6 +157,45 @@ TEST_CASE("shift register: direct mode still drives one strand per pin") {
     CHECK(d.physPinsForTest() == 4);
     CHECK(d.laneCount() == 4);           // no fan-out
     CHECK(d.maxLaneLights() == 256);
+}
+
+// The budget counts every lane's lights together, and its line takes the resting status's place.
+TEST_CASE("ParallelLedDriver applies its current budget over all its lanes and shows the lights it carries") {
+    MockShiftDriver d;
+    MockPeripheral peripheral;
+    mm::Buffer src;
+    mm::Correction corr;
+    d.setMaxCurrentForTest(300);   // 256 lights idle at 256 mA, which leaves 44: seven lights at a tenth of 60 mA
+    wire(d, peripheral, src, corr, 4 * 64, "1,2,3,4", /*shiftOn=*/false, /*latch=*/-1);
+    CHECK(d.currentLimit() == doctest::Approx(0.1f));
+    CHECK(d.litLights() == 7);
+    REQUIRE(d.status() != nullptr);
+    CHECK(std::strstr(d.status(), "7 of 256 lights lit") != nullptr);
+}
+
+// The wire carries the budget: the lights it carries go out corrected, every light past them black, on every lane.
+TEST_CASE("ParallelLedDriver sends the lights its budget carries and black past them") {
+    MockShiftDriver d;
+    MockPeripheral peripheral;
+    mm::Buffer src;
+    mm::Correction corr;
+    d.setMaxCurrentForTest(300);   // seven of 256 lights lit, as above
+    wire(d, peripheral, src, corr, 4 * 64, "1,2,3,4", /*shiftOn=*/false, /*latch=*/-1);
+    REQUIRE(d.litLights() == 7);
+    const size_t bytes = d.frameBytes();
+    const auto encode = [&] {
+        std::vector<uint8_t> out(bytes, 0);
+        d.encodeSliceForTest<uint8_t>(3, out.data(), 0, 0, /*closeFrame=*/true);
+        return out;
+    };
+    std::memset(src.data(), 0, static_cast<size_t>(src.count()) * 3);
+    const std::vector<uint8_t> dark = encode();
+    std::memset(src.data(), 255, static_cast<size_t>(src.count()) * 3);
+    const std::vector<uint8_t> white = encode();
+    std::memset(src.data() + 7 * 3, 0, static_cast<size_t>(src.count() - 7) * 3);
+    const std::vector<uint8_t> firstSeven = encode();
+    CHECK(white == firstSeven);   // the lights past the seventh go out black whatever the effect drew
+    CHECK(white != dark);         // and the seven carry their color
 }
 
 // The x8 fan-out multiplies the frame, but extra STRANDS are free (they ride the bus width): 15x256 and 48x256 lights cost the SAME DMA frame, the fact the memory model rests on.

@@ -6,7 +6,7 @@
 #include "light/util/light_types.h"  // lengthType, nrOfLightsType
 #include "core/util/BinaryBroadcaster.h"
 #include "platform/platform_clock.h"   // millis
-#include "platform/platform_heap.h"   // alloc, free, maxAllocBlock
+#include "platform/platform_heap.h"   // maxAllocBlock
 
 #include <algorithm>  // min over the three axes
 #include <atomic>  // the asked offset crosses from the transport thread
@@ -148,7 +148,7 @@ public:
             const nrOfLightsType capPts = maxPreviewPoints();
             const size_t maxPts = finest < capPts ? finest : capPts;
             // Sized to this geometry, so a layout that shrank returns what a larger one grew.
-            if (stagingCap_ > maxPts * 3u) freeStaging();
+            if (staging_.bytes() > maxPts * 3u) freeStaging();
             ensureStaging(maxPts * 3u);
         }
         buildPositionCache();
@@ -271,7 +271,7 @@ public:
         cacheStride_ = 1;
         keptIdxAllocFailed_ = false;
         for (auto& k : keptAtLevel_) k = 0;
-        if (!layer_ || !layer_->layouts() || identityMapped()) { freeKeptIndex(); publishHeapBytes(); return; }
+        if (!layer_ || !layer_->layouts() || identityMapped()) { freeKeptIndex(); return; }
         Layouts* layouts = layer_->layouts();
         // A gap is a real preview position, drawn dark, so it counts like any other light.
         nrOfLightsType perLevel[kLevels] = {};
@@ -291,17 +291,14 @@ public:
         if (keptIdxCap_ != need) {
             // Sized to exactly this geometry, so a layout that shrank returns what a larger one grew.
             freeKeptIndex();
-            keptIdx_ = static_cast<nrOfLightsType*>(platform::alloc(static_cast<size_t>(need) * sizeof(nrOfLightsType)));
-            keptPos_ = static_cast<uint16_t*>(platform::alloc(static_cast<size_t>(need) * kPosBytes));
-            if (keptIdx_ && keptPos_) keptIdxCap_ = need;
+            if (keptIdx_.resize(need) && keptPos_.resize(static_cast<size_t>(need) * 3)) keptIdxCap_ = need;
             else freeKeptIndex();
-            publishHeapBytes();
         }
         keptIdxAllocFailed_ = keptIdxCap_ < need;
         if (keptIdxAllocFailed_) return;
         // A slot a disagreeing second walk leaves unfilled sends the origin and draws dark, not stale heap bytes.
-        std::fill(keptIdx_, keptIdx_ + need, std::numeric_limits<nrOfLightsType>::max());
-        std::fill(keptPos_, keptPos_ + static_cast<size_t>(need) * 3, uint16_t{0});
+        std::fill(keptIdx_.data(), keptIdx_.data() + need, std::numeric_limits<nrOfLightsType>::max());
+        std::fill(keptPos_.data(), keptPos_.data() + static_cast<size_t>(need) * 3, uint16_t{0});
         // Each level's bucket starts where the coarser ones end and bounds its fill, so a second walk that places differently (a script drawing at random) stays inside; within a level the lights keep their wiring order.
         struct FillCtx { PreviewDriver* self; nrOfLightsType at[kLevels]; nrOfLightsType end[kLevels]; int finest; };
         FillCtx fc{this, {}, {}, finest};
@@ -312,7 +309,7 @@ public:
             const int l = levelOf(x, y, z);
             if (l < p->finest || p->at[l] == p->end[l]) return;
             const nrOfLightsType k = p->at[l]++;
-            uint16_t* pos = p->self->keptPos_ + static_cast<size_t>(k) * 3;
+            uint16_t* pos = p->self->keptPos_.data() + static_cast<size_t>(k) * 3;
             pos[0] = static_cast<uint16_t>(x);
             pos[1] = static_cast<uint16_t>(y);
             pos[2] = static_cast<uint16_t>(z);
@@ -342,8 +339,8 @@ public:
         writeChunkHeader(h, count, identity, indexes, offset, total);
         // The cache as it is, little-endian on every target: positions, or the driver indexes the frame gather reads.
         if (!count) return broadcaster_->sendBufferedFrame(h, sizeof(h), nullptr, 0);
-        if (indexes) return broadcaster_->sendBufferedFrame(h, sizeof(h), reinterpret_cast<const uint8_t*>(keptIdx_ + offset), static_cast<size_t>(count) * sizeof(nrOfLightsType));
-        return broadcaster_->sendBufferedFrame(h, sizeof(h), reinterpret_cast<const uint8_t*>(keptPos_ + static_cast<size_t>(offset) * 3), static_cast<size_t>(count) * kPosBytes);
+        if (indexes) return broadcaster_->sendBufferedFrame(h, sizeof(h), reinterpret_cast<const uint8_t*>(keptIdx_.data() + offset), static_cast<size_t>(count) * sizeof(nrOfLightsType));
+        return broadcaster_->sendBufferedFrame(h, sizeof(h), reinterpret_cast<const uint8_t*>(keptPos_.data() + static_cast<size_t>(offset) * 3), static_cast<size_t>(count) * kPosBytes);
     }
 
     /// The 0x03 header for a chunk of `count` entries of the list from `offset`, of `total`.
@@ -395,7 +392,7 @@ public:
         // In the COORD TABLE's order, or a mapped layout pairs each beam with a different fixture.
         const size_t bodyBytes = static_cast<size_t>(coordCount_) * 2;
         // Staging is sized for RGB at the table build and aim needs less, so a miss bails rather than overruns.
-        if (!staging_ || stagingCap_ < bodyBytes) return false;
+        if (staging_.bytes() < bodyBytes) return false;
         const nrOfLightsType s = previewStride_;
         struct AimCtx {
             uint8_t* out; size_t at; const uint8_t* src; nrOfLightsType n; uint8_t cpl;
@@ -408,7 +405,7 @@ public:
                                 ? px[tiltOff] : 128;
             }
         };
-        AimCtx aim{staging_, 0, src, n, cpl, fc.pan, fc.tilt};
+        AimCtx aim{staging_.data(), 0, src, n, cpl, fc.pan, fc.tilt};
         if (identityMapped()) {
             const lengthType W = layer_->physicalWidth(), H = layer_->physicalHeight();
             const lengthType az = layer_->physicalDepth() > 0 ? layer_->physicalDepth() : 1;
@@ -421,7 +418,7 @@ public:
         } else {
             for (nrOfLightsType k = 0; k < coordCount_; k++) aim.emit(keptIdx_[k]);
         }
-        return broadcaster_->sendBufferedFrame(header, sizeof(header), staging_, aim.at);
+        return broadcaster_->sendBufferedFrame(header, sizeof(header), staging_.data(), aim.at);
     }
 
     /// Stream one color frame, gathered into staging in the coord table's order.
@@ -456,7 +453,7 @@ public:
 
         // Gathered into staging, in the coord table's exact subset and order, or the browser drops it.
         const size_t bodyBytes = static_cast<size_t>(sendCount) * 3;
-        if (!staging_ || stagingCap_ < bodyBytes) return false;   // alloc miss: skip, lossy channel
+        if (staging_.bytes() < bodyBytes) return false;   // alloc miss: skip, lossy channel
         struct ColCtx {
             uint8_t* out; size_t at; const uint8_t* src; nrOfLightsType n; uint8_t cpl;
             void emit(nrOfLightsType idx) {
@@ -466,7 +463,7 @@ public:
                 out[at++] = (px && cpl >= 3) ? px[2] : 0;
             }
         };
-        ColCtx col{staging_, 0, src, n, cpl};
+        ColCtx col{staging_.data(), 0, src, n, cpl};
         if (identityMapped()) {
             const lengthType W = layer_->physicalWidth(), H = layer_->physicalHeight();
             const lengthType az = layer_->physicalDepth() > 0 ? layer_->physicalDepth() : 1;
@@ -481,7 +478,7 @@ public:
             // The position cache's prefix for this stride, in the table's order.
             for (nrOfLightsType k = 0; k < coordCount_; k++) col.emit(keptIdx_[k]);
         }
-        const bool ok = broadcaster_->sendBufferedFrame(header, sizeof(header), staging_, col.at);
+        const bool ok = broadcaster_->sendBufferedFrame(header, sizeof(header), staging_.data(), col.at);
         if (ok) dropsSinceLast_ = 0;
         return ok;
     }
@@ -492,31 +489,21 @@ private:
         if (broadcaster_) broadcaster_->cancelBufferedSend();
         freeKeptIndex();
         freeStaging();
-        publishHeapBytes();
     }
 
-    /// Free the non-grid index cache, which the next geometry's cache walk regrows at its own size; the caller publishes the readout.
+    /// Free the non-grid index cache, which the next geometry's cache walk regrows at its own size.
     void freeKeptIndex() {
-        if (keptIdx_) { platform::free(keptIdx_); keptIdx_ = nullptr; keptIdxCap_ = 0; keptCount_ = 0; }
-        if (keptPos_) { platform::free(keptPos_); keptPos_ = nullptr; }
+        keptIdx_.resize(0);
+        keptPos_.resize(0);
+        keptIdxCap_ = 0;
+        keptCount_ = 0;
     }
 
-    /// Free the staging buffer, which the next table regrows at its own size; the caller publishes the readout.
-    void freeStaging() {
-        if (staging_) { platform::free(staging_); staging_ = nullptr; stagingCap_ = 0; }
-    }
+    /// Free the staging buffer, which the next table regrows at its own size.
+    void freeStaging() { staging_.resize(0); }
 
-    /// Grow the one stable staging buffer the resumable drain reads across transport ticks.
-    bool ensureStaging(size_t bytes) {
-        if (stagingCap_ >= bytes) return staging_ != nullptr;
-        auto* grown = static_cast<uint8_t*>(platform::alloc(bytes));
-        if (!grown) return false;
-        if (staging_) platform::free(staging_);
-        staging_ = grown;
-        stagingCap_ = bytes;
-        publishHeapBytes();
-        return true;
-    }
+    /// Grow the one stable staging buffer the resumable drain reads across transport ticks, keeping the old one when memory refuses, so a coarser frame still fits it.
+    bool ensureStaging(size_t bytes) { return staging_.grow(bytes); }
 
     /// Publish who is watching and at the stride served, or warn when the index cache could not fit.
     void refreshStatus() {
@@ -546,22 +533,13 @@ private:
     nrOfLightsType lastShownStride_ = 0;
     char statusBuf_[40]{};
     bool keptIdxAllocFailed_ = false;     ///< a mapped layout's position cache could not allocate, so the preview stays empty
-    nrOfLightsType* keptIdx_ = nullptr;   ///< sparse layouts: kept lights' buffer indices, coord-table order
+    ScratchBuffer<nrOfLightsType> keptIdx_{*this};   ///< sparse layouts: kept lights' buffer indices, coord-table order
     nrOfLightsType keptIdxCap_ = 0, keptCount_ = 0;
     static constexpr int kLevels = 7;                       ///< strides 1 to 64, the browser's powers of two
     nrOfLightsType keptAtLevel_[kLevels] = {};              ///< the cache prefix a stride of 2^l keeps
     nrOfLightsType cacheStride_ = 1;                        ///< the finest stride memory let the cache hold
     /// Each kept light's real (x,y,z): the table's body, so a table never re-walks placeLights.
-    uint16_t* keptPos_ = nullptr;
-
-protected:
-    /// This driver's heap: the base scratch plus the kept-index cache, for the memory readout.
-    HeapBytes driverHeapBytes() const override {
-        return DriverBase::driverHeapBytes()
-             + heapOf(keptIdx_, static_cast<size_t>(keptIdxCap_) * sizeof(nrOfLightsType))
-             + heapOf(keptPos_, static_cast<size_t>(keptIdxCap_) * kPosBytes)
-             + heapOf(staging_, stagingCap_);
-    }
+    ScratchBuffer<uint16_t> keptPos_{*this};
 
 private:
 
@@ -591,8 +569,7 @@ private:
     bool aimTurn_ = false;          ///< alternates color/aim so each gets its own send slot
     bool tableInFlight_ = false;    ///< the send in flight is a table the client asked for, so a frame it delays is no drop
     bool chunkSinceFrame_ = false;  ///< a chunk went since the last frame slot, so the next chunk waits for one
-    uint8_t* staging_ = nullptr;           ///< stable body for gathered frames (see ensureStaging)
-    size_t stagingCap_ = 0;
+    ScratchBuffer<uint8_t> staging_{*this};   ///< stable body for gathered frames (see ensureStaging)
     nrOfLightsType coordCount_ = 0;        ///< lights the served stride keeps = the 0x02 count
     nrOfLightsType previewStride_ = 1;     ///< wire field: the lattice/downscale factor (1 = full res)
     uint16_t bx_ = 0, by_ = 0, bz_ = 0;   ///< the largest coordinate on each axis

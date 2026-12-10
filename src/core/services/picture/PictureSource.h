@@ -61,8 +61,8 @@ public:
 /// Each source is constructed in-place inside the service's inline storage (`kMaxInlineBytes`), so switching sources or disabling the service releases all transient buffers cleanly.
 class PictureSource {
 public:
-    /// Inline storage ceiling in bytes for any registered PictureSource subclass.
-    static constexpr size_t kMaxInlineBytes = 512;
+    /// Inline storage ceiling in bytes for any registered PictureSource subclass: the video source, its file list's kept path included, takes 600 on a 64-bit host.
+    static constexpr size_t kMaxInlineBytes = 640;
 
     /// Virtual destructor for in-place source cleanup.
     virtual ~PictureSource() = default;

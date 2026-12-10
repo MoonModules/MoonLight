@@ -7,6 +7,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <utility>
 
 namespace mm {
 
@@ -69,7 +70,7 @@ public:
 
     /// Publish the line, the motion, the font and the color.
     void defineControls() override {
-        if (!fontsScanned_ || !names_) refreshFonts();
+        if (!fontsScanned_) refreshFonts();
         controls_.addTextArea("text", text_, sizeof(text_));
         controls_.addControl("ampm", ampm);
         controls_.addControl("scroll", scroll);
@@ -90,20 +91,18 @@ public:
     /// Open the face the menu names.
     void prepare() override { loadFace(); }
 
-    /// The name table and a loaded file are scratch, freed by the base. The scan runs again on the next prepare.
+    /// A loaded file is scratch, freed by the base. The font names stay, since the `font` menu points at them for as long as the effect exists.
     void release() override {
-        fontsScanned_ = false;
-        fileCount_ = 0;
         face_ = {};
         EffectBase::release();
     }
 
-    /// A font added or removed joins the menu. Any other file leaves it.
+    /// A font added or removed joins the menu. Any other file leaves it. A released effect loads its face at its next prepare.
     void onFileChanged(const char* path) override {
         if (!inFontDir(path)) return;
         fontsScanned_ = false;
         refreshFonts();
-        loadFace();
+        if (effectivelyEnabled()) loadFace();
         rebuildControls();
     }
 
@@ -224,11 +223,16 @@ private:
 
     /// Open the menu's face. A file that will not open draws the 4x6 face and says so.
     void loadFace() {
-        if (!fontsScanned_ || !names_) refreshFonts();
+        if (!fontsScanned_) refreshFonts();
         face_ = {};
-        if (font == 0) { clearStatus(); return; }
-        if (openFile(static_cast<uint8_t>(font - 1))) { clearStatus(); return; }
+        if (font == 0 || openFile(static_cast<uint8_t>(font - 1))) { showSkipped(); return; }
         setStatus("custom font is missing or is not a .wbf file");
+    }
+
+    /// A clear status, or the warning that the last scan left fonts out of the menu.
+    void showSkipped() {
+        if (fontsSkipped_) setStatus("some fonts left out: the menu holds 32 names under 64 characters, 1,024 bytes of names in all", Severity::Warning);
+        else clearStatus();
     }
 
     /// True when `path` is the font folder or a file inside it.
@@ -239,34 +243,43 @@ private:
         return path[n] == '\0' || path[n] == '/';
     }
 
-    /// Keep a `.wbf` name that fits the menu.
-    void takeFile(const char* name) {
-        if (!name || fileCount_ >= kMaxFiles || !names_) return;
+    /// Whether `name` is a `.wbf` file whose name fits a menu row.
+    static bool isFontName(const char* name) {
+        if (!name) return false;
         const size_t n = std::strlen(name);
-        if (n < 5 || n >= kNameCap) return;
-        if (std::strcmp(name + n - 4, ".wbf") != 0) return;
-        for (uint8_t i = 0; i < fileCount_; ++i)
-            if (std::strcmp(fileName(i), name) == 0) return;
-        std::memcpy(fileName(fileCount_), name, n);
-        fileName(fileCount_)[n] = '\0';
-        ++fileCount_;
+        return n >= 5 && n < kNameCap && std::strcmp(name + n - 4, ".wbf") == 0;
     }
 
-    /// Alphabetical, so the menu does not jump when the directory is listed in another order.
+    /// Keep a `.wbf` name that fits the menu, appended to the name pool while the pool has room; one that does not fit marks the scan as skipping. The selected font's row and bytes stay held until the listing reaches it.
+    void takeFile(const char* name) {
+        const size_t n = name ? std::strlen(name) : 0;
+        if (n < 4 || std::strcmp(name + n - 4, ".wbf") != 0) return;
+        for (uint8_t i = 0; i < fileCount_; ++i)
+            if (std::strcmp(fileName(i), name) == 0) return;
+        if (heldName_ && std::strcmp(name, heldName_) == 0) heldName_ = nullptr;
+        if (!isFontName(name) || !hasRoom(n)) { fontsSkipped_ = true; return; }
+        char* at = pool_ + poolUsed_;
+        std::memcpy(at, name, n + 1);
+        poolUsed_ = static_cast<uint16_t>(poolUsed_ + n + 1);
+        options_[1 + fileCount_++] = at;
+    }
+
+    /// Whether the menu has a row and the pool the bytes for a name of `n` characters, beside the room the selected font holds.
+    bool hasRoom(size_t n) const {
+        const size_t held = heldName_ ? std::strlen(heldName_) + 1 : 0;
+        return fileCount_ + (held ? 1 : 0) < kMaxFiles && poolUsed_ + n + 1 + held <= sizeof(pool_);
+    }
+
+    /// Alphabetical, so the menu does not jump when the directory is listed in another order: the menu's pointers sort, the names stay put.
     void sortFiles() {
         for (uint8_t i = 1; i < fileCount_; ++i)
-            for (uint8_t j = i; j > 0 && std::strcmp(fileName(j), fileName(j - 1)) < 0; --j) {
-                char tmp[kNameCap];
-                std::memcpy(tmp, fileName(j), kNameCap);
-                std::memcpy(fileName(j), fileName(j - 1), kNameCap);
-                std::memcpy(fileName(j - 1), tmp, kNameCap);
-            }
+            for (uint8_t j = i; j > 0 && std::strcmp(fileName(j), fileName(j - 1)) < 0; --j)
+                std::swap(options_[1 + j], options_[j]);
     }
 
     /// 4x6, then the files. The pointers stay valid until the next scan.
     void publishOptions() {
         options_[0] = "4x6";
-        for (uint8_t i = 0; i < fileCount_; ++i) options_[1 + i] = fileName(i);
         optionCount_ = static_cast<uint8_t>(1 + fileCount_);
     }
 
@@ -288,21 +301,25 @@ private:
         if (font >= optionCount_) font = 0;
     }
 
+    /// List `/fonts` into an empty menu, holding room for `held`, the selected font's name, until the listing reaches it.
+    void listFonts(const char* held) {
+        fileCount_ = 0;
+        poolUsed_ = 0;
+        fontsSkipped_ = false;
+        heldName_ = held;
+        platform::fsList(kFontDir, [](const char* name, bool isDir, uint32_t, void* user) {
+            if (!isDir) static_cast<TextEffect*>(user)->takeFile(name);
+        }, this);
+    }
+
     /// List `/fonts` and keep the current choice on the same name.
     void refreshFonts() {
         char keep[kNameCap] = {};
         remember(keep, sizeof(keep));
-        fileCount_ = 0;
-        if (!names_.resize(static_cast<size_t>(kMaxFiles) * kNameCap)) {
-            setStatus("out of memory for the font list");
-            publishOptions();
-            fontsScanned_ = true;
-            return;
-        }
-        std::memset(names_.data(), 0, names_.bytes());
-        platform::fsList(kFontDir, [](const char* name, bool isDir, uint32_t, void* user) {
-            if (!isDir) static_cast<TextEffect*>(user)->takeFile(name);
-        }, this);
+        listFonts(font > 0 && isFontName(keep) ? keep : nullptr);
+        // A selected font missing from the listing was deleted: its held room left names out, so the listing runs again with that room free.
+        if (heldName_ && fontsSkipped_) listFonts(nullptr);
+        heldName_ = nullptr;
         sortFiles();
         publishOptions();
         bindChoice(keep);
@@ -408,26 +425,28 @@ private:
 
     /// Uploaded and downloaded faces live here, a folder of its own beside the scripts.
     static constexpr char kFontDir[] = "/fonts";
-    /// How many file rows the menu holds.
+    /// How many file rows the menu holds: the release offers 24 fonts.
     static constexpr uint8_t kMaxFiles = 32;
-    /// Bytes kept for one file name, including the terminator.
+    /// The longest file name a menu row takes, including the terminator.
     static constexpr uint8_t kNameCap = 64;
 
-    /// One stored file name. Valid while `names_` holds the scan.
-    char* fileName(uint8_t i) { return names_.data() + static_cast<size_t>(i) * kNameCap; }
-    /// One stored file name, for a const menu read.
-    const char* fileName(uint8_t i) const { return names_.data() + static_cast<size_t>(i) * kNameCap; }
+    /// One stored file name, the menu's row after 4x6. Valid until the next scan.
+    const char* fileName(uint8_t i) const { return options_[1 + i]; }
 
     Civil pinned_{};
     bool usePin_ = false;
     bool fontsScanned_ = false;
+    bool fontsSkipped_ = false;   ///< the last scan met a font the menu cannot hold
+    const char* heldName_ = nullptr;   ///< during a scan, the selected font's name, whose room is held until the listing reaches it
     uint8_t fileCount_ = 0;
     uint8_t optionCount_ = 0;
     const char* options_[1 + kMaxFiles] = {};
+    /// The `font` menu's names end to end, a string table in a member array as control-backed storage is, since the menu points at them while the effect is released too: the release's 24 fonts take about 600 bytes.
+    char pool_[1024] = {};
+    uint16_t poolUsed_ = 0;
     Face src_{};
     Palette framePal_{};
     wbf::Font face_{};
-    ScratchBuffer<char> names_{*this};
     ScratchBuffer<uint8_t> file_{*this};
 };
 

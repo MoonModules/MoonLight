@@ -20,11 +20,11 @@ Every driver runs `Correction::apply` on every light, even when the correction c
 The hottest-path rule says that case is a copy: `Correction` knows at rebuild whether it is the identity, and a driver that sends its buffer whole (Network Send, the panel cards) copies the layer's bytes instead of looking each one up.
 The default CIE curve is not the identity at 255, so the skip applies only with the linear curve. It applies to every driver once the sender already sends the output's byte order; network and panel drivers then send one copy, while LED strips still encode bits but drop the per-byte lookup and reordering.
 
-### Stop reading fixtureRef after the release that follows 2026-10-05
+### A contract test caps every current-limited driver (2026-12-10)
 
-Kind: Restructure · Trigger: the release after 2026-10-05 · [Card](https://github.com/users/MoonModules/projects/5?pane=issue&itemId=287077925)
+Kind: Restructure · [Card](https://github.com/users/MoonModules/projects/5?pane=issue&itemId=335676184)
 
-- **Stop reading `fixtureRef` after the release that follows 2026-10-05.** A driver saves its profile's name in `fixture` since then, and `DriverBase` still reads the hidden `fixtureRef` an older config saved beside a row number. With the next release out, remove the control and `DriverBase::adoptLegacyName` with its two calls, and add a `migrate.js` entry mapping `fixtureRef` onto `fixture` so an older backup still restores.
+From the PR #289 pre-merge review. Each LED driver adopts the current limit at five places: applyCurrentLimit, the litLights() clip, isLightsControl, the status line and the raw-fallback guard; a new driver that misses one bypasses the cap silently. One contract case gives every driver whose limitsCurrent() is true a white frame under a small budget and asserts the bytes it sends stay within the table's limit, and the lights past the lit count black.
 
 ## GpioDmaPeripheral
 
@@ -95,6 +95,12 @@ Our `Hub75Geometry::rowsPerScan()` handles a panel driving more than two rows pe
 Kind: Restructure · [Card](https://github.com/users/MoonModules/projects/5?pane=issue&itemId=287078467)
 
 `HueDriver::ensureNameBuffers()` / `freeNameBuffers()` is the alloc-in-build / free-in-release / null-guard bundle that `ScratchBuffer` absorbs — and it does **no** `dynamicBytes` accounting, so the module's memory readout under-reports its Hue-light name buffers. It was skipped in the ScratchBuffer migration (its buffers are `char[]` name tables, not the grid-sized state the sweep targeted). Now that `DriverBase::release()` chains to `MoonModule::release()` (fixed on PR #43), a `ScratchBuffer` member here would free correctly on disable and self-report its bytes. Mechanical, one-file, behaviour-preserving. Flagged by the 👾 Reviewer on PR #43.
+
+### Hue: check whether the bridge sends chunked bodies, and read them if so (2026-12-09)
+
+Kind: Investigation · [Card](https://github.com/users/MoonModules/projects/5?pane=issue&itemId=335641130)
+
+From the PR #289 review. platform::httpRequest asks for HTTP/1.1 and does not undo Transfer-Encoding: chunked (platform_esp32.cpp and platform_host.cpp take the body after the blank line). If the Hue bridge chunks its /lights and /groups answers, bodyLooksComplete fails at every size, the fetch grows to kLightsBufMax, and json::forEachMember reads the hex size line as no object: zero lights and rooms. The old strchr scan tolerated the size lines. Check with the bridge on: curl -i --http1.1 http://<bridge>/api/<key>/lights | head -12. If chunked, the textbook fix is in the platform layer: request HTTP/1.0, which a server never answers chunked (RFC 9112), one line per platform and every HTTP caller with it; or de-chunk in httpRequest (RFC 9112 section 7.1).
 
 ## MoonI80Peripheral
 
@@ -286,6 +292,28 @@ What it costs:
 - The gateware is built per panel layout.
 - The protocol is one author's, copied by hand between his server and firmware, not a specification.
 
+### PanelCard budgets a plain grid of stacked panels at half its scan load (2026-12-10)
+
+Kind: Bug · [Card](https://github.com/users/MoonModules/projects/5?pane=issue&itemId=336357549)
+
+PanelCard's current budget takes the scan from the layout's recorded panels: `load()` is 2 / the first panel's rows. A layout without panel markers, such as a plain grid, records one panel the size of the whole layout, so two stacked 128x64 panels on a 128x128 grid read as one 128-row panel at 1/64, where each real panel scans at 1/32. The budget then allows about twice the current (CodeRabbit on PR #289, 2026-12-10).
+
+Today the docs say a wall of several panels is built from a Panel or Panels layout, which marks each panel.
+
+Options:
+- A `scan` control on PanelCard that mirrors the receiving card's own setting (LEDVision), the one place the scan is known.
+- A status on a wall with no panel markers saying the budget cannot know its scan.
+
+Treating every light as lit when the layout has no markers is safe but dims a large wall to near dark.
+
+## ParallelLedDriver
+
+### ParallelLed: split reinit and parseConfig, the loopback self-test in its own file (2026-12-09)
+
+Kind: Restructure · [Card](https://github.com/users/MoonModules/projects/5?pane=issue&itemId=335575588)
+
+From the PR #289 review: reinit() runs ~150 lines and parseConfig() ~73 in a 1,327-line ParallelLedDriver.h. Split each into named steps and move the loopback self-test into its own file. Not a bug: a restructure. Host tests cover the ring and the pin expander only, so it closes on a board: S3 LCD, P4 Parlio, shift mode and the loopback.
+
 ## ParlioPeripheral
 
 ### A '595 expander on Parlio
@@ -428,7 +456,7 @@ Current is roughly linear in the control value, so the usable range is compresse
 the travel and the top of the slider is a power hazard rather than a setting. The board crashed
 twice during this session at brightnesses a user would reasonably try.
 
-**What prevents the crash: a power budget from measured values.** A board that measures its input voltage or current dims when the voltage sags below a threshold or the current passes a limit (see the power-monitoring entry below). A board without sensing relies on safe mode and the fade-in, which bring it back reachable after any supply failure.
+**What prevents the crash: a power budget from measured values.** A board that measures its input voltage or current dims when the voltage sags below a threshold or the current passes a limit (see the power-monitoring entry below). A board without sensing keeps each LED driver within the `maxCurrent` on its card, an estimate from its settings, and safe mode and the fade-in bring it back reachable after any supply failure.
 
 NOTE the rail sag above is NOT the supply's fault: an LRS-350-5 delivers 60 A, and this browned out
 at 4.3 A. Roughly 0.25 ohm of series resistance in the feed, so wiring and injection points, which
@@ -651,6 +679,13 @@ From the Streams plan, #215.
 
 An ESP32 has one HUB75 peripheral (LCD_CAM), so the gain there is one layout across several outputs, not two panels on one chip.
 
+**Tried 2026-12-09, reverted to revisit after v8.** The window as "every whole recorded panel inside start..start+count" ran on the bench S3 (a 128×128 Grid with a 64×64 Panel placed over it, start 0, count 4096). It left these open:
+- A window holding no whole panel is refused ("No whole panel lies inside start and count."), so most values are invalid. A Grid records no `nextPanel()` marks and counts as one panel.
+- `tick()` copied from `start` rather than from the first whole panel's start, so a misaligned start shifted the picture.
+- A run of light numbers is whole rows, never a quadrant: on a 128-wide grid, lights 4096–8191 are a 128×32 strip. A quadrant takes placement, or a 2×2 Panels layout with start 0, 4096, 8192 or 12288.
+- Options weighed: masking (show the panels the window touches, lights outside it black); a crop rectangle (x, y, width, height) for the raster outputs HUB75, HDMI and DSI; a box for every driver, which fails where drivers' lights share space (placement, spirals, a fixture inside a wall). Lighting standards (DMX start address, E1.31 universes, xLights start channels) select by index, and choose an area by placing the model in a canvas.
+- Open: a canvas larger than the lights owned, without spending memory on lights that have no hardware.
+
 ### Raspberry Pi HUB75 outputs: mappings beyond Stripe and panel init
 
 [Card](https://github.com/users/MoonModules/projects/5?pane=issue&itemId=319210158)
@@ -687,4 +722,4 @@ Keep: `I80Peripheral` (the i80 bus esp_lcd drives, on LCD_CAM and on the classic
 
 [Card](https://github.com/users/MoonModules/projects/5?pane=issue&itemId=332237504)
 
-HUB75 on a P4's LCD_CAM is built in PR #286 (one circular DMA chain on the shared LCD_CAM core, repeated planes, the minRefresh dial, laps per end-of-chain interrupt) and traced in review, but has never run on hardware: no P4 HUB75 panel is on the bench. On a P4 with a HUB75 panel on LCD_CAM: the panel lights at 6-bit and 8-bit, the measured refresh matches the status line's computed one, a dragged minRefresh reopens the bus only when the drive changes, teardown leaves the panel dark, and a small layout keeps the interrupt rate bounded. docs/reference/hardware/light-outputs.md lists the path as existing; this card is its verification.
+HUB75 on a P4's LCD_CAM is built in PR #286 (one circular DMA chain on the shared LCD_CAM core, repeated planes, the minRefresh dial, laps per end-of-chain interrupt) and traced in review, but has never run on hardware: no P4 HUB75 panel is on the bench. On a P4 with a HUB75 panel on LCD_CAM: the panel lights at 6-bit and 8-bit, the measured refresh matches the status line's computed one, a dragged minRefresh reopens the bus only when the drive changes, teardown leaves the panel dark (after LCD_CAM and after a switch from Parlio to LCD_CAM on the same pins), and a small layout keeps the interrupt rate bounded. docs/reference/hardware/light-outputs.md lists the path as existing; this card is its verification.

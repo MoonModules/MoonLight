@@ -4,6 +4,8 @@
 
 #include "doctest.h"
 #include "light/drivers/HueDriver.h"
+#include "platform/platform_heap.h"   // setTestAllocRefusedFrom
+#include "platform/platform_net.h"    // setTestHttpFetch
 
 #include <cstdlib>
 #include <cstring>
@@ -63,7 +65,7 @@ TEST_CASE("HueDriver: parseLights keeps only color-capable, reachable lights") {
     CHECK(hue.colorCountForTest() == 1);
 }
 
-// Room + light selection filters which color lights the driver actually drives. Both dropdowns default to "All" (index 0): then every color light is driven (unchanged behavior). Selecting a room narrows the driven set to that room's color lights; selecting a light drives just that one.
+// The room and light dropdowns pick the driven color lights: "All" drives every one, a room narrows to its lights, and a light drives that one alone.
 TEST_CASE("HueDriver: room/light selection filters the driven set") {
     mm::HueDriver hue;
     // Four color+reachable lights, ids 1..4.
@@ -103,6 +105,24 @@ TEST_CASE("HueDriver: room/light selection filters the driven set") {
     CHECK(hue.drivenCountForTest() == 4);
 }
 
+// A released driver's room and light menus still go out in every state message, so they keep "All" and null rows rather than names in the catalog the release freed.
+TEST_CASE("HueDriver: a released driver's menus hold no freed name") {
+    mm::HueDriver hue;
+    hue.parseLightsForTest("{\"1\":{\"state\":{\"hue\":1,\"reachable\":true},\"name\":\"Lamp A\"}}");
+    hue.parseGroupsForTest("{\"1\":{\"name\":\"Living\",\"lights\":[\"1\"],\"type\":\"Room\"}}");
+    hue.defineControls();
+    hue.release();
+    for (uint8_t i = 0; i < hue.controls().count(); i++) {
+        const mm::ControlDescriptor& c = hue.controls()[i];
+        if (std::strcmp(c.name, "room") != 0 && std::strcmp(c.name, "light") != 0) continue;
+        REQUIRE(c.max >= 2);   // the menu was built with the room and the lamp in it
+        const auto* options = reinterpret_cast<const char* const*>(c.aux);
+        CHECK(std::strcmp(options[0], "All") == 0);
+        for (int o = 1; o < c.max; o++) CHECK(options[o] == nullptr);
+    }
+    CHECK(hue.roomCountForTest() == 0);   // the catalog went, and the lists that point into it with it
+}
+
 // The single status line (folding what were the separate hueStatus / colorLights controls) shows the light count as driven-of-total: "N-M lights" while filtered, the plain "M lights" when not.
 TEST_CASE("HueDriver: status reports the driven-of-total light count") {
     mm::HueDriver hue;
@@ -127,13 +147,77 @@ TEST_CASE("HueDriver: status reports the driven-of-total light count") {
     CHECK(std::string(hue.status()) == "paired, 2-4 lights");
 }
 
-// fetchLights sizes its read buffer by growing while the body looks truncated. The signal is "does the body end in '}'": a too-small buffer cuts the JSON mid-content. (Regression: an earlier check tested strlen==cap-1, which never fires because httpRequest strips headers first, so a >2 KB bridge response was parsed truncated and lights silently disappeared.)
+// A fetch grows its buffer while the body misses its closing '}', since httpRequest strips the headers and a length test reads a cut 2 KB reply as whole, dropping lights.
 TEST_CASE("HueDriver: bodyLooksComplete is the truncation signal for the grow-and-retry fetch") {
     // Complete: a whole /lights object, with and without trailing whitespace.
     CHECK(mm::HueDriver::bodyLooksCompleteForTest("{\"5\":{\"state\":{\"hue\":1}}}"));
     CHECK(mm::HueDriver::bodyLooksCompleteForTest("{\"5\":{}}\r\n  "));
     // Truncated: cut mid-object (the symptom of a too-small buffer) → grow.
     CHECK_FALSE(mm::HueDriver::bodyLooksCompleteForTest("{\"5\":{\"state\":{\"hue\":85"));
+    // Cut after an inner '}': it ends in a brace, but the object is still open.
+    CHECK_FALSE(mm::HueDriver::bodyLooksCompleteForTest("{\"5\":{\"state\":{\"hue\":1}}"));
     CHECK_FALSE(mm::HueDriver::bodyLooksCompleteForTest(""));
     CHECK_FALSE(mm::HueDriver::bodyLooksCompleteForTest("   \n"));
+}
+
+// A catalog the memory refuses keeps its error on the card, rather than a "paired" that hides why no light arrived, and the next fetch takes the lights.
+TEST_CASE("HueDriver: a refused catalog shows the memory error, and a later body takes the lights") {
+    struct CapGuard { ~CapGuard() { mm::platform::setTestAllocRefusedFrom(0); } } guard;
+    mm::HueDriver hue;
+    hue.appKey[0] = 'k'; hue.appKey[1] = '\0';
+    const char* lights = "{\"1\":{\"state\":{\"hue\":1,\"reachable\":true},\"name\":\"Lamp A\"}}";
+    mm::platform::setTestAllocRefusedFrom(1);   // every allocation refused
+    hue.parseLightsForTest(lights);
+    CHECK(std::string(hue.status()) == "not enough memory for the bridge's light and room names");
+    CHECK(hue.severity() == mm::MoonModule::Severity::Error);
+    CHECK(hue.lightCountForTest() == 0);
+    hue.parseGroupsForTest("{\"1\":{\"name\":\"Living\",\"lights\":[\"1\"],\"type\":\"Room\"}}");
+    CHECK(hue.severity() == mm::MoonModule::Severity::Error);
+
+    mm::platform::setTestAllocRefusedFrom(0);
+    hue.parseLightsForTest(lights);
+    CHECK(std::string(hue.status()) == "paired, 1 lights");
+}
+
+// Rooms that arrive after the lights filter the driven set at once: a room kept selected over a re-fetch drives only its lights, not every light the lights fetch found.
+TEST_CASE("HueDriver: rooms arriving after the lights narrow the driven set to the selected room") {
+    mm::HueDriver hue;
+    hue.setRoomForTest(1);   // kept over the re-fetch, while no room is known yet
+    hue.parseLightsForTest("{\"1\":{\"state\":{\"hue\":1,\"reachable\":true},\"name\":\"Lamp A\"},"
+                           "\"2\":{\"state\":{\"hue\":2,\"reachable\":true},\"name\":\"Lamp B\"}}");
+    REQUIRE(hue.drivenCountForTest() == 2);
+    hue.parseGroupsForTest("{\"1\":{\"name\":\"Desk\",\"lights\":[\"2\"],\"type\":\"Room\"}}");
+    REQUIRE(hue.drivenCountForTest() == 1);
+    CHECK(hue.drivenIdForTest(0) == 2);
+}
+
+namespace {
+// A bridge whose /lights answer always fills the buffer it is given, as a body larger than the largest buffer arrives.
+int endlessBody(const char*, const char*, const char*, char* body, size_t bodyLen) {
+    if (!body || bodyLen < 2) return 0;
+    std::memset(body, ' ', bodyLen - 1);
+    body[0] = '{';
+    body[bodyLen - 1] = '\0';
+    return 200;
+}
+// A bridge answering one whole light.
+int oneLight(const char*, const char*, const char*, char* body, size_t bodyLen) {
+    std::snprintf(body, bodyLen, "%s", "{\"1\":{\"state\":{\"hue\":1,\"reachable\":true},\"name\":\"Lamp A\"}}");
+    return 200;
+}
+}  // namespace
+
+// A body still cut at the largest buffer stays unread, since a partial catalog would end discovery, and says so; a whole body later takes the lights.
+TEST_CASE("HueDriver: a bridge answer larger than the largest buffer shows its error and keeps discovery going") {
+    struct FetchGuard { ~FetchGuard() { mm::platform::setTestHttpFetch(nullptr); } } guard;
+    mm::HueDriver hue;
+    hue.appKey[0] = 'k'; hue.appKey[1] = '\0';
+    hue.bridgeIp[0] = 192; hue.bridgeIp[1] = 168; hue.bridgeIp[2] = 1; hue.bridgeIp[3] = 143;
+    mm::platform::setTestHttpFetch(endlessBody);
+    hue.tick1s();
+    CHECK(std::string(hue.status()) == "the bridge's answer is larger than 16 KB, too large to read whole");
+    CHECK(hue.lightCountForTest() == 0);
+    mm::platform::setTestHttpFetch(oneLight);
+    hue.tick1s();   // discovery still pending, so the lights are fetched again
+    CHECK(hue.lightCountForTest() == 1);
 }

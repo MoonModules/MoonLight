@@ -27,7 +27,7 @@ namespace mm {
 ///
 /// ## Whole-wall orientation and shape
 ///
-/// `rotate` and `mirror` turn or flip the assembled wall around its bounding box at mapping-build time, at zero per-frame cost. `shape` inscribes a rectangle, circle or ellipse in the wall's box and turns lights outside into dark gaps while keeping wire order intact.
+/// In expert mode, `rotate` and `mirror` turn or flip the assembled wall around its bounding box at mapping-build time, at zero per-frame cost, and `shape` inscribes a rectangle, circle or ellipse in the wall's box and turns lights outside into dark gaps while keeping wire order intact.
 ///
 /// ## The status line
 ///
@@ -77,9 +77,11 @@ public:
 
     /// Whole-wall orientation and shape, plus SuperSync and this device's place in a multi-device wall.
     void defineControls() override {
-        controls_.addSelect("rotate", rotate, kRotateOptions, kRotateCount);
+        const uint8_t wall = controls_.count();
+        controls_.addSelect("rotate", rotate, kRotateOptions, kRotateCount, /*optionsUnit=*/true);
         controls_.addSelect("mirror", mirror, kMirrorOptions, kMirrorCount);
         controls_.addSelect("shape", shape, kShapeOptions, kShapeCount);
+        for (uint8_t i = wall; i < controls_.count(); i++) controls_.setAdvanced(i);   // a layout turns and flips itself; the whole wall seldom needs to
         controls_.addControl("superSync", superSync);
         controls_.setAdvanced(controls_.count() - 1);   // a wall of devices is an expert's setup
         controls_.addControl("positionX", positionX, 0, 3840);

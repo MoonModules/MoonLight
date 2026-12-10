@@ -1,6 +1,6 @@
 /// @module Control
 
-/// What a control tells the UI about drawing it, beyond its value: the unit after a number and the longest text a field takes.
+/// What a control tells the UI about drawing it, beyond its value: the unit after a number or a dropdown and the longest text a field takes.
 
 #include "doctest.h"
 #include "core/module/Control.h"
@@ -45,6 +45,42 @@ TEST_CASE("a numeric without a unit, and a pin given one, send none") {
     char buf[128];
     CHECK(std::strstr(metadataOf(controls, 0, buf, sizeof(buf)), "unit") == nullptr);
     CHECK(std::strstr(metadataOf(controls, 1, buf, sizeof(buf)), "unit") == nullptr);
+}
+
+TEST_CASE("a dropdown's unit rides after its last option, and the options carry the numbers alone") {
+    mm::ControlList controls;
+    uint8_t turn = 0, plain = 0;
+    static constexpr const char* kTurns[] = {"0", "90", "180", "270", "°"};
+    controls.addSelect("rotate", turn, kTurns, 4, /*optionsUnit=*/true);
+    controls.addSelect("plain", plain, kTurns, 4);   // the same array, its unit left unmarked
+
+    char buf[128];
+    const char* meta = metadataOf(controls, 0, buf, sizeof(buf));
+    CHECK(std::strstr(meta, "\"options\":[\"0\",\"90\",\"180\",\"270\"]") != nullptr);
+    CHECK(std::strstr(meta, "\"unit\":\"°\"") != nullptr);
+    CHECK(std::strstr(metadataOf(controls, 1, buf, sizeof(buf)), "unit") == nullptr);
+
+    // The streamed state writes a select a piece at a time: the unit rides there too.
+    char whole[128];
+    mm::JsonSink sink(whole, sizeof(whole));
+    mm::ControlCursor at{};
+    while (mm::writeControlPiece(sink, controls[0], at)) {}
+    CHECK(std::strstr(whole, "\"unit\":\"°\"") != nullptr);
+}
+
+TEST_CASE("a dropdown that finds no room leaves its unit off the dropdown before it, whose options hold no unit entry") {
+    mm::ControlList controls;
+    static uint8_t vars[255] = {};
+    static constexpr const char* kTwo[] = {"a", "b"};   // no entry past the last option
+    static constexpr const char* kTurns[] = {"0", "90", "°"};
+    for (int i = 0; i < 254; i++) controls.addControl("n", vars[i]);
+    controls.addSelect("last", vars[254], kTwo, 2);
+    REQUIRE(controls.count() == 255);   // full: the next add finds no room
+    controls.addSelect("rotate", vars[0], kTurns, 2, /*optionsUnit=*/true);
+    CHECK(controls.count() == 255);
+    CHECK_FALSE(controls[254].optionsUnit);
+    controls.setUnit(254, "°");   // a dropdown takes no unit from the setter, so a stale index cannot mark one either
+    CHECK_FALSE(controls[254].optionsUnit);
 }
 
 TEST_CASE("a text and a password tell the UI the longest value their buffer holds") {

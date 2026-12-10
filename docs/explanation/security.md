@@ -50,6 +50,8 @@ The device serves plain HTTP. Its own connections out use HTTPS wherever the pla
 
 Passwords live in plain text in the device's `/.config` files, where the firmware and MoonBase need them to join a network. The API shows a stored password as the fixed mask `********`, and `""` when none is stored, the same for every length; writing the mask back keeps the stored password: [the UI spec](../moonmodules/core/ui.md).
 
+Plain text is a choice: a per-device key would sit on the same flash as the files, so it guards a copied backup and little else, and a backup kept private does that job. A client that can write the API can still point MQTT's `broker` or the Hue bridge address at a host of its own and receive the stored password there; authentication closes that.
+
 A page from the internet cannot read the files, by the rule above; anyone on the network can. A client on the device's own access point (subnet 4.3.2.0/24) is refused the `/.config` files, which keeps the home network's password from a visitor who joins the access point to set the device up.
 
 The access point uses the first known WiFi network's password, so it is as private as that network. The rule, the `opens` setting and the power-cycle gesture that opens it password-free for one boot: [the access point](../moonmodules/core/system.md#access-point).

@@ -175,6 +175,8 @@ struct ControlDescriptor {
     bool receivers : 1 = false;
     /// Whether a text names a device-model catalog entry, so the UI links it to that entry and offers the catalog's defaults.
     bool catalog : 1 = false;
+    /// Whether a Select's options array holds its unit one entry past the last option, since `aux` already holds the array.
+    bool optionsUnit : 1 = false;
     /// What this surface control drives, one field because each kind drives exactly one thing.
     const char* surfaceTarget = nullptr;
     /// An optional check applied before every write, so the rule lives with the control.
@@ -257,8 +259,8 @@ public:
     /// Bind an index as a palette dropdown, whose options carry their own swatch colors.
     void addPalette(const char* name, uint8_t& var, PaletteOptionsFn optionsFn, uint8_t optionCount);
 
-    /// Bind an index as a dropdown over the options array the caller owns.
-    void addSelect(const char* name, uint8_t& var, const char* const* options, uint8_t optionCount);
+    /// Bind an index as a dropdown over the options array the caller owns. With `optionsUnit` the array holds the unit one entry past the last option, which the UI draws after the field; given with the add, it lands on this Select alone.
+    void addSelect(const char* name, uint8_t& var, const char* const* options, uint8_t optionCount, bool optionsUnit = false);
 
     /// Bind a value as a progress bar against a total, both counted in `unit`.
     void addProgress(const char* name, uint32_t& var, uint32_t total, ProgressUnit unit = ProgressUnit::Bytes);
@@ -312,7 +314,7 @@ public:
     /// Render a numeric as a hexadecimal number input, as `0x18`.
     void setHexField(uint8_t i);
 
-    /// Give a numeric its unit, a flash literal such as "ms", which the UI draws after the field: the name stays the quantity.
+    /// Give a numeric its unit, a flash literal such as "ms", which the UI draws after the field: the name stays the quantity. A Select names its unit with addSelect.
     void setUnit(uint8_t i, const char* unit);
 
     /// Persist a Select by its label, for options enumerated fresh each boot.

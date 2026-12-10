@@ -12,6 +12,8 @@
 ///
 /// ## One circular chain, no CPU
 ///
+/// esp_lcd owns its descriptors and closes every transaction, so a plane read by several nodes and a chain that loops both take a chain of our own; on it the refill gap between scans is gone too, which lifted a 64x64 panel at 6-bit from 1,516 Hz to 1,626 Hz.
+///
 /// LCD_CAM scans through the shared core (platform_esp32_lcdcam.h): the displayed frame is the runs of `hub75ForEachRun`, each cut into nodes of at most 4092 bytes, and the last node links back to the first.
 ///
 /// A repeated plane is its run on as many nodes as it repeats, so the engine reads the frame again and again by itself.
@@ -30,7 +32,7 @@
 ///
 /// The peripheral keeps clocking while the transfer engine lags on external reads, which at 20 MHz tears every scan; one chip's external region cannot transfer at all.
 ///
-/// So a frame that does not fit internal memory is refused with the depth to lower: a panel that says why rather than one that scans torn.
+/// So a frame that does not fit internal memory is refused with the depth to lower: a panel that says why rather than one that scans torn. The chain's nodes count in the same budget, 12 bytes each on the S3 and 16 on the P4.
 
 #include "platform/platform.h"
 // The wire format, for the frame size: one home for it, shared with the driver that encodes.

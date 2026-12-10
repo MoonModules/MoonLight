@@ -381,11 +381,14 @@ void PictureService::release() {
     }
     if (activeSource_) {
         activeSource_->close(*this);
+        clearControlsRecursive();   // the file select's option strings live in the list released next
         activeSource_->releaseResources();
     }
     shownApplied_ = false;
     freePictures();
     MoonModule::release();
+    // A disabled service stays, so its card publishes again, with the list empty until it opens; a removed one is deleted next.
+    if (activeSource_ && !effectivelyEnabled()) rebuildControls();
 }
 
 }  // namespace mm

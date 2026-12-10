@@ -13,7 +13,7 @@ const at = (path, opts) => fetch(base + path, opts);
 
 // What a device reports rather than stores, and what MIGRATING renames on the device itself, so a value differs by design: matched by path.
 const SKIP = [/^System\.(firmware|Tasks\.tasks|Pins\.pins)$/, /\.Devices\.devices$/,
-              /^Drivers\.palette$/, /^Drivers\.[^.]+\.(fixture|fixtureRef)$/, /\.FixtureProfiles\.profiles$/, /\.Ethernet\.ethBoard$/];
+              /^Drivers\.palette$/, /^Drivers\.[^.]+\.fixture$/, /\.FixtureProfiles\.profiles$/, /\.Ethernet\.ethBoard$/];
 
 const system = async () => (await (await at("/api/system")).json());
 const bootReason = async () => {

@@ -76,12 +76,20 @@ def test_a_card_carries_its_url_and_the_documents_link_it():
     assert "[Card](https://github.com/users/O/projects/5?pane=issue&itemId=123)" in render([rec], "u")["core.md"]
 
 
-def test_a_doc_linking_a_cards_board_address_or_the_mirror_fails_and_an_issue_link_passes(tmp_path):
-    (tmp_path / "ok.md").write_text("[a](https://github.com/MoonModules/MoonLight/issues/216)\n")
+def test_a_doc_linking_a_card_gone_from_the_board_or_the_mirror_fails_and_a_live_card_or_an_issue_passes(tmp_path):
+    (tmp_path / "ok.md").write_text("[a](https://github.com/MoonModules/MoonLight/issues/216) [l](https://github.com/users/O/projects/5?pane=issue&itemId=123)\n")
     (tmp_path / "bad.md").write_text("[b](https://github.com/users/O/projects/5?pane=issue&itemId=999) [c](../backlog_mirror/core.md#x) [d](backlog_mirror/ui.md) [e](https://moonmodules.org/MoonLight/work/backlog_mirror/drivers.html#a-card)\n")
-    found = unstable_links(tmp_path)
+    found = unstable_links(tmp_path, {"123"})
     assert len(found) == 4 and all("bad.md" in f for f in found)
-    assert any("card 999 by its board address" in f for f in found) and sum("link the issue or the Project instead" in f for f in found) == 3
+    assert any("card 999, which the board lacks" in f for f in found) and sum("link the card or its issue instead" in f for f in found) == 3
+
+
+def test_a_card_link_copied_from_a_project_view_and_one_in_a_moonwalk_process_are_checked(tmp_path):
+    (tmp_path / "view.md").write_text("[v](https://github.com/orgs/O/projects/3/views/1/?pane=issue&itemId=999)\n")
+    (tmp_path / "steps.yaml").write_text("intro: |\n  [c](https://github.com/users/O/projects/5?pane=issue&itemId=998)\n")
+    assert [f for f in unstable_links(tmp_path, {"123"}) if "999" in f]
+    assert [f for f in unstable_links(tmp_path, {"123"}, "*.yaml") if "998" in f]
+    assert not unstable_links(tmp_path, {"999", "998"}) and not unstable_links(tmp_path, {"999", "998"}, "*.yaml")
 
 
 def test_an_open_cards_link_to_a_file_the_repository_lacks_fails_and_a_generated_catalog_page_counts(tmp_path):

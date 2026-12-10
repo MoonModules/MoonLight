@@ -371,7 +371,11 @@ An effect draws the whole picture in whole-picture coordinates; the canvas, the 
 
 ### v9: big hollow fixtures
 
-37. ⏳ **v9 A hollow layout visits only its lights.** A 128x128x128 cube of six panels is a box of 2,097,152 logical lights with 96,776 on its faces; the layout is defined as it is built, its faces, and the Layer recognizes it as hollow, so effects, modifiers and `light()` run over the lights that exist rather than every voxel of the box (TheRiderMan's next build, 2026-11-29; StarLight mapped three sides for 2D effects and skipped the unmapped centre for 3D, Wildcats08). Its frame time on a 128³ box measured against the same lights as a flat layout.
+37. ⏳ **v9 A hollow layout visits only its lights.** A 128x128x128 cube of six panels is a box of 2,097,152 logical lights with 96,776 on its faces; the layout is defined as it is built, its faces, and the Layer recognizes it as hollow, so effects, modifiers and `light()` run over the lights that exist rather than every voxel of the box (a contributor's next build, 2026-11-29; StarLight mapped three sides for 2D effects and skipped the unmapped center for 3D). Its frame time on a 128³ box measured against the same lights as a flat layout.
+    - **Storage, too: the buffer holds the lights, not the box.** Today a layer's buffer is its whole box, so a room of strips on three walls and a ceiling, 15 x 7 x 2.5 m at 60 LEDs per meter, is a box of 900 x 420 x 150 = 56,700,000 cells for about 15,000 lights: 170 MB at 3 bytes a cell against a P4's 32 MB of PSRAM (Discord, 2026-12-07). A hollow layer holds one color and one position per light, so memory and frame time follow the light count at any box size.
+    - **Effects by what they read.** An effect that colors a light from its position, `light()` and the SDF draws, runs over the positions unchanged. An effect that reads its neighbors (blur, Fire, Life) needs a grid: on a hollow layer it draws into a coarse box that the lights sample, or is marked as unsuited to one.
+    - **Today's workaround, written into the layouts page**: place the lights at a coarser unit than one LED, such as 10 cm a cell in a MoonLive layout with `along()` as `backlight.mll` uses it, so the room is a box of 150 x 70 x 25 = 262,500 cells, 0.8 MB, with six LEDs a cell.
+    - Measured: memory and frame time of the room above, as a hollow layer and at the 10 cm workaround.
 
 ### v9: strips and new effects
 

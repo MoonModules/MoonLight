@@ -114,9 +114,10 @@ void ControlList::addPalette(const char* name, uint8_t& var, PaletteOptionsFn op
     controls_[count_++] = {&var, name, reinterpret_cast<uintptr_t>(optionsFn), ControlType::Palette, 0, optionCount};
 }
 
-void ControlList::addSelect(const char* name, uint8_t& var, const char* const* options, uint8_t optionCount) {
+void ControlList::addSelect(const char* name, uint8_t& var, const char* const* options, uint8_t optionCount, bool optionsUnit) {
     if (!grow(name)) return;
-    controls_[count_++] = {&var, name, reinterpret_cast<uintptr_t>(options), ControlType::Select, 0, optionCount};
+    controls_[count_] = {&var, name, reinterpret_cast<uintptr_t>(options), ControlType::Select, 0, optionCount};
+    controls_[count_++].optionsUnit = optionsUnit && options;
 }
 
 void ControlList::addProgress(const char* name, uint32_t& var, uint32_t total, ProgressUnit unit) {
@@ -399,6 +400,13 @@ static void writeDefault(JsonSink& sink, const ControlDescriptor& c) {
     if (c.def != ControlDescriptor::kNoDefault) sink.appendf(",\"default\":%d", static_cast<int>(c.def));
 }
 
+// A Select's unit, the entry past its last option, after its options: one writer for the whole document and for its streamed pieces.
+static void writeOptionsUnit(JsonSink& sink, const ControlDescriptor& c) {
+    if (c.type != ControlType::Select || !c.optionsUnit) return;
+    sink.append(",\"unit\":");
+    sink.writeJsonString(reinterpret_cast<const char* const*>(c.aux)[c.max]);
+}
+
 void writeListDetail(JsonSink& sink, const ControlDescriptor& c) {
     const auto* src = static_cast<const ListSource*>(c.ptr);
     sink.append(",\"detail\":[");
@@ -446,6 +454,7 @@ void writeControlMetadata(JsonSink& sink, const ControlDescriptor& c) {
                 sink.writeJsonString(options[o] ? options[o] : "");
             }
             sink.append("]");
+            writeOptionsUnit(sink, c);
             return;
         }
         case ControlType::Palette: {
@@ -564,6 +573,7 @@ bool writeOptionsPiece(JsonSink& sink, const ControlDescriptor& c, ControlCursor
     }
     if (writeOption(sink, c, at)) return true;
     sink.append("]");
+    writeOptionsUnit(sink, c);
     return false;
 }
 

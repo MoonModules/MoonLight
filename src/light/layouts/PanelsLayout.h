@@ -10,7 +10,7 @@ namespace mm {
 ///
 /// The wiring is two walks, each set on its own: an outer one over the panel grid and an inner one over each panel's lights, as @ref PanelLayout wires one.
 ///
-/// @attribution Boustrophedon
+/// @attribution Boustrophedon, mrcodetastic
 ///
 /// @guide
 ///
@@ -21,6 +21,8 @@ namespace mm {
 /// @technical
 ///
 /// Both walks are @ref PanelLayout objects: one over the grid of panels, and at each cell one offset by its tile. The panels tile edge to edge into one matrix.
+///
+/// The per-axis panel controls reach every chain type of the virtual matrix in ESP32-HUB75-MatrixPanel-DMA (`ESP32-VirtualMatrixPanel-I2S-DMA.h`), zigzags included, a test pinning each one. A named wall-pattern select would be a second way to set the same walk, and would stop at 2D.
 class PanelsLayout : public LayoutBase {
 public:
     /// How many panels across.

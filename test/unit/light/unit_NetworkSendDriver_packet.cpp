@@ -169,8 +169,8 @@ TEST_CASE("NetworkSendDriver: start and count follow the correction block, befor
             if (std::strcmp(d.controls()[i].name, name) == 0) return static_cast<int>(i);
         return -1;
     };
-    REQUIRE(at("fixtureRef") >= 0);
-    CHECK(at("start") == at("fixtureRef") + 1);
+    REQUIRE(at("maxWhite") > at("whiteMode"));   // the current limit's readout closes the block
+    CHECK(at("start") == at("maxWhite") + 1);
     CHECK(at("count") == at("start") + 1);
     CHECK(at("protocol") == at("count") + 1);
 }
@@ -193,6 +193,22 @@ TEST_CASE("NetworkSendDriver: a range fans the window out over its tubes, one sl
 
     // Blank lightsPerReceiver → the window splits evenly across the tubes (the ledsPerPin idiom).
     for (uint8_t i = 0; i < 5; i++) CHECK(d.lightsAt(i) == 60);   // 300 / 5
+}
+
+// The budget counts the lights the receivers take, so a short lightsPerReceiver keeps its lights bright under a window of many.
+TEST_CASE("NetworkSendDriver budgets the lights its receivers take, not the whole window") {
+    mm::Buffer src;
+    src.allocate(300, 3);
+    mm::NetworkSendDriver d;
+    d.defineControls();
+    d.setMaxCurrentForTest(2000);
+    std::snprintf(d.receivers, sizeof(d.receivers), "%s", "10.0.0.1");
+    std::snprintf(d.lightsPerReceiver, sizeof(d.lightsPerReceiver), "%s", "1");
+    d.setSourceBuffer(&src);
+    d.prepare();
+    REQUIRE(d.lightsAt(0) == 1);
+    CHECK(d.currentLimit() == 1.0f);   // one light at full white is 61 mA; the window's 300 would be 18 A
+    d.release();
 }
 
 TEST_CASE("NetworkSendDriver: lightsPerReceiver follows the ledsPerPin idiom") {
@@ -403,6 +419,7 @@ struct PaceRig {
     mm::NetworkSendDriver driver;
     mm::platform::UdpSocket rx;
     PaceRig(mm::nrOfLightsType lights, uint16_t gapUs, uint8_t fps, uint16_t port = mm::DDP_PORT) {
+        driver.setMaxCurrentForTest(0);   // these tests read the send's own status, not the current limit's
         REQUIRE(source.allocate(lights, 3));
         REQUIRE(rx.open());
         REQUIRE(rx.bind(port));   // a running desktop app holds 4048: don't run it and the tests at once
@@ -648,4 +665,28 @@ TEST_CASE("NetworkSendDriver: its headroom is the pacing budget the gap leaves u
     rig.driver.tick();
     rig.driver.tick1s();
     CHECK(rig.driver.headroom() == 0);    // the gap would overrun the budget, so the task squeezes it
+}
+
+TEST_CASE("NetworkSendDriver sends the lights its current budget carries and sends the rest black") {
+    PaceRig rig(10, 0, 10, 4067);
+    rig.driver.setMaxCurrentForTest(16);   // 10 lights idle at 10 mA, which leaves 6: one light at a tenth of 60 mA
+    rig.driver.applyState();
+    rig.driver.rampBrightness(255);   // the level the container pushes, which the limit scales
+    REQUIRE(rig.driver.litLights() == 1);
+    REQUIRE(rig.driver.status() != nullptr);
+    CHECK(std::strstr(rig.driver.status(), "1 of 10 lights lit") != nullptr);
+    std::memset(rig.source.data(), 255, 30);
+    mm::platform::setTestNowMs(1200);
+    rig.driver.tick();
+    uint8_t buf[1500];
+    uint8_t ip[4];
+    int n = 0;
+    for (int i = 0; i < 5000 && n <= 0; i++) {
+        n = rig.rx.recvFrom(buf, sizeof(buf), ip);
+        if (n <= 0) mm::platform::delayUs(100);
+    }
+    REQUIRE(n == 10 + 30);   // the DDP header, then every light of the window
+    const uint8_t* lights = buf + 10;
+    for (int b = 0; b < 3; b++) CHECK(lights[b] == static_cast<int>(255 * mm::DriverBase::kLimitFloor));   // a tenth of full white, rounded down
+    for (int b = 3; b < 30; b++) CHECK(lights[b] == 0);
 }

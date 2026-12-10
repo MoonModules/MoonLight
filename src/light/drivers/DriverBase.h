@@ -10,7 +10,6 @@
 #include "light/drivers/LayoutPicture.h"   // a screen or stream driver's picture, cropped to the window
 #include "light/drivers/LedPeripheral.h"         // LedHwBlock: the peripheral-block claim guard's vocabulary
 #include "light/drivers/FixtureProfilesModule.h"   // the shared fixture-profile library a driver references by id
-#include "platform/platform_heap.h"   // allocInternal, alloc, free
 
 #include <cstdio>       // std::snprintf for status strings
 #include <cstring>     // std::strcmp (onControlChanged) / memset (buffer clears)
@@ -41,6 +40,10 @@ public:
 
     /// The hardware block this driver claims, so two drivers cannot corrupt one peripheral; virtual rather than RTTI, which ESP32 builds compile without.
     virtual LedHwBlock hwBlock() const { return LedHwBlock::None; }
+    /// Whether the driver holds hardware now: its block, or one unit of a pool the chip has several of, such as an SPI host, which answers no block.
+    virtual bool holdsHardware() const { return hwBlock() != LedHwBlock::None; }
+    /// The RMT transmit channels this driver drives, which every RMT driver beside it shares the chip's transmit memory with; virtual for the same reason.
+    virtual uint8_t rmtStrands() const { return 0; }
 
     /// Lead every driver card with the correction block, then the window, then the driver's own controls; a driver overrides defineDriverControls, so the placement is never re-implemented.
     void defineControls() final {
@@ -114,8 +117,30 @@ public:
     /// Rebake only the brightness table for a level that moves every tick, the soft start, leaving the resolved profile as it is.
     void rampBrightness(uint8_t globalBrightness) MM_NONBLOCKING { correction_.rebuildBrightness(adoptBrightness(globalBrightness)); }
 
+    /// Whether this driver's lights draw a current worth a budget: every LED output, and no screen, stream or smart-light bridge.
+    virtual bool limitsCurrent() const { return drivesLights(); }
+    /// Whether the budget applies: a driver that limits current, on a fixture that draws from that supply rather than a DMX head's own.
+    bool budgetsCurrent() const;
+    /// The share of its lights lit at once at full white: 1 for a strip, while a HUB75 panel lights one row in its scan.
+    virtual float load() const { return 1.0f; }
+    /// One light's draw while black, in mA, which the budget pays before any light: FastLED's power model counts 1 mA as an addressable LED's dark draw.
+    virtual uint16_t idleCurrent() const { return 1; }
+    /// Recompute the current limit for `lights`, the count the driver's prepare resolved, from the budget and the light's current: settings rather than a per-frame estimate, so the brightness table carries it and every frame dims alike.
+    void applyCurrentLimit(nrOfLightsType lights);
+    /// How many lights of the window are lit: every one unless the budget carries fewer at the floor; a driver sends black past it.
+    nrOfLightsType litLights() const MM_NONBLOCKING { return litLights_; }
+    /// The share of full white the limit allows, 1 when the budget carries every light at full white.
+    float currentLimit() const { return limit_; }
+    /// The lowest share of full white the limit goes to, keeping about 25 levels in an 8-bit table; a smaller budget lights fewer lights instead.
+    static constexpr float kLimitFloor = 0.1f;
+
     /// Clear every shared status string, so a stopped driver leaves nothing behind; the owner calls it before destroying the driver, since a base destructor cannot prevent the vptr race.
     void release() override;
+    /// Claim again what a sibling held during the rebuild's prepare: the sweep prepares in list order, so a holder later in the list releases after this driver asked.
+    void onTreePrepared() override;
+
+    /// Test-only: set the current budget as the card's control does, 0 for none, so a test of another behavior reads frames at full white.
+    void setMaxCurrentForTest(int32_t milliamps) { maxCurrent_ = milliamps; }
 
     /// Test-only: the driver's own Correction, mutable so a test can set a wiring directly.
     Correction& correctionForTest() { return correction_; }
@@ -134,8 +159,31 @@ public:
 protected:
     Layer* layer_ = nullptr;
 
-    /// Does an enabled sibling driver already claim `block`? RTTI-free: every driver answers hwBlock(), and one owning no block answers None.
-    bool siblingClaims(LedHwBlock block) const;
+    /// Visit every driver under this one's parent, this one included, in list order; role() confirms each, so the cast needs no RTTI.
+    template <class Visit> void forEachDriverSibling(Visit&& visit) const {
+        const MoonModule* p = parent();
+        if (!p) return;
+        for (uint8_t i = 0; i < p->childCount(); i++) {
+            MoonModule* sib = p->child(i);
+            if (sib && sib->role() == ModuleRole::Driver) visit(static_cast<DriverBase*>(sib));
+        }
+    }
+    /// The sibling drivers holding `block`, or for None the siblings holding a pool unit. Every driver answers only while it holds, so one switched off still counts until its release.
+    uint8_t holdersOf(LedHwBlock block) const;
+    /// Does a sibling driver hold `block`?
+    bool siblingClaims(LedHwBlock block) const { return block != LedHwBlock::None && holdersOf(block) > 0; }
+    /// Record a claim's outcome: a refused one runs again after the rebuild once fewer siblings hold what it asked for (onTreePrepared). `block` is None for a pool unit.
+    void recordClaim(LedHwBlock block, bool refused) {
+        claimRefused_ = refused;
+        refusedBlock_ = block;
+        holdersAtRefusal_ = refused ? holdersOf(block) : 0;
+    }
+    /// siblingClaims for a claim, its outcome recorded.
+    bool claimBlocked(LedHwBlock block) {
+        const bool held = siblingClaims(block);
+        recordClaim(block, held);
+        return held;
+    }
     /// The status of a driver that stays idle because a sibling holds its block.
     static constexpr const char* kBlockInUse = "peripheral already in use by another driver: pick a different one";
 
@@ -156,13 +204,13 @@ protected:
         return c.outChannels == 3 && c.offRed == 0 && c.offGreen == 1 && c.offBlue == 2;
     }
 
-    /// Correct one light for an RGB-only wire: straight into `rgb` when `ordered`, else red, green and blue read where the profile puts them, 0 for a missing role; a wider wiring goes through lightScratch_, and without it the colors pass through.
+    /// Correct one light for an RGB-only wire: straight into `rgb` when `ordered`, else each color read at its profile offset, 0 for a missing role; a wider wiring corrects through lightScratch_, or passes the colors through while it is missing.
     void correctToRgb(const uint8_t* src, uint8_t srcCh, uint8_t* rgb, bool ordered) MM_NONBLOCKING {
         if (ordered) { correction_.apply(src, rgb, srcCh); return; }
         const uint8_t outCh = correction_.outChannels;
-        uint8_t three[3];
-        uint8_t* light = outCh == 3 ? three : lightScratch_.count() >= outCh ? &lightScratch_[0] : nullptr;
-        if (outCh < 3 || !light) { rgb[0] = src[0]; rgb[1] = src[1]; rgb[2] = src[2]; return; }
+        uint8_t three[3] = {};   // a wiring of up to three channels, so a two-channel profile is corrected too
+        uint8_t* light = outCh <= 3 ? three : lightScratch_.count() >= outCh ? &lightScratch_[0] : nullptr;
+        if (!light) { rgb[0] = src[0]; rgb[1] = src[1]; rgb[2] = src[2]; return; }
         correction_.apply(src, light, srcCh);
         rgb[0] = correction_.offRed != Correction::kAbsent ? light[correction_.offRed] : 0;
         rgb[1] = correction_.offGreen != Correction::kAbsent ? light[correction_.offGreen] : 0;
@@ -176,23 +224,14 @@ protected:
             correctToRgb(src + static_cast<size_t>(i) * srcCh, srcCh, dst + static_cast<size_t>(i) * 3, ordered);
     }
 
-    /// The correction scratch; the size differs per driver, so the caller passes the byte count and the lifecycle lives here.
-    uint8_t* wire_ = nullptr;
-    size_t   wireCap_ = 0;   // bytes the allocation returned (0 when it failed)
+    /// The correction scratch; the size differs per driver, so the caller passes the byte count, and the module's release frees it.
+    ScratchBuffer<uint8_t> wire_{*this};
 
-    /// Where the correction scratch goes: internal RAM first, or internal RAM only while the free-heap floor stays intact.
-    enum class WireRam : uint8_t {
-        Internal,     ///< a small scratch an interrupt reads, which only PSRAM's absence moves
-        AboveFloor,   ///< a frame-sized scratch the CPU alone reads, which yields internal RAM to WiFi and the web UI
-    };
-
-    /// Grow the correction scratch to at least `bytes`, keeping a big-enough existing block, placed as `ram` says.
-    void ensureWire(size_t bytes, WireRam ram = WireRam::Internal);
-    /// Release the scratch (on the true teardown: release(), not a mid-life reinit).
-    void freeWire();
+    /// Grow the correction scratch to at least `bytes`, keeping a big-enough existing block, placed as `ram` says: internal RAM for a small scratch an interrupt reads, above the floor for a frame-sized one the CPU alone reads.
+    void ensureWire(size_t bytes, ScratchRam ram = ScratchRam::Internal);
 
     /// The heap bytes this driver holds beside its ScratchBuffers, which count themselves; one hook rather than setDynamicBytes at every alloc site, where one omission drifts the readout.
-    virtual HeapBytes driverHeapBytes() const { return heapOf(wire_, wireCap_); }
+    virtual HeapBytes driverHeapBytes() const { return {}; }
     /// Move the readout by the change in driverHeapBytes() since the last report, so every ScratchBuffer's own count stays in it. A driver reports through this alone, which keeps the total in step.
     void publishHeapBytes();
     HeapBytes reportedHeapBytes_;   ///< what driverHeapBytes() read at the last publish
@@ -231,8 +270,6 @@ protected:
     uint8_t lastGlobalBrightness_ = 0;  // last global brightness the container pushed (for self-rebuilds)
     uint8_t laidOutChannels_ = 0xFF;    // the channel count outChannelsChanged last saw, none yet
     uint8_t effectiveBrightness_ = 255; // global times local, for a driver that dims by time
-    /// The profile name an older config saved, read once and then emptied.
-    char fixtureRef_[16] = {};
     const char* defaultFixture_ = nullptr;   // the profile a new driver of this type starts on, by name
 
     /// Add the correction controls: brightness, the fixture selector, the curve and the white mode.
@@ -260,11 +297,29 @@ protected:
 
     /// Whether `name` is one of the correction controls, for a driver's own prepare test.
     static bool isCorrectionControl(const char* name) {
-        return std::strcmp(name, "fixture") == 0 || std::strcmp(name, "fixtureRef") == 0 || std::strcmp(name, "localBrightness") == 0
+        return std::strcmp(name, "fixture") == 0 || std::strcmp(name, "localBrightness") == 0
             || std::strcmp(name, "whiteMode") == 0 || std::strcmp(name, "curve") == 0;
     }
+    /// Whether `name` is one of the current limit's controls.
+    static bool isCurrentControl(const char* name) {
+        return std::strcmp(name, "maxCurrent") == 0 || std::strcmp(name, "lightCurrent") == 0;
+    }
+
+    /// The supply's rating less the board's own draw, in mA, per output; 0 for no limit.
+    int32_t maxCurrent_ = 2000;
+    /// One light at full white in mA: 60 is a WS2812B's 3 × 20; higher acts sooner.
+    uint16_t lightCurrent_ = 60;
+    /// The share of full white the limit allows, in percent, shown on the card.
+    int8_t maxWhite_ = 100;
+
+    /// Show the driver's healthy `line`: the current limit's warning or error takes its place when the budget lights fewer lights, and while it only dims, the line ends with the cap.
+    void showStatusLine(const char* line) MM_NONBLOCKING;
 
 private:
+    bool claimRefused_ = false;                    ///< the last claim was refused while siblings held what it asked for
+    LedHwBlock refusedBlock_ = LedHwBlock::None;   ///< what that claim asked for, None for a pool unit
+    uint8_t holdersAtRefusal_ = 0;                 ///< the siblings holding it then
+
     /// Add the two window controls, which defineControls places after the correction block.
     void addWindowControls();
 
@@ -272,19 +327,42 @@ private:
     uint8_t adoptBrightness(uint8_t globalBrightness) MM_NONBLOCKING {
         lastGlobalBrightness_ = globalBrightness;
         effectiveBrightness_ = static_cast<uint8_t>((globalBrightness * localBrightness_) / 255);
-        // A driver that dims by on-time keeps full values in its table, so the colors keep every level.
+        // A driver that dims by on-time keeps full values in its table, so the colors keep every level, and takes the current limit in its time, a lit level staying at 1 or more.
+        if (dimsByTime() && effectiveBrightness_) effectiveBrightness_ = static_cast<uint8_t>(std::max(1.0f, effectiveBrightness_ * limit_ + 0.5f));
         return dimsByTime() ? 255 : effectiveBrightness_;
     }
+    /// Why the budget lights fewer lights than the window holds.
+    enum class LimitVerdict : uint8_t {
+        None,    ///< every light is lit
+        Floor,   ///< the budget carries fewer lights at the floor
+        Idle,    ///< the budget is below the lights' idle draw, so it cannot be the supply's rating
+    };
+    /// What the budget allows `lights`: the share of full white, how many are lit, and why fewer.
+    struct CurrentLimit {
+        float limit = 1.0f;   ///< the share of full white
+        nrOfLightsType lit = static_cast<nrOfLightsType>(~nrOfLightsType{0});   ///< every light unless the floor says fewer
+        LimitVerdict verdict = LimitVerdict::None;   ///< why fewer
+    };
+    /// The model: the idle draw first, then full white within what is left, the floor, then fewer lights.
+    CurrentLimit currentLimitFor(nrOfLightsType lights) const;
+    /// Write the verdict's status line for `lights`, or retract it from the status when no verdict stands.
+    void writeLimitLine(nrOfLightsType lights);
+    void retractLimitLine();
+    /// The limit's status line, the second of the two status lines; null before they are taken.
+    char* limitLine() { return lines_ ? lines_.data() + kFailBufLen : nullptr; }
+    LimitVerdict limitVerdict_ = LimitVerdict::None;
+    nrOfLightsType litLights_ = static_cast<nrOfLightsType>(~nrOfLightsType{0});   ///< every light until a budget says otherwise
+    float limit_ = 1.0f;   ///< the share of full white the limit allows
+    nrOfLightsType limitLights_ = 0;   ///< the lights the limit was last applied for, which a fixture change re-applies it to
+    bool budgeted_ = true;   ///< whether the fixture was budgeted when the limit was last applied
+
     /// Borrowed pointers into the library's own name storage, which outlives the control list.
     const char* fixtureOptions_[FixtureProfilesModule::kMaxProfiles] = {};
     uint8_t fixtureOptionCount_ = 0;
     void buildFixtureOptions();
 
-    /// Settle which profile the driver references: an older config's saved name, else the row picked, else the type's default.
+    /// Settle which profile the driver references: the row picked, else the type's default.
     void reconcileProfile(const FixtureProfilesModule& lib, uint8_t n);
-
-    /// Adopt the profile an older config named in `fixtureRef`, select its row, and empty the field so a save writes only `fixture`. The name wins over the saved row, which a longer library moved.
-    void adoptLegacyName(const FixtureProfilesModule& lib);
 
     /// The id of the profile called `name`, or 0 when the library has none.
     static uint32_t profileNamed(const FixtureProfilesModule& lib, const char* name);
@@ -301,6 +379,8 @@ protected:
     static bool isWindowControl(const char* name) {
         return std::strcmp(name, "start") == 0 || std::strcmp(name, "count") == 0;
     }
+    /// Whether `name` changes which lights a frame drives, the window or the current budget, which a driver's prepare derives with its status.
+    static bool isLightsControl(const char* name) { return isWindowControl(name) || isCurrentControl(name); }
 
     /// Resolve the window against a buffer, writing the clamped first light and the length.
     void windowSlice(nrOfLightsType bufN, nrOfLightsType& outStart,
@@ -318,9 +398,10 @@ protected:
     /// The warning while a profile's gains have no table, which the driving line yields to.
     static constexpr const char* kNoGainMemory = "out of memory for the color balance, gains off";
     bool gainsDropped_ = false;
-    char* failBuf_ = nullptr;
-    /// The status buffer size: the widest verdict is the loopback's worst case, which a narrower buffer clips.
-    static constexpr size_t kFailBufLen = 64;
+    /// The two status lines a driver formats, its own and the current limit's, kFailBufLen bytes each in one block taken on first use; the module's release frees it.
+    ScratchBuffer<char> lines_{*this};
+    /// The status buffer size: the widest verdict is the current limit's floor line, 111 bytes at its widest numbers.
+    static constexpr size_t kFailBufLen = 112;
 
     /// Show an error status and remember it, so clearConfigErr can later retract exactly this one.
     void setConfigErr(const char* err);
@@ -330,8 +411,12 @@ protected:
     void setConfigWarn(const char* warn);
 
     /// The status buffer, allocated on first use; null on an allocation failure, where the caller falls back to a literal status.
-    char* failBufEnsure();
+    char* failBufEnsure() { return ensureLines() ? failBuf() : nullptr; }
+    /// The driver's own status line, the first of the two; null before they are taken.
+    char* failBuf() { return lines_.data(); }
     void clearFailBuf();
+    /// Take the two status lines on first use; false on an allocation failure.
+    bool ensureLines() { return lines_ || lines_.resize(2 * kFailBufLen); }
 
     /// Show how many lights are driven, set last so an error or warning from earlier in the same parse still wins.
     void setDrivingInfo(unsigned driven, unsigned total, unsigned channels = 1,

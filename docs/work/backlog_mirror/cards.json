@@ -70,6 +70,16 @@
   "number": null
  },
  {
+  "title": "A contract test releases every module type and serializes its controls (2026-12-10)",
+  "area": "Core",
+  "module": "ModuleContract",
+  "kind": "Restructure",
+  "status": "Backlog",
+  "process": "",
+  "card": "https://github.com/users/MoonModules/projects/5?pane=issue&itemId=335676119",
+  "number": null
+ },
+ {
   "title": "A device without a deviceModel is not told its catalog half is missing (bench, 2026-08-26)",
   "area": "Core",
   "module": "",
@@ -227,6 +237,16 @@
   "status": "Backlog",
   "process": "",
   "card": "https://github.com/users/MoonModules/projects/5?pane=issue&itemId=287077706",
+  "number": null
+ },
+ {
+  "title": "Drop the migrations older than v8.0.0 in v9.0.0",
+  "area": "Core",
+  "module": "",
+  "kind": "Restructure",
+  "status": "Backlog",
+  "process": "",
+  "card": "https://github.com/users/MoonModules/projects/5?pane=issue&itemId=332584581",
   "number": null
  },
  {
@@ -520,6 +540,16 @@
   "number": null
  },
  {
+  "title": "A contract test caps every current-limited driver (2026-12-10)",
+  "area": "Drivers",
+  "module": "DriverBase",
+  "kind": "Restructure",
+  "status": "Backlog",
+  "process": "",
+  "card": "https://github.com/users/MoonModules/projects/5?pane=issue&itemId=335676184",
+  "number": null
+ },
+ {
   "title": "A control change reaches a driver at the frame boundary (2026-10-21)",
   "area": "Drivers",
   "module": "DriverBase",
@@ -680,6 +710,16 @@
   "number": null
  },
  {
+  "title": "Hue: check whether the bridge sends chunked bodies, and read them if so (2026-12-09)",
+  "area": "Drivers",
+  "module": "HueDriver",
+  "kind": "Investigation",
+  "status": "Backlog",
+  "process": "",
+  "card": "https://github.com/users/MoonModules/projects/5?pane=issue&itemId=335641130",
+  "number": null
+ },
+ {
   "title": "Migrate HueDriver's name buffers to ScratchBuffer (finish the ScratchBuffer sweep)",
   "area": "Drivers",
   "module": "HueDriver",
@@ -797,6 +837,26 @@
   "status": "Backlog",
   "process": "",
   "card": "https://github.com/users/MoonModules/projects/5?pane=issue&itemId=296929668",
+  "number": null
+ },
+ {
+  "title": "PanelCard budgets a plain grid of stacked panels at half its scan load (2026-12-10)",
+  "area": "Drivers",
+  "module": "PanelCardDriver",
+  "kind": "Bug",
+  "status": "Backlog",
+  "process": "",
+  "card": "https://github.com/users/MoonModules/projects/5?pane=issue&itemId=336357549",
+  "number": null
+ },
+ {
+  "title": "ParallelLed: split reinit and parseConfig, the loopback self-test in its own file (2026-12-09)",
+  "area": "Drivers",
+  "module": "ParallelLedDriver",
+  "kind": "Restructure",
+  "status": "Backlog",
+  "process": "",
+  "card": "https://github.com/users/MoonModules/projects/5?pane=issue&itemId=335575588",
   "number": null
  },
  {
@@ -937,16 +997,6 @@
   "status": "Backlog",
   "process": "",
   "card": "https://github.com/users/MoonModules/projects/5?pane=issue&itemId=287080849",
-  "number": null
- },
- {
-  "title": "Stop reading fixtureRef after the release that follows 2026-10-05",
-  "area": "Drivers",
-  "module": "DriverBase",
-  "kind": "Restructure",
-  "status": "Backlog",
-  "process": "",
-  "card": "https://github.com/users/MoonModules/projects/5?pane=issue&itemId=287077925",
   "number": null
  },
  {
@@ -1917,16 +1967,6 @@
   "status": "Backlog",
   "process": "",
   "card": "https://github.com/users/MoonModules/projects/5?pane=issue&itemId=287129420",
-  "number": null
- },
- {
-  "title": "A tagged release does not reach the web installer until the next main deploy",
-  "area": "Process and docs",
-  "module": "",
-  "kind": "Bug",
-  "status": "Backlog",
-  "process": "release",
-  "card": "https://github.com/users/MoonModules/projects/5?pane=issue&itemId=287128996",
   "number": null
  },
  {

@@ -326,7 +326,7 @@ public:
 private:
     static constexpr const char* kLoopModeOptions[] = {"off", "one", "all"};
     static constexpr const char* kFpsSourceOptions[] = {"file", "manual"};
-    static constexpr uint8_t kMaxTracks = 64;         // a playlist, not a media library: bounded, no heap
+    static constexpr uint8_t kMaxTracks = 64;         // a playlist, not a media library: bounded
     static constexpr uint8_t kMaxFiles = 64;
     static constexpr size_t  kHeadBytes = 4096;
     static constexpr uint8_t kMaxScanDepth = 8;       // matches FilesystemModule::removeTree's own bound
@@ -340,7 +340,7 @@ private:
     /// One path budget for a scanned name, a joined path and `Track::file` alike, matching `FilesystemModule::removeTree`'s own.
     static constexpr size_t kPathCap = 192;
 
-    /// One playlist row: its stable id and its full filesystem path, a heap string sized to the path (null while the row names no file).
+    /// One playlist row: its stable id and its path, a heap string sized to it (null with no file); raw, since the playlist outlives a disable and 64 ScratchBuffers would overrun the inline budget.
     struct Track { uint32_t id = 0; char* file = nullptr; };
     Track    tracks_[kMaxTracks] = {};
     uint8_t  playlistCount_ = 0;
@@ -829,12 +829,9 @@ private:
     /// Recurse into `path`, depth-bounded, one heap-allocated level at a time, the shape of `FilesystemModule::removeTree`.
     void scanDir(const char* path, uint8_t depth) {
         if (depth > kMaxScanDepth || fileCount_ >= kMaxFiles) return;
-        auto* raw = platform::alloc(sizeof(ScanLevel));
-        if (!raw) return;
-        ScanLevel& lvl = *static_cast<ScanLevel*>(raw);   // plain data: the two counters are set here, the arrays are written before they are read
-        lvl.count = 0;
-        lvl.skipped = false;
-        struct Freer { void* p; ~Freer() { platform::free(p); } } freer{raw};
+        ScratchBuffer<ScanLevel> level{*this};   // zeroed, and freed as the recursion returns
+        if (!level.resize(1)) return;
+        ScanLevel& lvl = level[0];
         platform::fsList(path, &collectScanEntry, &lvl);
         if (lvl.skipped) scanSkipped_ = true;
         for (uint8_t i = 0; i < lvl.count && fileCount_ < kMaxFiles; i++) {

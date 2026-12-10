@@ -10,6 +10,7 @@
 #include "golden_frame.h"
 
 #include <chrono>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -255,6 +256,27 @@ TEST_CASE("TextEffect: scale draws each font pixel as a square") {
     CHECK(s.litPixels() == one * 4);
 }
 
+// A released effect keeps publishing its font menu, as a disabled layer's Text does in every state message, so each option stays a real name and the state stays valid text.
+TEST_CASE("TextEffect: a released effect's font menu still names its files") {
+    FsRoot root;
+    REQUIRE(platform::fsWriteAtomic("/fonts/bang.wbf", reinterpret_cast<const char*>(kBang), sizeof(kBang)));
+    Scene s(16, 8);
+    s.text.defineControls();
+    REQUIRE(fontIndex(s.text, "bang.wbf") > 0);
+    s.text.release();
+    CHECK(fontIndex(s.text, "bang.wbf") > 0);
+    // The names live in the effect itself, so no release frees them.
+    const auto lo = reinterpret_cast<uintptr_t>(&s.text);
+    for (uint8_t i = 0; i < s.text.controls().count(); i++) {
+        const ControlDescriptor& c = s.text.controls()[i];
+        if (std::strcmp(c.name, "font") != 0) continue;
+        const auto at = reinterpret_cast<uintptr_t>(reinterpret_cast<const char* const*>(c.aux)[fontIndex(s.text, "bang.wbf")]);
+        CHECK(at >= lo);
+        CHECK(at - lo < sizeof(s.text));
+    }
+    (void)root;
+}
+
 // The menu lists the files in the font folder, and a name that is not there is not a row.
 TEST_CASE("TextEffect: the font menu lists /fonts") {
     FsRoot root;
@@ -273,6 +295,79 @@ TEST_CASE("TextEffect: the font menu lists /fonts") {
     // The 4x6 bang lights this same pixel, so a clear status is what shows the file opened.
     CHECK(s.text.status() == nullptr);
     CHECK(s.litAt(2, 0));
+    (void)root;
+}
+
+TEST_CASE("TextEffect: the font menu takes a file name up to 63 characters, sorted among the short ones, and warns of the longer one") {
+    FsRoot root;
+    Scene s(16, 8);
+    s.text.defineControls();
+    const std::string longName = std::string(59, 'a') + ".wbf";   // 63 characters
+    const std::string tooLong = std::string(60, 'b') + ".wbf";    // 64 characters: past a menu row
+    for (const char* name : {"zz.wbf", "bang.wbf"}) REQUIRE(platform::fsWriteAtomic((std::string("/fonts/") + name).c_str(), reinterpret_cast<const char*>(kBang), sizeof(kBang)));
+    REQUIRE(platform::fsWriteAtomic(("/fonts/" + longName).c_str(), reinterpret_cast<const char*>(kBang), sizeof(kBang)));
+    REQUIRE(platform::fsWriteAtomic(("/fonts/" + tooLong).c_str(), reinterpret_cast<const char*>(kBang), sizeof(kBang)));
+    s.text.onFileChanged("/fonts/bang.wbf");
+    CHECK(fontIndex(s.text, longName.c_str()) == 1);
+    CHECK(fontIndex(s.text, "bang.wbf") == 2);
+    CHECK(fontIndex(s.text, "zz.wbf") == 3);
+    CHECK(fontIndex(s.text, tooLong.c_str()) < 0);
+    s.text.prepare();
+    REQUIRE(s.text.status() != nullptr);
+    CHECK(std::string(s.text.status()).find("left out") != std::string::npos);
+    CHECK(s.text.severity() == mm::MoonModule::Severity::Warning);
+    (void)root;
+}
+
+// Sixteen names of 63 characters fill the menu's name pool; the selected font keeps its row as more files arrive, whichever order the folder lists them in.
+TEST_CASE("TextEffect: the selected font stays selected when more fonts arrive than the menu holds") {
+    FsRoot root;
+    Scene s(16, 8);
+    s.text.defineControls();
+    const auto longName = [](char c) { return std::string(59, c) + ".wbf"; };   // 63 characters
+    const auto write = [](const std::string& name) {
+        REQUIRE(platform::fsWriteAtomic(("/fonts/" + name).c_str(), reinterpret_cast<const char*>(kBang), sizeof(kBang)));
+    };
+    for (char c = 'a'; c < 'a' + 16; ++c) write(longName(c));
+    s.text.onFileChanged("/fonts/a.wbf");
+    const std::string picked = longName('p');   // the last of the sixteen in name order
+    const int at = fontIndex(s.text, picked.c_str());
+    REQUIRE(at > 0);
+    s.text.font = static_cast<uint8_t>(at);
+    for (char extra = '0'; extra <= '9'; ++extra) {   // digits: a case-insensitive file system holds them apart from the letters
+        const std::string added = longName(extra);
+        write(added);
+        write(picked);   // uploaded again, so a folder listed in name order or in write order meets it after the new file
+        s.text.onFileChanged(("/fonts/" + picked).c_str());
+        CAPTURE(added);
+        CHECK(fontIndex(s.text, picked.c_str()) == s.text.font);
+    }
+    (void)root;
+}
+
+// Seventeen names of 63 characters overfill the pool by one; deleting the selected one leaves sixteen, which fill it exactly, so every one is listed again.
+TEST_CASE("TextEffect: deleting the selected font lists every remaining font that fits") {
+    FsRoot root;
+    Scene s(16, 8);
+    s.text.defineControls();
+    const auto longName = [](char c) { return std::string(59, c) + ".wbf"; };   // 63 characters
+    for (char c = '0'; c <= '9'; ++c)   // digits and letters: a case-insensitive file system holds them apart
+        REQUIRE(platform::fsWriteAtomic(("/fonts/" + longName(c)).c_str(), reinterpret_cast<const char*>(kBang), sizeof(kBang)));
+    for (char c = 'a'; c < 'a' + 6; ++c)
+        REQUIRE(platform::fsWriteAtomic(("/fonts/" + longName(c)).c_str(), reinterpret_cast<const char*>(kBang), sizeof(kBang)));
+    s.text.onFileChanged("/fonts/a.wbf");
+    // Selected while sixteen fill the pool, so the seventeenth overfills it whatever order the folder lists them in.
+    const std::string picked = longName('0');
+    const int at = fontIndex(s.text, picked.c_str());
+    REQUIRE(at > 0);
+    s.text.font = static_cast<uint8_t>(at);
+    REQUIRE(platform::fsWriteAtomic(("/fonts/" + longName('f' + 1)).c_str(), reinterpret_cast<const char*>(kBang), sizeof(kBang)));
+    s.text.onFileChanged(("/fonts/" + longName('f' + 1)).c_str());
+    REQUIRE(fontIndex(s.text, picked.c_str()) == s.text.font);
+    REQUIRE(platform::fsRemove(("/fonts/" + picked).c_str()));
+    s.text.onFileChanged(("/fonts/" + picked).c_str());
+    for (char c = '1'; c <= '9'; ++c) { CAPTURE(c); CHECK(fontIndex(s.text, longName(c).c_str()) > 0); }
+    for (char c = 'a'; c < 'a' + 7; ++c) { CAPTURE(c); CHECK(fontIndex(s.text, longName(c).c_str()) > 0); }
     (void)root;
 }
 

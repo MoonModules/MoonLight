@@ -6,7 +6,7 @@
 #include "light/drivers/PinList.h"         // parsePinList / assignCounts (shared with I80Peripheral)
 #include "light/drivers/RmtSymbol.h"       // makeRmtSymbol (the bit shapes the peripheral expands with)
 #include "platform/platform_clock.h"   // delayUs
-#include "platform/platform_heap.h"   // allocInternal, alloc, ptrIsPsram
+#include "platform/platform_heap.h"   // ptrIsPsram
 #include "platform/platform_leds.h"   // rmtWs2812Transmit, rmtWs2812Wait, RmtWs2812Handle
 
 namespace mm {
@@ -29,6 +29,8 @@ class RmtLedDriver : public DriverBase {
 public:
     /// Default to the GRB profile, which is how WS2812 and SK6812 strips are physically wired.
     RmtLedDriver() { setDefaultFixtureName("GRB"); }
+    /// Hand the channels back on destruction too, so a removed driver always leaves its siblings the memory.
+    ~RmtLedDriver() override { deinitAll(); }
 
     /// Hard cap on the pin arrays: the largest RMT TX group of any supported chip.
     static constexpr uint8_t kMaxPins = 8;
@@ -117,7 +119,7 @@ public:
             || std::strcmp(name, "t1h") == 0 || std::strcmp(name, "period") == 0
             // Not to rebuild: only a prepare sweep re-runs defineControls, which shows the pins.
             || std::strcmp(name, "loopbackTest") == 0
-            || isWindowControl(name);
+            || isLightsControl(name);
     }
 
     /// React to a control change off the render loop, in the API handler context, re-running the loopback while its mode is on; a blocking self-test is fine there.
@@ -146,27 +148,31 @@ public:
     void setup() override { parseConfig(); }
     /// Release the RMT channels, free the frame buffer, and clear the shared error state.
     void release() override {
+        if (inited_) markRepack();   // the channels it gives back go to the siblings
         deinitAll();
         freeFrame();
-        DriverBase::release();   // frees the correction scratch, clears failBuf_ + configErr_
+        DriverBase::release();   // clears the status lines and configErr_; the module's release frees the buffers
     }
 
     /// Re-parse, resize the frame buffer and re-init the channels, off the hot path.
     void prepare() override {
-        // Drain first: a prepare can land mid-frame while the peripheral still reads the buffer.
-        if (txInFlight_) {
-            for (uint8_t attempt = 0; attempt < 4 && txInFlight_; attempt++)
-                txInFlight_ = !waitForPins();
-            // Still busy, so defer: rebuilding now would free the buffer the peripheral reads.
-            if (txInFlight_) return;
-        }
+        // Still busy, so defer: rebuilding now would free the buffer the peripheral reads.
+        if (!drain()) return;
         parseConfig();
         resizeFrame();
         reinit();
-        // Gated on both flags: a false "driving N lights" over a real error hides a dark strip.
-        if (inited_ && !frameUnusable_ && !configErr_ && !configWarn_ && txLightCount_ > 0)
-            setDrivingInfo(txLightCount_, winLen_, correction_.outChannels);
+        showDriving();
+        markRepack();
     }
+
+    /// Re-pack the transmit memory once the rebuild's prepares are done: each driver claimed in list order, some before a sibling gave back its earlier share, so the first driver on re-claims for all of them when any holds less than its share.
+    void onTreePrepared() override {
+        DriverBase::onTreePrepared();
+        if (repackPending_ && rmtStrands() > 0) repack();
+    }
+
+    /// The channels this driver drives while it is on.
+    uint8_t rmtStrands() const override { return effectivelyEnabled() ? pinCount_ : 0; }
 
     /// Re-derive the per-pin offsets when the fixture profile changes the output channel count.
     void onCorrectionChanged() override {
@@ -198,16 +204,18 @@ public:
         const uint8_t outCh = correction_.outChannels;
         // Skip rather than overrun when the buffer is stale, the guard ArtNet uses.
         if (n == 0 || outCh == 0 || pinCount_ == 0
-            || !frame_ || frameCap_ < frameBytesFor(n, outCh)) return;   // buffer not ready
+            || frame_.bytes() < frameBytesFor(n, outCh)) return;   // buffer not ready
 
         // One pass: correct a light into wire bytes and encode them straight into the buffer.
         const uint8_t* src = sourceBuffer_->data();
         const uint8_t srcCh = sourceBuffer_->channelsPerLight();
         // The bit expansion happens on the way out, so this buffer is outCh bytes per light.
-        if (frameLayoutChanged()) std::memset(frame_, 0, frameCap_);   // once per profile change: a channel with no role sends 0
-        for (nrOfLightsType i = 0; i < n; i++) {
-            correction_.apply(src + (winStart_ + i) * srcCh, frame_ + static_cast<size_t>(i) * outCh, srcCh);
+        if (frameLayoutChanged()) std::memset(frame_.data(), 0, frame_.bytes());   // once per profile change: a channel with no role sends 0
+        const nrOfLightsType lit = std::min(n, litLights());   // the current budget's lights; the rest are sent black
+        for (nrOfLightsType i = 0; i < lit; i++) {
+            correction_.apply(src + (winStart_ + i) * srcCh, frame_.data() + static_cast<size_t>(i) * outCh, srcCh);
         }
+        if (lit < n) std::memset(frame_.data() + static_cast<size_t>(lit) * outCh, 0, static_cast<size_t>(n - lit) * outCh);
         // Start every pin before waiting on any, so the tick costs the longest strand not the sum.
         const size_t bytesPerLight = static_cast<size_t>(outCh);
         bool started[kMaxPins] = {};
@@ -217,7 +225,7 @@ public:
             const nrOfLightsType pinLights =
                 (pinStart + pinCounts_[i] > n) ? static_cast<nrOfLightsType>(n - pinStart) : pinCounts_[i];
             if (pinLights == 0) continue;
-            started[i] = platform::rmtWs2812Transmit(rmt_[i], frame_ + pinOffsets_[i],
+            started[i] = platform::rmtWs2812Transmit(rmt_[i], frame_.data() + pinOffsets_[i],
                                         static_cast<size_t>(pinLights) * bytesPerLight);
         }
         for (uint8_t i = 0; i < pinCount_; i++) started_[i] = started[i];
@@ -261,9 +269,9 @@ public:
     }
 
     /// Test-only accessors, which pin the buffer lifecycle and the multi-pin slice arithmetic.
-    const uint8_t* frameBuffer() const { return frame_; }
+    const uint8_t* frameBuffer() const { return frame_.data(); }
     /// Bytes allocated in the symbol buffer. Test-only.
-    size_t frameCapacity() const { return frameCap_; }
+    size_t frameCapacity() const { return frame_.bytes(); }
     /// Number of parsed output pins (0 = idle). Test-only.
     uint8_t pinCount() const { return pinCount_; }
     /// Lights on pin `i` (0 if out of range). Test-only.
@@ -280,6 +288,8 @@ private:
 public:
     /// The wire timing the `timing` control resolved to, in the nanoseconds a datasheet states.
     const LedDriverConfig& wireTimingForTest() const { return cfg_; }
+    /// Test-only: the transmit memory blocks pin `i`'s channel holds.
+    uint8_t blocksForTest(uint8_t i) const { return i < kMaxPins ? granted_[i] : 0; }
 
 private:
     platform::RmtWs2812Handle rmt_[kMaxPins];
@@ -292,11 +302,12 @@ private:
     nrOfLightsType winLen_ = 0;                ///< window length in lights, clamped to the buffer
     uint8_t pinCount_ = 0;                     ///< 0 means idle: a parse error or no pins
     bool inited_ = false;                      ///< all-or-nothing across the pins
+    uint8_t granted_[kMaxPins] = {};           ///< transmit memory blocks each pin's channel holds
+    bool repackPending_ = false;               ///< an RMT driver claimed or released channels in this rebuild
     bool started_[kMaxPins] = {};              ///< which pins have a transmit still to be waited on
     bool frameUnusable_ = false;               ///< frame buffer missing, or in PSRAM where the refill cannot read
     bool txInFlight_ = false;                  ///< a frame is still clocking out of frame_
-    uint8_t* frame_ = nullptr;                 ///< owned; the wire bytes for the whole frame, outChannels per light
-    size_t frameCap_ = 0;                      ///< bytes allocated
+    ScratchBuffer<uint8_t> frame_{*this};      ///< the wire bytes for the whole frame, outChannels per light
 
     /// The RMT TX channel count, falling back to kMaxPins off RMT chips so the slicing stays host-testable.
     static constexpr uint8_t maxPinsForTarget() {
@@ -370,6 +381,7 @@ private:
             off += static_cast<size_t>(pinCounts_[i]) * outCh;   // BYTES: frame_ holds wire bytes
             txLightCount_ = static_cast<nrOfLightsType>(txLightCount_ + pinCounts_[i]);
         }
+        applyCurrentLimit(std::min(txLightCount_, winLen_));
         clearConfigErr();
         // A clamp is a Warning, not an idling error: the output still runs, so it says so.
         setConfigWarn(warn);
@@ -390,42 +402,30 @@ private:
         if (n == 0 || ch == 0) { frameUnusable_ = false; return; }
         // Sized to outChannels, so a correction wider than RGBW cannot overflow it.
         const size_t need = frameBytesFor(n, ch);
-        if (frame_ && frameCap_ >= need) { frameUnusable_ = false; return; }
-        freeFrame();
+        if (frame_.bytes() >= need) { frameUnusable_ = false; return; }
         // INTERNAL RAM deliberately: the refill reads these with the flash cache possibly off.
-        frame_ = static_cast<uint8_t*>(platform::allocInternal(need));
-        if (!frame_) frame_ = static_cast<uint8_t*>(platform::alloc(need));
-        frameCap_ = frame_ ? need : 0;
+        frame_.resize(need, ScratchRam::Internal);
         frameReplaced();
         // A failed or PSRAM allocation must SAY so, or the strip freezes under a healthy status.
-        frameUnusable_ = !frame_ || platform::ptrIsPsram(frame_);
+        frameUnusable_ = !frame_ || platform::ptrIsPsram(frame_.data());
         if (frameUnusable_) {
             if (failBufEnsure()) {
-                std::snprintf(failBuf_, kFailBufLen, frame_
+                std::snprintf(failBuf(), kFailBufLen, frame_
                                   ? "%u lights need %u KB of internal RAM"
                                   : "out of memory for %u lights (%u KB)",
                               static_cast<unsigned>(n),
                               static_cast<unsigned>((need + 1023) / 1024));
-                setStatus(failBuf_, Severity::Error);
+                setStatus(failBuf(), Severity::Error);
             } else {
                 setStatus(kNoFrameMemMsg, Severity::Error);
             }
             if (frame_) freeFrame();   // hand back memory the transmit will never read
-        } else if (status() == failBuf_ || status() == kNoFrameMemMsg) {
+        } else if (status() == failBuf() || status() == kNoFrameMemMsg) {
             clearStatus();   // the count came back down (or the heap freed up): retract our error
         }
-        publishHeapBytes();   // the frame buffer grew: refresh the memory readout
     }
 
-    void freeFrame() {
-        if (frame_) { platform::free(frame_); frame_ = nullptr; frameCap_ = 0; publishHeapBytes(); }
-    }
-
-protected:
-    /// This driver's heap: the base scratch plus the frame buffer, for the memory readout.
-    HeapBytes driverHeapBytes() const override {
-        return DriverBase::driverHeapBytes() + heapOf(frame_, frameCap_);
-    }
+    void freeFrame() { frame_.resize(0); }
 
 private:
 
@@ -474,20 +474,20 @@ private:
             setStatus("loopback PASS", Severity::Status);
         } else {
             failBufEnsure();
-            if (failBuf_ && loopbackFrame) {
+            if (failBuf() && loopbackFrame) {
                 // From the channel count the frame was built with, so RGBW indexes right too.
                 const unsigned bitsPerLight =
                     (correction_.outChannels ? correction_.outChannels : 3u) * 8u;
-                std::snprintf(failBuf_, kFailBufLen,
+                std::snprintf(failBuf(), kFailBufLen,
                               "loopback FAIL: bad bit %u/%u (light %u)",
                               static_cast<unsigned>(r.firstBadBit),
                               static_cast<unsigned>(r.bitsChecked),
                               static_cast<unsigned>(r.firstBadBit / bitsPerLight));
-                setStatus(failBuf_, Severity::Error);
-            } else if (failBuf_) {
-                std::snprintf(failBuf_, kFailBufLen, "loopback FAIL: sent %02X%02X%02X got %02X%02X%02X",
+                setStatus(failBuf(), Severity::Error);
+            } else if (failBuf()) {
+                std::snprintf(failBuf(), kFailBufLen, "loopback FAIL: sent %02X%02X%02X got %02X%02X%02X",
                               r.sent[0], r.sent[1], r.sent[2], r.got[0], r.got[1], r.got[2]);
-                setStatus(failBuf_, Severity::Error);
+                setStatus(failBuf(), Severity::Error);
             } else {
                 setStatus("loopback FAIL", Severity::Error);
             }
@@ -497,28 +497,90 @@ private:
     static constexpr const char* kInitFailMsg = "RMT init failed, check the pins";
     static constexpr const char* kNoFrameMemMsg = "out of memory for this many lights";
 
+    /// Show "driving N lights" once the channels and the frame are ready; gated on both, since a false line over a real error hides a dark strip.
+    void showDriving() {
+        if (inited_ && !frameUnusable_ && !configErr_ && !configWarn_ && txLightCount_ > 0)
+            setDrivingInfo(txLightCount_, winLen_, correction_.outChannels);
+    }
+
+    /// The strands of the RMT drivers on before this one, and of all of them with this one: the transmit memory splits over every strand on the device.
+    void strandsAround(uint8_t& before, uint8_t& total) const {
+        before = 0;
+        total = pinCount_;
+        bool past = false;
+        forEachDriverSibling([&](const DriverBase* sib) {
+            if (sib == this) { past = true; return; }
+            const uint8_t n = sib->rmtStrands();
+            total = static_cast<uint8_t>(total + n);
+            if (!past) before = static_cast<uint8_t>(before + n);
+        });
+    }
+
+    /// Visit every RMT driver beside this one that is on, this one included: only an RMT driver answers rmtStrands() above 0, so the cast is exact.
+    template <class Visit> void forEachRmtDriver(Visit&& visit) const {
+        forEachDriverSibling([&](DriverBase* sib) { if (sib->rmtStrands() > 0) visit(static_cast<RmtLedDriver*>(sib)); });
+    }
+
+    /// Flag every RMT driver on for a re-pack after this rebuild.
+    void markRepack() {
+        repackPending_ = true;
+        forEachRmtDriver([](RmtLedDriver* d) { d->repackPending_ = true; });
+    }
+
+    /// Does every channel hold the blocks the even split gives it now? A fallback to one block, or a sibling's strands changing since the claim, says no.
+    bool holdsFairShare() const {
+        if (!inited_) return false;
+        uint8_t before = 0, total = 0;
+        strandsAround(before, total);
+        for (uint8_t i = 0; i < pinCount_; i++)
+            if (granted_[i] != blocksFor(static_cast<uint8_t>(before + i), total, platform::rmtTxBlocks)) return false;
+        return true;
+    }
+
+    /// Release every RMT driver's channels, then claim them again in list order, so each claim meets the memory free; deferred while a frame still clocks out.
+    void repack() {
+        bool fair = true, drained = true;
+        forEachRmtDriver([&](RmtLedDriver* d) { fair = fair && d->holdsFairShare(); });
+        if (!fair) forEachRmtDriver([&](RmtLedDriver* d) { drained = d->drain() && drained; });
+        if (!drained) return;   // the flags stay, so the next rebuild re-packs
+        forEachRmtDriver([](RmtLedDriver* d) { d->repackPending_ = false; });
+        if (fair) return;
+        forEachRmtDriver([](RmtLedDriver* d) { d->deinitAll(); });
+        forEachRmtDriver([](RmtLedDriver* d) { d->reinit(); d->showDriving(); });
+    }
+
+    /// Wait out a frame still clocking out of the buffer, a few tries; false while it still runs.
+    bool drain() {
+        for (uint8_t attempt = 0; attempt < 4 && txInFlight_; attempt++)
+            txInFlight_ = !waitForPins();
+        return !txInFlight_;
+    }
+
     /// Init every channel or none: one clear error beats some strands dark and some lit.
     void reinit() {
         if constexpr (platform::rmtTxChannels == 0) return;
         deinitAll();
         if (pinCount_ == 0) return;   // parse error: already in the status slot
+        uint8_t before = 0, total = 0;
+        strandsAround(before, total);
         for (uint8_t i = 0; i < pinCount_; i++) {
-            const uint8_t share = blocksFor(i, pinCount_, platform::rmtTxBlocks);
+            const uint8_t share = blocksFor(static_cast<uint8_t>(before + i), total, platform::rmtTxBlocks);
             const auto initWith = [&](uint8_t blocks) {
                 return platform::rmtWs2812Init(rmt_[i], static_cast<uint8_t>(pinList_[i]), kResolutionHz, cfg_.invert, blocks);
             };
             // Another RMT user, an IR receiver or a second driver, can hold the channels the share needs: one block is the floor.
-            if ((initWith(share) || (share > 1 && initWith(1)))
-                && pushBitTiming(i)) {   // the expander needs the bit shapes before the first frame
+            const uint8_t granted = initWith(share) ? share : (share > 1 && initWith(1)) ? 1 : 0;
+            if (granted && pushBitTiming(i)) {   // the expander needs the bit shapes before the first frame
+                granted_[i] = granted;
                 continue;
             }
             // Name the failing pin, rather than going dark with no explanation.
             deinitAll();
             clearFailBuf();
             if (failBufEnsure()) {
-                std::snprintf(failBuf_, kFailBufLen, "RMT init failed on pin %u",
+                std::snprintf(failBuf(), kFailBufLen, "RMT init failed on pin %u",
                               static_cast<unsigned>(pinList_[i]));
-                setStatus(failBuf_, Severity::Error);
+                setStatus(failBuf(), Severity::Error);
             } else {
                 setStatus(kInitFailMsg, Severity::Error);
             }
@@ -526,7 +588,7 @@ private:
         }
         inited_ = true;
         // Guarded on the buffer error: an unguarded clear retracts it microseconds after it is set.
-        if (failBuf_ && status() == failBuf_ && !frameUnusable_) clearFailBuf();
+        if (failBuf() && status() == failBuf() && !frameUnusable_) clearFailBuf();
         if (status() == kInitFailMsg) clearStatus();
     }
 

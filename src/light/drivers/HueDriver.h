@@ -8,8 +8,10 @@
 #include "core/system/FilesystemModule.h"  // noteDirty: persist the app key after pairing
 #include "core/system/DevicesModule.h"     // DevicesModule::active(): list the bridge as a device
 #include "platform/platform_clock.h"   // millis
-#include "platform/platform_heap.h"   // alloc, free
 #include "platform/platform_net.h"   // httpRequest
+
+#include <algorithm>   // std::fill: a menu's unused tail
+#include <iterator>    // std::end
 
 namespace mm {
 
@@ -63,8 +65,7 @@ public:
     void onControlChanged(const char* controlName) override {
         if (controlName && std::strcmp(controlName, "pair") == 0) {
             pairTicksLeft_ = kPairWindowTicks;   // begin: poll the bridge for ~30 s on tick1s
-            std::snprintf(statusBuf_, sizeof(statusBuf_), "pairing: press the bridge button");
-            setStatus(statusBuf_);
+            setStatus("pairing: press the bridge button");
         } else if (controlName &&
                    (std::strcmp(controlName, "bridgeIp") == 0 || std::strcmp(controlName, "appKey") == 0)) {
             resetLightCache();   // re-fetch the light list + groups for the new bridge/key
@@ -108,7 +109,7 @@ public:
     /// Stop any in-flight pairing and release the dropdown-name heap, then chain to the base.
     void release() override {
         pairTicksLeft_ = 0;
-        freeNameBuffers();   // release the dropdown-name heap; a re-add re-fetches and re-allocs
+        resetLightCache();   // drops the names with the lists that point into them; a re-enable re-fetches
         DriverBase::release();
     }
 
@@ -117,13 +118,13 @@ public:
         if (!diffAndFormat(idx, r, g, b, outBody, cap)) return false;
         if (idx < kMaxLights) {
             lastRgb_[idx][0] = r; lastRgb_[idx][1] = g; lastRgb_[idx][2] = b;
-            sent_[idx] = true;
+            sentMask_ |= 1u << idx;
         }
         return true;
     }
 
-    /// Test seam: parse a real /lights JSON body through fetchLights' color-light extractor.
-    void parseLightsForTest(const char* json) { parseLights(json); rebuildDriven(); }
+    /// Test seam: hand a real /lights JSON body to what fetchLights does with it.
+    void parseLightsForTest(const char* json) { takeLights(json); }
     /// Count of kept color+reachable lights.
     uint8_t lightCountForTest() const { return lightCount_; }
     /// The bridge light id at window index `i`, or 0 when out of range.
@@ -132,7 +133,7 @@ public:
     int8_t colorCountForTest() const { return colorCount_; }
 
     /// Test seam: parse a real groups body through the room extractor, after the lights, since room membership resolves against the known color lights.
-    void parseGroupsForTest(const char* json) { parseGroups(json); rebuildDriven(); }
+    void parseGroupsForTest(const char* json) { takeGroups(json); }
     /// Count of kept Rooms (bridge groups with type=="Room").
     uint8_t roomCountForTest() const { return roomCount_; }
 
@@ -152,20 +153,20 @@ public:
         rgbToHsv(r, g, b, h, s, v);
     }
 
-    /// Test seam: the truncation signal fetchLights grows against (a complete /lights body ends '}').
+    /// Test seam: the truncation signal fetchLights grows against (a complete /lights body is one whole object).
     static bool bodyLooksCompleteForTest(const char* body) { return bodyLooksComplete(body); }
 
 private:
     static constexpr uint8_t kMaxLights = 32;        // a LAN's worth of Hue bulbs; bounded, no heap
     static constexpr uint8_t kMaxRooms  = 16;        // bounded room count; option index 0 is "All"
     static constexpr uint8_t kNameLen   = 24;        // per-light / per-room friendly-name buffer
-    // A room's membership fits one bitmask, which is the textbook small-set membership.
-    static_assert(kMaxLights == 32, "Room membership bitmask (roomMask_) assumes 32 color lights");
-    // Bounded by connection CHURN, not the command budget: faster piles up TIME_WAIT sockets.
+    /// A room's membership fits one bitmask, which is the textbook small-set membership.
+    static_assert(kMaxLights == 32, "Room membership bitmask (Catalog::roomMask) assumes 32 color lights");
+    /// Bounded by connection churn, not the command budget: faster piles up TIME_WAIT sockets.
     static constexpr uint32_t kPutIntervalMs = 500;
     static constexpr int     kPairWindowTicks = 30;  // ~30 s pairing window (link-button press)
     static constexpr uint16_t kReportEverySec = 30;  // re-announce the bridge to DevicesModule
-    // Bounds the WORST case only: a real PUT to a LAN bridge returns in tens of milliseconds.
+    /// Bounds the worst case only: a real PUT to a LAN bridge returns in tens of milliseconds.
     static constexpr uint32_t kHttpTimeoutMs = 200;
     static constexpr uint32_t kSlowTimeoutMs = 400;
 
@@ -176,35 +177,35 @@ private:
     uint16_t hueId_[kMaxLights] = {};
     /// The last RGB pushed per light: what the changed-only filter compares against.
     uint8_t  lastRgb_[kMaxLights][3] = {};
-    /// Whether this light has been pushed at least once (the first send is never "unchanged").
-    bool     sent_[kMaxLights] = {};
+    /// Which lights have been pushed at least once, a bit each, since a light's first send always goes out.
+    uint32_t sentMask_ = 0;
     /// How many color-capable lights survived the filter: the length of hueId_.
     uint8_t  lightCount_ = 0;
     /// The same count as the read-only control / bridge field.
     int8_t   colorCount_ = 0;
     /// fetchLights has run, so the list is trustworthy.
     bool     sawLights_ = false;
-    /// Friendly light names for the dropdown, on the heap so an unconfigured driver pays nothing, allocated lazily on the first parse.
-    char*    lightNames_ = nullptr;
-    /// Friendly room names, same shape: `kMaxRooms × kNameLen`, indexed by roomNameAt().
-    char*    roomNames_  = nullptr;
-    /// Pointer to light `i`'s name inside the lightNames_ block, or null before it is allocated.
-    char* lightNameAt(uint8_t i) { return lightNames_ ? lightNames_ + static_cast<size_t>(i) * kNameLen : nullptr; }
-    /// Pointer to room `i`'s name inside the roomNames_ block, or null before it is allocated.
-    char* roomNameAt(uint8_t i)  { return roomNames_  ? roomNames_  + static_cast<size_t>(i) * kNameLen : nullptr; }
-    /// Allocate the two name blocks lazily, so an unconfigured driver pays nothing.
-    void ensureNameBuffers() {
-        if (!lightNames_) lightNames_ = static_cast<char*>(platform::alloc(static_cast<size_t>(kMaxLights) * kNameLen));
-        if (!roomNames_)  roomNames_  = static_cast<char*>(platform::alloc(static_cast<size_t>(kMaxRooms)  * kNameLen));
+    /// What the bridge told about its lights and rooms: the names the dropdowns show and each room's membership, one bitmask per room over the known color lights.
+    struct Catalog {
+        char     lightNames[kMaxLights][kNameLen];
+        char     roomNames[kMaxRooms][kNameLen];
+        uint32_t roomMask[kMaxRooms];
+    };
+    /// The catalog, taken on the first parse so only a configured driver holds it; the module's release frees it.
+    ScratchBuffer<Catalog> catalog_{*this};
+    /// Light `i`'s name in the catalog, or null before it is taken.
+    char* lightNameAt(uint8_t i) { return catalog_ ? catalog_[0].lightNames[i] : nullptr; }
+    /// Room `i`'s name in the catalog, or null before it is taken.
+    char* roomNameAt(uint8_t i)  { return catalog_ ? catalog_[0].roomNames[i] : nullptr; }
+    /// Take the catalog on the first parse; false, with the status saying so, when memory is short, so discovery stays pending and the next tick retries.
+    bool ensureNameBuffers() {
+        if (catalog_ || catalog_.resize(1)) return true;
+        setStatus("not enough memory for the bridge's light and room names", Severity::Error);
+        return false;
     }
-    /// Release both name blocks and null the pointers: a re-add re-fetches and re-allocates.
-    void freeNameBuffers() {
-        platform::free(lightNames_); lightNames_ = nullptr;
-        platform::free(roomNames_);  roomNames_  = nullptr;
-    }
+    /// Drop the catalog: a re-fetch takes it again.
+    void freeNameBuffers() { catalog_.resize(0); }
 
-    /// Room membership, one bitmask per room over the known color lights.
-    uint32_t roomMask_[kMaxRooms] = {};
     /// Number of Rooms kept.
     uint8_t  roomCount_ = 0;
     /// fetchGroups has run, so the room list is trustworthy.
@@ -238,9 +239,7 @@ private:
     int      pairTicksLeft_ = 0;
     /// Counts tick1s ticks toward kReportEverySec, for the periodic DevicesModule announce.
     uint16_t reportTick_ = 0;
-    /// The status line shown on the driver's card; refreshStatus() rewrites it in place.
-    char     statusBuf_[40] = "unpaired";
-    // Grow-and-retry from a small first try, and heap-allocated: an inline member would overflow.
+    /// Grow-and-retry from a small first try, and heap-allocated: an inline member would overflow.
     static constexpr size_t kLightsBufInitial = 2048;
     static constexpr size_t kLightsBufMax     = 16384;
 
@@ -279,17 +278,19 @@ private:
 
     /// Rebuild the status line: the pairing state, and the light count as driven of total.
     void refreshStatus() {
-        if (!appKey[0]) std::snprintf(statusBuf_, sizeof(statusBuf_), "unpaired");
-        else if (!lightCount_) std::snprintf(statusBuf_, sizeof(statusBuf_), "paired");
-        else if (drivenLightCount_ < lightCount_)
-            std::snprintf(statusBuf_, sizeof(statusBuf_), "paired, %u-%u lights", drivenLightCount_, lightCount_);
-        else std::snprintf(statusBuf_, sizeof(statusBuf_), "paired, %u lights", lightCount_);
-        setStatus(statusBuf_);
+        if (!appKey[0]) { setStatus("unpaired"); return; }
+        char* buf = lightCount_ ? failBufEnsure() : nullptr;   // the driver's status buffer, on the heap while a count is shown
+        if (!buf) setStatus("paired");
+        else {
+            if (drivenLightCount_ < lightCount_) std::snprintf(buf, kFailBufLen, "paired, %u-%u lights", drivenLightCount_, lightCount_);
+            else std::snprintf(buf, kFailBufLen, "paired, %u lights", lightCount_);
+            setStatus(buf);
+        }
     }
 
     /// One pairing attempt, keeping the app key if the link button has been pressed.
     void pollPairing() {
-        if (!haveBridge()) { pairTicksLeft_ = 0; mm::formatTo(statusBuf_, sizeof(statusBuf_), "set bridge IP first"); setStatus(statusBuf_); return; }
+        if (!haveBridge()) { pairTicksLeft_ = 0; setStatus("set bridge IP first"); return; }
         char host[16]; bridgeStr(host);
         // Headers and body share one buffer, and the bridge's headers alone run ~700 bytes.
         char resp[1024];
@@ -304,7 +305,7 @@ private:
                 std::snprintf(appKey, sizeof(appKey), "%s", key);
                 pairTicksLeft_ = 0;
                 resetLightCache();                // clear the light list + the per-light push cache
-                                                  // (sent_/lastRgb_) so the new session re-sends all
+                                                  // (sentMask_/lastRgb_) so the new session re-sends all
                 refreshStatus();
                 markDirty();                      // persist the new app key
                 FilesystemModule::noteDirty();
@@ -312,10 +313,7 @@ private:
             }
         }
         // "link button not pressed" → keep polling until the window elapses.
-        if (--pairTicksLeft_ <= 0) {
-            std::snprintf(statusBuf_, sizeof(statusBuf_), "pairing timed out");
-            setStatus(statusBuf_);
-        }
+        if (--pairTicksLeft_ <= 0) setStatus("pairing timed out");
     }
 
     /// Drop the learned light list + room list + push cache so tick1s re-fetches (bridge/key change).
@@ -326,7 +324,7 @@ private:
         roomCount_ = 0;
         sawGroups_ = false;
         pushCursor_ = 0;
-        for (uint8_t i = 0; i < kMaxLights; i++) sent_[i] = false;
+        sentMask_ = 0;
         freeNameBuffers();   // drop the old bridge's names; the re-fetch re-allocs for the new one
         // Rebuilt NOW, or the option arrays dangle into the name buffers freed above.
         buildRoomOptions();
@@ -334,12 +332,9 @@ private:
         rebuildDriven();   // empty caches → empty driven set, until the re-fetch repopulates them
     }
 
-    /// Whether a response looks whole rather than cut off, which the fetch grows against.
+    /// Whether a response is one whole JSON object rather than cut off, which the fetch grows against: a body cut after an inner '}' still fails the walk.
     static bool bodyLooksComplete(const char* body) {
-        size_t len = std::strlen(body);
-        while (len > 0 && (body[len - 1] == '\n' || body[len - 1] == '\r'
-                           || body[len - 1] == ' ' || body[len - 1] == '\t')) len--;
-        return len > 0 && body[len - 1] == '}';
+        return json::forEachMember(body, [](const json::JsonMember&) {});
     }
 
     /// The bridge id a quoted JSON key opens with, or 0 when it is not an id. The range bound matters, since an oversized id would narrow into a different valid light.
@@ -350,29 +345,41 @@ private:
         return (v > 0 && v <= 0xFFFF) ? static_cast<uint16_t>(v) : 0;
     }
 
+    /// A member's "name" into `out`, the bridge id when it has none.
+    static void nameFrom(const json::JsonMember& m, uint16_t id, char* out) {
+        parseStringIn(m.begin, m.end, "name", out, kNameLen);
+        if (!out[0]) std::snprintf(out, kNameLen, "%d", id);
+    }
+
     /// --- Learn the bridge's light ids (window index → hue id, in id order).
     void fetchLights() {
-        char host[16]; bridgeStr(host);
         char path[80]; mm::formatTo(path, sizeof(path), "/api/%s/lights", appKey);
-        // Sized dynamically: a truncated read would silently drop the trailing lights.
-        for (size_t cap = kLightsBufInitial; cap <= kLightsBufMax; cap *= 2) {
-            char* buf = static_cast<char*>(platform::alloc(cap));
-            if (!buf) return;
-            const int st = platform::httpRequest("GET", host, 80, path, "", kSlowTimeoutMs, buf, cap);
-            if (st != 200) { platform::free(buf); return; }
-            // Detected by the body's SHAPE, not its length: the headers are stripped in place.
-            const bool truncated = !bodyLooksComplete(buf) && (cap < kLightsBufMax);
-            if (!truncated) {
-                parseLights(buf);
-                rebuildControls();   // the light-dropdown options changed → re-bind for the UI
-                refreshStatus();
-                reportBridge();
-                platform::free(buf);
-                return;
-            }
-            platform::free(buf);
-        }
+        fetchWhole(path, [this](char* body) { takeLights(body); });
     }
+
+    /// Take a lights body: the lights, the menus, the status and the bridge's entry, or only the memory error when the catalog is refused.
+    void takeLights(const char* body) {
+        if (!parseLights(body)) return;
+        rebuildControls();   // the light-dropdown options changed → re-bind for the UI
+        refreshStatus();
+        reportBridge();
+    }
+
+    /// GET `path` from the bridge into a buffer that doubles until the body reads whole, then hand the body to `use`; a failed request or allocation leaves it unread, and so does a body cut at the largest buffer, with a status.
+    template <typename Use>
+    void fetchWhole(const char* path, Use use) {
+        char host[16]; bridgeStr(host);
+        ScratchBuffer<char> buf{*this};
+        // A truncated read would drop the trailing entries; it shows in the body's shape, since the headers are stripped in place.
+        for (size_t cap = kLightsBufInitial; cap <= kLightsBufMax; cap *= 2) {
+            if (!buf.resize(cap)) return;
+            if (platform::httpRequest("GET", host, 80, path, "", kSlowTimeoutMs, buf.data(), cap) != 200) return;
+            if (bodyLooksComplete(buf.data())) { use(buf.data()); return; }
+        }
+        setStatus(kBodyTooLarge, Severity::Error);   // a partial catalog would end discovery
+    }
+    /// The status while a bridge answer outgrows the largest read buffer.
+    static constexpr const char* kBodyTooLarge = "the bridge's answer is larger than 16 KB, too large to read whole";
 
     /// List the bridge alongside the discovered peers, through the devices seam.
     void reportBridge() {
@@ -386,95 +393,51 @@ private:
         dev->upsertHueBridge(bridgeIp, name, static_cast<uint8_t>(colorCount_));
     }
 
-    /// Extract the color-capable, reachable light ids from a lights body, by a forward scan since the response exceeds the recursive reader's node arena.
-    void parseLights(const char* resp) {
-        ensureNameBuffers();
+    /// Extract the color-capable, reachable light ids from a lights body, one member walk with zero copies, since the whole response would overrun a tree reader's memory; false when the catalog is refused.
+    bool parseLights(const char* resp) {
+        if (!ensureNameBuffers()) return false;
         lightCount_ = 0;
-        const char* p = resp;
-        int pendingId = 0;               // a light id seen, not yet committed (need its span first)
-        const char* pendingStart = nullptr;
-        auto commit = [&](const char* objEnd) {
-            if (pendingId > 0 && pendingStart && lightCount_ < kMaxLights && lightNames_
-                && containsKey(pendingStart, objEnd, "\"hue\"")
-                && containsKey(pendingStart, objEnd, "\"reachable\":true")) {
-                hueId_[lightCount_] = static_cast<uint16_t>(pendingId);
-                // Read from this light's own object span, falling back to the id if absent.
-                char* name = lightNameAt(lightCount_);
-                parseStringIn(pendingStart, objEnd, "name", name, kNameLen);
-                if (!name[0]) std::snprintf(name, kNameLen, "%d", pendingId);
-                lightCount_++;
-            }
-        };
-        while (true) {
-            const char* q = std::strchr(p, '"');           // next key open-quote
-            if (!q) break;
-            int id = parseId(q + 1);                        // light id is a quoted integer key
-            const char* close = std::strchr(q + 1, '"');
-            // A top-level light-id key: a quoted positive integer followed by ':'.
-            if (id > 0 && close && close[1] == ':') {
-                commit(q);                                  // the PREVIOUS light's object ends here
-                pendingId = id;
-                pendingStart = close + 1;
-            }
-            p = close ? close + 1 : q + 1;
-        }
-        commit(resp + std::strlen(resp));                   // the last light runs to the end
+        json::forEachMember(resp, [this](const json::JsonMember& m) {
+            const uint16_t id = parseId(m.key);
+            if (id == 0 || lightCount_ >= kMaxLights || !catalog_) return;
+            if (!containsKey(m.begin, m.end, "\"hue\"") || !containsKey(m.begin, m.end, "\"reachable\":true")) return;
+            hueId_[lightCount_] = id;
+            nameFrom(m, id, lightNameAt(lightCount_));
+            lightCount_++;
+        });
         sawLights_ = true;
         colorCount_ = static_cast<int8_t>(lightCount_ > 127 ? 127 : lightCount_);
         rebuildDriven();   // the color-light set changed → re-derive the filtered driven subset
+        return true;
     }
 
     /// Learn the bridge's rooms, growing the read buffer until the response parses whole.
     void fetchGroups() {
-        char host[16]; bridgeStr(host);
         char path[80]; mm::formatTo(path, sizeof(path), "/api/%s/groups", appKey);
-        for (size_t cap = kLightsBufInitial; cap <= kLightsBufMax; cap *= 2) {
-            char* buf = static_cast<char*>(platform::alloc(cap));
-            if (!buf) return;
-            const int st = platform::httpRequest("GET", host, 80, path, "", kSlowTimeoutMs, buf, cap);
-            if (st != 200) { platform::free(buf); return; }
-            const bool truncated = !bodyLooksComplete(buf) && (cap < kLightsBufMax);
-            if (!truncated) {
-                parseGroups(buf);
-                rebuildControls();   // the room dropdown options changed → re-bind for the UI
-                platform::free(buf);
-                return;
-            }
-            platform::free(buf);
-        }
+        fetchWhole(path, [this](char* body) { takeGroups(body); });
     }
 
-    /// Extract the rooms from a groups body, each with its name and member lights; zones, light groups and entertainment areas are dropped.
-    void parseGroups(const char* resp) {
-        ensureNameBuffers();
+    /// Take a groups body: the rooms and their menu, or only the memory error when the catalog is refused.
+    void takeGroups(const char* body) {
+        if (!parseGroups(body)) return;
+        rebuildDriven();     // the rooms now filter the driven set the lights built alone
+        rebuildControls();   // the room dropdown options changed → re-bind for the UI
+    }
+
+    /// Extract the rooms from a groups body, each with its name and member lights; zones, light groups and entertainment areas are dropped; false when the catalog is refused.
+    bool parseGroups(const char* resp) {
+        if (!ensureNameBuffers()) return false;
         roomCount_ = 0;
-        const char* p = resp;
-        int pendingId = 0;
-        const char* pendingStart = nullptr;
-        auto commit = [&](const char* objEnd) {
-            if (pendingId > 0 && pendingStart && roomCount_ < kMaxRooms && roomNames_
-                && containsKey(pendingStart, objEnd, "\"type\":\"Room\"")) {
-                char* name = roomNameAt(roomCount_);
-                parseStringIn(pendingStart, objEnd, "name", name, kNameLen);
-                if (!name[0]) std::snprintf(name, kNameLen, "%d", pendingId);
-                roomMask_[roomCount_] = roomMaskFor(pendingStart, objEnd);
-                roomCount_++;
-            }
-        };
-        while (true) {
-            const char* q = std::strchr(p, '"');
-            if (!q) break;
-            int id = parseId(q + 1);
-            const char* close = std::strchr(q + 1, '"');
-            if (id > 0 && close && close[1] == ':') {
-                commit(q);                                  // the PREVIOUS group's object ends here
-                pendingId = id;
-                pendingStart = close + 1;
-            }
-            p = close ? close + 1 : q + 1;
-        }
-        commit(resp + std::strlen(resp));                   // the last group runs to the end
+        json::forEachMember(resp, [this](const json::JsonMember& m) {
+            const uint16_t id = parseId(m.key);
+            if (id == 0 || roomCount_ >= kMaxRooms || !catalog_) return;
+            if (!containsKey(m.begin, m.end, "\"type\":\"Room\"")) return;
+            nameFrom(m, id, roomNameAt(roomCount_));
+            catalog_[0].roomMask[roomCount_] = roomMaskFor(m.begin, m.end);
+            roomCount_++;
+        });
         sawGroups_ = true;
+        return true;
     }
 
     /// Resolve a room's light array into a membership bitmask over the color lights, bounded to its own array so a later zone's list cannot bleed in.
@@ -503,18 +466,19 @@ private:
             for (uint8_t i = 0; i < lightCount_ && n < kMaxLights; i++) out[n++] = i;
             return n;
         }
-        const uint32_t mask = roomMask_[room_ - 1];
+        const uint32_t mask = catalog_[0].roomMask[room_ - 1];
         for (uint8_t i = 0; i < lightCount_ && n < kMaxLights; i++)   // keep color lights in this Room's bitmask
             if (mask & (1u << i)) out[n++] = i;
         return n;
     }
 
-    /// Rebuild the room dropdown options: {"All", room0, room1, …}, pointing into roomName_.
+    /// Rebuild the room dropdown options: {"All", room0, room1, …}, pointing into the catalog's room names.
     void buildRoomOptions() {
         roomOptions_[0] = "All";
         uint8_t n = 1;
         for (uint8_t i = 0; i < roomCount_ && n <= kMaxRooms; i++) roomOptions_[n++] = roomNameAt(i);
         roomOptionCount_ = n;
+        std::fill(roomOptions_ + n, std::end(roomOptions_), nullptr);   // a Select bound to a longer list reads null rows
     }
 
     /// Rebuild the light dropdown from the current room's color lights.
@@ -525,6 +489,7 @@ private:
         uint8_t n = 1;
         for (uint8_t i = 0; i < m && n <= kMaxLights; i++) lightOptions_[n++] = lightNameAt(idx[i]);
         lightOptionCount_ = n;
+        std::fill(lightOptions_ + n, std::end(lightOptions_), nullptr);   // the same for the light Select
     }
 
     /// Derive the driven subset from the current room and light filters.
@@ -569,7 +534,7 @@ private:
                 // Marked sent only on success, so the next lap retries a failed light.
                 if (st == 200) {
                     lastRgb_[li][0] = rgb[0]; lastRgb_[li][1] = rgb[1]; lastRgb_[li][2] = rgb[2];
-                    sent_[li] = true;
+                    sentMask_ |= 1u << li;
                 }
                 pushCursor_ = static_cast<uint8_t>((i + 1) % n);   // resume after this one next time
                 return;                                            // ONE PUT attempt: done
@@ -581,7 +546,7 @@ private:
     /// Whether light `idx` changed since its last push, and the state body to send.
     bool diffAndFormat(uint8_t idx, uint8_t r, uint8_t g, uint8_t b, char* out, size_t cap) {
         if (idx >= kMaxLights) return false;
-        if (sent_[idx] && lastRgb_[idx][0] == r && lastRgb_[idx][1] == g && lastRgb_[idx][2] == b)
+        if ((sentMask_ & (1u << idx)) && lastRgb_[idx][0] == r && lastRgb_[idx][1] == g && lastRgb_[idx][2] == b)
             return false;   // unchanged: skip
         const uint8_t tt = transitionDeciseconds();
         if ((r | g | b) == 0) { std::snprintf(out, cap, "{\"on\":false,\"transitiontime\":%u}", tt); return true; }

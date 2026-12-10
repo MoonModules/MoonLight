@@ -31,7 +31,7 @@ inline Hub75Output* asHub75Output(NoPiOutput& /*output*/) { return nullptr; }
 /// Drives HUB75 LED panels straight from the board's own pins, with no receiving card in between.
 /// @card Hub75Driver.png
 ///
-/// The sibling of @ref PanelCardDriver, which drives the same panels over Ethernet. A [MoonHub75](https://moonmodules.org/projects/hardware/#moonhub75-pcb) runs a 64x64 1/32-scan panel at 6-bit and 1,508 Hz; larger walls wait on reports.
+/// The sibling of @ref PanelCardDriver, which drives the same panels over Ethernet. A [MoonHub75](https://moonmodules.org/projects/hardware/#moonhub75-pcb) runs a 64x64 1/32-scan panel at 6-bit and 1,627 Hz; larger walls wait on reports.
 ///
 /// @attribution LostHope, Delphium, RobWomp, mrcodetastic, hzeller, ESPHome, Adafruit, Waveshare
 ///
@@ -65,7 +65,7 @@ inline Hub75Output* asHub75Output(NoPiOutput& /*output*/) { return nullptr; }
 class Hub75Driver : public DriverBase, public Hub75Settings {
 public:
     /// What drives the panel: LCD_CAM, Parlio, a Pi 5's PIO or a Pi 3/4's GPIO.
-    /// @guide A P4 has one LCD_CAM and one Parlio, so a board already driving WS2812 strips from one needs the panel on the other. Only you know which way round.
+    /// @guide A P4 has one LCD_CAM and one Parlio: a board driving WS2812 strips from one takes the panel on the other.
     uint8_t peripheralSel_ = 0;
 
     /// Bind every output to this driver, which they read their settings through.
@@ -93,6 +93,10 @@ public:
 
     /// A panel shows a level only as lit time, so brightness shortens the planes' windows rather than scaling values.
     bool dimsByTime() const MM_NONBLOCKING override { return true; }
+    /// One row in its scan is lit at a time, so a panel draws as if every lit row were lit all the time: the safe side, whatever duty the drive reached.
+    float load() const override { return output_ ? 1.0f / output_->scan() : 1.0f; }
+    /// The panel's driver chips draw per chip rather than per light.
+    uint16_t idleCurrent() const override { return 0; }
 
     /// The peripheral block this driver holds while the panel runs, so a block is claimed only by an init that succeeded; the sibling claim guard reads it.
     LedHwBlock hwBlock() const override {
@@ -124,7 +128,7 @@ public:
 
     /// Whether changing `name` forces a re-prepare: the peripheral and what the output says; a correction control, such as the fixture, resizes the scratch through onCorrectionChanged instead.
     bool affectsPrepare(const char* name) const override {
-        return std::strcmp(name, "peripheral") == 0 || output_->affectsPrepare(name);
+        return std::strcmp(name, "peripheral") == 0 || isLightsControl(name) || output_->affectsPrepare(name);
     }
 
     /// Stop the scan, release the panel's peripheral, and free the correction scratch; a close the kernel left unfinished leaves its reason as the status.
@@ -141,8 +145,8 @@ public:
             setStatus("no layer", Severity::Warning);
             return;
         }
-        // One block per peripheral, so a sibling holding it means idle with a status rather than fight, the first to prepare keeping it.
-        if (siblingClaims(output_->hwBlock())) {
+        // One block per peripheral, so a sibling holding it means idle with a status rather than fight; claimBlocked has it claim again once the holder lets go.
+        if (claimBlocked(output_->hwBlock())) {
             setConfigErr(kBlockInUse);
             return;
         }
@@ -153,8 +157,9 @@ public:
         }
         // The output's box is fixed while it runs, so it is read here once and tick() reuses it.
         lights_ = output_->lights();
+        applyCurrentLimit(static_cast<nrOfLightsType>(lights_));
         // One whole frame of packed RGB: the output needs the frame, not one light at a time.
-        ensureWire(lights_ * 3, WireRam::AboveFloor);
+        ensureWire(lights_ * 3, ScratchRam::AboveFloor);
         if (!wire_) {
             setStatus("not enough memory for the correction buffer", Severity::Error);
             output_->close();
@@ -177,21 +182,21 @@ public:
         const uint8_t outCh = correction_.outChannels;
         const nrOfLightsType lights = static_cast<nrOfLightsType>(lights_);
         if (srcCh == 0 || outCh < 3 || lights == 0) return;
-        if (!wire_ || wireCap_ < static_cast<size_t>(lights) * 3) return;   // not ready
+        if (!wire_ || wire_.bytes() < static_cast<size_t>(lights) * 3) return;   // not ready
         // A layout with fewer lights than the panel's box leaves the rest of the panel dark.
-        const nrOfLightsType have = sourceBuffer_->count() < lights ? sourceBuffer_->count() : lights;
+        const nrOfLightsType have = std::min({sourceBuffer_->count(), lights, litLights()});   // past the current budget's lights, dark too
 
         // A plane reads (x, r) and the pixel half a panel below in one pass, so correct first: a 3-channel profile in its own order, the panel's lines, a wider one to its red, green and blue.
-        if (frameLayoutChanged()) std::memset(wire_, 0, wireCap_);   // once per profile change: a line the profile gives no color stays dark
+        if (frameLayoutChanged()) std::memset(wire_.data(), 0, wire_.bytes());   // once per profile change: a line the profile gives no color stays dark
         if (outCh == 3)
             for (nrOfLightsType i = 0; i < have; i++)
-                correction_.apply(sourceBuffer_->data() + static_cast<size_t>(i) * srcCh, wire_ + static_cast<size_t>(i) * 3, srcCh);
+                correction_.apply(sourceBuffer_->data() + static_cast<size_t>(i) * srcCh, wire_.data() + static_cast<size_t>(i) * 3, srcCh);
         else
-            correctFrameToRgb(sourceBuffer_->data(), srcCh, wire_, have);
-        std::memset(wire_ + static_cast<size_t>(have) * 3, 0, static_cast<size_t>(lights - have) * 3);
+            correctFrameToRgb(sourceBuffer_->data(), srcCh, wire_.data(), have);
+        std::memset(wire_.data() + static_cast<size_t>(have) * 3, 0, static_cast<size_t>(lights - have) * 3);
 
         // Brightness is the planes' lit time, read each frame so the slider applies on the next one.
-        output_->show(wire_, effectiveBrightness());
+        output_->show(wire_.data(), effectiveBrightness());
     }
 
     /// Resize the correction scratch when the wiring changes, once core 1 has finished the frame it writes through it.
@@ -200,9 +205,9 @@ public:
         const size_t frameBytes = lights_ * 3;
         const bool rewired = outChannelsChanged();
         // A brightness change moves no buffer; a light scratch still missing retries at the same width.
-        if (wireCap_ < frameBytes || rewired || lightScratchShort()) {
+        if (wire_.bytes() < frameBytes || rewired || lightScratchShort()) {
             if (parent()) parent()->quiesce();   // a resize frees the block the encode worker may be writing
-            ensureWire(frameBytes, WireRam::AboveFloor);
+            ensureWire(frameBytes, ScratchRam::AboveFloor);
             sizeLightScratch();
         }
         showStatus();   // the rebuild's verdicts take their place in the order
@@ -218,10 +223,10 @@ public:
 private:
     /// The one status the running panel shows, the same one every call, in this order: a missing light scratch, the output's warning in full, the gains waiting for tables, then the output's describe() while all is healthy.
     void showStatus() MM_NONBLOCKING {
-        if (lightScratchShort()) setStatus(kNoLightMemory, Severity::Error);
-        else if (const char* warn = output_->warning()) setStatus(warn, Severity::Warning);
-        else if (gainsDropped_) setStatus(kNoGainMemory, Severity::Warning);
-        else setStatus(output_->describe(), Severity::Status);
+        if (lightScratchShort()) { setStatus(kNoLightMemory, Severity::Error); return; }
+        if (const char* warn = output_->warning()) { setStatus(warn, Severity::Warning); return; }
+        if (gainsDropped_) { setStatus(kNoGainMemory, Severity::Warning); return; }
+        showStatusLine(output_->describe());
     }
 
     /// Stop the scan and release the panel's peripheral, the reinit both release() and prepare() begin with.

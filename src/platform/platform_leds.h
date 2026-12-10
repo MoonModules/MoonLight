@@ -332,6 +332,10 @@ bool spiWs2812Wait(SpiWs2812Handle& h, uint8_t buffer, uint32_t timeoutMs);
 uint32_t spiWs2812LastTransmitUs(const SpiWs2812Handle& h);
 /// Release the host and its buffers.
 void spiWs2812Deinit(SpiWs2812Handle& h);
+#ifndef ESP_PLATFORM   // a host-test seam, which no device code calls
+/// Hold `hosts` of the host's two SPI hosts, as an SD card or an Ethernet chip holds one, so an LED driver finds fewer free.
+void setTestSpiHostsHeld(uint8_t hosts);
+#endif
 
 // GPIO-DMA WS2812 output: one DMA channel writes each slot into a GPIO port's data register, paced by a timer, so any pins of that port are lanes.
 

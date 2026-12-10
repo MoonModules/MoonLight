@@ -146,6 +146,8 @@ public:
     /// Warnings for stepped-down depth or non-plain-row layouts; null while healthy.
     const char* warning() const MM_NONBLOCKING override { return warning_[0] ? warning_ : nullptr; }
 
+    /// The scan rate the bus opened at.
+    uint8_t scan() const override { return geo_.scanRate ? geo_.scanRate : 1; }
     /// The derived panel chain's total pixels, one light per pixel.
     size_t lights() const MM_NONBLOCKING override {
         return static_cast<size_t>(geo_.width) * geo_.height;

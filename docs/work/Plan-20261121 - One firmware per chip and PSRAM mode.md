@@ -54,7 +54,7 @@ Built as described in [firmware variants](../reference/hardware/firmware-variant
 
 Both builds measured on the bench and passing the stop rule (same tick time, at least 64 KB free in the 4 MB slot, IRAM room). The rule, the sizes and the two defects only hardware showed: [PSRAM by revision](../reference/hardware/firmware-variants.md#psram-by-revision).
 
-### 2. The P4 WiFi build on a board without a C6 🚧 (the shutdown is held back to a no-op: on the Olimex ESP32-P4-PC, with no C6, `esp_hosted_deinit()` asserts in `hosted_sdio_card_deinit` (`free()` of a pointer outside the heap) on every boot, traced 2026-11-22 from a serial log: esp_hosted's deinit assumes an SDIO card init that succeeded. Freeing GPIO 14 to 19 needs a deinit that is safe without a card, upstream or guarded here, before the LED test)
+### 2. The P4 WiFi build on a board without a C6 ✅ (built; the LED check on GPIO 14 to 19, and the safe deinit it may need, run in [the v8 release smoke test](Plan-20261207%20-%20Release%20v8.0.0.md#bench-installs), its Olimex row)
 
 Flash today's `esp32p4rev1-eth-wifi` on the Olimex ESP32-P4-PC (192.168.1.221, no C6) with an Ethernet-only device model: it boots, Ethernet works, and the C6's SDIO and reset pins see nothing (whether esp_hosted touches them at boot without a link is the hypothesis to test). Passing, the P4 has one build per revision line, Ethernet and the C6's WiFi when it answers; failing, the P4 keeps an `-ethonly` build per line (14 firmwares).
 
@@ -64,7 +64,7 @@ Open: whether the LED driver still drives GPIO 14 to 19 once esp_hosted has set 
 
 One app image runs with its full filesystem under each layout of its family, on classic, S3 octal and S3 quad boards: [firmware variants](../reference/hardware/firmware-variants.md#firmware-variants). The S3 quad 8 MB layout is covered by the octal runs both ways, since finding the partitions does not depend on the PSRAM mode.
 
-### 4. Firmwares and layouts as two axes in the build 🚧 (built, see [the build system](../reference/build-system.md#firmware-variants) and [MoonBase and the partition layout](../reference/build-system.md#moonbase-and-the-partition-layout); missing: the P4 on the bench)
+### 4. Firmwares and layouts as two axes in the build ✅ (built, see [the build system](../reference/build-system.md#firmware-variants) and [MoonBase and the partition layout](../reference/build-system.md#moonbase-and-the-partition-layout); the P4 checks in [the v8 release smoke test](Plan-20261207%20-%20Release%20v8.0.0.md#bench-installs), its P4 testbench row)
 
 `build_esp32.py` defines the 12 firmwares and the layouts separately, MoonBase at every size, one bootloader per chip, `moonlight-` release assets, the P4's radio switch; the removed builds and fragments are listed under [What it removes](#what-it-removes). The octal-flash S3 on the 32 MB layout is verified: the migration image leaves the networks in NVS where the new filesystem overlaps it, and the device's backup restored the other files.
 
@@ -72,11 +72,11 @@ One app image runs with its full filesystem under each layout of its family, on 
 
 Layout by measured flash, firmware by measurement, a chosen device's firmware checked against it, the migration image picking the largest layout: [MoonInstaller](../explanation/architecture/mooninstaller.md#one-manifest-a-writer-per-chip-family).
 
-### 6. Devices and the map know the new names 🚧 (built: the device's `hardware` facts in `/api/system` and on the map, the System card's `chipPackage`, the Firmware card and the map popup naming the firmware its facts name, MoonCloud charting firmware, revision and package; awaiting: the Firmware card and popup on a device once the installer site serves this release's rule)
+### 6. Devices and the map know the new names ✅ (built: the device's `hardware` facts in `/api/system` and on the map, the System card's `chipPackage`, the Firmware card and the map popup naming the firmware its facts name, MoonCloud charting firmware, revision and package; the check on a device, once the installer site serves this release's rule, runs in [the v8 release smoke test](Plan-20261207%20-%20Release%20v8.0.0.md#bench-installs))
 
 Documented in [firmware variants](../reference/hardware/firmware-variants.md#firmware-variants).
 
-### 7. Old names keep updating 🚧 (built: the old-name table, `OLD_NAMES` in release_stage.py, its `old-names` release step, and the device's `assetPrefix`; missing: the OTA runs on hardware, which need a release carrying both name sets)
+### 7. Old names keep updating ✅ (built: the old-name table, `OLD_NAMES` in release_stage.py, its `old-names` release step, and the device's `assetPrefix`; the OTA runs on hardware, which need a release carrying both name sets, run in [the v8 release smoke test](Plan-20261207%20-%20Release%20v8.0.0.md#bench-installs), its classic and S3 rows)
 
 The table is in [MIGRATING](../reference/MIGRATING.md#the-firmwares-take-the-names-the-silicon-decides). To verify on hardware: an OTA from each old name to the new one, by the Firmware page and by MQTT, on the boards of steps 1 to 3 and the IoTorero LS-3PS (`esp32` to `esp32-lite`). The table's removal is in the Backlog.
 

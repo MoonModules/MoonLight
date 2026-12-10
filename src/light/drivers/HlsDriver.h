@@ -45,6 +45,8 @@ namespace mm {
 /// **Segments.** On the host they live in the transient `/.hls/` directory, served at `/hls/` and excluded from config backups.
 class HlsDriver : public DriverBase {
 public:
+    /// A stream is pictures on the network, so its card carries no current budget.
+    bool limitsCurrent() const override { return false; }
     /// A destroyed driver releases the encoder, since nothing else can: a claim outliving its owner would refuse every later driver.
     ~HlsDriver() override { platform::encoderRelease(this); }
 

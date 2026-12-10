@@ -196,6 +196,10 @@
         "cores": {
           "oneOf": [{ "type": "integer", "minimum": 1 }, { "const": "all" }],
           "description": "The job budget's tokens this gate holds while it runs, 1 when absent: all for a compile, which fills every core, and for a measure no other gate may skew. run_gates.py hands the count to the gate's builds and its test workers."
+        },
+        "first": {
+          "type": "boolean",
+          "description": "Ranks first among the gates ready to start, ahead of the longest path, once its needs passed and the generators ran: the per-file hook, whose findings take seconds, so it starts before the builds and a missed one fails in seconds, though builds with free tokens may start beside it."
         }
       }
     },

@@ -50,11 +50,14 @@ public:
 
     /// The pins, the resolution and the window re-lay the outputs.
     bool affectsPrepare(const char* name) const override {
-        return std::strcmp(name, "pins") == 0 || std::strcmp(name, "bits") == 0 || isWindowControl(name);
+        return std::strcmp(name, "pins") == 0 || std::strcmp(name, "bits") == 0 || isLightsControl(name);
     }
 
     /// Read the window from `buf`.
     void setSourceBuffer(Buffer* buf) override { sourceBuffer_ = buf; }
+
+    /// A PWM channel is a whole strip or a mains fixture behind a MOSFET, its current set by the supply and the MOSFET rather than a light's draw, so it carries no budget.
+    bool limitsCurrent() const override { return false; }
 
     /// Start one timer, attach a channel per pin with evenly spaced phases, and say how many lights that is.
     void prepare() override {

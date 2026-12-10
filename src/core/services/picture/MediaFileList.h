@@ -30,11 +30,11 @@ public:
     /// Construct an empty file list bound to `owner`.
     explicit MediaFileList(MoonModule& owner);
 
-    /// Rescan `/` for files matching `match`, sort alphabetically, and preserve `selectedIndex` when the prior path still exists.
+    /// Rescan `/` for files matching `match`, sort alphabetically, and keep `selectedIndex` on its file, the one held, or the one kept at the release, when it still exists.
     void rescan(MatchFn match, uint8_t& selectedIndex);
 
-    /// Free all dynamic buffers and reset scan state.
-    void release();
+    /// Free all dynamic buffers and reset scan state, keeping the path at `selectedIndex` as the selection a disabled service shows, saves and returns to.
+    void release(uint8_t selectedIndex);
 
     /// Mark the list stale so the next enabled defineControls()/open() triggers a rescan.
     void markStale() { scanned_ = false; }
@@ -49,6 +49,8 @@ public:
     const char* path(uint8_t index) const MM_NONBLOCKING;
     /// Return the array of display option labels matching `count()`.
     const char* const* options() const { return fileOpts_.data(); }
+    /// The path a released list keeps, which the `file` control holds while the list is gone: kept at the release or loaded from the saved state, and the selection the next scan returns to.
+    char* keptPath() { return kept_; }
 
     /// Return the filename component after the last '/'.
     static const char* baseName(const char* path) MM_NONBLOCKING;
@@ -66,6 +68,7 @@ private:
 
     ScratchBuffer<char> fileNames_;
     ScratchBuffer<const char*> fileOpts_;
+    char kept_[kPathCap] = {};
     uint8_t fileCount_ = 0;
     bool scanned_ = false;
     bool scanSkipped_ = false;
@@ -120,7 +123,7 @@ struct PlaybackKnobs {
     enum State : uint8_t { kPlaying, kPaused, kStill, kFinished, kError };
 
     /// The media file to play, from the filesystem.
-    /// @guide The list holds the matching files under the filesystem root, sorted by name: up to 64 files, in folders up to six deep, each path under 128 characters. A file added or removed shows on the next rescan, and the selection follows its file.
+    /// @guide The list holds the matching files under the filesystem root, sorted by name: up to 64 files, in folders up to six deep, each path under 128 characters. A file added or removed shows on the next rescan, and the selection follows its file. A disabled service lists the picked file alone and plays it again once enabled.
     uint8_t fileIndex = 0;
     /// Playback speed in percent of the file's own.
     uint16_t speed = 100;
@@ -192,7 +195,7 @@ protected:
     /// A matching file changed: the list is scanned again, here while no worker reads it, else at the prepare this asks for, which stops the worker first.
     void onMediaFileChanged(PictureSourceHost& host, MediaFileList::MatchFn match) {
         files_.markStale();
-        if (!host.owner().enabled()) return;
+        if (!host.owner().effectivelyEnabled()) return;
         if (!host.workerRunning()) rescanIfStale(host, match);
         host.requestServicePrepare();
     }
@@ -205,14 +208,14 @@ protected:
 
     /// Publish the file selector and the speed, loop and paused controls, the knobs every recorded source plays by.
     void addPlaybackControls(ControlList& controls) {
-        static constexpr const char* kNone[] = {"none"};
         if (files_.count() > 0 && files_.options()) {
             controls.addSelect("file", knobs_.fileIndex, files_.options(), files_.count());
+            controls.setPersistLabel(static_cast<uint8_t>(controls.count() - 1));
         } else {
-            knobs_.fileIndex = 0;
-            controls.addSelect("file", knobs_.fileIndex, kNone, 1);
+            // The path itself, read-only, in the form a saved label takes: a state loaded while the list is gone lands here, and the next scan returns to it.
+            controls.addText("file", files_.keptPath(), MediaFileList::kPathCap);
+            controls.setReadOnly(static_cast<uint8_t>(controls.count() - 1), true);
         }
-        controls.setPersistLabel(static_cast<uint8_t>(controls.count() - 1));
         controls.addControl("speed", knobs_.speed, 10, 400);
         controls.setUnit(controls.count() - 1, "%");
         controls.addControl("loop", knobs_.loop);

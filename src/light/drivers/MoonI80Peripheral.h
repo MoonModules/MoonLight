@@ -102,12 +102,12 @@ public:
         if (!s.isRing) { headroom_.reset(); lastLate_ = 0; return; }   // a whole-frame bus measures no lead
         noteHeadroom(s);
         // Read-and-clear each window: a free-running sum wraps in ~20 s and garbles the averages.
-        const uint32_t segGather = ParallelLedDriver::dbgSegGatherCy;
-        const uint32_t segEmit = ParallelLedDriver::dbgSegEmitCy;
-        const uint32_t segRows = ParallelLedDriver::dbgSegRows;
-        ParallelLedDriver::dbgSegGatherCy = 0;
-        ParallelLedDriver::dbgSegEmitCy = 0;
-        ParallelLedDriver::dbgSegRows = 0;
+        const uint32_t segGather = owner_->dbgSegGatherCy;
+        const uint32_t segEmit = owner_->dbgSegEmitCy;
+        const uint32_t segRows = owner_->dbgSegRows;
+        owner_->dbgSegGatherCy = 0;
+        owner_->dbgSegEmitCy = 0;
+        owner_->dbgSegRows = 0;
         // The ISR reads one of these per byte, so a PSRAM snapshot costs a measured 4 to 8x.
         const uint8_t* snap = owner_->snapshotBuf();
         const Buffer* src = owner_->sourceBuffer();
@@ -128,9 +128,9 @@ public:
                       static_cast<unsigned>(s.maxEncodeUs), static_cast<unsigned>(s.avgEncodeUs),
                       static_cast<unsigned>(segRows ? segGather / segRows : 0),   // avg gather cycles/row (last window)
                       static_cast<unsigned>(segRows ? segEmit / segRows : 0),     // avg emit cycles/row (last window)
-                      static_cast<unsigned>(ParallelLedDriver::dbgTickWaitUs),   // wire-wait µs
-                      static_cast<unsigned>(ParallelLedDriver::dbgTickSnapUs),   // snapshot µs
-                      static_cast<unsigned>(ParallelLedDriver::dbgTickPrimeUs),  // prime µs
+                      static_cast<unsigned>(owner_->dbgTickWaitUs),   // wire-wait µs
+                      static_cast<unsigned>(owner_->dbgTickSnapUs),   // snapshot µs
+                      static_cast<unsigned>(owner_->dbgTickPrimeUs),  // prime µs
                       static_cast<unsigned>(s.maxIsrGapUs), static_cast<unsigned>(s.maxGapAtSlice),
                       static_cast<int>(s.minLead), static_cast<unsigned>(s.isrCore));
                       // The field legend is on the LED drivers page.
