@@ -38,6 +38,13 @@ def marker_of(text: str) -> str:
     return hit.group(0) if hit else "⏳"
 
 
+def row_status(line: str) -> str:
+    """A table row's status cell: the last cell after its step number that carries a marker, so a marker in the step's name leaves a status column first."""
+    cells = [c for c in line.strip().strip("|").split("|")[1:]]
+    marked = [c for c in cells if re.search("|".join(MARKERS + DROPPED), c)]
+    return marked[-1] if marked else ""
+
+
 def outside_fences(lines: list[str]) -> list[str]:
     """The lines outside fenced code blocks, so an example inside one counts as no step."""
     kept, fence = [], None
@@ -85,7 +92,7 @@ def count_steps(text: str) -> dict[str, int]:
     for kind, line in candidates:
         if kind != marked:
             continue
-        status = marker_of(line.split("|", 2)[2] if kind == "table" else line)   # a row's status: any cell after its step number
+        status = marker_of(row_status(line) if kind == "table" else line)
         if status in counts:
             counts[status] += 1
     return counts

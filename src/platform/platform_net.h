@@ -305,7 +305,7 @@ inline constexpr size_t kTlsSessionBytes = 45 * 1024;
 bool tlsRoom(const char* url);
 #ifndef ESP_PLATFORM   // host-test seams, which no ESP32 code calls
 
-/// Answer `httpFetch` from a test instead of the network, by the same signature; null restores the network.
+/// Answer `httpFetch` and `httpRequest` from a test instead of the network, by httpFetch's signature, httpRequest's target as `http://host:port/path`; null restores the network.
 using HttpFetchFn = int (*)(const char* method, const char* url, const char* reqBody, char* body, size_t bodyLen);
 void setTestHttpFetch(HttpFetchFn fn);
 #endif

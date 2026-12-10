@@ -171,6 +171,37 @@ TEST_CASE("a DSI panel after an HDMI output: the second shows the in-use status,
     checkSecondOpensAfterFirstLetsGo<mm::HdmiDriver, mm::DsiDriver>();
 }
 
+TEST_CASE("a DSI panel turned on in the rebuild that turns off the panel after it opens in that rebuild") {
+    VideoSeam seam;
+    MoonModule parent;
+    Video<mm::DsiDriver> late(parent);
+    late.driver.setEnabled(false);
+    late.driver.release();
+    Video<mm::DsiDriver> holder(parent);
+    REQUIRE(holder.open());
+    late.driver.setEnabled(true);
+    holder.driver.setEnabled(false);
+    rebuild(parent);   // the late panel asks first, while the holder still has the PHY
+    CHECK_MESSAGE(late.open(), statusOf(late.driver));
+}
+
+TEST_CASE("an SPI driver turned on in the rebuild that turns off the SPI driver after it starts in that rebuild, while another user holds the other host") {
+    struct HostGuard { ~HostGuard() { mm::platform::setTestSpiHostsHeld(0); } } guard;
+    mm::platform::setTestSpiHostsHeld(1);   // an SD card on one of the two hosts
+    MoonModule parent;
+    Par late(spi(), "1,2"), holder(spi(), "3,4");
+    parent.addChild(&late.d);
+    parent.addChild(&holder.d);
+    late.d.setEnabled(false);
+    rebuild(parent);
+    REQUIRE(holder.d.dmaBytes() > 0);
+    late.d.setEnabled(true);
+    holder.d.setEnabled(false);
+    rebuild(parent);   // the late driver asks first, while the holder still has the last host
+    CHECK_MESSAGE(late.d.dmaBytes() > 0, statusOf(late.d));
+    CHECK(late.d.severity() != MoonModule::Severity::Error);
+}
+
 TEST_CASE("the parallel loopback self-test refuses while a sibling holds its peripheral, and the sibling keeps running") {
     MoonModule parent;
     Par first(parlio(), "1,2"), second(parlio(), "3,4");

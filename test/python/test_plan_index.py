@@ -36,6 +36,11 @@ def test_a_table_row_counts_its_marker_in_any_cell_after_the_step_number():
     assert counts(text) == (0, 1, 0, 1)
 
 
+def test_a_marker_in_a_step_name_leaves_the_status_cell_after_it_as_the_rows_status():
+    text = "## Steps\n\n| # | Step | Status |\n|--|--|--|\n| 1 | Repair ❌ detection | 🚧 |\n| 2 | two | ✅ |\n"
+    assert counts(text) == (0, 1, 0, 1)
+
+
 def test_a_table_with_no_marker_ahead_of_marked_step_headings_leaves_the_headings_as_the_steps():
     text = "## Steps\n\n| # | Area | Notes |\n|--|--|--|\n| 1 | core | |\n| 2 | light | |\n\n### Step 1: Implement ✅\n\n### Step 2: Verify 🧪\n"
     assert counts(text) == (0, 0, 1, 1)

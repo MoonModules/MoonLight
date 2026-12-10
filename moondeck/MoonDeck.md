@@ -735,7 +735,7 @@ uv run moondeck/report/project_mirror.py --check   # the commit check: fail on a
 
 ### plan_index
 
-Write `docs/work/index.md`, every plan with its top-level steps counted by their markers (⏳ not started, 🚧 in progress, 🧪 built with its test open, ✅ done; a dropped ❌ or ⏸ step leaves the total), so a plan's name stays its date and topic while its progress lives in its steps. A plan's steps are the first structure in its steps section that carries a marker: step headings, numbered items, phase lines or a step table's rows, each row's first cell a step number and its marker in any cell after it. `--check` only renders, and fails when the index differs from what the plans render; it is the commit step.
+Write `docs/work/index.md`, every plan with its top-level steps counted by their markers (⏳ not started, 🚧 in progress, 🧪 built with its test open, ✅ done; a dropped ❌ or ⏸ step leaves the total), so a plan's name stays its date and topic while its progress lives in its steps. A plan's steps are the first structure in its steps section that carries a marker: step headings, numbered items, phase lines or a step table's rows, each row's first cell a step number and its status the last cell after it that carries a marker. `--check` only renders, and fails when the index differs from what the plans render; it is the commit step.
 
 ```bash
 uv run moondeck/report/plan_index.py           # render docs/work/index.md from the plans

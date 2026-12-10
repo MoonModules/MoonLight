@@ -2421,6 +2421,11 @@ int httpRequest(const char* method, const char* host, uint16_t port, const char*
                 const char* reqBody, uint32_t timeoutMs, char* body, size_t bodyLen) {
     if (body && bodyLen) body[0] = '\0';
     if (!method || !host || !path) return 0;
+    if (HttpFetchFn fn = testHttpFetch.load(std::memory_order_relaxed)) {   // a test answers instead of the network
+        char url[128];
+        std::snprintf(url, sizeof(url), "http://%s:%u%s", host, static_cast<unsigned>(port), path);
+        return fn(method, url, reqBody, body, bodyLen);
+    }
 
     // One budget shared by every phase, so the total cannot exceed the caller's timeout. The remainder is floored above zero (zero blocks forever) and tracked as elapsed time, which survives counter rollover.
     const uint32_t start = millis();
@@ -3120,10 +3125,20 @@ bool parlioWs2812Wait(ParlioWs2812Handle& /*h*/, uint8_t /*buffer*/, uint32_t /*
 uint32_t parlioWs2812LastTransmitUs(const ParlioWs2812Handle& /*h*/) { return 0; }
 void parlioWs2812Deinit(ParlioWs2812Handle& h) { freeHostBus(h.impl); }
 
-// The SPI bus on the same memory-backed bus: no silicon, but the driver runs and its sizing is pinned by tests.
+// The SPI bus on the same memory-backed bus: no silicon, but the driver runs and its sizing is pinned by tests. The host offers two SPI hosts, as an ESP32 does, so a driver past them fails as it would there.
+namespace {
+constexpr uint8_t kHostSpiHosts = 2;
+uint8_t g_spiHostsOpen = 0;   // the LED buses open on a host
+uint8_t g_spiHostsHeld = 0;   // the hosts a test holds for another user
+}  // namespace
+
+void setTestSpiHostsHeld(uint8_t hosts) { g_spiHostsHeld = hosts; }
+
 bool spiWs2812Init(SpiWs2812Handle& h, const uint16_t* /*dataPins*/, uint8_t laneCount, uint32_t /*clockHz*/,
                    size_t bufferBytes, bool wantSecondBuffer) {
     if (bufferBytes == 0 || !spiLanesFit(laneCount)) return false;
+    if (!h.impl && g_spiHostsOpen + g_spiHostsHeld >= kHostSpiHosts) return false;   // every host taken
+    if (!h.impl) g_spiHostsOpen++;
     return hostBus(h.impl)->init(bufferBytes, wantSecondBuffer);
 }
 uint8_t* spiWs2812Buffer(const SpiWs2812Handle& h, uint8_t buffer) {
@@ -3138,7 +3153,10 @@ bool spiWs2812Transmit(SpiWs2812Handle& h, uint8_t buffer, size_t bytes) {
 }
 bool spiWs2812Wait(SpiWs2812Handle& /*h*/, uint8_t /*buffer*/, uint32_t /*timeoutMs*/) { return true; }
 uint32_t spiWs2812LastTransmitUs(const SpiWs2812Handle& /*h*/) { return 0; }
-void spiWs2812Deinit(SpiWs2812Handle& h) { freeHostBus(h.impl); }
+void spiWs2812Deinit(SpiWs2812Handle& h) {
+    if (h.impl) g_spiHostsOpen--;
+    freeHostBus(h.impl);
+}
 
 // The GPIO-DMA bus on the same memory-backed bus: one buffer, as the Teensy's.
 bool gpioDmaWs2812Init(GpioDmaWs2812Handle& h, const uint16_t* /*dataPins*/, uint8_t /*laneCount*/,

@@ -673,30 +673,25 @@ TEST_CASE("PanelCardDriver restarts a wedged transmit while a memory fault holds
     mm::platform::setTestEthSendFails(false);
 }
 
-// A refused placement is a Warning, below a link Error: the card keeps saying the restart failed.
-TEST_CASE("PanelCardDriver keeps a failed restart on the card when the layout cannot be placed") {
+// The memory faults, a frame the memory refuses or a refused placement, rank below a failed restart, whose action they would hide.
+TEST_CASE("PanelCardDriver keeps a failed restart on the card over its memory faults") {
     clearClaims();
     struct CapGuard { ~CapGuard() { mm::platform::setTestAllocRefusedFrom(0); mm::platform::setTestEthRestartFails(false); } } guard;
     mm::Buffer source;
     mm::PanelCardDriver driver;
     Wall wall(64, 1);
-    setUp(driver, source, wall, 64);   // a frame of 64 pixels, wider than the layout below
+    setUp(driver, source, wall, 64);
     mm::platform::setTestEthRestartFails(true);
-    wedge(driver, 90000);
+    wedge(driver, 120000);
     driver.tick1s();
     REQUIRE(std::string(driver.status()).find("restart failed") != std::string::npos);
 
-    LayoutFace<mm::GridLayout> face;   // placed away from the corner, so it needs a placement table
-    face.layout.width = 2;
-    face.layout.height = 1;
-    face.layout.depth = 1;
-    face.layout.positionX = 2;
-    face.build();
-    mm::Buffer placedSource;
-    REQUIRE(placedSource.allocate(2, 3));
-    mm::platform::setTestAllocRefusedFrom(1);   // the table is refused; the frame already fits
-    driver.setLayer(&face.layer);
-    driver.setSourceBuffer(&placedSource);
+    Wall wide(256, 4);
+    mm::Buffer wideSource;
+    REQUIRE(wideSource.allocate(1024, 3));
+    mm::platform::setTestAllocRefusedFrom(1);   // the wider frame cannot be sized
+    driver.setLayer(&wide.layer);
+    driver.setSourceBuffer(&wideSource);
     driver.tick1s();
     CHECK(std::string(driver.status()).find("restart failed") != std::string::npos);
     mm::platform::setTestEthSendFails(false);

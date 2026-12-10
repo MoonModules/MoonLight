@@ -40,6 +40,8 @@ public:
 
     /// The hardware block this driver claims, so two drivers cannot corrupt one peripheral; virtual rather than RTTI, which ESP32 builds compile without.
     virtual LedHwBlock hwBlock() const { return LedHwBlock::None; }
+    /// Whether the driver holds hardware now: its block, or one unit of a pool the chip has several of, such as an SPI host, which answers no block.
+    virtual bool holdsHardware() const { return hwBlock() != LedHwBlock::None; }
     /// The RMT transmit channels this driver drives, which every RMT driver beside it shares the chip's transmit memory with; virtual for the same reason.
     virtual uint8_t rmtStrands() const { return 0; }
 
@@ -134,7 +136,7 @@ public:
 
     /// Clear every shared status string, so a stopped driver leaves nothing behind; the owner calls it before destroying the driver, since a base destructor cannot prevent the vptr race.
     void release() override;
-    /// Claim again a block a sibling held during the rebuild's prepare: the sweep prepares in list order, so a holder later in the list releases after this driver asked.
+    /// Claim again what a sibling held during the rebuild's prepare: the sweep prepares in list order, so a holder later in the list releases after this driver asked.
     void onTreePrepared() override;
 
     /// Test-only: set the current budget as the card's control does, 0 for none, so a test of another behavior reads frames at full white.
@@ -166,12 +168,20 @@ protected:
             if (sib && sib->role() == ModuleRole::Driver) visit(static_cast<DriverBase*>(sib));
         }
     }
-    /// Does a sibling driver hold `block`? Every driver answers hwBlock() only while it holds the block, so one switched off still counts until its release.
-    bool siblingClaims(LedHwBlock block) const;
-    /// siblingClaims for a claim: a refusal is remembered, so the claim runs again once the rebuild has released the holder (onTreePrepared).
+    /// The sibling drivers holding `block`, or for None the siblings holding a pool unit. Every driver answers only while it holds, so one switched off still counts until its release.
+    uint8_t holdersOf(LedHwBlock block) const;
+    /// Does a sibling driver hold `block`?
+    bool siblingClaims(LedHwBlock block) const { return block != LedHwBlock::None && holdersOf(block) > 0; }
+    /// Record a claim's outcome: a refused one runs again after the rebuild once fewer siblings hold what it asked for (onTreePrepared). `block` is None for a pool unit.
+    void recordClaim(LedHwBlock block, bool refused) {
+        claimRefused_ = refused;
+        refusedBlock_ = block;
+        holdersAtRefusal_ = refused ? holdersOf(block) : 0;
+    }
+    /// siblingClaims for a claim, its outcome recorded.
     bool claimBlocked(LedHwBlock block) {
         const bool held = siblingClaims(block);
-        refusedBlock_ = held ? block : LedHwBlock::None;
+        recordClaim(block, held);
         return held;
     }
     /// The status of a driver that stays idle because a sibling holds its block.
@@ -306,7 +316,9 @@ protected:
     void showStatusLine(const char* line) MM_NONBLOCKING;
 
 private:
-    LedHwBlock refusedBlock_ = LedHwBlock::None;   ///< the block claimBlocked last refused, None once claimed or released
+    bool claimRefused_ = false;                    ///< the last claim was refused while siblings held what it asked for
+    LedHwBlock refusedBlock_ = LedHwBlock::None;   ///< what that claim asked for, None for a pool unit
+    uint8_t holdersAtRefusal_ = 0;                 ///< the siblings holding it then
 
     /// Add the two window controls, which defineControls places after the correction block.
     void addWindowControls();

@@ -275,11 +275,12 @@ public:
         showPictureMemory();
     }
 
-    /// The card's memory faults: a frame or one light that could not be sized pauses every frame, a refused placement shows the lights in wire order unless the link already shows an error.
+    /// The card's memory faults, below a link error such as a failed restart, whose action they would hide: a frame or one light that could not be sized pauses every frame, a refused placement shows the lights in wire order.
     void showPictureMemory() MM_NONBLOCKING {
+        if (severity() == Severity::Error) return;
         if (frameShort_) setStatus("not enough memory for the card's RGB frame: sending paused", Severity::Error);
         else if (lightScratchShort()) setStatus(kNoLightMemory, Severity::Error);
-        else if (!picture_.placed() && severity() != Severity::Error) setStatus("no memory to place the lights by the layout: the card shows them in wire order", Severity::Warning);
+        else if (!picture_.placed()) setStatus("no memory to place the lights by the layout: the card shows them in wire order", Severity::Warning);
     }
 
     /// Report what the wire is doing: no link, a link too slow, or the packet rate reaching it.

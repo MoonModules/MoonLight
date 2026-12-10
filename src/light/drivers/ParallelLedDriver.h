@@ -766,6 +766,8 @@ protected:
     bool siblingClaimsBlock() const { return peripheral_ && siblingClaims(peripheral_->hwBlock()); }
 
 public:
+    /// Whether the bus is up, which counts an SPI host, the pool unit that answers no block.
+    bool holdsHardware() const override { return inited_; }
     /// The hardware block this driver is DRIVING, for the sibling claim guard: gated on inited_, so the claim means the bus is up rather than that a backend is selected.
     LedHwBlock hwBlock() const override {
         return (inited_ && peripheral_) ? peripheral_->hwBlock() : LedHwBlock::None;
@@ -1150,6 +1152,8 @@ protected:
             peripheral_->recordBusPins();   // i80 also stores WR/DC; Parlio no-op
             prefillShiftConstantsIfNeeded();
         }
+        // A pool peripheral, the SPI hosts, answers no block: a failed open may be a sibling still holding the last host.
+        if (peripheral_->hwBlock() == LedHwBlock::None) recordClaim(LedHwBlock::None, !inited_);
         if (!inited_) {
             clearFailBuf();
             setStatus(peripheral_->initFailMsg(), Severity::Error);

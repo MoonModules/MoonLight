@@ -95,7 +95,7 @@ public:
         if (!layer_) { release(); return; }
         if (open_ && (openMode_ != mode || openOwnScreen_ != ownScreen)) { platform::hdmiClose(); open_ = false; }   // the output alone; the staging is resized below
         if (!open_) {
-            if (siblingClaims(LedHwBlock::Dsi)) { setStatus(kBlockInUse, Severity::Error); return; }   // the tick retries once the holder lets go
+            if (claimBlocked(LedHwBlock::Dsi)) { setStatus(kBlockInUse, Severity::Error); return; }   // claimed again once the holder lets go
             if (!platform::hdmiOpen(mode, ownScreen)) { refuseOpen(); return; }
             open_ = true;   // set BEFORE the staging, so release owns the output from the moment it exists
             openMode_ = mode;

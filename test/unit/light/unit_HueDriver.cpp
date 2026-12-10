@@ -5,6 +5,7 @@
 #include "doctest.h"
 #include "light/drivers/HueDriver.h"
 #include "platform/platform_heap.h"   // setTestAllocRefusedFrom
+#include "platform/platform_net.h"    // setTestHttpFetch
 
 #include <cstdlib>
 #include <cstring>
@@ -176,4 +177,47 @@ TEST_CASE("HueDriver: a refused catalog shows the memory error, and a later body
     mm::platform::setTestAllocRefusedFrom(0);
     hue.parseLightsForTest(lights);
     CHECK(std::string(hue.status()) == "paired, 1 lights");
+}
+
+// Rooms that arrive after the lights filter the driven set at once: a room kept selected over a re-fetch drives only its lights, not every light the lights fetch found.
+TEST_CASE("HueDriver: rooms arriving after the lights narrow the driven set to the selected room") {
+    mm::HueDriver hue;
+    hue.setRoomForTest(1);   // kept over the re-fetch, while no room is known yet
+    hue.parseLightsForTest("{\"1\":{\"state\":{\"hue\":1,\"reachable\":true},\"name\":\"Lamp A\"},"
+                           "\"2\":{\"state\":{\"hue\":2,\"reachable\":true},\"name\":\"Lamp B\"}}");
+    REQUIRE(hue.drivenCountForTest() == 2);
+    hue.parseGroupsForTest("{\"1\":{\"name\":\"Desk\",\"lights\":[\"2\"],\"type\":\"Room\"}}");
+    REQUIRE(hue.drivenCountForTest() == 1);
+    CHECK(hue.drivenIdForTest(0) == 2);
+}
+
+namespace {
+// A bridge whose /lights answer always fills the buffer it is given, as a body larger than the largest buffer arrives.
+int endlessBody(const char*, const char*, const char*, char* body, size_t bodyLen) {
+    if (!body || bodyLen < 2) return 0;
+    std::memset(body, ' ', bodyLen - 1);
+    body[0] = '{';
+    body[bodyLen - 1] = '\0';
+    return 200;
+}
+// A bridge answering one whole light.
+int oneLight(const char*, const char*, const char*, char* body, size_t bodyLen) {
+    std::snprintf(body, bodyLen, "%s", "{\"1\":{\"state\":{\"hue\":1,\"reachable\":true},\"name\":\"Lamp A\"}}");
+    return 200;
+}
+}  // namespace
+
+// A body still cut at the largest buffer stays unread, since a partial catalog would end discovery, and says so; a whole body later takes the lights.
+TEST_CASE("HueDriver: a bridge answer larger than the largest buffer shows its error and keeps discovery going") {
+    struct FetchGuard { ~FetchGuard() { mm::platform::setTestHttpFetch(nullptr); } } guard;
+    mm::HueDriver hue;
+    hue.appKey[0] = 'k'; hue.appKey[1] = '\0';
+    hue.bridgeIp[0] = 192; hue.bridgeIp[1] = 168; hue.bridgeIp[2] = 1; hue.bridgeIp[3] = 143;
+    mm::platform::setTestHttpFetch(endlessBody);
+    hue.tick1s();
+    CHECK(std::string(hue.status()) == "the bridge's answer is larger than 16 KB, too large to read whole");
+    CHECK(hue.lightCountForTest() == 0);
+    mm::platform::setTestHttpFetch(oneLight);
+    hue.tick1s();   // discovery still pending, so the lights are fetched again
+    CHECK(hue.lightCountForTest() == 1);
 }

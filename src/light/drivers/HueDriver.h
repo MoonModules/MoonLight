@@ -133,7 +133,7 @@ public:
     int8_t colorCountForTest() const { return colorCount_; }
 
     /// Test seam: parse a real groups body through the room extractor, after the lights, since room membership resolves against the known color lights.
-    void parseGroupsForTest(const char* json) { takeGroups(json); rebuildDriven(); }
+    void parseGroupsForTest(const char* json) { takeGroups(json); }
     /// Count of kept Rooms (bridge groups with type=="Room").
     uint8_t roomCountForTest() const { return roomCount_; }
 
@@ -365,7 +365,7 @@ private:
         reportBridge();
     }
 
-    /// GET `path` from the bridge into a buffer that doubles until the body reads whole, then hand the body to `use`; a failed request or allocation leaves it unread.
+    /// GET `path` from the bridge into a buffer that doubles until the body reads whole, then hand the body to `use`; a failed request or allocation leaves it unread, and so does a body cut at the largest buffer, with a status.
     template <typename Use>
     void fetchWhole(const char* path, Use use) {
         char host[16]; bridgeStr(host);
@@ -374,9 +374,12 @@ private:
         for (size_t cap = kLightsBufInitial; cap <= kLightsBufMax; cap *= 2) {
             if (!buf.resize(cap)) return;
             if (platform::httpRequest("GET", host, 80, path, "", kSlowTimeoutMs, buf.data(), cap) != 200) return;
-            if (bodyLooksComplete(buf.data()) || cap >= kLightsBufMax) { use(buf.data()); return; }
+            if (bodyLooksComplete(buf.data())) { use(buf.data()); return; }
         }
+        setStatus(kBodyTooLarge, Severity::Error);   // a partial catalog would end discovery
     }
+    /// The status while a bridge answer outgrows the largest read buffer.
+    static constexpr const char* kBodyTooLarge = "the bridge's answer is larger than 16 KB, too large to read whole";
 
     /// List the bridge alongside the discovered peers, through the devices seam.
     void reportBridge() {
@@ -416,7 +419,9 @@ private:
 
     /// Take a groups body: the rooms and their menu, or only the memory error when the catalog is refused.
     void takeGroups(const char* body) {
-        if (parseGroups(body)) rebuildControls();   // the room dropdown options changed → re-bind for the UI
+        if (!parseGroups(body)) return;
+        rebuildDriven();     // the rooms now filter the driven set the lights built alone
+        rebuildControls();   // the room dropdown options changed → re-bind for the UI
     }
 
     /// Extract the rooms from a groups body, each with its name and member lights; zones, light groups and entertainment areas are dropped; false when the catalog is refused.

@@ -152,22 +152,23 @@ void DriverBase::release() {
     correction_.resolveTables();   // back onto the curve, so no row points into a freed table
     clearFailBuf();
     retractLimitLine();
-    refusedBlock_ = LedHwBlock::None;
+    claimRefused_ = false;
     clearConfigErr();
     setConfigWarn(nullptr);
     MoonModule::release();
 }
 
-bool DriverBase::siblingClaims(LedHwBlock block) const {
-    if (block == LedHwBlock::None) return false;
-    bool held = false;
-    forEachDriverSibling([&](const DriverBase* sib) { held = held || (sib != this && sib->hwBlock() == block); });
-    return held;
+uint8_t DriverBase::holdersOf(LedHwBlock block) const {
+    uint8_t holders = 0;
+    forEachDriverSibling([&](const DriverBase* sib) {
+        if (sib != this && sib->holdsHardware() && sib->hwBlock() == block) holders++;
+    });
+    return holders;
 }
 
 void DriverBase::onTreePrepared() {
-    if (refusedBlock_ == LedHwBlock::None || siblingClaims(refusedBlock_)) return;
-    refusedBlock_ = LedHwBlock::None;
+    if (!claimRefused_ || holdersOf(refusedBlock_) >= holdersAtRefusal_) return;
+    claimRefused_ = false;
     if (effectivelyEnabled()) applyState();
 }
 

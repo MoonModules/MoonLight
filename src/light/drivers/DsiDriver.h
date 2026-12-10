@@ -190,7 +190,7 @@ private:
         const auto depth = static_cast<platform::DsiFormat>(format);
         if (open_ && reopenNeeded(depth)) { platform::dsiClose(); open_ = false; }
         if (open_) return true;
-        if (siblingClaims(LedHwBlock::Dsi)) { setStatus(kBlockInUse, Severity::Error); return false; }   // the tick retries once the holder lets go
+        if (claimBlocked(LedHwBlock::Dsi)) { setStatus(kBlockInUse, Severity::Error); return false; }   // claimed again once the holder lets go
         if (!platform::dsiOpen(panel, depth, resetPin, backlightPin)) { refuseOpen(); return false; }
         open_ = true;
         openFormat_ = depth;

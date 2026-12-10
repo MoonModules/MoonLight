@@ -56,6 +56,8 @@ struct ParRig {
         std::strcpy(d.pins, pins);
         d.setMaxCurrentForTest(0);
     }
+    /// Release the bus, so the next case finds it free.
+    ~ParRig() { d.release(); }
     /// Running: a live bus holding its block, with no refusal on the card.
     bool runs() const { return d.hwBlock() != LedHwBlock::None && d.severity() != MoonModule::Severity::Error; }
     /// Whether the card shows the in-use refusal.

@@ -68,11 +68,14 @@ TEST_CASE("the RMT driver left on takes the whole transmit memory when the one b
 TEST_CASE("an RMT driver that found no channel waits for the next rebuild that prepares an RMT driver, rather than retrying on every sweep") {
     mm::MoonModule parent;
     Rmt a("16", "64");
-    mm::platform::RmtWs2812Handle other;   // another RMT user, holding every block
-    REQUIRE(mm::platform::rmtWs2812Init(other, 4, mm::RmtLedDriver::kResolutionHz, false, mm::platform::rmtTxBlocks));
+    struct Other {   // another RMT user, holding every block until released, on every exit
+        mm::platform::RmtWs2812Handle h;
+        ~Other() { mm::platform::rmtWs2812Deinit(h); }
+    } other;
+    REQUIRE(mm::platform::rmtWs2812Init(other.h, 4, mm::RmtLedDriver::kResolutionHz, false, mm::platform::rmtTxBlocks));
     rebuildWith(parent, {&a.d});
     REQUIRE(a.status() == "RMT init failed on pin 16");
-    mm::platform::rmtWs2812Deinit(other);
+    mm::platform::rmtWs2812Deinit(other.h);
     a.d.onTreePrepared();   // a sweep elsewhere in the tree
     CHECK(a.status() == "RMT init failed on pin 16");
     rebuild(parent);
