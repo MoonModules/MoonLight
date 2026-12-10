@@ -169,8 +169,8 @@ TEST_CASE("NetworkSendDriver: start and count follow the correction block, befor
             if (std::strcmp(d.controls()[i].name, name) == 0) return static_cast<int>(i);
         return -1;
     };
-    REQUIRE(at("whiteMode") >= 0);
-    CHECK(at("start") == at("whiteMode") + 1);
+    REQUIRE(at("maxWhite") > at("whiteMode"));   // the current limit's readout closes the block
+    CHECK(at("start") == at("maxWhite") + 1);
     CHECK(at("count") == at("start") + 1);
     CHECK(at("protocol") == at("count") + 1);
 }

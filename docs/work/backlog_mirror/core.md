@@ -145,6 +145,14 @@ What remains of "Improv = REST over serial" ([ImprovProvisioningModule](../../mo
 
 **Open follow-up: P4 Improv scan on a cold WiFi link (bench check).** `improvHandleScan` in `src/platform/esp32/platform_esp32_improv.cpp` calls `esp_wifi_scan_start`, which needs the WiFi driver started. On native ESP32/S3 the driver is up by the time a user provisions; on the P4 the radio lives on the C6 and comes up only after the esp_hosted prelude in `ensureWifiInit()` (triggered by `wifiApInit` / `wifiStaInit`). A scan requested on a P4 that has not initialised WiFi returns an error cleanly rather than scanning a cold link, so nothing crashes. The check: bench-verify whether a P4 provisioned from cold needs the link brought up first, and if so route the scan through the public `wifiAp`/`wifiSta` path.
 
+## ModuleContract
+
+### A contract test releases every module type and serializes its controls (2026-12-10)
+
+Kind: Restructure · [Card](https://github.com/users/MoonModules/projects/5?pane=issue&itemId=335676119)
+
+From the PR #289 pre-merge review. One defect class, a released module's Select pointing into freed scratch, was fixed three ways on that branch: TextEffect's font names in a member pool, MediaFileList's kept path, Hue's menus cleared on release. Nothing stops a fourth. One unit_ModuleContract case builds every registered type, prepares it, releases it and serializes its controls (state and schema), under the sanitizers, so a dangling option row fails the suite.
+
 ## ModuleFactory
 
 ### ModuleFactory: registration can fail silently (uint8_t ceiling, unchecked bool)

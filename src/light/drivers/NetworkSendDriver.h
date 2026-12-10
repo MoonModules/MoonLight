@@ -615,7 +615,7 @@ private:
                 mm::formatTo(statusBuf_, sizeof(statusBuf_), "%u fps, %u packets/s, %u each, a burst",
                              static_cast<unsigned>(framesLastSecond_), static_cast<unsigned>(packetsLastSecond_),
                              static_cast<unsigned>(packets));
-            if (!showCurrentLimit()) setStatus(statusBuf_, Severity::Status);
+            showStatusLine(statusBuf_);
         }
     }
 

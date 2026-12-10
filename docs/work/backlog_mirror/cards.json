@@ -70,6 +70,16 @@
   "number": null
  },
  {
+  "title": "A contract test releases every module type and serializes its controls (2026-12-10)",
+  "area": "Core",
+  "module": "ModuleContract",
+  "kind": "Restructure",
+  "status": "Backlog",
+  "process": "",
+  "card": "https://github.com/users/MoonModules/projects/5?pane=issue&itemId=335676119",
+  "number": null
+ },
+ {
   "title": "A device without a deviceModel is not told its catalog half is missing (bench, 2026-08-26)",
   "area": "Core",
   "module": "",
@@ -527,6 +537,16 @@
   "status": "Backlog",
   "process": "",
   "card": "https://github.com/users/MoonModules/projects/5?pane=issue&itemId=287078012",
+  "number": null
+ },
+ {
+  "title": "A contract test caps every current-limited driver (2026-12-10)",
+  "area": "Drivers",
+  "module": "DriverBase",
+  "kind": "Restructure",
+  "status": "Backlog",
+  "process": "",
+  "card": "https://github.com/users/MoonModules/projects/5?pane=issue&itemId=335676184",
   "number": null
  },
  {

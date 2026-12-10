@@ -417,8 +417,6 @@ private:
 
     void freeFrame() { frame_.resize(0); }
 
-protected:
-
 private:
 
     /// Run the loopback self-test: the status slot holds a pointer, not a copy, so only the FAIL case needs a buffer.

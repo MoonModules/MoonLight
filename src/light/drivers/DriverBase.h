@@ -115,11 +115,13 @@ public:
 
     /// Whether this driver's lights draw a current worth a budget: every LED output, and no screen, stream or smart-light bridge.
     virtual bool limitsCurrent() const { return drivesLights(); }
+    /// Whether the budget applies: a driver that limits current, on a fixture that draws from that supply rather than a DMX head's own.
+    bool budgetsCurrent() const;
     /// The share of its lights lit at once at full white: 1 for a strip, while a HUB75 panel lights one row in its scan.
     virtual float load() const { return 1.0f; }
     /// One light's draw while black, in mA, which the budget pays before any light: FastLED's power model counts 1 mA as an addressable LED's dark draw.
     virtual uint16_t idleCurrent() const { return 1; }
-    /// Recompute the current limit for `lights`, the count the driver's prepare resolved, from the budget and the light's current.
+    /// Recompute the current limit for `lights`, the count the driver's prepare resolved, from the budget and the light's current: settings rather than a per-frame estimate, so the brightness table carries it and every frame dims alike.
     void applyCurrentLimit(nrOfLightsType lights);
     /// How many lights of the window are lit: every one unless the budget carries fewer at the floor; a driver sends black past it.
     nrOfLightsType litLights() const MM_NONBLOCKING { return litLights_; }
@@ -173,13 +175,13 @@ protected:
         return c.outChannels == 3 && c.offRed == 0 && c.offGreen == 1 && c.offBlue == 2;
     }
 
-    /// Correct one light for an RGB-only wire: straight into `rgb` when `ordered`, else red, green and blue read where the profile puts them, 0 for a missing role; a wider wiring goes through lightScratch_, and without it the colors pass through.
+    /// Correct one light for an RGB-only wire: straight into `rgb` when `ordered`, else each color read at its profile offset, 0 for a missing role; a wider wiring corrects through lightScratch_, or passes the colors through while it is missing.
     void correctToRgb(const uint8_t* src, uint8_t srcCh, uint8_t* rgb, bool ordered) MM_NONBLOCKING {
         if (ordered) { correction_.apply(src, rgb, srcCh); return; }
         const uint8_t outCh = correction_.outChannels;
-        uint8_t three[3];
-        uint8_t* light = outCh == 3 ? three : lightScratch_.count() >= outCh ? &lightScratch_[0] : nullptr;
-        if (outCh < 3 || !light) { rgb[0] = src[0]; rgb[1] = src[1]; rgb[2] = src[2]; return; }
+        uint8_t three[3] = {};   // a wiring of up to three channels, so a two-channel profile is corrected too
+        uint8_t* light = outCh <= 3 ? three : lightScratch_.count() >= outCh ? &lightScratch_[0] : nullptr;
+        if (!light) { rgb[0] = src[0]; rgb[1] = src[1]; rgb[2] = src[2]; return; }
         correction_.apply(src, light, srcCh);
         rgb[0] = correction_.offRed != Correction::kAbsent ? light[correction_.offRed] : 0;
         rgb[1] = correction_.offGreen != Correction::kAbsent ? light[correction_.offGreen] : 0;
@@ -275,18 +277,16 @@ protected:
     }
 
     /// The supply's rating less the board's own draw, in mA, per output; 0 for no limit.
+    /// @guide Brightness 255 is then the most the supply carries: the lights' 1 mA idle draw comes first, and `maxWhite` shows the share of full white left. A device model sets it for a board sold with its supply.
     int32_t maxCurrent_ = 2000;
     /// One light at full white in mA: 60 is a WS2812B's 3 × 20; higher acts sooner.
+    /// @guide Read it from the LED's datasheet with every color at full, or measure a strip at full white and divide by its light count.
     uint16_t lightCurrent_ = 60;
     /// The share of full white the limit allows, in percent, shown on the card.
     int8_t maxWhite_ = 100;
 
-    /// Show the current limit's warning or error, when the budget lights fewer lights; true when it took the status. The line is written when the limit is applied, and a tick points the status at it.
-    bool showCurrentLimit() MM_NONBLOCKING {
-        if (limitVerdict_ == LimitVerdict::None || !lines_ || !limitLine()[0]) return false;   // a line the limit could not write leaves the status as it is
-        setStatus(limitLine(), limitVerdict_ == LimitVerdict::Idle ? Severity::Error : Severity::Warning);
-        return true;
-    }
+    /// Show the driver's healthy `line`: the current limit's warning or error takes its place when the budget lights fewer lights, and while it only dims, the line ends with the cap.
+    void showStatusLine(const char* line) MM_NONBLOCKING;
 
 private:
     /// Add the two window controls, which defineControls places after the correction block.
@@ -322,6 +322,8 @@ private:
     LimitVerdict limitVerdict_ = LimitVerdict::None;
     nrOfLightsType litLights_ = static_cast<nrOfLightsType>(~nrOfLightsType{0});   ///< every light until a budget says otherwise
     float limit_ = 1.0f;   ///< the share of full white the limit allows
+    nrOfLightsType limitLights_ = 0;   ///< the lights the limit was last applied for, which a fixture change re-applies it to
+    bool budgeted_ = true;   ///< whether the fixture was budgeted when the limit was last applied
 
     /// Borrowed pointers into the library's own name storage, which outlives the control list.
     const char* fixtureOptions_[FixtureProfilesModule::kMaxProfiles] = {};

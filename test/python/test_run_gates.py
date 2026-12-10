@@ -119,6 +119,13 @@ def test_a_gate_marked_first_starts_before_the_longest_path():
     assert prio["p/hook"] > prio["p/build"]                                          # the 30 s hook ahead of the 300 s build
 
 
+def test_the_scheduler_starts_a_gate_marked_first_before_the_longest_path(monkeypatch):
+    monkeypatch.delenv("MAKEFLAGS", raising=False)
+    run = [{"id": "p/build", "needs": [], "cores": 1}, {"id": "p/hook", "needs": [], "cores": 1, "first": True}]
+    log, _ = _schedule(monkeypatch, run, tokens=1)                                  # one token: the start order is the priority order
+    assert [gid for e, gid, _ in log if e == "start"] == ["p/hook", "p/build"]
+
+
 def test_the_commit_process_starts_its_per_file_hook_first():
     first = [g["id"] for g in run_gates.gates("commit", run_gates.processes()) if g.get("first")]
     assert first == ["commit-every/hook"]

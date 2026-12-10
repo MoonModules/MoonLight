@@ -199,7 +199,7 @@
         },
         "first": {
           "type": "boolean",
-          "description": "Starts before every other gate of the run, ahead of the longest path: the per-file hook, whose findings take seconds, so a missed one fails before the builds take the cores."
+          "description": "Ranks first among the gates ready to start, ahead of the longest path, once its needs passed and the generators ran: the per-file hook, whose findings take seconds, so a missed one fails before the builds take the cores."
         }
       }
     },

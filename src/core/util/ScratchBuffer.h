@@ -63,6 +63,12 @@ public:
         return ensureBytes(count * sizeof(T), 4 * sizeof(T));
     }
 
+    /// Grow to exactly `count` elements, keeping those held; false, the old block kept, when memory refuses: a buffer whose old contents still serve as a fallback.
+    bool grow(std::size_t count) {
+        static_assert(std::is_trivially_copyable<T>::value, "grow moves elements bytewise");
+        return count * sizeof(T) <= bytes_ || growTo(count * sizeof(T));
+    }
+
     T*          data()        MM_NONBLOCKING { return static_cast<T*>(raw_); }         ///< the one cast in the design
     const T*    data()  const MM_NONBLOCKING { return static_cast<const T*>(raw_); }   ///< the same, read-only
     std::size_t count() const MM_NONBLOCKING { return bytes_ / sizeof(T); }            ///< how many elements fit

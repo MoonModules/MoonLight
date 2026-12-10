@@ -502,10 +502,8 @@ private:
     /// Free the staging buffer, which the next table regrows at its own size.
     void freeStaging() { staging_.resize(0); }
 
-    /// Grow the one stable staging buffer the resumable drain reads across transport ticks.
-    bool ensureStaging(size_t bytes) {
-        return staging_.bytes() >= bytes || staging_.resize(bytes);
-    }
+    /// Grow the one stable staging buffer the resumable drain reads across transport ticks, keeping the old one when memory refuses, so a coarser frame still fits it.
+    bool ensureStaging(size_t bytes) { return staging_.grow(bytes); }
 
     /// Publish who is watching and at the stride served, or warn when the index cache could not fit.
     void refreshStatus() {

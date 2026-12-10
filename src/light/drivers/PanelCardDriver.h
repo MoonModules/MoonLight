@@ -5,6 +5,7 @@
 
 #include "light/drivers/ColorLight5A75Packet.h"   // the first wire format (byte layout lives there)
 #include "light/drivers/LayoutPicture.h"   // which light each pixel of the card's picture shows
+#include "light/layouts/Layouts.h"   // the recorded panels, whose rows give the scan
 #include "platform/platform_clock.h"   // millis
 #include "platform/platform_net.h"   // rawInterfaces, ethClaimRawL2, ethBindRawInterface
 
@@ -127,6 +128,15 @@ public:
         resizeCorrected();
     }
 
+    /// The receiving card lights one row in its panels' scan at a time, rows/2 as a HUB75 driver's auto scan: a 32-row panel draws a sixteenth.
+    float load() const override {
+        const Layouts* layouts = layer() ? layer()->layouts() : nullptr;
+        const uint16_t rows = layouts && layouts->panelCount() ? layouts->panel(0).rows : 0;
+        return rows >= 2 ? 2.0f / rows : 1.0f;
+    }
+    /// The panels' driver chips draw per chip rather than per light, as on a HUB75 driver.
+    uint16_t idleCurrent() const override { return 0; }
+
     /// Bind the raw interface, size the corrected buffer, and publish the link status.
     void prepare() override {
         resizeCorrected();
@@ -158,7 +168,7 @@ public:
             return;
         }
 
-        writeLinkStatus();
+        if (!showPictureMemory()) writeLinkStatus();
     }
 
     /// Wall frames it sent last second, which its `fps` control holds below the render rate.
@@ -171,16 +181,13 @@ public:
         const uint32_t frames = wallFramesSent_.load(std::memory_order_relaxed);
         wallFramesLastSecond_ = frames - wallFramesAtSecond_;
         wallFramesAtSecond_ = frames;
-        writeLinkStatus();
+        if (!showPictureMemory()) writeLinkStatus();
         MoonModule::tick1s();
     }
 
-    /// A fixture change re-sizes only what the wiring's width sets, after the output task's frame; the picture follows the layout, placed in prepare.
+    /// A fixture change re-sizes only what the wiring's width sets, after the output task's frame; the picture and the current limit follow the layout and the lights, set in prepare.
     void onCorrectionChanged() override {
         if (!sourceBuffer_ || !effectivelyEnabled() || !layer()) return;
-        nrOfLightsType winStart, n;
-        windowSlice(sourceBuffer_->count(), winStart, n);
-        applyCurrentLimit(n);
         if (!outChannelsChanged() && !lightScratchShort()) return;
         if (parent()) parent()->quiesce();   // a resize frees the scratch the output task may be correcting through
         sizeLightScratch();
@@ -260,6 +267,13 @@ public:
         else wallFramesSent_++;
         // The cards need the burst inside one inter-frame window rather than trickled.
         platform::ethFlushRaw();
+    }
+
+    /// The card's own memory faults, which outrank the link: a frame that could not be sized pauses every frame, a refused placement shows the lights in wire order.
+    bool showPictureMemory() MM_NONBLOCKING {
+        if (frameShort_) { setStatus("not enough memory for the card's RGB frame: sending paused", Severity::Error); return true; }
+        if (!picture_.placed()) { setStatus("no memory to place the lights by the layout: the card shows them in wire order", Severity::Warning); return true; }
+        return false;
     }
 
     /// Report what the wire is doing: no link, a link too slow, or the packet rate reaching it.
@@ -350,7 +364,7 @@ public:
             mm::formatTo(statusBuf_, sizeof(statusBuf_), "%u Mbit - %u packets/s",
                           static_cast<unsigned>(mbps), static_cast<unsigned>(sent));
         }
-        if (!showCurrentLimit()) setStatus(statusBuf_, Severity::Status);
+        showStatusLine(statusBuf_);
     }
 
     /// Test-only accessor for the corrected buffer, pinning the no-allocation contract.
@@ -366,8 +380,9 @@ private:
         placeWindowed(picture_, *layer(), sourceBuffer_);
         sizeLightScratch();
         const size_t cells = static_cast<size_t>(picture_.width()) * picture_.height();
+        frameShort_ = false;
         if (cells == 0 || corrected_.count() >= cells) return;
-        corrected_.allocate(static_cast<nrOfLightsType>(cells), COLORLIGHT_BYTES_PER_PIXEL);
+        frameShort_ = !corrected_.allocate(static_cast<nrOfLightsType>(cells), COLORLIGHT_BYTES_PER_PIXEL);
         publishHeapBytes();
     }
 
@@ -375,6 +390,8 @@ private:
     Buffer* sourceBuffer_ = nullptr;
     /// Which light each pixel of the card's picture shows.
     LayoutPicture picture_{*this};
+    /// The RGB frame the picture needs could not be allocated, so every frame waits.
+    bool frameShort_ = false;
     /// Owned: the card's picture, RGB, each pixel corrected from its light. Sized off the hot path.
     Buffer corrected_;
     /// The staging frame beside the base's scratch, so the memory readout counts it.

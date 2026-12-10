@@ -564,18 +564,18 @@ TEST_CASE("PanelCardDriver lights only the lights its current budget carries, an
     mm::PanelCardDriver driver;
     Wall wall(64, 1);
     setUp(driver, source, wall, 64);
-    driver.setMaxCurrentForTest(100);   // 64 lights idle at 64 mA, which leaves 36: six lights at a tenth of 60 mA
+    driver.setMaxCurrentForTest(100);   // the panels' chips idle per chip, so 100 mA carries 16 lights at a tenth of 60 mA
     driver.applyState();
     driver.rampBrightness(255);   // the level the container pushes, which the limit scales
-    REQUIRE(driver.litLights() == 6);
+    REQUIRE(driver.litLights() == 16);
     std::memset(source.data(), 255, 64 * 3);
     const uint8_t* row = tickOneRow(driver);
-    CHECK(row[mm::COLORLIGHT_ROW_PREFIX + 5 * 3] > 0);
-    CHECK(row[mm::COLORLIGHT_ROW_PREFIX + 5 * 3] < 255);   // at the limit
-    for (int i = 6; i < 64; i++) CHECK(row[mm::COLORLIGHT_ROW_PREFIX + i * 3] == 0);
+    CHECK(row[mm::COLORLIGHT_ROW_PREFIX + 15 * 3] > 0);
+    CHECK(row[mm::COLORLIGHT_ROW_PREFIX + 15 * 3] < 255);   // at the limit
+    for (int i = 16; i < 64; i++) CHECK(row[mm::COLORLIGHT_ROW_PREFIX + i * 3] == 0);
     driver.tick1s();
     REQUIRE(driver.status() != nullptr);
-    CHECK(std::strstr(driver.status(), "6 of 64 lights lit") != nullptr);
+    CHECK(std::strstr(driver.status(), "16 of 64 lights lit") != nullptr);
     CHECK(driver.severity() == mm::MoonModule::Severity::Warning);
 }
 

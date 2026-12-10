@@ -552,6 +552,24 @@ public:
         }
     }
 
+    /// Gather row `row` of every lane into `wire`, corrected per light, and return the mask of lanes that reach it; with kClip, a light past the budget's `lit` goes black.
+    template <bool kClip>
+    [[gnu::always_inline]] inline uint64_t gatherRow(nrOfLightsType row, nrOfLightsType lit, const uint8_t* src, uint8_t srcCh,
+                                                     uint8_t* wire, size_t stride) const {
+        // 32-bit halves: a runtime `1ULL << lane` is an Xtensa library call, 48 per row.
+        uint32_t maskLo32 = 0, maskHi32 = 0;
+        for (uint8_t lane = 0; lane < laneCount_; lane++) {
+            if (row >= laneCounts_[lane]) continue;   // short strand: idle LOW
+            if (lane < 32) maskLo32 |= uint32_t(1) << lane;
+            else           maskHi32 |= uint32_t(1) << (lane - 32);
+            const nrOfLightsType light = static_cast<nrOfLightsType>(laneStart_[lane] + row);
+            // The source holds RAW srcCh bytes either way, so correction runs here per light.
+            if (kClip && light >= lit) std::memset(wire + lane * stride, 0, stride);
+            else correction_.apply(src + (winStart_ + light) * srcCh, wire + lane * stride, srcCh);
+        }
+        return maskLo32 | (static_cast<uint64_t>(maskHi32) << 32);   // constant shift: cheap
+    }
+
     /// Encode a row range into `dst`, dst-relative; only the last slice may set `closeFrame`. The ring encodes one slice straight into the buffer the DMA is about to read.
     template <class Slot>
     void MM_RAMFUNC encodeRows(uint8_t outCh, uint8_t* dst,
@@ -573,19 +591,11 @@ public:
         const nrOfLightsType lit = litLights();   // the current budget's lights; the rest are sent black
         // Bench diagnostic: gather-and-mask against transpose-and-emit, via ringDbg's sg/se.
         uint32_t segT0 = platform::cycleCount();
+        const bool clip = lit < winLen_;   // every light lit takes the gather with no budget compare
         // 64-bit because the expander drives more strands than the bus is wide.
         for (nrOfLightsType row = firstRow; row < lastRow; row++) {
-            // 32-bit halves: a runtime `1ULL << lane` is an Xtensa library call, 48 per row.
-            uint32_t maskLo32 = 0, maskHi32 = 0;
-            for (uint8_t lane = 0; lane < laneCount_; lane++) {
-                if (row >= laneCounts_[lane]) continue;   // short strand: idle LOW
-                if (lane < 32) maskLo32 |= uint32_t(1) << lane;
-                else           maskHi32 |= uint32_t(1) << (lane - 32);
-                // The source holds RAW srcCh bytes either way, so correction runs here per light.
-                if (static_cast<nrOfLightsType>(laneStart_[lane] + row) >= lit) std::memset(wire + lane * stride, 0, stride);
-                else correction_.apply(src + (winStart_ + laneStart_[lane] + row) * srcCh, wire + lane * stride, srcCh);
-            }
-            const uint64_t mask = maskLo32 | (static_cast<uint64_t>(maskHi32) << 32);   // constant shift: cheap
+            const uint64_t mask = clip ? gatherRow<true>(row, lit, src, srcCh, wire, stride)
+                                       : gatherRow<false>(row, lit, src, srcCh, wire, stride);
             if (shift) {
                 // DATA WORDS ONLY: the pulse-start and tail are frame constants, prefilled once.
                 const uint32_t segT1 = platform::cycleCount();   // the instrument's split: gather above, transpose below

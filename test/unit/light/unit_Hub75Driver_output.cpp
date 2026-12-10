@@ -670,6 +670,7 @@ struct CustomBusRig {
     mm::Hub75Driver driver;
 
     explicit CustomBusRig(SetupFn&& setup) {
+        driver.setMaxCurrentForTest(0);   // these tests read the driver's status and frame, not the current limit's
         setup(layouts);
         layouts.applyState();
         layer.setLayouts(&layouts);

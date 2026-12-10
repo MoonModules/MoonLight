@@ -137,6 +137,16 @@ test("a saved name listed before the row number wins, and the dropped row report
     assert.equal(strip.presetRef, undefined);
 });
 
+test("two saved names for one fixture report the collision, the later one winning", () => {
+    const flat = applyMigrations({ "/.config/Drivers.json": JSON.stringify({ enabled: true, "0.type": "RmtLedDriver", "0.presetRef": "RGBW", "0.fixtureRef": "GRBW" }) });
+    assert.equal(kids(rootOf(flat.files, "/.config/Drivers.json"), "RmtLedDriver")[0].fixture, "GRBW");
+    assert.ok(flat.report.some((r) => r.kind === "review" && r.detail.startsWith("two entries map")));
+    const doc = { Drivers: { enabled: true, Strip: { type: "RmtLedDriver", presetRef: "RGBW", fixtureRef: "GRBW" } } };
+    const out = applyMigrations({ "/.config/Drivers.json": JSON.stringify(doc) });
+    assert.equal(JSON.parse(out.files["/.config/Drivers.json"]).Drivers.Strip.fixture, "GRBW");
+    assert.ok(out.report.some((r) => r.kind === "review" && r.detail.startsWith("two entries map")));
+});
+
 test("a bundle carrying both old and new names reports the collision, never silent", () => {
     const cfg = { enabled: true, "0.type": "PreviewDriver", "0.fps": 24, "0.targetFps": 30 };
     const { files, report } = applyMigrations({ "/.config/Drivers.json": JSON.stringify(cfg) });

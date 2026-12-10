@@ -418,6 +418,7 @@ function renameKeys(obj, file, report) {
             report.push({ kind: "renamed", where: `${file} ${key}`, detail: `${name} → ${cr.name} (${cr.date})` });
             if (cr.review) report.push({ kind: "review", where: `${file} ${prefix}${cr.name}`, detail: cr.review });
         }
+        if (cr?.replaces && replaced.has(target)) collide(target);   // two saved names for one key: the later wins, reported
         if (cr?.replaces) replaced.add(target);
         else collide(target);   // fires for either order: rename-then-plain or plain-then-rename
         out[target] = newValue;
@@ -442,6 +443,7 @@ function migrateDocument(doc, type, file, report) {
             }
             changed = true;
         }
+        const replacedHere = new Set();   // keys a replacing rename wrote in this node
         for (const [key, value] of Object.entries(node)) {
             if (isObject(value)) { walk(value, value.type, `${where}.${key}`); continue; }
             const retired = CONTROL_RETIREMENTS[key];
@@ -452,6 +454,9 @@ function migrateDocument(doc, type, file, report) {
             } else if (cr && typeInScope(cr.onTypes, nodeType) && cr.replaces && isEmpty(value)) {
                 delete node[key];
             } else if (cr && typeInScope(cr.onTypes, nodeType) && (cr.replaces || !(cr.name in node))) {
+                if (cr.replaces && replacedHere.has(cr.name))
+                    report.push({ kind: "review", where: `${file} ${where}.${cr.name}`, detail: "two entries map to this key; the later one won" });
+                if (cr.replaces) replacedHere.add(cr.name);
                 node[cr.name] = cr.values?.get(value) ?? value;
                 delete node[key];
                 report.push({ kind: "renamed", where: `${file} ${where}.${key}`, detail: `${key} → ${cr.name} (${cr.date})` });

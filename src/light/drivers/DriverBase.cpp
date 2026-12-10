@@ -2,6 +2,7 @@
 
 #include "light/drivers/DriverBase.h"
 #include "core/module/Scheduler.h"   // the render rate, the pace of an output that keeps no count
+#include "core/util/format.h"        // formatTo: the status line and its cap
 
 #include <cmath>
 #include <cstdio>
@@ -47,6 +48,7 @@ void DriverBase::rebuildCorrection(uint8_t globalBrightness) {
     const bool firstGain = resolveGainTables();
     if (firstTable || firstGain) correction_.rebuildBrightness(tableBrightness);   // a table that existed was filled by the rebuild above
     showGainShortage();
+    if (budgetsCurrent() != budgeted_) applyCurrentLimit(limitLights_);   // a DMX head picked or left: the driver's prepare may not rerun
     onCorrectionChanged();      // let a driver resize its correction-applied buffer
 }
 
@@ -66,7 +68,7 @@ void DriverBase::onListChanged(const MoonModule& owner) {
 
 DriverBase::CurrentLimit DriverBase::currentLimitFor(nrOfLightsType lights) const {
     CurrentLimit c;
-    if (!limitsCurrent() || maxCurrent_ <= 0 || lightCurrent_ == 0 || lights == 0) return c;
+    if (!budgetsCurrent() || maxCurrent_ <= 0 || lightCurrent_ == 0 || lights == 0) return c;
     const float perLight = lightCurrent_ * load();   // one light at full white, above its idle draw
     const float available = static_cast<float>(maxCurrent_) - static_cast<float>(lights) * idleCurrent();
     // A budget below the idle draw is not the supply's rating, since the lights idle whatever they show: the floor count comes from the budget alone.
@@ -81,7 +83,14 @@ DriverBase::CurrentLimit DriverBase::currentLimitFor(nrOfLightsType lights) cons
     return c;
 }
 
+bool DriverBase::budgetsCurrent() const {
+    const auto* lib = FixtureProfilesModule::active();
+    return limitsCurrent() && !(lib && lib->profileOwnsSupply(profileId_));
+}
+
 void DriverBase::applyCurrentLimit(nrOfLightsType lights) {
+    limitLights_ = lights;
+    budgeted_ = budgetsCurrent();
     const CurrentLimit c = currentLimitFor(lights);
     limitVerdict_ = c.verdict;
     litLights_ = c.lit;
@@ -114,6 +123,21 @@ void DriverBase::writeLimitLine(nrOfLightsType lights) {
         std::snprintf(limitLine(), kFailBufLen, "%u of %u lights lit: %u.%u A carries no more at 10%%, set maxCurrent to the supply's rating",
                       static_cast<unsigned>(std::min(litLights_, lights)), static_cast<unsigned>(lights), bw, bt);
     }
+}
+
+void DriverBase::showStatusLine(const char* line) MM_NONBLOCKING {
+    char* limit = limitLine();
+    if (limitVerdict_ != LimitVerdict::None && limit && limit[0]) {
+        setStatus(limit, limitVerdict_ == LimitVerdict::Idle ? Severity::Error : Severity::Warning);
+        return;
+    }
+    if (limit_ >= 1.0f || (limit && line == limit) || !ensureLines()) { setStatus(line, Severity::Status); return; }
+    limit = limitLine();
+    // The limit slot is free while every light is lit, so the line and its cap are composed there.
+    const uint32_t tenths = (static_cast<uint32_t>(maxCurrent_) + 50) / 100;
+    formatTo(limit, kFailBufLen, "%s, white capped at %d%% for %u.%u A", line, maxWhite_,
+             static_cast<unsigned>(tenths / 10), static_cast<unsigned>(tenths % 10));
+    setStatus(limit, Severity::Status);
 }
 
 void DriverBase::retractLimitLine() {
@@ -171,19 +195,25 @@ void DriverBase::defineCorrectionControls() {
     buildFixtureOptions();                        // fill fixtureOptions_ from the library, sync id and row
     controls_.addSelect("fixture", fixtureSel_, fixtureOptions_, fixtureOptionCount_);
     controls_.setPersistLabel(controls_.count() - 1);   // saved by name, so a longer or reordered library leaves it in place
+    const bool budgeted = budgetsCurrent();   // a DMX head hides the budget its own supply makes moot
     if (limitsCurrent()) {
         controls_.addControl("maxCurrent", maxCurrent_, 0, 1000000);
         controls_.setUnit(controls_.count() - 1, "mA");
         controls_.setNumberField(controls_.count() - 1);   // typed: a supply's rating is a number to read, not a slider position
+        controls_.setHidden(controls_.count() - 1, !budgeted);
         controls_.addControl("lightCurrent", lightCurrent_, 1, 1000);
         controls_.setUnit(controls_.count() - 1, "mA");
         controls_.setAdvanced(controls_.count() - 1);
-        controls_.addReadOnlyInt("maxWhite", maxWhite_, "%");
+        controls_.setHidden(controls_.count() - 1, !budgeted);
     }
     controls_.addSelect("whiteMode", whiteMode_, kWhiteModeOptions, kWhiteModeCount);
     // Hidden unless the referenced profile carries a channel there is something to synthesize for.
     auto* lib = FixtureProfilesModule::active();
     controls_.setHidden(controls_.count() - 1, !(lib && lib->profileHasSynthChannel(profileId_)));
+    if (limitsCurrent()) {
+        controls_.addReadOnlyInt("maxWhite", maxWhite_, "%");   // the readout after every control that moves it
+        controls_.setHidden(controls_.count() - 1, !budgeted);
+    }
 }
 
 bool DriverBase::resolveGainTables() {
@@ -262,7 +292,6 @@ void DriverBase::clearFailBuf() {
 
 void DriverBase::setDrivingInfo(unsigned driven, unsigned total, unsigned channels, const char* mode) {
     if (gainsDropped_) { setStatus(kNoGainMemory, Severity::Warning); return; }
-    if (showCurrentLimit()) return;
     if (char* buf = failBufEnsure()) {
         int n;
         if (channels > 1)
@@ -272,7 +301,7 @@ void DriverBase::setDrivingInfo(unsigned driven, unsigned total, unsigned channe
             n = std::snprintf(buf, kFailBufLen, "driving %u of %u lights", driven, total);
         if (mode && mode[0] && n > 0 && static_cast<size_t>(n) < kFailBufLen)
             std::snprintf(buf + n, kFailBufLen - static_cast<size_t>(n), ", %s", mode);
-        setStatus(buf, Severity::Status);
+        showStatusLine(buf);
     }
 }
 

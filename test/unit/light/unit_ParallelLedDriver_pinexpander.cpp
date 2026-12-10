@@ -173,6 +173,31 @@ TEST_CASE("ParallelLedDriver applies its current budget over all its lanes and s
     CHECK(std::strstr(d.status(), "7 of 256 lights lit") != nullptr);
 }
 
+// The wire carries the budget: the lights it carries go out corrected, every light past them black, on every lane.
+TEST_CASE("ParallelLedDriver sends the lights its budget carries and black past them") {
+    MockShiftDriver d;
+    MockPeripheral peripheral;
+    mm::Buffer src;
+    mm::Correction corr;
+    d.setMaxCurrentForTest(300);   // seven of 256 lights lit, as above
+    wire(d, peripheral, src, corr, 4 * 64, "1,2,3,4", /*shiftOn=*/false, /*latch=*/-1);
+    REQUIRE(d.litLights() == 7);
+    const size_t bytes = d.frameBytes();
+    const auto encode = [&] {
+        std::vector<uint8_t> out(bytes, 0);
+        d.encodeSliceForTest<uint8_t>(3, out.data(), 0, 0, /*closeFrame=*/true);
+        return out;
+    };
+    std::memset(src.data(), 0, static_cast<size_t>(src.count()) * 3);
+    const std::vector<uint8_t> dark = encode();
+    std::memset(src.data(), 255, static_cast<size_t>(src.count()) * 3);
+    const std::vector<uint8_t> white = encode();
+    std::memset(src.data() + 7 * 3, 0, static_cast<size_t>(src.count() - 7) * 3);
+    const std::vector<uint8_t> firstSeven = encode();
+    CHECK(white == firstSeven);   // the lights past the seventh go out black whatever the effect drew
+    CHECK(white != dark);         // and the seven carry their color
+}
+
 // The x8 fan-out multiplies the frame, but extra STRANDS are free (they ride the bus width): 15x256 and 48x256 lights cost the SAME DMA frame, the fact the memory model rests on.
 TEST_CASE("shift register: frame is set by strand LENGTH and the fan-out, not by strand COUNT") {
     mm::Correction corr;

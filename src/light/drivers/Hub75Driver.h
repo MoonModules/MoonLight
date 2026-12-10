@@ -226,7 +226,7 @@ private:
         if (lightScratchShort()) { setStatus(kNoLightMemory, Severity::Error); return; }
         if (const char* warn = output_->warning()) { setStatus(warn, Severity::Warning); return; }
         if (gainsDropped_) { setStatus(kNoGainMemory, Severity::Warning); return; }
-        if (!showCurrentLimit()) setStatus(output_->describe(), Severity::Status);
+        showStatusLine(output_->describe());
     }
 
     /// Stop the scan and release the panel's peripheral, the reinit both release() and prepare() begin with.

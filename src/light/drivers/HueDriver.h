@@ -191,14 +191,18 @@ private:
         char     roomNames[kMaxRooms][kNameLen];
         uint32_t roomMask[kMaxRooms];
     };
-    /// The catalog, taken on the first parse so an unconfigured driver pays nothing; the module's release frees it.
+    /// The catalog, taken on the first parse so only a configured driver holds it; the module's release frees it.
     ScratchBuffer<Catalog> catalog_{*this};
     /// Light `i`'s name in the catalog, or null before it is taken.
     char* lightNameAt(uint8_t i) { return catalog_ ? catalog_[0].lightNames[i] : nullptr; }
     /// Room `i`'s name in the catalog, or null before it is taken.
     char* roomNameAt(uint8_t i)  { return catalog_ ? catalog_[0].roomNames[i] : nullptr; }
-    /// Take the catalog on the first parse.
-    void ensureNameBuffers() { if (!catalog_) catalog_.resize(1); }
+    /// Take the catalog on the first parse; false, with the status saying so, when memory is short, so discovery stays pending and the next tick retries.
+    bool ensureNameBuffers() {
+        if (catalog_ || catalog_.resize(1)) return true;
+        setStatus("not enough memory for the bridge's light and room names", Severity::Error);
+        return false;
+    }
     /// Drop the catalog: a re-fetch takes it again.
     void freeNameBuffers() { catalog_.resize(0); }
 
@@ -388,7 +392,7 @@ private:
 
     /// Extract the color-capable, reachable light ids from a lights body, one member walk with zero copies, since the whole response would overrun a tree reader's memory.
     void parseLights(const char* resp) {
-        ensureNameBuffers();
+        if (!ensureNameBuffers()) return;
         lightCount_ = 0;
         json::forEachMember(resp, [this](const json::JsonMember& m) {
             const uint16_t id = parseId(m.key);
@@ -414,7 +418,7 @@ private:
 
     /// Extract the rooms from a groups body, each with its name and member lights; zones, light groups and entertainment areas are dropped.
     void parseGroups(const char* resp) {
-        ensureNameBuffers();
+        if (!ensureNameBuffers()) return;
         roomCount_ = 0;
         json::forEachMember(resp, [this](const json::JsonMember& m) {
             const uint16_t id = parseId(m.key);
@@ -459,13 +463,13 @@ private:
         return n;
     }
 
-    /// Rebuild the room dropdown options: {"All", room0, room1, …}, pointing into roomName_.
+    /// Rebuild the room dropdown options: {"All", room0, room1, …}, pointing into the catalog's room names.
     void buildRoomOptions() {
         roomOptions_[0] = "All";
         uint8_t n = 1;
         for (uint8_t i = 0; i < roomCount_ && n <= kMaxRooms; i++) roomOptions_[n++] = roomNameAt(i);
         roomOptionCount_ = n;
-        std::fill(roomOptions_ + n, std::end(roomOptions_), nullptr);   // a Select bound to a longer list reads null, never a freed name
+        std::fill(roomOptions_ + n, std::end(roomOptions_), nullptr);   // a Select bound to a longer list reads null rows
     }
 
     /// Rebuild the light dropdown from the current room's color lights.

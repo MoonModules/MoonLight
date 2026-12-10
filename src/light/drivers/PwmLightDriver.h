@@ -56,6 +56,9 @@ public:
     /// Read the window from `buf`.
     void setSourceBuffer(Buffer* buf) override { sourceBuffer_ = buf; }
 
+    /// A PWM channel is a whole strip or a mains fixture behind a MOSFET, its current set by the supply and the MOSFET rather than a light's draw, so it carries no budget.
+    bool limitsCurrent() const override { return false; }
+
     /// Start one timer, attach a channel per pin with evenly spaced phases, and say how many lights that is.
     void prepare() override {
         stop();
@@ -83,12 +86,10 @@ public:
         const uint8_t lights = winLen < lights_ ? static_cast<uint8_t>(winLen) : lights_;
         uint16_t out[kMaxPins] = {};   // a fine role's pin stays dark: the wide path carries the whole value on the coarse pin
         uint8_t narrow[kMaxPins] = {};   // a pin whose channel has no role stays dark
-        const nrOfLightsType lit = litLights();   // the current budget's lights; the rest stay dark
         for (uint8_t l = 0; l < lights; l++) {
             const uint8_t* src = sourceBuffer_->data() + static_cast<size_t>(winStart + l) * srcCh;
-            if (l >= lit) for (uint8_t c = 0; c < outCh; c++) out[c] = 0;
             // Without its table (an allocation that failed) the light stays 8-bit, widened.
-            else if (correction_.lut16) correction_.applyWide(src, out, srcCh);
+            if (correction_.lut16) correction_.applyWide(src, out, srcCh);
             else {
                 correction_.apply(src, narrow, srcCh);
                 for (uint8_t c = 0; c < outCh; c++) out[c] = static_cast<uint16_t>(narrow[c] * 257);
@@ -157,7 +158,6 @@ private:
     void group() {
         const uint8_t outCh = correction_.outChannels;
         lights_ = outCh ? static_cast<uint8_t>(pinCount_ / outCh) : 0;
-        applyCurrentLimit(lights_);
         for (uint8_t i = lights_ * outCh; i < pinCount_; i++) write(i, 0);
         const bool partial = lights_ * outCh < pinCount_;
         setConfigWarn(partial ? "pins past the last whole light idle" : nullptr);

@@ -19,7 +19,18 @@ namespace {
 struct BudgetDriver : mm::DriverBase {
     float load_ = 1.0f;
     uint16_t idle_ = 1;
-    using DriverBase::showCurrentLimit;
+    using DriverBase::showStatusLine;
+    // Pick library row `row` as the card's fixture selector does.
+    void pick(uint8_t row) {
+        fixtureSel_ = row;
+        onControlChanged("fixture");
+    }
+    // Whether the card shows control `name`.
+    bool shows(const char* name) const {
+        for (uint8_t i = 0; i < controls().count(); i++)
+            if (std::strcmp(controls()[i].name, name) == 0) return !controls()[i].hidden;
+        return false;
+    }
     void setSourceBuffer(mm::Buffer*) override {}
     float load() const override { return load_; }
     uint16_t idleCurrent() const override { return idle_; }
@@ -40,7 +51,7 @@ void budget(BudgetDriver& d, int32_t maxMilliamps, mm::nrOfLightsType lights) {
     d.setBudget(maxMilliamps);
     d.rebuildCorrection(255);
     d.applyCurrentLimit(lights);
-    d.showCurrentLimit();
+    d.showStatusLine("driving");   // the driver's healthy line, as its tick shows it
 }
 
 }  // namespace
@@ -118,10 +129,18 @@ TEST_CASE("a budget too small for every light at the floor lights the first ones
     CHECK(d.severity() == mm::MoonModule::Severity::Warning);
     CHECK(std::strstr(d.status(), "166 of 1000 lights lit") != nullptr);
 
-    // A budget that carries them lights every light again, and retracts the warning.
+    // A budget that carries them lights every light again, and the driver's own line takes the status back.
     budget(d, 100000, 1000);
     CHECK(d.litLights() >= 1000);
-    CHECK(d.status() == nullptr);
+    CHECK(std::strcmp(d.status(), "driving") == 0);
+}
+
+TEST_CASE("a budget that dims every light keeps the driver's line and ends it with the cap, at status severity") {
+    BudgetDriver d;
+    budget(d, 2000, 100);   // 0.1 A idle leaves 1.9 A for 6 A at full white: 32%
+    CHECK(d.litLights() >= 100);
+    CHECK(d.severity() == mm::MoonModule::Severity::Status);
+    CHECK(std::strcmp(d.status(), "driving, white capped at 32% for 2.0 A") == 0);
 }
 
 TEST_CASE("applying the limit leaves the status the driver shows, and the driver shows the limit's line in its own order") {
@@ -130,7 +149,7 @@ TEST_CASE("applying the limit leaves the status the driver shows, and the driver
     d.setBudget(2000);
     d.applyCurrentLimit(1000);
     CHECK(std::strcmp(d.status(), "pins in use") == 0);
-    CHECK(d.showCurrentLimit());
+    d.showStatusLine("driving");
     CHECK(std::strstr(d.status(), "166 of 1000 lights lit") != nullptr);
 }
 
@@ -198,4 +217,29 @@ TEST_CASE("every LED driver's card carries the budget, a device model's value la
         delete m;
     }
     CHECK(limited > 0);
+}
+
+TEST_CASE("a DMX head, with motion or a dimmer channel, carries no budget and hides it, and an LED profile takes it back live") {
+    mm::FixtureProfilesModule lib;   // construction claims the library seat
+    lib.defineControls();            // the built-in rows
+    BudgetDriver d;
+    d.defineControls();
+    uint8_t par = lib.profileCount();
+    for (uint8_t i = 0; i < lib.profileCount(); i++)
+        if (std::strcmp(lib.nameAt(i), "IRGB") == 0) par = i;   // a par with a master dimmer
+    REQUIRE(par < lib.profileCount());
+    d.pick(par);
+    REQUIRE(d.correction().offDimmer == 0);
+    budget(d, 100, 64);              // a budget that would light six lights of a strip
+    CHECK(d.currentLimit() == 1.0f);
+    CHECK(d.litLights() >= 64);
+    d.rebuildControls();   // as a control change does
+    CHECK_FALSE(d.shows("maxCurrent"));
+    CHECK_FALSE(d.shows("maxWhite"));
+
+    d.pick(lib.indexOfId(lib.defaultId()));   // an LED profile: the budget applies again, with no prepare
+    CHECK(d.currentLimit() == doctest::Approx(0.1f));
+    CHECK(d.litLights() == 6);
+    d.rebuildControls();   // as a control change does
+    CHECK(d.shows("maxCurrent"));
 }

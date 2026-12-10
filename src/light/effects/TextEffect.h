@@ -301,17 +301,24 @@ private:
         if (font >= optionCount_) font = 0;
     }
 
+    /// List `/fonts` into an empty menu, holding room for `held`, the selected font's name, until the listing reaches it.
+    void listFonts(const char* held) {
+        fileCount_ = 0;
+        poolUsed_ = 0;
+        fontsSkipped_ = false;
+        heldName_ = held;
+        platform::fsList(kFontDir, [](const char* name, bool isDir, uint32_t, void* user) {
+            if (!isDir) static_cast<TextEffect*>(user)->takeFile(name);
+        }, this);
+    }
+
     /// List `/fonts` and keep the current choice on the same name.
     void refreshFonts() {
         char keep[kNameCap] = {};
         remember(keep, sizeof(keep));
-        fileCount_ = 0;
-        poolUsed_ = 0;
-        fontsSkipped_ = false;
-        heldName_ = font > 0 && isFontName(keep) ? keep : nullptr;
-        platform::fsList(kFontDir, [](const char* name, bool isDir, uint32_t, void* user) {
-            if (!isDir) static_cast<TextEffect*>(user)->takeFile(name);
-        }, this);
+        listFonts(font > 0 && isFontName(keep) ? keep : nullptr);
+        // A selected font missing from the listing was deleted: its held room left names out, so the listing runs again with that room free.
+        if (heldName_ && fontsSkipped_) listFonts(nullptr);
         heldName_ = nullptr;
         sortFiles();
         publishOptions();

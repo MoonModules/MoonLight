@@ -62,7 +62,7 @@ The costs of simplicity:
    - Two controls in the correction block: `maxCurrent` in mA (`int32_t`, default 2000, 0 off) and `lightCurrent` in mA (`uint16_t`, expert).
    - `limitsCurrent()`, true for every driver that lights something.
    - The limit computed from the model above when its inputs change, with `load()` a virtual function returning 1 and `idleCurrent()` one returning 1 mA, and carried into every brightness rebuild.
-   - The status while it caps: "full brightness is 23% of full white for 2.0 A".
+   - The status while it caps: "white capped at 23% for 2.0 A", ending the driver's own line.
    - The floor: below it, `litLights` from the model, and the warning naming the count. `litLights()` is the driver's answer: every driver that writes its own frame (RMT, parallel, panel card, PWM, network send and HUB75) corrects its first `litLights()` lights and zero-fills the rest of its frame, since a shorter window would leave the tail latched on its last frame.
    - A board whose supply is known sets `maxCurrent` in its `deviceModels.json` entry, beside its driver's pins.
 

@@ -1,8 +1,8 @@
 #pragma once
 
-/// Two layers, both off the hot path, so bounded stack use is fine; the integer reader is out of line for its flash, as its number conversion is (parse.h).
+/// Three layers, all off the hot path, so bounded stack use is fine; the integer reader is out of line for its flash, as its number conversion is (parse.h).
 ///
-/// The flat helpers scan for a key over the subset we emit, staying at the top level (@xref{what-the-flat-scan-covers|what they cover}); the recursive reader walks the nested structure the persisted device and preset lists need.
+/// The flat helpers scan for a key over the subset we emit, staying at the top level (@xref{what-the-flat-scan-covers|what they cover}); the member walk reads a top-level object's members in one pass; the recursive reader walks the nested structure the persisted device and preset lists need.
 ///
 /// @technical
 ///
@@ -46,6 +46,9 @@ inline bool buildKeyPattern(char (&buf)[kSearchLen], const char* key, const char
 /// JSON's whitespace, which may stand on either side of a member's colon.
 inline bool isJsonSpace(char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r'; }
 
+/// Past the JSON whitespace at `p`.
+inline const char* skipSpace(const char* p) { while (isJsonSpace(*p)) p++; return p; }
+
 /// Where a key's value starts: past `"key"`, the colon and the whitespace around it, so `{"name" :\n "x"}` reads as `{"name":"x"}`; null when the key is absent or too long. The key's text inside a string value has no colon after it, and is passed over.
 inline const char* valueAfterKey(const char* json, const char* key) {
     if (!json || !key) return nullptr;
@@ -53,12 +56,8 @@ inline const char* valueAfterKey(const char* json, const char* key) {
     if (!buildKeyPattern(search, key, "")) return nullptr;   // key too long → treat as absent
     const size_t len = std::strlen(search);
     for (const char* at = std::strstr(json, search); at; at = std::strstr(at + 1, search)) {
-        const char* p = at + len;
-        while (isJsonSpace(*p)) p++;
-        if (*p != ':') continue;
-        p++;
-        while (isJsonSpace(*p)) p++;
-        return p;
+        const char* p = skipSpace(at + len);
+        if (*p == ':') return skipSpace(p + 1);
     }
     return nullptr;
 }
@@ -122,9 +121,6 @@ struct JsonMember {
     const char* begin = nullptr;   ///< the value's first byte
     const char* end = nullptr;     ///< one past the value's last byte
 };
-
-/// Past the JSON whitespace at `p`.
-inline const char* skipSpace(const char* p) { while (isJsonSpace(*p)) p++; return p; }
 
 /// Read the member `"key": value` at `p` into `m`, returning past its value, or null when it is malformed or runs off the end.
 const char* readMember(const char* p, JsonMember& m);
@@ -257,7 +253,7 @@ struct JsonParser {
     explicit JsonParser(JsonDoc& d) : doc(d), p(d.buf) {}
 
     /// Advance past any whitespace.
-    void skipWs() { while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r') p++; }
+    void skipWs() { while (isJsonSpace(*p)) p++; }
 
     /// Take the next node slot, or report failure when the pool cannot grow.
     int alloc() {

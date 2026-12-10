@@ -115,19 +115,15 @@ TEST_CASE("pins past the last whole light idle and the status says so") {
     CHECK(std::strstr(rig.d.status(), "idle") != nullptr);
 }
 
-// A budget that carries fewer lights than the pins make lights the first ones and leaves the rest dark, and says so.
-TEST_CASE("the lights past the current budget's stay dark, and the status names how many it carries") {
+// A PWM channel's current is set by its supply and its MOSFET, so the driver carries no budget: every light reaches full duty.
+TEST_CASE("a PWM light carries no current budget and drives every light to full duty") {
     Rig rig("10,11,12,13,14,15,16,17,18", 3, kRGB, 3);
-    rig.d.setMaxCurrentForTest(9);   // 3 lights idle at 3 mA, which leaves 6: one light at a tenth of 60 mA
+    rig.d.setMaxCurrentForTest(9);   // a budget that would cap an LED strip
     rig.d.applyState();
-    REQUIRE(rig.d.litLights() == 1);
-    REQUIRE(rig.d.status() != nullptr);
-    CHECK(std::strstr(rig.d.status(), "1 of 3 lights lit") != nullptr);
+    for (uint8_t i = 0; i < rig.d.controls().count(); i++) CHECK(std::strcmp(rig.d.controls()[i].name, "maxCurrent") != 0);
     for (mm::nrOfLightsType i = 0; i < 3; i++) rig.light(i, 255, 255, 255);
     rig.d.tick();
-    CHECK(rig.duty(0) > 0);
-    CHECK(rig.duty(0) < rig.d.maxDutyForTest());   // at the limit
-    for (uint8_t out = 3; out < 9; out++) CHECK(rig.duty(out) == 0);
+    for (uint8_t out = 0; out < 9; out++) CHECK(rig.duty(out) == rig.d.maxDutyForTest());
 }
 
 // The chip has a fixed number of channels, and asking for more is an error rather than a silent truncation.
