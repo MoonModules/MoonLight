@@ -128,7 +128,7 @@ public:
         resizeCorrected();
     }
 
-    /// The receiving card lights one row in its panels' scan at a time, rows/2 as a HUB75 driver's auto scan: a 32-row panel draws a sixteenth.
+    /// The receiving card lights one row in its panels' scan at a time, rows/2 as a HUB75 driver's auto scan: a 32-row panel draws a sixteenth. The scan comes from a Panel or Panels layout's panels; a plain grid counts as one panel.
     float load() const override {
         const Layouts* layouts = layer() ? layer()->layouts() : nullptr;
         const uint16_t rows = layouts && layouts->panelCount() ? layouts->panel(0).rows : 0;
@@ -168,7 +168,7 @@ public:
             return;
         }
 
-        if (!showPictureMemory()) writeLinkStatus();
+        writeStatus();
     }
 
     /// Wall frames it sent last second, which its `fps` control holds below the render rate.
@@ -181,7 +181,7 @@ public:
         const uint32_t frames = wallFramesSent_.load(std::memory_order_relaxed);
         wallFramesLastSecond_ = frames - wallFramesAtSecond_;
         wallFramesAtSecond_ = frames;
-        if (!showPictureMemory()) writeLinkStatus();
+        writeStatus();
         MoonModule::tick1s();
     }
 
@@ -269,11 +269,17 @@ public:
         platform::ethFlushRaw();
     }
 
-    /// The card's own memory faults, which outrank the link: a frame that could not be sized pauses every frame, a refused placement shows the lights in wire order.
-    bool showPictureMemory() MM_NONBLOCKING {
-        if (frameShort_) { setStatus("not enough memory for the card's RGB frame: sending paused", Severity::Error); return true; }
-        if (!picture_.placed()) { setStatus("no memory to place the lights by the layout: the card shows them in wire order", Severity::Warning); return true; }
-        return false;
+    /// The link's status, its transmit watchdog run every time, then the card's own memory faults over it, since they outrank the link.
+    void writeStatus() MM_NONBLOCKING {
+        writeLinkStatus();
+        showPictureMemory();
+    }
+
+    /// The card's memory faults: a frame or one light that could not be sized pauses every frame, a refused placement shows the lights in wire order unless the link already shows an error.
+    void showPictureMemory() MM_NONBLOCKING {
+        if (frameShort_) setStatus("not enough memory for the card's RGB frame: sending paused", Severity::Error);
+        else if (lightScratchShort()) setStatus(kNoLightMemory, Severity::Error);
+        else if (!picture_.placed() && severity() != Severity::Error) setStatus("no memory to place the lights by the layout: the card shows them in wire order", Severity::Warning);
     }
 
     /// Report what the wire is doing: no link, a link too slow, or the packet rate reaching it.

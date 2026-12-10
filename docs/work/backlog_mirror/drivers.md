@@ -292,6 +292,20 @@ What it costs:
 - The gateware is built per panel layout.
 - The protocol is one author's, copied by hand between his server and firmware, not a specification.
 
+### PanelCard budgets a plain grid of stacked panels at half its scan load (2026-12-10)
+
+Kind: Bug · [Card](https://github.com/users/MoonModules/projects/5?pane=issue&itemId=336357549)
+
+PanelCard's current budget takes the scan from the layout's recorded panels: `load()` is 2 / the first panel's rows. A layout without panel markers, such as a plain grid, records one panel the size of the whole layout, so two stacked 128x64 panels on a 128x128 grid read as one 128-row panel at 1/64, where each real panel scans at 1/32. The budget then allows about twice the current (CodeRabbit on PR #289, 2026-12-10).
+
+Today the docs say a wall of several panels is built from a Panel or Panels layout, which marks each panel.
+
+Options:
+- A `scan` control on PanelCard that mirrors the receiving card's own setting (LEDVision), the one place the scan is known.
+- A status on a wall with no panel markers saying the budget cannot know its scan.
+
+Treating every light as lit when the layout has no markers is safe but dims a large wall to near dark.
+
 ## ParallelLedDriver
 
 ### ParallelLed: split reinit and parseConfig, the loopback self-test in its own file (2026-12-09)

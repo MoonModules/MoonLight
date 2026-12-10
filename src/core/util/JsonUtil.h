@@ -131,12 +131,12 @@ bool forEachMember(const char* json, Visit&& visit) {
     const char* p = json ? skipSpace(json) : nullptr;
     if (!p || *p != '{') return false;
     p = skipSpace(p + 1);
-    if (*p == '}') return true;
+    if (*p == '}') return *skipSpace(p + 1) == '\0';   // complete: only space after the brace
     JsonMember m;
     while ((p = readMember(p, m))) {
         visit(static_cast<const JsonMember&>(m));
         p = skipSpace(p);
-        if (*p == '}') return true;
+        if (*p == '}') return *skipSpace(p + 1) == '\0';
         if (*p != ',') return false;
         p = skipSpace(p + 1);
     }

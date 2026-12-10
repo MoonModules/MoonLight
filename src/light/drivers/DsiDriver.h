@@ -85,16 +85,7 @@ public:
     void prepare() override {
         if (!layer_) { release(); return; }
         if (resetPin < 0 || backlightPin < 0) { refusePins(); return; }
-        const auto depth = static_cast<platform::DsiFormat>(format);
-        if (open_ && reopenNeeded(depth)) { platform::dsiClose(); open_ = false; }
-        if (!open_) {
-            if (!platform::dsiOpen(panel, depth, resetPin, backlightPin)) { refuseOpen(); return; }
-            open_ = true;
-            openFormat_ = depth;
-            openPanel_ = panel;
-            openReset_ = resetPin;
-            openBacklight_ = backlightPin;
-        }
+        if (!openPanel()) return;
         placeWindowed(picture_, *layer_, sourceBuffer_);
         width_ = picture_.width();
         height_ = picture_.height();
@@ -111,6 +102,9 @@ public:
         formatLiveLine();
         writeStatus();
     }
+
+    /// The PHY while this driver's panel is open, so a second panel or HDMI driver waits rather than reopen it.
+    LedHwBlock hwBlock() const override { return open_ ? LedHwBlock::Dsi : LedHwBlock::None; }
 
     /// Stop the panel, so the backlight goes out and its memory is freed.
     void release() override {
@@ -190,6 +184,21 @@ private:
 
     /// Clockwise quarter turns for the seam: 90 is 1, 270 is 3.
     uint8_t quarter() const MM_NONBLOCKING { return turn == kTurn270 ? 3 : 1; }
+
+    /// Open the panel the controls name, or keep the open one when they still match; false, with the status saying why, when it stays shut.
+    bool openPanel() {
+        const auto depth = static_cast<platform::DsiFormat>(format);
+        if (open_ && reopenNeeded(depth)) { platform::dsiClose(); open_ = false; }
+        if (open_) return true;
+        if (siblingClaims(LedHwBlock::Dsi)) { setStatus(kBlockInUse, Severity::Error); return false; }   // the tick retries once the holder lets go
+        if (!platform::dsiOpen(panel, depth, resetPin, backlightPin)) { refuseOpen(); return false; }
+        open_ = true;
+        openFormat_ = depth;
+        openPanel_ = panel;
+        openReset_ = resetPin;
+        openBacklight_ = backlightPin;
+        return true;
+    }
 
     /// True when the open panel, depth or pins differ from the controls.
     bool reopenNeeded(platform::DsiFormat depth) const MM_NONBLOCKING {

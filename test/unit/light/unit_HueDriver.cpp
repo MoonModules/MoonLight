@@ -4,6 +4,7 @@
 
 #include "doctest.h"
 #include "light/drivers/HueDriver.h"
+#include "platform/platform_heap.h"   // setTestAllocRefusedFrom
 
 #include <cstdlib>
 #include <cstring>
@@ -152,6 +153,27 @@ TEST_CASE("HueDriver: bodyLooksComplete is the truncation signal for the grow-an
     CHECK(mm::HueDriver::bodyLooksCompleteForTest("{\"5\":{}}\r\n  "));
     // Truncated: cut mid-object (the symptom of a too-small buffer) → grow.
     CHECK_FALSE(mm::HueDriver::bodyLooksCompleteForTest("{\"5\":{\"state\":{\"hue\":85"));
+    // Cut after an inner '}': it ends in a brace, but the object is still open.
+    CHECK_FALSE(mm::HueDriver::bodyLooksCompleteForTest("{\"5\":{\"state\":{\"hue\":1}}"));
     CHECK_FALSE(mm::HueDriver::bodyLooksCompleteForTest(""));
     CHECK_FALSE(mm::HueDriver::bodyLooksCompleteForTest("   \n"));
+}
+
+// A catalog the memory refuses keeps its error on the card, rather than a "paired" that hides why no light arrived, and the next fetch takes the lights.
+TEST_CASE("HueDriver: a refused catalog shows the memory error, and a later body takes the lights") {
+    struct CapGuard { ~CapGuard() { mm::platform::setTestAllocRefusedFrom(0); } } guard;
+    mm::HueDriver hue;
+    hue.appKey[0] = 'k'; hue.appKey[1] = '\0';
+    const char* lights = "{\"1\":{\"state\":{\"hue\":1,\"reachable\":true},\"name\":\"Lamp A\"}}";
+    mm::platform::setTestAllocRefusedFrom(1);   // every allocation refused
+    hue.parseLightsForTest(lights);
+    CHECK(std::string(hue.status()) == "not enough memory for the bridge's light and room names");
+    CHECK(hue.severity() == mm::MoonModule::Severity::Error);
+    CHECK(hue.lightCountForTest() == 0);
+    hue.parseGroupsForTest("{\"1\":{\"name\":\"Living\",\"lights\":[\"1\"],\"type\":\"Room\"}}");
+    CHECK(hue.severity() == mm::MoonModule::Severity::Error);
+
+    mm::platform::setTestAllocRefusedFrom(0);
+    hue.parseLightsForTest(lights);
+    CHECK(std::string(hue.status()) == "paired, 1 lights");
 }

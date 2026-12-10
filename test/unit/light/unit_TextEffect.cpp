@@ -353,13 +353,17 @@ TEST_CASE("TextEffect: deleting the selected font lists every remaining font tha
     const auto longName = [](char c) { return std::string(59, c) + ".wbf"; };   // 63 characters
     for (char c = '0'; c <= '9'; ++c)   // digits and letters: a case-insensitive file system holds them apart
         REQUIRE(platform::fsWriteAtomic(("/fonts/" + longName(c)).c_str(), reinterpret_cast<const char*>(kBang), sizeof(kBang)));
-    for (char c = 'a'; c < 'a' + 7; ++c)
+    for (char c = 'a'; c < 'a' + 6; ++c)
         REQUIRE(platform::fsWriteAtomic(("/fonts/" + longName(c)).c_str(), reinterpret_cast<const char*>(kBang), sizeof(kBang)));
     s.text.onFileChanged("/fonts/a.wbf");
+    // Selected while sixteen fill the pool, so the seventeenth overfills it whatever order the folder lists them in.
     const std::string picked = longName('0');
     const int at = fontIndex(s.text, picked.c_str());
     REQUIRE(at > 0);
     s.text.font = static_cast<uint8_t>(at);
+    REQUIRE(platform::fsWriteAtomic(("/fonts/" + longName('f' + 1)).c_str(), reinterpret_cast<const char*>(kBang), sizeof(kBang)));
+    s.text.onFileChanged(("/fonts/" + longName('f' + 1)).c_str());
+    REQUIRE(fontIndex(s.text, picked.c_str()) == s.text.font);
     REQUIRE(platform::fsRemove(("/fonts/" + picked).c_str()));
     s.text.onFileChanged(("/fonts/" + picked).c_str());
     for (char c = '1'; c <= '9'; ++c) { CAPTURE(c); CHECK(fontIndex(s.text, longName(c).c_str()) > 0); }

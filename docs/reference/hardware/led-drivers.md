@@ -21,6 +21,10 @@ Which chip has which output, with the strand count per peripheral: [Light output
 
 RMT LED cannot drive an expander: each channel emits its own self-timed stream with no clock line, and a '595 needs a shift clock.
 
+## Several drivers side by side
+
+Any mix of drivers runs at once on different pins. RMT LED drivers share the chip's RMT channels, one a strand, and split its transmit memory over every strand on the board, again on every change of strands, so a status LED and a strip each get their share; a strand past the channels names its pin. Parallel LED on `SPI` takes the next free SPI host. A peripheral the chip has one of (LCD_CAM, I2S, Parlio, or the MIPI PHY behind DSI and HDMI) serves one driver: a second idles with "peripheral already in use by another driver" and starts once the first is turned off, in the same change.
+
 ## Two limits
 
 A strand holds at most **2,048 lights**, on every peripheral. On the classic ESP32 the `I2S-IDF` DMA cannot reach PSRAM, so the whole frame must also fit internal RAM. Past either limit the driver idles with a status rather than crashing.

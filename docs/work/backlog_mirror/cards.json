@@ -840,6 +840,16 @@
   "number": null
  },
  {
+  "title": "PanelCard budgets a plain grid of stacked panels at half its scan load (2026-12-10)",
+  "area": "Drivers",
+  "module": "PanelCardDriver",
+  "kind": "Bug",
+  "status": "Backlog",
+  "process": "",
+  "card": "https://github.com/users/MoonModules/projects/5?pane=issue&itemId=336357549",
+  "number": null
+ },
+ {
   "title": "ParallelLed: split reinit and parseConfig, the loopback self-test in its own file (2026-12-09)",
   "area": "Drivers",
   "module": "ParallelLedDriver",

@@ -105,7 +105,8 @@ void DriverBase::applyCurrentLimit(nrOfLightsType lights) {
 }
 
 void DriverBase::writeLimitLine(nrOfLightsType lights) {
-    if (limitVerdict_ == LimitVerdict::None) { retractLimitLine(); return; }
+    // The lines are taken here, off the tick, whenever a status will carry the cap, so showStatusLine only formats into them.
+    if (limitVerdict_ == LimitVerdict::None) { retractLimitLine(); if (limit_ < 1.0f) ensureLines(); return; }
     if (!ensureLines()) return;
     // Tenths of an amp from integers, since a board's printf may carry no float.
     const auto amps = [](uint32_t mA, unsigned& whole, unsigned& tenth) {
@@ -131,7 +132,7 @@ void DriverBase::showStatusLine(const char* line) MM_NONBLOCKING {
         setStatus(limit, limitVerdict_ == LimitVerdict::Idle ? Severity::Error : Severity::Warning);
         return;
     }
-    if (limit_ >= 1.0f || (limit && line == limit) || !ensureLines()) { setStatus(line, Severity::Status); return; }
+    if (limit_ >= 1.0f || (limit && line == limit) || !lines_) { setStatus(line, Severity::Status); return; }
     limit = limitLine();
     // The limit slot is free while every light is lit, so the line and its cap are composed there.
     const uint32_t tenths = (static_cast<uint32_t>(maxCurrent_) + 50) / 100;
@@ -151,6 +152,7 @@ void DriverBase::release() {
     correction_.resolveTables();   // back onto the curve, so no row points into a freed table
     clearFailBuf();
     retractLimitLine();
+    refusedBlock_ = LedHwBlock::None;
     clearConfigErr();
     setConfigWarn(nullptr);
     MoonModule::release();
@@ -158,16 +160,15 @@ void DriverBase::release() {
 
 bool DriverBase::siblingClaims(LedHwBlock block) const {
     if (block == LedHwBlock::None) return false;
-    const MoonModule* p = parent();
-    if (!p) return false;
-    for (uint8_t i = 0; i < p->childCount(); i++) {
-        const MoonModule* sib = p->child(i);
-        if (sib == this || !sib || !sib->enabled()) continue;
-        // role() confirms it, so this static_cast needs no RTTI.
-        if (sib->role() != ModuleRole::Driver) continue;
-        if (static_cast<const DriverBase*>(sib)->hwBlock() == block) return true;
-    }
-    return false;
+    bool held = false;
+    forEachDriverSibling([&](const DriverBase* sib) { held = held || (sib != this && sib->hwBlock() == block); });
+    return held;
+}
+
+void DriverBase::onTreePrepared() {
+    if (refusedBlock_ == LedHwBlock::None || siblingClaims(refusedBlock_)) return;
+    refusedBlock_ = LedHwBlock::None;
+    if (effectivelyEnabled()) applyState();
 }
 
 bool DriverBase::sizeLightScratch() {

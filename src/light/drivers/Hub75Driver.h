@@ -145,8 +145,8 @@ public:
             setStatus("no layer", Severity::Warning);
             return;
         }
-        // One block per peripheral, so a sibling holding it means idle with a status rather than fight, the first to prepare keeping it.
-        if (siblingClaims(output_->hwBlock())) {
+        // One block per peripheral, so a sibling holding it means idle with a status rather than fight; claimBlocked has it claim again once the holder lets go.
+        if (claimBlocked(output_->hwBlock())) {
             setConfigErr(kBlockInUse);
             return;
         }

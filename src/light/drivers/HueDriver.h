@@ -123,8 +123,8 @@ public:
         return true;
     }
 
-    /// Test seam: parse a real /lights JSON body through fetchLights' color-light extractor.
-    void parseLightsForTest(const char* json) { parseLights(json); rebuildDriven(); }
+    /// Test seam: hand a real /lights JSON body to what fetchLights does with it.
+    void parseLightsForTest(const char* json) { takeLights(json); }
     /// Count of kept color+reachable lights.
     uint8_t lightCountForTest() const { return lightCount_; }
     /// The bridge light id at window index `i`, or 0 when out of range.
@@ -133,7 +133,7 @@ public:
     int8_t colorCountForTest() const { return colorCount_; }
 
     /// Test seam: parse a real groups body through the room extractor, after the lights, since room membership resolves against the known color lights.
-    void parseGroupsForTest(const char* json) { parseGroups(json); rebuildDriven(); }
+    void parseGroupsForTest(const char* json) { takeGroups(json); rebuildDriven(); }
     /// Count of kept Rooms (bridge groups with type=="Room").
     uint8_t roomCountForTest() const { return roomCount_; }
 
@@ -153,20 +153,20 @@ public:
         rgbToHsv(r, g, b, h, s, v);
     }
 
-    /// Test seam: the truncation signal fetchLights grows against (a complete /lights body ends '}').
+    /// Test seam: the truncation signal fetchLights grows against (a complete /lights body is one whole object).
     static bool bodyLooksCompleteForTest(const char* body) { return bodyLooksComplete(body); }
 
 private:
     static constexpr uint8_t kMaxLights = 32;        // a LAN's worth of Hue bulbs; bounded, no heap
     static constexpr uint8_t kMaxRooms  = 16;        // bounded room count; option index 0 is "All"
     static constexpr uint8_t kNameLen   = 24;        // per-light / per-room friendly-name buffer
-    // A room's membership fits one bitmask, which is the textbook small-set membership.
+    /// A room's membership fits one bitmask, which is the textbook small-set membership.
     static_assert(kMaxLights == 32, "Room membership bitmask (Catalog::roomMask) assumes 32 color lights");
-    // Bounded by connection CHURN, not the command budget: faster piles up TIME_WAIT sockets.
+    /// Bounded by connection churn, not the command budget: faster piles up TIME_WAIT sockets.
     static constexpr uint32_t kPutIntervalMs = 500;
     static constexpr int     kPairWindowTicks = 30;  // ~30 s pairing window (link-button press)
     static constexpr uint16_t kReportEverySec = 30;  // re-announce the bridge to DevicesModule
-    // Bounds the WORST case only: a real PUT to a LAN bridge returns in tens of milliseconds.
+    /// Bounds the worst case only: a real PUT to a LAN bridge returns in tens of milliseconds.
     static constexpr uint32_t kHttpTimeoutMs = 200;
     static constexpr uint32_t kSlowTimeoutMs = 400;
 
@@ -239,7 +239,7 @@ private:
     int      pairTicksLeft_ = 0;
     /// Counts tick1s ticks toward kReportEverySec, for the periodic DevicesModule announce.
     uint16_t reportTick_ = 0;
-    // Grow-and-retry from a small first try, and heap-allocated: an inline member would overflow.
+    /// Grow-and-retry from a small first try, and heap-allocated: an inline member would overflow.
     static constexpr size_t kLightsBufInitial = 2048;
     static constexpr size_t kLightsBufMax     = 16384;
 
@@ -332,12 +332,9 @@ private:
         rebuildDriven();   // empty caches → empty driven set, until the re-fetch repopulates them
     }
 
-    /// Whether a response looks whole rather than cut off, which the fetch grows against.
+    /// Whether a response is one whole JSON object rather than cut off, which the fetch grows against: a body cut after an inner '}' still fails the walk.
     static bool bodyLooksComplete(const char* body) {
-        size_t len = std::strlen(body);
-        while (len > 0 && (body[len - 1] == '\n' || body[len - 1] == '\r'
-                           || body[len - 1] == ' ' || body[len - 1] == '\t')) len--;
-        return len > 0 && body[len - 1] == '}';
+        return json::forEachMember(body, [](const json::JsonMember&) {});
     }
 
     /// The bridge id a quoted JSON key opens with, or 0 when it is not an id. The range bound matters, since an oversized id would narrow into a different valid light.
@@ -357,12 +354,15 @@ private:
     /// --- Learn the bridge's light ids (window index → hue id, in id order).
     void fetchLights() {
         char path[80]; mm::formatTo(path, sizeof(path), "/api/%s/lights", appKey);
-        fetchWhole(path, [this](char* body) {
-            parseLights(body);
-            rebuildControls();   // the light-dropdown options changed → re-bind for the UI
-            refreshStatus();
-            reportBridge();
-        });
+        fetchWhole(path, [this](char* body) { takeLights(body); });
+    }
+
+    /// Take a lights body: the lights, the menus, the status and the bridge's entry, or only the memory error when the catalog is refused.
+    void takeLights(const char* body) {
+        if (!parseLights(body)) return;
+        rebuildControls();   // the light-dropdown options changed → re-bind for the UI
+        refreshStatus();
+        reportBridge();
     }
 
     /// GET `path` from the bridge into a buffer that doubles until the body reads whole, then hand the body to `use`; a failed request or allocation leaves it unread.
@@ -390,9 +390,9 @@ private:
         dev->upsertHueBridge(bridgeIp, name, static_cast<uint8_t>(colorCount_));
     }
 
-    /// Extract the color-capable, reachable light ids from a lights body, one member walk with zero copies, since the whole response would overrun a tree reader's memory.
-    void parseLights(const char* resp) {
-        if (!ensureNameBuffers()) return;
+    /// Extract the color-capable, reachable light ids from a lights body, one member walk with zero copies, since the whole response would overrun a tree reader's memory; false when the catalog is refused.
+    bool parseLights(const char* resp) {
+        if (!ensureNameBuffers()) return false;
         lightCount_ = 0;
         json::forEachMember(resp, [this](const json::JsonMember& m) {
             const uint16_t id = parseId(m.key);
@@ -405,20 +405,23 @@ private:
         sawLights_ = true;
         colorCount_ = static_cast<int8_t>(lightCount_ > 127 ? 127 : lightCount_);
         rebuildDriven();   // the color-light set changed → re-derive the filtered driven subset
+        return true;
     }
 
     /// Learn the bridge's rooms, growing the read buffer until the response parses whole.
     void fetchGroups() {
         char path[80]; mm::formatTo(path, sizeof(path), "/api/%s/groups", appKey);
-        fetchWhole(path, [this](char* body) {
-            parseGroups(body);
-            rebuildControls();   // the room dropdown options changed → re-bind for the UI
-        });
+        fetchWhole(path, [this](char* body) { takeGroups(body); });
     }
 
-    /// Extract the rooms from a groups body, each with its name and member lights; zones, light groups and entertainment areas are dropped.
-    void parseGroups(const char* resp) {
-        if (!ensureNameBuffers()) return;
+    /// Take a groups body: the rooms and their menu, or only the memory error when the catalog is refused.
+    void takeGroups(const char* body) {
+        if (parseGroups(body)) rebuildControls();   // the room dropdown options changed → re-bind for the UI
+    }
+
+    /// Extract the rooms from a groups body, each with its name and member lights; zones, light groups and entertainment areas are dropped; false when the catalog is refused.
+    bool parseGroups(const char* resp) {
+        if (!ensureNameBuffers()) return false;
         roomCount_ = 0;
         json::forEachMember(resp, [this](const json::JsonMember& m) {
             const uint16_t id = parseId(m.key);
@@ -429,6 +432,7 @@ private:
             roomCount_++;
         });
         sawGroups_ = true;
+        return true;
     }
 
     /// Resolve a room's light array into a membership bitmask over the color lights, bounded to its own array so a later zone's list cannot bleed in.

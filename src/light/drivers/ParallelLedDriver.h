@@ -762,7 +762,7 @@ protected:
         swapPeripheral(peripheralSel_);
     }
 
-    /// Does an enabled sibling driver already claim this backend's hardware block?
+    /// Does a sibling driver hold this backend's hardware block?
     bool siblingClaimsBlock() const { return peripheral_ && siblingClaims(peripheral_->hwBlock()); }
 
 public:
@@ -1053,7 +1053,7 @@ protected:
     void reinit() {
         if (!peripheral_ || peripheral_->lanesAvailable() == 0) return;
         // One block per chip, so a sibling holding it means idle with a status rather than fight.
-        if (siblingClaimsBlock()) {
+        if (claimBlocked(peripheral_->hwBlock())) {
             deinit();
             setConfigErr(kBlockInUse);
             return;
@@ -1181,6 +1181,14 @@ protected:
         return peripheral_ && peripheral_->extraBusPinsCurrent();   // i80 also checks WR/DC
     }
 
+    /// Why the self-test cannot run on this driver's bus, or null; a sibling's bus counts, since the test builds its own and would reset it.
+    const char* loopbackRefusal() const {
+        if (!peripheral_ || peripheral_->lanesAvailable() == 0) return "loopback: not supported on this platform";
+        if (siblingClaimsBlock()) return "loopback: the peripheral is in use by another driver";
+        if (laneCount_ == 0) return "loopback: no valid pins";
+        return nullptr;
+    }
+
     /// Intrusive ride: arm the RX on the live wire and bit-verify, transmitting nothing. Driver-agnostic, so every family shares this one path, unlike busLoopback.
     platform::RmtLoopbackResult busLoopbackRide(const uint8_t* sent, uint8_t sentLen,
                                                 size_t dataBytes, uint8_t rowBits) {
@@ -1213,14 +1221,9 @@ protected:
 
     /// Self-test: build the REAL frame on a private bus and verify every captured bit; the intrusive variant rides the live pipeline instead.
     void runLoopbackSelfTest() {
-        if (!peripheral_ || peripheral_->lanesAvailable() == 0) {
+        if (const char* why = loopbackRefusal()) {
             clearFailBuf();
-            setStatus("loopback: not supported on this platform", Severity::Warning);
-            return;
-        }
-        if (laneCount_ == 0) {
-            clearFailBuf();
-            setStatus("loopback: no valid pins", Severity::Warning);
+            setStatus(why, Severity::Warning);
             return;
         }
         // A backend with no bus test of its own says so before asking for a jumper; the intrusive ride is every backend's.

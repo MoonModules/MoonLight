@@ -40,6 +40,8 @@ public:
 
     /// The hardware block this driver claims, so two drivers cannot corrupt one peripheral; virtual rather than RTTI, which ESP32 builds compile without.
     virtual LedHwBlock hwBlock() const { return LedHwBlock::None; }
+    /// The RMT transmit channels this driver drives, which every RMT driver beside it shares the chip's transmit memory with; virtual for the same reason.
+    virtual uint8_t rmtStrands() const { return 0; }
 
     /// Lead every driver card with the correction block, then the window, then the driver's own controls; a driver overrides defineDriverControls, so the placement is never re-implemented.
     void defineControls() final {
@@ -132,6 +134,8 @@ public:
 
     /// Clear every shared status string, so a stopped driver leaves nothing behind; the owner calls it before destroying the driver, since a base destructor cannot prevent the vptr race.
     void release() override;
+    /// Claim again a block a sibling held during the rebuild's prepare: the sweep prepares in list order, so a holder later in the list releases after this driver asked.
+    void onTreePrepared() override;
 
     /// Test-only: set the current budget as the card's control does, 0 for none, so a test of another behavior reads frames at full white.
     void setMaxCurrentForTest(int32_t milliamps) { maxCurrent_ = milliamps; }
@@ -153,8 +157,23 @@ public:
 protected:
     Layer* layer_ = nullptr;
 
-    /// Does an enabled sibling driver already claim `block`? RTTI-free: every driver answers hwBlock(), and one owning no block answers None.
+    /// Visit every driver under this one's parent, this one included, in list order; role() confirms each, so the cast needs no RTTI.
+    template <class Visit> void forEachDriverSibling(Visit&& visit) const {
+        const MoonModule* p = parent();
+        if (!p) return;
+        for (uint8_t i = 0; i < p->childCount(); i++) {
+            MoonModule* sib = p->child(i);
+            if (sib && sib->role() == ModuleRole::Driver) visit(static_cast<DriverBase*>(sib));
+        }
+    }
+    /// Does a sibling driver hold `block`? Every driver answers hwBlock() only while it holds the block, so one switched off still counts until its release.
     bool siblingClaims(LedHwBlock block) const;
+    /// siblingClaims for a claim: a refusal is remembered, so the claim runs again once the rebuild has released the holder (onTreePrepared).
+    bool claimBlocked(LedHwBlock block) {
+        const bool held = siblingClaims(block);
+        refusedBlock_ = held ? block : LedHwBlock::None;
+        return held;
+    }
     /// The status of a driver that stays idle because a sibling holds its block.
     static constexpr const char* kBlockInUse = "peripheral already in use by another driver: pick a different one";
 
@@ -277,10 +296,8 @@ protected:
     }
 
     /// The supply's rating less the board's own draw, in mA, per output; 0 for no limit.
-    /// @guide Brightness 255 is then the most the supply carries: the lights' 1 mA idle draw comes first, and `maxWhite` shows the share of full white left. A device model sets it for a board sold with its supply.
     int32_t maxCurrent_ = 2000;
     /// One light at full white in mA: 60 is a WS2812B's 3 × 20; higher acts sooner.
-    /// @guide Read it from the LED's datasheet with every color at full, or measure a strip at full white and divide by its light count.
     uint16_t lightCurrent_ = 60;
     /// The share of full white the limit allows, in percent, shown on the card.
     int8_t maxWhite_ = 100;
@@ -289,6 +306,8 @@ protected:
     void showStatusLine(const char* line) MM_NONBLOCKING;
 
 private:
+    LedHwBlock refusedBlock_ = LedHwBlock::None;   ///< the block claimBlocked last refused, None once claimed or released
+
     /// Add the two window controls, which defineControls places after the correction block.
     void addWindowControls();
 

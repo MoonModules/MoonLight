@@ -55,6 +55,15 @@ TEST_CASE("forEachMember reads past whitespace around keys, colons and commas") 
     CHECK(w.members[1] == "c=true");
 }
 
+TEST_CASE("forEachMember reports text after the closing brace as no complete object, its members still visited") {
+    CHECK_FALSE(walk("{}junk").complete);
+    const Walk w = walk("{\"a\":1}junk");
+    CHECK_FALSE(w.complete);
+    REQUIRE(w.members.size() == 1);
+    CHECK(w.members[0] == "a=1");
+    CHECK(walk("{\"a\":1}\r\n").complete);   // trailing space is no text
+}
+
 TEST_CASE("forEachMember reports an empty object as complete with no members") {
     const Walk w = walk("{ }");
     CHECK(w.complete);

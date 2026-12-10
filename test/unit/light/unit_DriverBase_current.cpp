@@ -135,9 +135,15 @@ TEST_CASE("a budget too small for every light at the floor lights the first ones
     CHECK(std::strcmp(d.status(), "driving") == 0);
 }
 
-TEST_CASE("a budget that dims every light keeps the driver's line and ends it with the cap, at status severity") {
+TEST_CASE("a budget that dims every light keeps the driver's line and ends it with the cap, its status lines taken when the limit is applied") {
     BudgetDriver d;
-    budget(d, 2000, 100);   // 0.1 A idle leaves 1.9 A for 6 A at full white: 32%
+    d.setBudget(2000);
+    d.rebuildCorrection(255);
+    d.applyCurrentLimit(100);   // the prepare's part: 0.1 A idle leaves 1.9 A for 6 A at full white, 32%
+    const size_t held = d.dynamicBytes();
+    CHECK(held > 0);
+    d.showStatusLine("driving");   // the tick's part, formatting into the lines already held
+    CHECK(d.dynamicBytes() == held);
     CHECK(d.litLights() >= 100);
     CHECK(d.severity() == mm::MoonModule::Severity::Status);
     CHECK(std::strcmp(d.status(), "driving, white capped at 32% for 2.0 A") == 0);

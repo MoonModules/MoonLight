@@ -471,6 +471,11 @@ def collect(out):
     return sorted(rows.values(), key=lambda r: (r["file"], r["line"]))
 
 
+def has_float_conversion(call: str) -> bool:
+    """Whether a printf call's text carries a float conversion; a literal percent sign, `%%`, is text, so "%d%% for" holds none."""
+    return re.search(r"%[-+ #0-9.*]*[aAeEfFgG]", call.replace("%%", "")) is not None
+
+
 def float_conversions_on_the_hot_path():
     """`formatTo` sites whose format string carries a float conversion, which allocates.
 
@@ -497,7 +502,7 @@ def float_conversions_on_the_hot_path():
                 if ";" in call:
                     break
                 call += extra
-            if re.search(r"%[-+ #0-9.*]*[aAeEfFgG]", call):
+            if has_float_conversion(call):
                 bad.append(f"{path.relative_to(ROOT)}:{n}")
     return bad
 

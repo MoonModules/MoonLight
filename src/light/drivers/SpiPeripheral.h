@@ -18,8 +18,8 @@ public:
     bool powerOfTwoBus() const override { return false; }
     /// Whether the loopback needs the full operational bus width. It does not.
     bool loopbackFullWidth() const override { return false; }
-    /// The peripheral block this backend claims, for the sibling guard.
-    LedHwBlock hwBlock() const override { return LedHwBlock::Spi; }
+    /// None for the sibling guard: the chip has two or more SPI hosts and the platform opens the first free one, so a second SPI driver takes the next and one past them names it in its status.
+    LedHwBlock hwBlock() const override { return LedHwBlock::None; }
     /// What the status says when the bus will not come up.
     const char* initFailMsg() const override { return "SPI init failed: 1 to 4 strands or 8, pins, memory, or every SPI host taken"; }
 

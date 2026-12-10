@@ -2919,22 +2919,34 @@ uint32_t pwmPhaseForTest(int channel) {
     return (channel >= 0 && channel < kHostPwmChannels) ? g_pwmChannels[channel].phase : 0;
 }
 
-// The symbol-based output on the host is accepted and counted, since refusing left that driver inert off device. The resolution is echoed so its timing arithmetic works on real numbers.
+// The host accepts symbol output with the resolution echoed, and allocates transmit memory as ESP-IDF does, n blocks from a free channel on, so a starving driver fails here too.
 namespace {
-struct HostRmt { uint32_t resolutionHz = 0; };
-HostRmt* hostRmt(void*& impl) {
-    if (!impl) impl = new HostRmt();
-    return static_cast<HostRmt*>(impl);
+struct HostRmt { uint32_t resolutionHz = 0; uint8_t first = 0; uint8_t blocks = 0; };
+bool g_rmtBlockUsed[rmtTxBlocks] = {};
+
+// The first channel whose `blocks` blocks are all free, or -1.
+int freeRmtRun(uint8_t blocks) {
+    for (uint8_t start = 0; start < rmtTxChannels && start + blocks <= rmtTxBlocks; start++) {
+        bool free = true;
+        for (uint8_t b = start; b < start + blocks; b++) free = free && !g_rmtBlockUsed[b];
+        if (free) return start;
+    }
+    return -1;
 }
 }  // namespace
 
 bool rmtWs2812Init(RmtWs2812Handle& h, uint8_t /*gpio*/, uint32_t resolutionHz,
-                   bool /*invert*/, uint8_t /*memBlocks*/) {
+                   bool /*invert*/, uint8_t memBlocks) {
     // A zero resolution would make the driver divide by zero, so refuse it rather than hand back an unusable channel.
-    if (resolutionHz == 0) return false;
-    hostRmt(h.impl)->resolutionHz = resolutionHz;
+    if (resolutionHz == 0 || h.impl) return false;
+    const uint8_t blocks = memBlocks ? memBlocks : 1;
+    const int start = freeRmtRun(blocks);
+    if (start < 0) return false;
+    for (uint8_t b = 0; b < blocks; b++) g_rmtBlockUsed[start + b] = true;
+    h.impl = new HostRmt{resolutionHz, static_cast<uint8_t>(start), blocks};
     return true;
 }
+
 uint32_t rmtWs2812Resolution(const RmtWs2812Handle& h) MM_NONBLOCKING {
     return h.impl ? static_cast<HostRmt*>(h.impl)->resolutionHz : 0;
 }
@@ -2948,7 +2960,10 @@ bool rmtWs2812SetBitTiming(RmtWs2812Handle& h, uint32_t /*sym0*/, uint32_t /*sym
 }
 bool rmtWs2812Wait(RmtWs2812Handle& /*h*/, uint32_t /*timeoutMs*/) { return true; }
 void rmtWs2812Deinit(RmtWs2812Handle& h) {
-    delete static_cast<HostRmt*>(h.impl);
+    if (auto* r = static_cast<HostRmt*>(h.impl)) {
+        for (uint8_t b = 0; b < r->blocks; b++) g_rmtBlockUsed[r->first + b] = false;
+        delete r;
+    }
     h.impl = nullptr;
 }
 RmtRefillStats rmtWs2812RefillStats(RmtWs2812Handle&) MM_NONBLOCKING { return {}; }   // no peripheral refills off-target

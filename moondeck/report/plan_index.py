@@ -85,7 +85,7 @@ def count_steps(text: str) -> dict[str, int]:
     for kind, line in candidates:
         if kind != marked:
             continue
-        status = marker_of(line.split("|", 3)[3] if kind == "table" and line.count("|") >= 4 else line)
+        status = marker_of(line.split("|", 2)[2] if kind == "table" else line)   # a row's status: any cell after its step number
         if status in counts:
             counts[status] += 1
     return counts

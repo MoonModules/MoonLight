@@ -1,8 +1,11 @@
 /// @module ParlioPeripheral
 /// @also ParallelLedDriver, Drivers, Correction
 
+/// The host half of the Parlio backend: lane slicing, the frame-byte arithmetic and the parse-error shape; 1 to 8 lanes all valid, since Parlio takes the data GPIOs directly.
+
 #include "doctest.h"
 #include "host_bus.h"
+#include "driver_rig.h"
 #include "light/drivers/Correction.h"
 #include "correction_presets.h"
 #include "light/drivers/ParlioPeripheral.h"
@@ -10,12 +13,6 @@
 #include "unit/core/conditional_controls.h"  // shared conditional-control helpers
 
 #include <cstring>
-
-// Host-side half of the Parlio driver: lane slicing (the shared PinList semantics), the frame-byte arithmetic (latch pad, 64-byte alignment, RGBW growth), and the parse-error/recovery shape. The hardware half (TX unit init, DMA transmit) is inert on the host, host stubs return false/nullptr, and is proven on the P4. The encoder itself is shared with the LCD driver and is covered by unit_ParallelSlots.cpp, so it isn't re-tested here.
-//
-// The one behavioral difference from the LCD driver pinned below: Parlio has NO exactly-8-pins rule, 1..8 lanes are all valid (it takes the data GPIOs directly, no all-lanes-required i80 bus).
-//
-// mm::ParallelLedDriver is the ONE registered driver; this file drives it with an injected mm::ParlioPeripheral backend, the backend this header defines and registers under the "Parlio" peripheral label.
 
 namespace {
 
@@ -149,7 +146,7 @@ TEST_CASE("ParlioPeripheral frame grows on RGBW preset") {
     CHECK(d.frameBytes() == mm::expectParallelFrame(50, 4));
 }
 
-// Parlio single-transfer hardware ceiling (PARLIO_LL_TX_MAX_BITS_PER_FRAME = 0x7FFFF bits = 65535 bytes on P4/S3/most targets): the peripheral clocks the WHOLE frame out in one transaction, so a per-lane strand whose frameBytes exceeds this is rejected by parlioWs2812Init (fixed, was a silent tx failure). The ceiling is a **byte** limit (65535 bytes/lane), so the equivalent LIGHT count depends on channels-per-light: WS2812 encodes 24 slot-bytes per channel, plus a ~864-byte per-lane latch pad. So the max lights/lane is ~ (65535 − 864) / (channels × 24): **897 for RGB (3ch)**, ~673 for RGBW (4ch), ~538 for RGBCCT (5ch), wider fixtures fit fewer lights per one-shot transfer. This pins the boundary in host-visible frameBytes terms for the RGB and RGBW cases. The reject itself is hardware-only (the host bus allocates but enforces no Parlio transfer ceiling), verified on the P4 (LEDs burn at 8×896 RGB/lane; the driver reports a status error above the ceiling). Catches the ceiling shifting if the encoding changes. Mirrors the platform constant.
+// One Parlio transfer carries at most 65535 bytes a lane, so the most lights a lane takes is (65535 - 864) / (channels x 24): 897 RGB, 673 RGBW.
 TEST_CASE("ParlioPeripheral frame at the Parlio single-transfer ceiling (byte limit, channel-relative)") {
     constexpr size_t kParlioMaxTransferBytes = 0x7FFFF / 8;   // 65535, matches platform_esp32_parlio.cpp
     mm::ParlioPeripheral peripheral;
@@ -192,19 +189,14 @@ TEST_CASE("ParlioPeripheral bad pins → status error → recovery") {
     CHECK(std::strstr(d.status() ? d.status() : "", "driving") != nullptr);
 }
 
-// Pins now default UNSET (the "default only when it cannot do harm" rule, the strand is user-soldered). A fresh, unconfigured driver idles, never grabbing a GPIO. (wire() back-fills empty pins for the slicing cases, so this one wires the buffer directly to keep pins empty.)
+// The pins default empty, since the strand is user-soldered, so a fresh driver idles and claims no GPIO.
 TEST_CASE("ParlioPeripheral with the empty default pins idles cleanly") {
     mm::ParlioPeripheral peripheral;
     mm::ParallelLedDriver d;
     mm::Buffer src;
     mm::Correction corr;
-    d.setPeripheralForTest(&peripheral);
+    mm::test::wireParallel(d, &peripheral, src, corr);
     REQUIRE(d.pins[0] == '\0');           // the empty default, not a bench guess
-    REQUIRE(src.allocate(64, 3));
-    mm::rebuildFromPreset(corr, 255, mm::PresetOrder::GRB);
-    d.defineControls();
-    d.setSourceBuffer(&src);
-    d.correctionForTest() = corr;
     d.applyState();
 
     CHECK(d.laneCount() == 0);            // no lanes claimed
@@ -279,12 +271,12 @@ TEST_CASE("ParlioPeripheral loopbackRxPin tracks the loopbackTest toggle") {
     CHECK(found);
 }
 
-// loopbackTxPin (optional lane-0 TX override) is bound always, hidden until the test is on, same conditional-control contract as loopbackRxPin. The override's lane-0 substitution is hardware-only (parlioLanes==0 on host); the visibility contract is host-testable here via the shared helper (toggles loopbackTest both ways and asserts the control stays bound while flipping visibility).
+// loopbackTxPin stays bound and shows only while the loopback test is on, the contract loopbackRxPin follows.
 TEST_CASE("ParlioPeripheral loopbackTxPin tracks the loopbackTest toggle") {
     mm::checkLoopbackTxPinTracksTest<mm::ParlioPeripheral>();
 }
 
-// The host bus is REAL MEMORY, not a refusal: `busInit` used to return false on host, so every bus assertion was unreachable off-device and the driver's encode path only ever ran on hardware. The contract is identical for all three peripherals, so it lives in one place.
+// The host bus is real memory, so the encode path runs off-device; the contract is shared by all three peripherals.
 TEST_CASE("ParlioPeripheral allocates a real host bus the driver can encode into") {
     mm::checkHostBusAllocates<mm::ParlioPeripheral>();
 }

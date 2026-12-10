@@ -4156,11 +4156,11 @@
     "lightCurrent": {
      "line": "One light at full white in mA: 60 is a WS2812B's 3 × 20; higher acts sooner."
     },
-    "maxWhite": {
-     "line": "The share of full white the limit allows, in percent, shown on the card."
-    },
     "whiteMode": {
      "line": "How the white channel is derived, shown when the profile carries one."
+    },
+    "maxWhite": {
+     "line": "The share of full white the limit allows, in percent, shown on the card."
     },
     "start": {
      "line": "The first light shown."
@@ -4622,11 +4622,11 @@
     "lightCurrent": {
      "line": "One light at full white in mA: 60 is a WS2812B's 3 × 20; higher acts sooner."
     },
-    "maxWhite": {
-     "line": "The share of full white the limit allows, in percent, shown on the card."
-    },
     "whiteMode": {
      "line": "How the white channel is derived, shown when the profile carries one."
+    },
+    "maxWhite": {
+     "line": "The share of full white the limit allows, in percent, shown on the card."
     },
     "start": {
      "line": "The first light shown."
@@ -4685,11 +4685,11 @@
     "lightCurrent": {
      "line": "One light at full white in mA: 60 is a WS2812B's 3 × 20; higher acts sooner."
     },
-    "maxWhite": {
-     "line": "The share of full white the limit allows, in percent, shown on the card."
-    },
     "whiteMode": {
      "line": "How the white channel is derived, shown when the profile carries one."
+    },
+    "maxWhite": {
+     "line": "The share of full white the limit allows, in percent, shown on the card."
     },
     "lanes": {
      "line": "Parallel HUB75 ribbons driven at once."
@@ -4772,11 +4772,11 @@
     "lightCurrent": {
      "line": "One light at full white in mA: 60 is a WS2812B's 3 × 20; higher acts sooner."
     },
-    "maxWhite": {
-     "line": "The share of full white the limit allows, in percent, shown on the card."
-    },
     "whiteMode": {
      "line": "How the white channel is derived, shown when the profile carries one."
+    },
+    "maxWhite": {
+     "line": "The share of full white the limit allows, in percent, shown on the card."
     },
     "start": {
      "line": "The first light shown."
@@ -4836,15 +4836,6 @@
      "line": "The fixture profile applied per light, for channel order and white.",
      "more": "A reorder or a reboot keeps it. After renaming the profile, re-pick it: the next reboot falls back to the default."
     },
-    "maxCurrent": {
-     "line": "The supply's rating less the board's own draw, in mA, per output; 0 for no limit."
-    },
-    "lightCurrent": {
-     "line": "One light at full white in mA: 60 is a WS2812B's 3 × 20; higher acts sooner."
-    },
-    "maxWhite": {
-     "line": "The share of full white the limit allows, in percent, shown on the card."
-    },
     "whiteMode": {
      "line": "How the white channel is derived, shown when the profile carries one."
     },
@@ -4900,11 +4891,11 @@
     "lightCurrent": {
      "line": "One light at full white in mA: 60 is a WS2812B's 3 × 20; higher acts sooner."
     },
-    "maxWhite": {
-     "line": "The share of full white the limit allows, in percent, shown on the card."
-    },
     "whiteMode": {
      "line": "How the white channel is derived, shown when the profile carries one."
+    },
+    "maxWhite": {
+     "line": "The share of full white the limit allows, in percent, shown on the card."
     },
     "start": {
      "line": "The first light shown."

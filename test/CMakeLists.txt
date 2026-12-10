@@ -348,6 +348,9 @@ add_executable(mm_tests
     unit/light/unit_RmtLedEncoder.cpp
     unit/light/unit_RmtLedDriver_lifecycle.cpp
     unit/light/unit_RmtLedDriver_pins.cpp
+    unit/light/unit_RmtLedDriver_siblings.cpp
+    unit/light/unit_Hub75Driver_siblings.cpp
+    unit/light/unit_Drivers_combinations.cpp
     unit/light/unit_PwmLightDriver.cpp
 )
 
