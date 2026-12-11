@@ -211,8 +211,10 @@ inline bool inNetwork(const uint8_t ip[4], const uint8_t ifIp[4], const uint8_t 
     for (int i = 0; i < 4; i++) if ((ip[i] & mask[i]) != (ifIp[i] & mask[i])) return false;
     return true;
 }
-/// Whether `ip` is on-link (RFC 4861): inside the network of an interface this device holds, so a packet reaches it with no gateway; multicast and the limited broadcast are on-link by their scope.
-bool netOnLink(const uint8_t ip[4]);
+/// Whether an interface this device holds has `ip` inside its network: each platform walks its own interfaces.
+bool netHolds(const uint8_t ip[4]);
+/// Whether `ip` is on-link (RFC 4861): inside the network of an interface this device holds, so a packet reaches it with no gateway; multicast, the reserved block above it and the limited broadcast are on-link by their scope.
+inline bool netOnLink(const uint8_t ip[4]) { return ip[0] >= 224 || netHolds(ip); }
 #ifndef ESP_PLATFORM   // host-test seams, which no ESP32 code calls
 /// Answer netOnLink from one network, `ip` with `mask`, in place of the host's interfaces; null returns to them.
 void setTestOnLinkNetwork(const uint8_t* ip, const uint8_t* mask);

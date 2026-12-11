@@ -1106,9 +1106,8 @@ struct OnLinkNets {
     /// Keep one network, its address and mask as network-order words, noting an overflow when no slot is free.
     void keep(uint32_t addr, uint32_t mask) {
         if (count == std::size(net)) { overflow = true; return; }
-        const uint32_t words[2] = {addr, mask};
-        for (int k = 0; k < 2; k++)
-            for (int i = 0; i < 4; i++) net[count][k][i] = static_cast<uint8_t>((words[k] >> (8 * i)) & 0xff);   // network order: octet 0 is the low byte
+        std::memcpy(net[count][0], &addr, 4);   // a network-order word's bytes are the octets in order, on any host
+        std::memcpy(net[count][1], &mask, 4);
         count++;
     }
 };
@@ -1163,8 +1162,7 @@ static void publishOnLinkNets() {
     const std::lock_guard<std::mutex> lock(st.mutex);
     st.nets = walked;
 }
-bool netOnLink(const uint8_t ip[4]) {
-    if (ip[0] >= 224) return true;   // multicast, the reserved block above it and the limited broadcast: on-link by scope
+bool netHolds(const uint8_t ip[4]) {
     OnLinkState& st = onLinkState();
     {
         const std::lock_guard<std::mutex> lock(st.mutex);
@@ -2840,7 +2838,6 @@ int TcpConnection::writeSome(const uint8_t* data, size_t len) {
 
 
 bool TcpConnection::connectTo(const uint8_t ip[4], uint16_t port) {
-
     sockaddr_in to{};
     to.sin_family = AF_INET;
     to.sin_port = htons(port);

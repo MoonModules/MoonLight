@@ -96,14 +96,14 @@ void DriverBase::applyCurrentLimit(nrOfLightsType lights) {
     limitVerdict_ = c.verdict;
     litLights_ = c.lit;
     maxWhite_ = static_cast<int8_t>(std::lround(c.limit * 100.0f));
-    // Rebaked only when the held level moves or full white passes the new top: a ceiling change above the brightness in use changes no light, so the table stays.
+    // Rebaked only when the held level moves or a table top clipped or would clip full white: a ceiling change above the brightness in use changes no light, so the table stays.
     if (c.limit != limit_) {
         const uint8_t level = levelFor(lastGlobalBrightness_);
         const uint8_t before = std::min(level, brightnessCeiling());
+        const int top8 = correction_.limitedTop(255), top16 = correction_.limitedTop(65535);
         limit_ = c.limit;
         correction_.limit = dimsByTime() ? 1.0f : c.limit;
-        const bool overTop = correction_.briLut[255] > correction_.limitedTop(255);
-        if (std::min(level, brightnessCeiling()) != before || overTop) rampBrightness(lastGlobalBrightness_);
+        if (std::min(level, brightnessCeiling()) != before || !correction_.tablesHold(top8, top16)) rampBrightness(lastGlobalBrightness_);
     }
     writeLimitLine(lights);
 }

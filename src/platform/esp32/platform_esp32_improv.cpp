@@ -166,6 +166,15 @@ static void improvSendDeviceInfo() {
     improvSend(ImprovFrameType::RpcResponse, rpc);
 }
 
+// Send the device's URL, on WiFi or Ethernet, as the WIFI_SETTINGS reply Improv reads it from.
+static void improvSendUrl(const uint8_t ip[4]) {
+    // Format the dotted-quad inline (platform layer doesn't pull core/Control.h's formatDottedQuad).
+    char url[64];
+    std::snprintf(url, sizeof(url), "http://%u.%u.%u.%u/", ip[0], ip[1], ip[2], ip[3]);
+    std::vector<std::string> urls = { url };
+    improvSend(ImprovFrameType::RpcResponse, improv::build_rpc_response(improv::WIFI_SETTINGS, urls, false));
+}
+
 #ifndef MM_NO_WIFI
 // --- WiFi-provisioning RPCs: only on WiFi builds. On Ethernet-only (MM_NO_WIFI)
 // these aren't offered (no STA to provision) and the esp_wifi_* calls aren't linked. ---
@@ -198,15 +207,6 @@ static void improvSendWifiNetworks() {
     // End-of-list sentinel: empty payload.
     improvSend(ImprovFrameType::RpcResponse,
                improv::build_rpc_response(improv::GET_WIFI_NETWORKS, {}, false));
-}
-
-// Send the device's URL as the WIFI_SETTINGS reply Improv reads it from.
-static void improvSendUrl(const uint8_t ip[4]) {
-    // Format the dotted-quad inline (platform layer doesn't pull core/Control.h's formatDottedQuad).
-    char url[64];
-    std::snprintf(url, sizeof(url), "http://%u.%u.%u.%u/", ip[0], ip[1], ip[2], ip[3]);
-    std::vector<std::string> urls = { url };
-    improvSend(ImprovFrameType::RpcResponse, improv::build_rpc_response(improv::WIFI_SETTINGS, urls, false));
 }
 
 // Answer a join with the device's URL, the success Improv's WIFI_SETTINGS reply names.

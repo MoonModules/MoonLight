@@ -193,6 +193,12 @@ struct Correction : CorrectionData {
         return linear;
     }
 
+    /// Whether tables built under tops `top8` and `top16` are what a rebuild under the current limit gives: an unchanged top, or full white below the old top and within the new one, so every entry keeps its value.
+    bool tablesHold(int top8, int top16) const MM_NONBLOCKING {
+        const auto holds = [](int entry, int before, int now) { return before == now || (entry < before && entry <= now); };
+        return holds(briLut[255], top8, limitedTop(255)) && (!(wantsTable() && lut16) || holds(lut16[255], top16, limitedTop(65535)));
+    }
+
     /// The highest entry a table of `full` holds under the limit, rounded down, so full white stays within the budget after rounding.
     int limitedTop(int full) const MM_NONBLOCKING { return limit < 1.0f ? static_cast<int>(static_cast<float>(full) * limit) : full; }
 

@@ -155,6 +155,16 @@ TEST_CASE("a budget change rebakes the table only when the held level moves, and
         d.applyCurrentLimit(100);
         CHECK(d.correction().briLut[255] <= d.correction().limitedTop(255));
     }
+
+    // A relaxed budget with the same ceiling lifts the top: an entry the old top clipped takes its unclipped value.
+    d.setBudget(526);
+    d.rebuildCorrection(97);
+    d.applyCurrentLimit(100);
+    REQUIRE(d.correction().briLut[255] == 25);   // the curve gives 26, the top 25
+    d.setBudget(530);
+    d.applyCurrentLimit(100);
+    CHECK(d.brightnessCeiling() == 97);
+    CHECK(d.correction().briLut[255] == 26);
 }
 
 TEST_CASE("a curve change composes the driving line again with the ceiling it moves to") {
@@ -192,7 +202,7 @@ TEST_CASE("a budget too small for every light at the floor lights the first ones
     CHECK(std::strcmp(d.status(), "driving") == 0);
 }
 
-TEST_CASE("a budget that dims every light keeps the driver's line and ends it with the cap, its status lines taken when the limit is applied") {
+TEST_CASE("a budget that holds brightness under a ceiling keeps the driver's line and ends it with the ceiling, its status lines taken when the limit is applied") {
     BudgetDriver d;
     d.setBudget(2000);
     d.rebuildCorrection(255);

@@ -196,6 +196,8 @@ public:
 
     /// How many times the send task was started, so a test can tell a running stream from a restarted one.
     uint32_t taskStartsForTest() const { return taskStarts_; }
+    /// The packets the last frame sent, for a test.
+    uint32_t packetsPerFrameForTest() const { return packetsPerFrame_.load(std::memory_order_relaxed); }
     /// Mark the last frame as still being sent, so a test reaches the tick's skip at a time it chooses.
     void holdFrameForTest() { frameState_.exchange(kFrameSending, std::memory_order_acq_rel); }
 
@@ -519,6 +521,10 @@ private:
             size_t runBytes = static_cast<size_t>(destCounts_[d]) * bytesPerLight;
             if (offset + runBytes > totalBytes) runBytes = totalBytes - offset;
             if (runBytes == 0) continue;   // a zero-count destination is configured but idle
+            if (sendMode == Addressing::Unicast && !sendsTo(dest_[d], Traffic::FrameRate)) {   // skipped whole: no packet built, no slot waited
+                offset += runBytes;
+                continue;
+            }
 
             uint16_t universe = protocol == kProtoE131 ? e131FirstUniverse(universeStart) : universeStart;   // restart per destination
             size_t sent = 0;
@@ -572,7 +578,7 @@ private:
         sequence_ = nextSequence(sequence_, protocol);
         packetsPerFrame_.store(packets, std::memory_order_relaxed);
         packetSpacing_.store(spacingUs, std::memory_order_relaxed);
-        framesSent_.fetch_add(1, std::memory_order_relaxed);
+        if (packets) framesSent_.fetch_add(1, std::memory_order_relaxed);   // a frame every receiver skipped is no frame sent
         packetsSent_.fetch_add(packets, std::memory_order_relaxed);
     }
 

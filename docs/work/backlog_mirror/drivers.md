@@ -201,7 +201,7 @@ Kind: Bug · [Card](https://github.com/users/MoonModules/projects/5?pane=issue&i
 
 **The rule (core):** a stream (`Traffic::FrameRate`: NetworkSend, AudioSync) goes only to on-link receivers, inside the address and mask of an interface the device holds (RFC 4861's on-link); occasional traffic (OSC, presence) still goes anywhere. DDP, Art-Net and E1.31 are LAN protocols (E1.31 multicast is scoped to the local network by design), so a routed receiver is almost always a stale one.
 
-- `platform::netOnLink(ip)` answers per platform: the host's interfaces, walked once a second (Windows counts every receiver on-link); the ESP32's station, Ethernet and its own access point; the Teensy's Ethernet. Multicast and the broadcast are on-link by scope.
+- `platform::netOnLink(ip)` answers per platform: the host's interfaces, walked once a second, Windows through its unicast address table; the ESP32's station, Ethernet and its own access point; the Teensy's Ethernet. Multicast and the broadcast are on-link by scope.
 - `resolveReceivers` marks each receiver once a second as names resolve, so a device that moves networks follows within one; `sendAddressed` skips an off-link receiver for a stream.
 - The card warns: "192.168.1.156 not on this network: skipped", with "and N more" past the first. The other receivers keep sending.
 

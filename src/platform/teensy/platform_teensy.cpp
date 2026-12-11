@@ -535,9 +535,8 @@ void netGetIPv4(NetIface, uint8_t ip[4], uint8_t gw[4], uint8_t mask[4], uint8_t
     copyIp(Ethernet.dnsServerIP(), dns);
 }
 
-// On-link through the one Ethernet interface.
-bool netOnLink(const uint8_t ip[4]) {
-    if (ip[0] >= 224) return true;   // multicast, the reserved block above it and the limited broadcast: on-link by scope
+// Held by the one Ethernet interface.
+bool netHolds(const uint8_t ip[4]) {
     uint8_t own[4], mask[4];
     copyIp(Ethernet.localIP(), own);
     copyIp(Ethernet.subnetMask(), mask);

@@ -4154,7 +4154,8 @@
      "line": "The supply's rating less the board's own draw, in mA, per output; 0 for no limit."
     },
     "lightCurrent": {
-     "line": "One light at full white in mA; higher acts sooner."
+     "line": "One light at full white in mA; higher acts sooner.",
+     "more": "A WS2812 measures 42 mA, under the datasheet's 3 × 20 mA; lower it for small LEDs such as 2020s."
     },
     "whiteMode": {
      "line": "How the white channel is derived, shown when the profile carries one."
@@ -4620,7 +4621,8 @@
      "line": "The supply's rating less the board's own draw, in mA, per output; 0 for no limit."
     },
     "lightCurrent": {
-     "line": "One light at full white in mA; higher acts sooner."
+     "line": "One light at full white in mA; higher acts sooner.",
+     "more": "A WS2812 measures 42 mA, under the datasheet's 3 × 20 mA; lower it for small LEDs such as 2020s."
     },
     "whiteMode": {
      "line": "How the white channel is derived, shown when the profile carries one."
@@ -4683,7 +4685,8 @@
      "line": "The supply's rating less the board's own draw, in mA, per output; 0 for no limit."
     },
     "lightCurrent": {
-     "line": "One light at full white in mA; higher acts sooner."
+     "line": "One light at full white in mA; higher acts sooner.",
+     "more": "A WS2812 measures 42 mA, under the datasheet's 3 × 20 mA; lower it for small LEDs such as 2020s."
     },
     "whiteMode": {
      "line": "How the white channel is derived, shown when the profile carries one."
@@ -4770,7 +4773,8 @@
      "line": "The supply's rating less the board's own draw, in mA, per output; 0 for no limit."
     },
     "lightCurrent": {
-     "line": "One light at full white in mA; higher acts sooner."
+     "line": "One light at full white in mA; higher acts sooner.",
+     "more": "A WS2812 measures 42 mA, under the datasheet's 3 × 20 mA; lower it for small LEDs such as 2020s."
     },
     "whiteMode": {
      "line": "How the white channel is derived, shown when the profile carries one."
@@ -4889,7 +4893,8 @@
      "line": "The supply's rating less the board's own draw, in mA, per output; 0 for no limit."
     },
     "lightCurrent": {
-     "line": "One light at full white in mA; higher acts sooner."
+     "line": "One light at full white in mA; higher acts sooner.",
+     "more": "A WS2812 measures 42 mA, under the datasheet's 3 × 20 mA; lower it for small LEDs such as 2020s."
     },
     "whiteMode": {
      "line": "How the white channel is derived, shown when the profile carries one."
@@ -6493,6 +6498,13 @@
      "video": "https://moonmodules.org/MoonLight/assets/moontube/05-layouts.webm",
      "caption": "Layouts: a grid, a ring, a spiral, a cube, tubes, and two written in MoonLive."
     }
+   ],
+   "shared": [
+    "positionX",
+    "positionY",
+    "positionZ",
+    "rotate",
+    "mirror"
    ]
   },
   "light/effects.md": {
@@ -6515,6 +6527,17 @@
      "video": "https://moonmodules.org/MoonLight/assets/moontube/07-drivers-esp32.webm",
      "caption": "Drivers on a device: RMT and parallel LED pins, HUB75, panel cards, and the network senders."
     }
+   ],
+   "shared": [
+    "localBrightness",
+    "curve",
+    "fixture",
+    "maxCurrent",
+    "lightCurrent",
+    "whiteMode",
+    "maxWhite",
+    "start",
+    "count"
    ]
   },
   "light/supporting.md": {

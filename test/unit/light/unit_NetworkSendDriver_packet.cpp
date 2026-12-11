@@ -532,6 +532,22 @@ TEST_CASE("NetworkSendDriver: a receiver on no network the device holds gets no 
     CHECK(r.arrivals(3).size() == 3);
 }
 
+// A skipped receiver is skipped before its packets are built, so it costs the frame no packets and, paced, no slots.
+TEST_CASE("NetworkSendDriver: a receiver off this device's networks costs the frame no packets") {
+    const uint8_t loopback[4] = {127, 0, 0, 1}, mask8[4] = {255, 0, 0, 0};
+    mm::platform::setTestOnLinkNetwork(loopback, mask8);
+    PaceRig r(1000, 0, 20);
+    r.driver.tick();
+    REQUIRE(r.arrivals(1).size() == 1);
+    CHECK(r.driver.packetsPerFrameForTest() > 0);
+    const uint8_t travel[4] = {192, 168, 8, 150}, mask[4] = {255, 255, 255, 0};
+    mm::platform::setTestOnLinkNetwork(travel, mask);
+    r.driver.tick1s();   // the second's resolution reads the device's networks again
+    mm::platform::setTestNowMs(1100);
+    r.driver.tick();
+    CHECK(r.driver.packetsPerFrameForTest() == 0);
+}
+
 // The card says what went out in the last second, so a rate a receiver reports can be told from the one the driver sends.
 TEST_CASE("NetworkSendDriver: the status reports the frames sent last second, their packets and their spacing") {
     {

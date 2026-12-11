@@ -1773,11 +1773,11 @@ static bool netifHolds(esp_netif_t* netif, const uint8_t ip[4]) {
     return inNetwork(ip, own, mask);
 }
 
-// On-link through the station, the cable, or the board's own access point, whose joined devices are receivers too.
-bool netOnLink(const uint8_t ip[4]) {
-    if (ip[0] >= 224) return true;   // multicast, the reserved block above it and the limited broadcast: on-link by scope
+// Held by the station, the cable, or the board's own access point, whose joined devices are receivers too.
+bool netHolds(const uint8_t ip[4]) {
 #ifndef MM_NO_WIFI
-    if (netifHolds(staNetif_, ip) || netifHolds(apNetif_, ip)) return true;
+    // The access point's interface keeps its address after it stops, so its network counts only while it runs.
+    if (netifHolds(staNetif_, ip) || (wifiApActive_ && netifHolds(apNetif_, ip))) return true;
 #endif
 #ifndef MM_NO_ETH
     if (netifHolds(ethNetif_, ip)) return true;
@@ -2257,7 +2257,6 @@ int TcpConnection::writeSome(const uint8_t* data, size_t len) {
 
 
 bool TcpConnection::connectTo(const uint8_t ip[4], uint16_t port) {
-
     struct sockaddr_in to = {};
     to.sin_family = AF_INET;
     to.sin_port = htons(port);

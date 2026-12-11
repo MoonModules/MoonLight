@@ -124,7 +124,8 @@ _TAG_GROUP_RULE = "tag emoji on one module"
 _NOTE_ON_DECL_RULE = "// on a declaration"
 MAX_MORE_WORDS = 120     # a control's longer help, its `@guide` section titled with the control: room for a control that is a whole view, as Discovery's map with its legend
 MAX_GUIDE_WORDS = 60     # any other `@guide` section
-MAX_HELP_WORDS = 250     # the summary, the guide and every control's longer help together
+MAX_HELP_WORDS = 250     # the summary, the guide and every control's own longer help together
+MAX_SHARED_WORDS = 60    # the longer help of the controls a page's base declares, counted once against the base, so a module's card grows by at most this past its own cap
 # A paragraph spread over several lines: one topic is one paragraph and one line, cut to fit the cap rather than split. Staged as the line cap is, a new rule over comments written before it.
 _SPLIT_PARAGRAPH_RULE = "split paragraph"
 # One line, in every file. Depth is not forbidden, it is HOMED: a header carries it in an
@@ -1129,22 +1130,33 @@ def _guide_names_control(help_file: dict) -> list:
 
 
 def _help_size(help_file: dict) -> list:
-    """Each module on a generated catalog page whose app help runs past a glance: a control's longer help, a guide section, or the whole."""
+    """Each module on a generated catalog page whose app help runs past a glance: a control's longer help, a guide section, or the whole, whose inherited controls' help the base answers for once."""
     def words(t: str) -> int:
         return len(re.findall(r"\w+", t))
-    pages = set(help_file.get("catalogs", {}))
-    out = []
+    catalogs = help_file.get("catalogs", {})
+    out, inherited = [], {}
     for type_name, m in sorted(help_file.get("modules", {}).items()):
-        if m.get("doc", "").partition("#")[0] not in pages:
+        page = m.get("doc", "").partition("#")[0]
+        if page not in catalogs:
             continue
         source = m.get("source", "").partition("/blob/")[2].partition("/")[2] or type_name
-        mores = {c: words(h["more"]) for c, h in m.get("controls", {}).items() if h.get("more")}
+        shared = set(catalogs[page].get("shared", []))
+        mores = {c: words(h["more"]) for c, h in m.get("controls", {}).items() if h.get("more") and c not in shared}
+        for c, h in m.get("controls", {}).items():
+            if h.get("more") and c in shared:
+                inherited.setdefault(page, {})[c] = words(h["more"])   # the base's text, the same on every module that inherits it
         sections = [(g["title"], words(g["text"])) for g in m.get("guide", [])]   # a list, so two sections sharing a title each count
         out += [(source, f"{_HELP_SIZE_RULE}: `{c}`'s guide {n} words > {MAX_MORE_WORDS}") for c, n in mores.items() if n > MAX_MORE_WORDS]
         out += [(source, f"{_HELP_SIZE_RULE}: guide '{t}' {n} words > {MAX_GUIDE_WORDS}") for t, n in sections if n > MAX_GUIDE_WORDS]
         total = words(m.get("summary", "")) + sum(mores.values()) + sum(n for _, n in sections)
         if total > MAX_HELP_WORDS:
             out.append((source, f"{_HELP_SIZE_RULE}: {total} words > {MAX_HELP_WORDS}; move steps to a process, tables to reference and reasons to an explanation"))
+    # The controls a page's base declares are written once, so their longer help is measured once, against the base.
+    for page, mores in sorted(inherited.items()):
+        base = catalogs[page].get("base", page)
+        out += [(base, f"{_HELP_SIZE_RULE}: `{c}`'s guide {n} words > {MAX_MORE_WORDS}") for c, n in mores.items() if n > MAX_MORE_WORDS]
+        if sum(mores.values()) > MAX_SHARED_WORDS:
+            out.append((base, f"{_HELP_SIZE_RULE}: its shared controls' guides {sum(mores.values())} words > {MAX_SHARED_WORDS}"))
     return out
 
 

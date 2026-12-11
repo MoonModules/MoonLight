@@ -125,7 +125,7 @@ public:
     virtual float load() const { return 1.0f; }
     /// One light's draw while black, in mA, which the budget pays before any light: an addressable LED draws about 1 mA dark.
     virtual uint16_t idleCurrent() const { return 1; }
-    /// Recompute the current limit for `lights`, the count the driver's prepare resolved, from the budget and the light's current: settings rather than a per-frame estimate, so the brightness table carries it and every frame dims alike.
+    /// Recompute the current limit for `lights`, the count the driver's prepare resolved, from the budget and the light's current: settings rather than a per-frame estimate, so the brightness table carries the ceiling and every frame holds it alike.
     void applyCurrentLimit(nrOfLightsType lights);
     /// How many lights of the window are lit: every one unless the budget carries fewer at the floor; a driver sends black past it.
     nrOfLightsType litLights() const MM_NONBLOCKING { return litLights_; }
@@ -313,11 +313,12 @@ protected:
     /// The supply's rating less the board's own draw, in mA, per output; 0 for no limit.
     int32_t maxCurrent_ = 2000;
     /// One light at full white in mA; higher acts sooner.
-    uint16_t lightCurrent_ = 42;   // a WS2812's measured draw, under the datasheet's 3 × 20 mA
+    /// @guide A WS2812 measures 42 mA, under the datasheet's 3 × 20 mA; lower it for small LEDs such as 2020s.
+    uint16_t lightCurrent_ = 42;
     /// The share of full white the limit allows, in percent, shown on the card.
     int8_t maxWhite_ = 100;
 
-    /// Show the driver's healthy `line`: the current limit's warning or error takes its place when the budget lights fewer lights, and while it only dims, the line ends with the cap.
+    /// Show the driver's healthy `line`: the current limit's warning or error takes its place when the budget lights fewer lights, and while only the ceiling holds brightness, the line ends with it.
     void showStatusLine(const char* line) MM_NONBLOCKING;
     /// Compose the driving line again with the ceiling a curve change moved, for the drivers that show it only at a build; the others re-show theirs every second.
     void recomposeDrivingLine();

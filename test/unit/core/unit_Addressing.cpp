@@ -67,6 +67,15 @@ TEST_CASE("an address is on-link inside a held network by its mask, and multicas
     CHECK_FALSE(mm::platform::inNetwork(inside, none, mask));   // an unaddressed interface holds no network
 }
 
+// Every other case answers from one test network; this one walks the machine's own interfaces, as a running device does, so the walk and the watcher it starts run under test.
+TEST_CASE("the host's own interfaces hold loopback and no documentation address") {
+    mm::platform::setTestOnLinkNetwork(nullptr, nullptr);   // back to the interfaces; the next case's setup sets its network again
+    const uint8_t loopback[4] = {127, 0, 0, 1}, testNet[4] = {203, 0, 113, 1};   // RFC 5737 TEST-NET-3, routed nowhere
+    CHECK(mm::platform::netHolds(loopback));     // every machine that runs the suite has lo up
+    CHECK_FALSE(mm::platform::netHolds(testNet));
+    CHECK(mm::platform::netOnLink(loopback));   // the same answer through the scope rule
+}
+
 // The stream protocols are local-network ones, so a receiver behind the gateway is a stale address that would flood the uplink: 25 Mbit/s through a travel router's VPN on 2026-12-10.
 TEST_CASE("a stream skips a receiver on no network this device holds, occasional traffic still reaches it, and the status names it") {
     const uint8_t travel[4] = {192, 168, 8, 150}, mask[4] = {255, 255, 255, 0};
