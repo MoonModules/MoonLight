@@ -56,10 +56,11 @@ namespace mm {
 /// **Motion.** Every light carries the motion bytes, so a mixed rig's buffer is as wide as its widest fixture. An effect's `setPan` reaches every light in its layer, so use separate Layers when heads should move independently.
 class NetworkSendDriver : public DriverBase {
 public:
-    /// Default to the RGB profile and the linear curve: network fixtures are RGB by convention, and a receiver applies its own curve.
+    /// Default to the RGB profile, the linear curve and no current budget: network fixtures are RGB by convention, and a receiver applies its own curve and powers its own lights.
     NetworkSendDriver() {
         setDefaultFixtureName("RGB");
         setDefaultCurve(Correction::Curve::Linear);
+        maxCurrent_ = 0;
     }
 
     /// The protocol names, index-aligned with the constants the send switch uses.

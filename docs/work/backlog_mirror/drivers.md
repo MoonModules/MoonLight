@@ -26,6 +26,16 @@ Kind: Restructure · [Card](https://github.com/users/MoonModules/projects/5?pane
 
 From the PR #289 pre-merge review. Each LED driver adopts the current limit at five places: applyCurrentLimit, the litLights() clip, isLightsControl, the status line and the raw-fallback guard; a new driver that misses one bypasses the cap silently. One contract case gives every driver whose limitsCurrent() is true a white frame under a small budget and asserts the bytes it sends stay within the table's limit, and the lights past the lit count black.
 
+### A measured supply current corrects the budget (2026-12-11)
+
+Kind: Feature · [Card](https://github.com/users/MoonModules/projects/5?pane=issue&itemId=338112556)
+
+Boards with a current sense measure the supply, the LightCrafter 16 through `moonlive/services/power.mls` (its `volts` and `amps` readouts, display only), while the budget in `DriverBase` estimates it from `lightCurrent` and the lights' idle draw. On the bench a cube of 343 SMD 2020 LEDs drew 0.12 A where the model counted 0.5 A, and a Discord report measured 1.9 A at a 3.3 A setting (2026-12-11).
+Core publishes one measured current in mA that any source writes (a MoonLive service, a driver for an INA219 or INA226), and the budget reads it where one is published:
+- calibration: the measured draw over the model's at the same frame slowly corrects the mA per light, so `lightCurrent` follows the LEDs fitted;
+- over-current: a reading past `maxCurrent` lowers the brightness ceiling at once, and the ceiling climbs back slowly once the draw falls under it.
+Boards without a sense keep the model. Open: how one board-wide reading splits over several drivers' budgets, and the SE16's sense pin.
+
 ## GpioDmaPeripheral
 
 ### A '595 expander on the Teensy's GPIO-DMA bus

@@ -165,7 +165,7 @@ TEST_CASE("ParallelLedDriver applies its current budget over all its lanes and s
     MockPeripheral peripheral;
     mm::Buffer src;
     mm::Correction corr;
-    d.setMaxCurrentForTest(300);   // 256 lights idle at 256 mA, which leaves 44: seven lights at a tenth of 60 mA
+    d.setMaxCurrentForTest(286);   // 256 lights idle at 256 mA, which leaves 30: seven lights at a tenth of 42 mA
     wire(d, peripheral, src, corr, 4 * 64, "1,2,3,4", /*shiftOn=*/false, /*latch=*/-1);
     CHECK(d.currentLimit() == doctest::Approx(0.1f));
     CHECK(d.litLights() == 7);
@@ -179,7 +179,7 @@ TEST_CASE("ParallelLedDriver sends the lights its budget carries and black past 
     MockPeripheral peripheral;
     mm::Buffer src;
     mm::Correction corr;
-    d.setMaxCurrentForTest(300);   // seven of 256 lights lit, as above
+    d.setMaxCurrentForTest(286);   // seven of 256 lights lit, as above
     wire(d, peripheral, src, corr, 4 * 64, "1,2,3,4", /*shiftOn=*/false, /*latch=*/-1);
     REQUIRE(d.litLights() == 7);
     const size_t bytes = d.frameBytes();

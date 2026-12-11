@@ -1,7 +1,7 @@
 /// @module DriverBase
 /// @also Correction, HdmiDriver, DsiDriver, NdiDriver, RtspDriver, HlsDriver
 
-/// A driver keeps its lights within the current budget on its card: the idle draw first, full white scaled into what is left, no lower than a tenth of full white, and fewer lights past that, all from the settings alone.
+/// A driver keeps its lights within the current budget on its card: the idle draw first, brightness held at the level what is left carries, no lower than a tenth of full white, and fewer lights past that, all from the settings alone.
 
 #include "doctest.h"
 #include "core/util/ModuleFactory.h"
@@ -20,6 +20,8 @@ struct BudgetDriver : mm::DriverBase {
     float load_ = 1.0f;
     uint16_t idle_ = 1;
     using DriverBase::showStatusLine;
+    using DriverBase::setDrivingInfo;
+    using DriverBase::setDefaultCurve;
     // Pick library row `row` as the card's fixture selector does.
     void pick(uint8_t row) {
         fixtureSel_ = row;
@@ -34,7 +36,7 @@ struct BudgetDriver : mm::DriverBase {
     void setSourceBuffer(mm::Buffer*) override {}
     float load() const override { return load_; }
     uint16_t idleCurrent() const override { return idle_; }
-    void setBudget(int32_t maxMilliamps, uint16_t lightMilliamps = 60) {
+    void setBudget(int32_t maxMilliamps, uint16_t lightMilliamps = 42) {
         maxCurrent_ = maxMilliamps;
         lightCurrent_ = lightMilliamps;
     }
@@ -56,37 +58,51 @@ void budget(BudgetDriver& d, int32_t maxMilliamps, mm::nrOfLightsType lights) {
 
 }  // namespace
 
-TEST_CASE("the current limit scales every table entry after the curve, and a limit of 1 leaves the tables as they are") {
-    uint16_t baseWide[256] = {}, cappedWide[256] = {};
-    mm::Correction base, capped;
-    base.wide = capped.wide = true;
-    base.lut16 = baseWide;
-    capped.lut16 = cappedWide;
+TEST_CASE("the current limit is a brightness ceiling: below it the tables are as without a limit, above it they hold at the ceiling") {
+    mm::Correction capped;
     capped.limit = 0.3f;
-    base.rebuildBrightness(255);
-    capped.rebuildBrightness(255);
-    for (int v = 1; v < 256; v++) {
-        CHECK(std::abs(capped.briLut[v] - base.briLut[v] * 0.3f) <= 1.0f);
-        CHECK(std::abs(cappedWide[v] - baseWide[v] * 0.3f) <= 1.0f);
+    const uint8_t ceiling = capped.brightnessCeiling();
+    REQUIRE(ceiling > 0);
+    REQUIRE(ceiling < 255);
+    CHECK(capped.shape(ceiling) <= 255.0f * 0.3f);          // full white at the ceiling is within the limit
+    CHECK(capped.shape(ceiling + 1) > 255.0f * 0.3f);       // and the next level is not: the highest such level
+
+    mm::Correction unlimited;
+    for (const uint8_t b : {uint8_t(1), uint8_t(ceiling / 2), ceiling}) {   // at or below the ceiling: every entry as an unlimited table's
+        capped.rebuildBrightness(b);
+        unlimited.rebuildBrightness(b);
+        CHECK(std::memcmp(capped.briLut, unlimited.briLut, sizeof(capped.briLut)) == 0);
     }
+
+    uint16_t atCeilingWide[256] = {}, fullWide[256] = {};
+    mm::Correction atCeiling;
+    atCeiling.wide = capped.wide = true;
+    atCeiling.lut16 = atCeilingWide;
+    capped.lut16 = fullWide;
+    atCeiling.rebuildBrightness(ceiling);
+    capped.rebuildBrightness(255);   // above the ceiling: every entry holds at the ceiling's
+    CHECK(std::memcmp(capped.briLut, atCeiling.briLut, sizeof(capped.briLut)) == 0);
+    CHECK(std::memcmp(fullWide, atCeilingWide, sizeof(fullWide)) == 0);
+    CHECK(capped.briLut[255] <= 255 * 0.3f);
 
     mm::Correction one, untouched;
     one.limit = 1.0f;
+    CHECK(one.brightnessCeiling() == 255);
     one.rebuildBrightness(200);
     untouched.rebuildBrightness(200);
     CHECK(std::memcmp(one.briLut, untouched.briLut, sizeof(one.briLut)) == 0);
 }
 
-TEST_CASE("a driver whose lights pass the budget sends full white at full brightness at the budget, the last step rounded down") {
+TEST_CASE("a driver whose lights pass the budget holds full white at full brightness within it") {
     BudgetDriver d;
-    budget(d, 2000, 100);   // 100 lights idle at 0.1 A, and 6 A at full white is past what is left
+    budget(d, 2000, 100);   // 100 lights idle at 0.1 A, and 4.2 A at full white is past what is left
     CHECK(d.currentLimit() < 1.0f);
     CHECK(d.drawAtFullWhite(100) <= 2000.0f);
-    CHECK(d.drawAtFullWhite(100) > 2000.0f - 100 * 60 / 255.0f);   // within one table step of it
+    CHECK(d.drawAtFullWhite(100) > 2000.0f - 100 * 42 / 255.0f);   // for these lights, within one table step of it
     CHECK(d.correction().briLut[255] == static_cast<int>(255 * d.currentLimit()));
 }
 
-TEST_CASE("a driver within its budget, or with the limit off, sends what it sends today") {
+TEST_CASE("a driver within its budget, or with the limit off, keeps its full tables") {
     BudgetDriver d;
     d.rebuildCorrection(255);
     const uint8_t full = d.correction().briLut[255];
@@ -100,16 +116,57 @@ TEST_CASE("a driver within its budget, or with the limit off, sends what it send
     CHECK(d.correction().briLut[255] == full);
 }
 
-TEST_CASE("under a limit every slider position scales within it, so the whole travel stays usable") {
+TEST_CASE("under a limit the slider is unchanged up to the ceiling and stops there, so an effect keeps its contrast") {
     BudgetDriver open, capped;
-    open.rebuildCorrection(128);
     budget(capped, 2000, 100);
-    capped.rebuildCorrection(128);
-    for (int v = 1; v < 256; v++) CHECK(std::abs(capped.correction().briLut[v] - open.correction().briLut[v] * capped.currentLimit()) <= 1.0f);
+    const uint8_t ceiling = capped.brightnessCeiling();
+    REQUIRE(ceiling < 255);
+    open.rebuildCorrection(ceiling / 2);
+    capped.rebuildCorrection(ceiling / 2);   // below the ceiling: as an unlimited table's
+    CHECK(std::memcmp(capped.correction().briLut, open.correction().briLut, 256) == 0);
 
-    // The soft start rebakes the table every tick and keeps the cap.
+    open.rebuildCorrection(ceiling);
+    capped.rebuildCorrection(255);           // above it: held at the ceiling
+    CHECK(std::memcmp(capped.correction().briLut, open.correction().briLut, 256) == 0);
+
+    // The soft start rebakes the table every tick and keeps the ceiling.
     capped.rampBrightness(255);
-    CHECK(capped.correction().briLut[255] == static_cast<int>(255 * capped.currentLimit()));
+    CHECK(capped.correction().briLut[255] <= static_cast<int>(255 * capped.currentLimit()));
+}
+
+TEST_CASE("a budget change rebakes the table only when the held level moves, and full white stays within the top") {
+    BudgetDriver d;
+    d.setBudget(2000);
+    d.rebuildCorrection(100);
+    d.applyCurrentLimit(100);   // level 100, under the ceiling of 186
+    uint8_t before[256];
+    std::memcpy(before, d.correction().briLut, sizeof(before));
+    d.setBudget(3000);
+    d.applyCurrentLimit(100);   // the ceiling rises above a level it already passed: no light changes
+    CHECK(std::memcmp(d.correction().briLut, before, sizeof(before)) == 0);
+
+    d.setBudget(400);
+    d.applyCurrentLimit(100);   // the floor's ceiling, 96, falls under the level: the table holds at it
+    CHECK(d.brightnessCeiling() < 100);
+    CHECK(d.correction().briLut[255] < before[255]);
+
+    for (const int32_t mA : {554, 560, 700, 1000}) {   // ceilings around the level, where rounding meets the top
+        d.setBudget(mA);
+        d.applyCurrentLimit(100);
+        CHECK(d.correction().briLut[255] <= d.correction().limitedTop(255));
+    }
+}
+
+TEST_CASE("a curve change composes the driving line again with the ceiling it moves to") {
+    BudgetDriver d;
+    d.setBudget(2000);
+    d.rebuildCorrection(255);
+    d.applyCurrentLimit(100);
+    d.setDrivingInfo(100, 100);   // the line an RMT or parallel driver shows once, at its build
+    CHECK(std::string(d.status()) == "driving 100 of 100 lights, brightness stops at 186 for 2.0 A");
+    d.setDefaultCurve(mm::Correction::Curve::Linear);
+    d.rebuildCorrection(255);   // as a curve change does, with no prepare
+    CHECK(std::string(d.status()) == "driving 100 of 100 lights, brightness stops at 115 for 2.0 A");
 }
 
 TEST_CASE("a smaller window lifts the limit") {
@@ -122,12 +179,12 @@ TEST_CASE("a smaller window lifts the limit") {
 
 TEST_CASE("a budget too small for every light at the floor lights the first ones at a tenth of full white, within the budget") {
     BudgetDriver d;
-    budget(d, 2000, 1000);   // 1 A idle leaves 1 A, which carries 166 lights at a tenth of 60 mA
+    budget(d, 2000, 1000);   // 1 A idle leaves 1 A, which carries 238 lights at a tenth of 42 mA
     CHECK(d.currentLimit() == doctest::Approx(mm::DriverBase::kLimitFloor));
-    CHECK(d.litLights() == 166);
+    CHECK(d.litLights() == 238);
     CHECK(d.drawAtFullWhite(1000) <= 2000.0f);
     CHECK(d.severity() == mm::MoonModule::Severity::Warning);
-    CHECK(std::strstr(d.status(), "166 of 1000 lights lit") != nullptr);
+    CHECK(std::strstr(d.status(), "238 of 1000 lights lit") != nullptr);
 
     // A budget that carries them lights every light again, and the driver's own line takes the status back.
     budget(d, 100000, 1000);
@@ -139,14 +196,14 @@ TEST_CASE("a budget that dims every light keeps the driver's line and ends it wi
     BudgetDriver d;
     d.setBudget(2000);
     d.rebuildCorrection(255);
-    d.applyCurrentLimit(100);   // the prepare's part: 0.1 A idle leaves 1.9 A for 6 A at full white, 32%
+    d.applyCurrentLimit(100);   // the prepare's part: 0.1 A idle leaves 1.9 A for 4.2 A at full white, 45%
     const size_t held = d.dynamicBytes();
     CHECK(held > 0);
     d.showStatusLine("driving");   // the tick's part, formatting into the lines already held
     CHECK(d.dynamicBytes() == held);
     CHECK(d.litLights() >= 100);
     CHECK(d.severity() == mm::MoonModule::Severity::Status);
-    CHECK(std::strcmp(d.status(), "driving, white capped at 32% for 2.0 A") == 0);
+    CHECK(std::string(d.status()) == "driving, brightness stops at 186 for 2.0 A");   // where the CIE curve reaches 45% of full white
 }
 
 TEST_CASE("applying the limit leaves the status the driver shows, and the driver shows the limit's line in its own order") {
@@ -156,19 +213,22 @@ TEST_CASE("applying the limit leaves the status the driver shows, and the driver
     d.applyCurrentLimit(1000);
     CHECK(std::strcmp(d.status(), "pins in use") == 0);
     d.showStatusLine("driving");
-    CHECK(std::strstr(d.status(), "166 of 1000 lights lit") != nullptr);
+    CHECK(std::strstr(d.status(), "238 of 1000 lights lit") != nullptr);
 }
 
 TEST_CASE("the idle draw comes off the budget first, and a budget below it lights the floor count from the budget alone") {
     BudgetDriver d;
-    budget(d, 2000, 1900);   // 1.9 A idle leaves 0.1 A: 16 lights at a tenth of 60 mA
-    CHECK(d.litLights() == 16);
+    budget(d, 2000, 1900);   // 1.9 A idle leaves 0.1 A: 23 lights at a tenth of 42 mA
+    CHECK(d.litLights() == 23);
     CHECK(d.severity() == mm::MoonModule::Severity::Warning);
 
     budget(d, 2000, 12288);   // 12.3 A idle: the budget cannot be the supply's rating
-    CHECK(d.litLights() == 333);   // 2 A at a tenth of 60 mA
+    CHECK(d.litLights() == 476);   // 2 A at a tenth of 42 mA
     CHECK(d.severity() == mm::MoonModule::Severity::Error);
-    CHECK(std::strstr(d.status(), "12.3 A these lights idle at") != nullptr);
+    CHECK(std::strstr(d.status(), "2000 mA is at or below the 12288 mA these lights idle at") != nullptr);
+
+    budget(d, 300, 343);   // both round to 0.3 A, so the line names them in mA (bench, 2026-12-11)
+    CHECK(std::strstr(d.status(), "300 mA is at or below the 343 mA these lights idle at") != nullptr);
 }
 
 TEST_CASE("a panel lighting one row in its scan draws as a sixteenth or a thirty-second of a strip") {
@@ -179,8 +239,8 @@ TEST_CASE("a panel lighting one row in its scan draws as a sixteenth or a thirty
     budget(strip, 2000, 4096);
     budget(scan16, 2000, 4096);
     budget(scan32, 2000, 4096);
-    CHECK(scan16.currentLimit() == doctest::Approx(std::max(mm::DriverBase::kLimitFloor, 2000.0f / (4096 * 60.0f / 16))));
-    CHECK(scan32.currentLimit() == doctest::Approx(std::max(mm::DriverBase::kLimitFloor, 2000.0f / (4096 * 60.0f / 32))));
+    CHECK(scan16.currentLimit() == doctest::Approx(std::max(mm::DriverBase::kLimitFloor, 2000.0f / (4096 * 42.0f / 16))));
+    CHECK(scan32.currentLimit() == doctest::Approx(std::max(mm::DriverBase::kLimitFloor, 2000.0f / (4096 * 42.0f / 32))));
     CHECK(strip.litLights() < scan16.litLights());
 }
 
@@ -198,7 +258,7 @@ static bool isScreenOrStream(const char* type) {
     return false;
 }
 
-TEST_CASE("every LED driver's card carries the budget, a device model's value lands on it, and a screen or stream carries none") {
+TEST_CASE("every LED driver's card carries the budget, 2 A on a board and none by default on a network output or panel card, a device model's value lands on it, and a screen or stream carries none") {
     mm::registerModuleTypes();
     int limited = 0;
     for (uint8_t i = 0; i < mm::ModuleFactory::typeCount(); i++) {
@@ -212,6 +272,9 @@ TEST_CASE("every LED driver's card carries the budget, a device model's value la
         CHECK_MESSAGE((maxCurrent != nullptr) == (d->limitsCurrent() && d->hasCorrectionControls()), std::string(type));
         if (isScreenOrStream(type)) CHECK_MESSAGE(maxCurrent == nullptr, std::string(type));
         if (maxCurrent) {
+            // Network receivers and panels take their own supply, so their outputs start with no budget.
+            const bool ownSupply = std::strcmp(type, "NetworkSendDriver") == 0 || std::strcmp(type, "PanelCardDriver") == 0;
+            CHECK_MESSAGE(*static_cast<int32_t*>(maxCurrent->ptr) == (ownSupply ? 0 : 2000), std::string(type));
             // A budget changes which lights a frame drives, so the driver's prepare takes it, as it takes the window.
             CHECK_MESSAGE(m->affectsPrepare("maxCurrent"), std::string(type));
             CHECK_MESSAGE(m->affectsPrepare("lightCurrent"), std::string(type));
@@ -236,7 +299,7 @@ TEST_CASE("a DMX head, with motion or a dimmer channel, carries no budget and hi
     REQUIRE(par < lib.profileCount());
     d.pick(par);
     REQUIRE(d.correction().offDimmer == 0);
-    budget(d, 100, 64);              // a budget that would light six lights of a strip
+    budget(d, 92, 64);               // a budget that would light six lights of a strip
     CHECK(d.currentLimit() == 1.0f);
     CHECK(d.litLights() >= 64);
     d.rebuildControls();   // as a control change does

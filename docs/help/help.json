@@ -4154,7 +4154,7 @@
      "line": "The supply's rating less the board's own draw, in mA, per output; 0 for no limit."
     },
     "lightCurrent": {
-     "line": "One light at full white in mA: 60 is a WS2812B's 3 × 20; higher acts sooner."
+     "line": "One light at full white in mA; higher acts sooner."
     },
     "whiteMode": {
      "line": "How the white channel is derived, shown when the profile carries one."
@@ -4620,7 +4620,7 @@
      "line": "The supply's rating less the board's own draw, in mA, per output; 0 for no limit."
     },
     "lightCurrent": {
-     "line": "One light at full white in mA: 60 is a WS2812B's 3 × 20; higher acts sooner."
+     "line": "One light at full white in mA; higher acts sooner."
     },
     "whiteMode": {
      "line": "How the white channel is derived, shown when the profile carries one."
@@ -4683,7 +4683,7 @@
      "line": "The supply's rating less the board's own draw, in mA, per output; 0 for no limit."
     },
     "lightCurrent": {
-     "line": "One light at full white in mA: 60 is a WS2812B's 3 × 20; higher acts sooner."
+     "line": "One light at full white in mA; higher acts sooner."
     },
     "whiteMode": {
      "line": "How the white channel is derived, shown when the profile carries one."
@@ -4770,7 +4770,7 @@
      "line": "The supply's rating less the board's own draw, in mA, per output; 0 for no limit."
     },
     "lightCurrent": {
-     "line": "One light at full white in mA: 60 is a WS2812B's 3 × 20; higher acts sooner."
+     "line": "One light at full white in mA; higher acts sooner."
     },
     "whiteMode": {
      "line": "How the white channel is derived, shown when the profile carries one."
@@ -4889,7 +4889,7 @@
      "line": "The supply's rating less the board's own draw, in mA, per output; 0 for no limit."
     },
     "lightCurrent": {
-     "line": "One light at full white in mA: 60 is a WS2812B's 3 × 20; higher acts sooner."
+     "line": "One light at full white in mA; higher acts sooner."
     },
     "whiteMode": {
      "line": "How the white channel is derived, shown when the profile carries one."

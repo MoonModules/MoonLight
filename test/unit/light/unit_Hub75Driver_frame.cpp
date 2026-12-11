@@ -330,19 +330,19 @@ TEST_CASE("A HUB75 driver starts on the RGB profile") {
 TEST_CASE("Hub75Driver counts one row in its scan, draws no idle current, and lights only the lights its budget carries, at the limit in its lit time") {
     mm::PortGuard guard;
     auto r = rig();
-    r->driver.setMaxCurrentForTest(60);   // 512 lights at a sixteenth of 60 mA: 60 mA carries 160 at a tenth of full white
-    r->open("160 of 512 lights lit");
+    r->driver.setMaxCurrentForTest(60);   // 512 lights at a sixteenth of 42 mA: 60 mA carries 228 at a tenth of full white
+    r->open("228 of 512 lights lit");
     CHECK(r->driver.load() == doctest::Approx(1.0f / 16));
     CHECK(r->driver.idleCurrent() == 0);
-    CHECK(r->driver.litLights() == 160);
+    CHECK(r->driver.litLights() == 228);
     r->driver.rampBrightness(255);
-    CHECK(r->driver.effectiveBrightness() == 26);   // a tenth of full brightness, in the planes' lit time
+    CHECK(r->driver.effectiveBrightness() == 25);   // the ceiling: a tenth of full brightness, rounded down, in the planes' lit time
     CHECK(r->driver.correction().briLut[255] == 255);   // the table keeps every level
 
-    r->paint(160, 200, 100, 50);   // past the budget: dark
+    r->paint(228, 200, 100, 50);   // past the budget: dark
     r->driver.tick();
-    CHECK(firstDifference(std::vector<uint8_t>(static_cast<size_t>(kWidth) * kHeight * 3, 0), 16, 6, 26) == -1);
-    r->paint(159, 200, 100, 50);   // the last light the budget carries
+    CHECK(firstDifference(std::vector<uint8_t>(static_cast<size_t>(kWidth) * kHeight * 3, 0), 16, 6, 25) == -1);
+    r->paint(227, 200, 100, 50);   // the last light the budget carries
     r->driver.tick();
-    CHECK(firstDifference(onePixel(15, 9, 200, 100, 50), 16, 6, 26) == -1);
+    CHECK(firstDifference(onePixel(3, 14, 200, 100, 50), 16, 6, 25) == -1);
 }

@@ -1,19 +1,19 @@
 {
-  "commit": "65beb832f",
+  "commit": "77a0868b8",
   "flash": {
     "esp32": 2570464,
     "esp32s31": 2887824,
     "qemu": 1383648,
-    "host-macos": 3098768,
+    "host-macos": 3098912,
     "host-windows": 1925120,
-    "esp32c3": 2542752,
+    "esp32c3": 2553056,
     "host-linux": 2548000,
     "teensy41": 1489892,
     "esp32-ethonly": 2158448,
     "esp32-lite": 2444384,
     "esp32-rev1-lite": 2441664,
     "esp32p4rev1": 3038272,
-    "esp32s3-opi": 2675072,
+    "esp32s3-opi": 2677248,
     "esp32s3-opi-oflash": 2668560,
     "esp32s3-qspi": 2656240,
     "esp32s3-qspi-lite": 2437136,
@@ -33,7 +33,7 @@
     "esp32p4rev3-eth": "2026-11-11",
     "host-macos": "2026-12-11",
     "host-windows": "2026-09-30",
-    "esp32c3": "2026-12-03",
+    "esp32c3": "2026-12-11",
     "host-linux": "2026-10-12",
     "esp32s3-n32r16": "2026-11-20",
     "teensy41": "2026-12-11",
@@ -800,10 +800,10 @@
   },
   "loc": {
     "core": 45839,
-    "light": 42739,
-    "platform": 37050,
+    "light": 42777,
+    "platform": 37064,
     "ui": 16391,
-    "test": 114222,
+    "test": 114292,
     "moondeck": 37131
   },
   "comments": {
@@ -812,11 +812,11 @@
       "ratio": 0.203
     },
     "light": {
-      "lines": 8918,
+      "lines": 8924,
       "ratio": 0.234
     },
     "platform": {
-      "lines": 6554,
+      "lines": 6558,
       "ratio": 0.2
     },
     "ui": {
@@ -824,7 +824,7 @@
       "ratio": 0.253
     },
     "test": {
-      "lines": 9170,
+      "lines": 9172,
       "ratio": 0.092
     },
     "moondeck": {
@@ -833,20 +833,20 @@
     }
   },
   "tests": {
-    "cases": 4396,
+    "cases": 4399,
     "scenarios": 37
   },
   "docs": {
     "md_files": 139,
-    "md_lines": 21906,
+    "md_lines": 21944,
     "plans_files": 21,
-    "backlog_lines": 3225,
+    "backlog_lines": 3263,
     "lessons_lines": 444,
     "claude_md_lines": 139,
     "moonwalk_kb": 51
   },
   "complexity": {
-    "functions": 8458,
+    "functions": 8465,
     "over_threshold": 304,
     "worst_ccn": 130
   }

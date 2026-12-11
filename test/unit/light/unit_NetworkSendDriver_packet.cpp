@@ -207,7 +207,7 @@ TEST_CASE("NetworkSendDriver budgets the lights its receivers take, not the whol
     d.setSourceBuffer(&src);
     d.prepare();
     REQUIRE(d.lightsAt(0) == 1);
-    CHECK(d.currentLimit() == 1.0f);   // one light at full white is 61 mA; the window's 300 would be 18 A
+    CHECK(d.currentLimit() == 1.0f);   // one light at full white is 43 mA; the window's 300 would be 12.9 A
     d.release();
 }
 
@@ -419,7 +419,6 @@ struct PaceRig {
     mm::NetworkSendDriver driver;
     mm::platform::UdpSocket rx;
     PaceRig(mm::nrOfLightsType lights, uint16_t gapUs, uint8_t fps, uint16_t port = mm::DDP_PORT) {
-        driver.setMaxCurrentForTest(0);   // these tests read the send's own status, not the current limit's
         REQUIRE(source.allocate(lights, 3));
         REQUIRE(rx.open());
         REQUIRE(rx.bind(port));   // a running desktop app holds 4048: don't run it and the tests at once
@@ -687,9 +686,9 @@ TEST_CASE("NetworkSendDriver: its headroom is the pacing budget the gap leaves u
 
 TEST_CASE("NetworkSendDriver sends the lights its current budget carries and sends the rest black") {
     PaceRig rig(10, 0, 10, 4067);
-    rig.driver.setMaxCurrentForTest(16);   // 10 lights idle at 10 mA, which leaves 6: one light at a tenth of 60 mA
+    rig.driver.setMaxCurrentForTest(16);   // 10 lights idle at 10 mA, which leaves 6: one light at a tenth of 42 mA
     rig.driver.applyState();
-    rig.driver.rampBrightness(255);   // the level the container pushes, which the limit scales
+    rig.driver.rampBrightness(255);   // the level the container pushes, which the limit caps
     REQUIRE(rig.driver.litLights() == 1);
     REQUIRE(rig.driver.status() != nullptr);
     CHECK(std::strstr(rig.driver.status(), "1 of 10 lights lit") != nullptr);

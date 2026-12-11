@@ -61,7 +61,7 @@ struct CorrectionData {
     uint16_t* gainLut16 = nullptr;
     /// Which curve the brightness rebuild fills through; a driver's setting, not a global one.
     Curve curve = Curve::Cie;
-    /// The current limit: the share of full white this output may emit, applied after the curve beside the gain, so the current follows it whatever the curve.
+    /// The current limit: the share of full white this output may emit, which sets the brightness ceiling, so brightness below it stays as it is and brightness above it stops there.
     float limit = 1.0f;
     /// Output byte position of the red role; each color role's position is recomputed from the role array.
     uint8_t offRed = 1;
@@ -131,13 +131,27 @@ struct Correction : CorrectionData {
         return gainRed != 255 || gainGreen != 255 || gainBlue != 255 || gainWhite != 255;
     }
 
-    /// Refresh the brightness LUT alone, leaving the channel offsets untouched; order is the design: brightness is a linear pre-scale, the curve lands next, then the current limit and the gain, on emitted light.
+    /// The highest brightness whose full white stays within the limit: a ceiling rather than a scale, so every level below it keeps its light and an effect keeps its contrast.
+    uint8_t brightnessCeiling() const MM_NONBLOCKING {
+        if (limit >= 1.0f) return 255;
+        const float allowed = 255.0f * limit;
+        // The curve rises with brightness, so a binary search finds the last level within the limit.
+        int lo = 0, hi = 255;
+        while (lo < hi) {
+            const int mid = (lo + hi + 1) / 2;
+            if (shape(static_cast<float>(mid)) <= allowed) lo = mid; else hi = mid - 1;
+        }
+        return static_cast<uint8_t>(lo);
+    }
+
+    /// Refresh the brightness LUT alone, leaving the channel offsets untouched; order is the design: brightness, held under the limit's ceiling, is a linear pre-scale, the curve lands next, then the gain, on emitted light.
     void rebuildBrightness(uint8_t brightness) MM_NONBLOCKING {
         const uint8_t gain[kGainRows] = {gainRed, gainGreen, gainBlue, gainWhite};
         const int top8 = limitedTop(255), top16 = limitedTop(65535);
+        const uint8_t held = std::min(brightness, brightnessCeiling());
         for (int v = 0; v < 256; v++) {
-            const float out = shape(static_cast<float>(v) * brightness / 255.0f) * limit;   // scale first, then curve, then the limit
-            const bool lit = v > 0 && brightness > 0;
+            const float out = shape(static_cast<float>(v) * held / 255.0f);   // the ceiling first, then the curve
+            const bool lit = v > 0 && held > 0;
             briLut[v] = static_cast<uint8_t>(quantize(out, top8, lit));
             if (wantsTable() && lut16) lut16[v] = static_cast<uint16_t>(quantize(out * 257.0f, top16, lit));   // 255 * 257 = 65535
             for (uint8_t g = 0; g < kGainRows; g++) {

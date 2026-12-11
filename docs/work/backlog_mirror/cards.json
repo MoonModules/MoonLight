@@ -330,6 +330,16 @@
   "number": null
  },
  {
+  "title": "Name lookups as non-blocking steps on every platform, the ESP32's task gone (2026-12-11)",
+  "area": "Core",
+  "module": "",
+  "kind": "Restructure",
+  "status": "Backlog",
+  "process": "",
+  "card": "https://github.com/users/MoonModules/projects/5?pane=issue&itemId=337769919",
+  "number": null
+ },
+ {
   "title": "NetworkModule treats a panel-output NIC as the device's uplink (2026-09-28)",
   "area": "Core",
   "module": "NetworkModule",
@@ -557,6 +567,16 @@
   "status": "Backlog",
   "process": "",
   "card": "https://github.com/users/MoonModules/projects/5?pane=issue&itemId=287077803",
+  "number": null
+ },
+ {
+  "title": "A measured supply current corrects the budget (2026-12-11)",
+  "area": "Drivers",
+  "module": "DriverBase",
+  "kind": "Feature",
+  "status": "Backlog",
+  "process": "",
+  "card": "https://github.com/users/MoonModules/projects/5?pane=issue&itemId=338112556",
   "number": null
  },
  {
@@ -1657,6 +1677,16 @@
   "status": "Backlog",
   "process": "",
   "card": "https://github.com/users/MoonModules/projects/5?pane=issue&itemId=287086575",
+  "number": null
+ },
+ {
+  "title": "ESP-NOW as a sync transport on ESP32 (2026-12-11)",
+  "area": "Platform",
+  "module": "",
+  "kind": "Feature",
+  "status": "Backlog",
+  "process": "",
+  "card": "https://github.com/users/MoonModules/projects/5?pane=issue&itemId=337760258",
   "number": null
  },
  {
