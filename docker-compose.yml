@@ -18,7 +18,7 @@ services:
 
     # Host networking: the container joins the machine's own network, so discovery, broadcast
     # output and its receivers' network all work as on the machine itself. A bridge network
-    # (`ports: - "8081:8080"` in place of this line) carries the UI and unicast output only, the
+    # (`ports: - "8081:8081"` in place of this line) carries the UI and unicast output only, the
     # latter with the Network card's `routedReceivers` on. Docker Desktop (macOS, Windows) runs
     # containers in a VM, so there host networking needs its setting on (Settings > Resources >
     # Network, Docker Desktop 4.34 and later), or use the bridge line.

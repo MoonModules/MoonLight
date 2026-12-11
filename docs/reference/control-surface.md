@@ -99,7 +99,7 @@ A **control surface** is the Control card's rows of controls on something you ca
 - **Several at once.** Ten fingers on a touchscreen, not one mouse pointer.
 - **It follows the device.** Change brightness in the web UI, or recall a preset, and the fader moves to match. The surface and the device never disagree about a value.
 
-`switch1` drives the master on/off and `fader1` drives the global brightness. The rest are wired and waiting for assignments. From the second slot on, a slot nobody assigned follows the effect enabled last, so switching a look on brings its controls to the surface. On the Control card, hover an encoder to see what it is bound to. The session file always serves the newest layout and sits beside the firmware on the [releases page](https://github.com/MoonModules/MoonLight/releases).
+`switch1` drives the master on/off and `fader1` drives the global brightness. The rest are wired and waiting for assignments. From the second slot on, a slot nobody assigned follows the effect enabled last, so switching a look on brings its controls to the surface. On the Control card, hover over an encoder's label to see what it is bound to. The session file always serves the newest layout and sits beside the firmware on the [releases page](https://github.com/MoonModules/MoonLight/releases).
 
 ### The launcher
 

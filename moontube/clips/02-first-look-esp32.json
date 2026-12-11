@@ -101,7 +101,7 @@
     {
       "action": "open_card",
       "module": "Firmware",
-      "caption": "Behind it sits MoonBase, a small second image that every board carries now, this S3 included. It installs the app, so an update that goes wrong lands back in MoonBase and not on a dead board.",
+      "caption": "Behind it sits MoonBase, a small second image that a fresh install puts on every board, this S3 included. It installs the app, so an update that goes wrong lands back in MoonBase and not on a dead board.",
       "speech": 15.8
     },
     {

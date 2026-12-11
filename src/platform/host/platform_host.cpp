@@ -1015,11 +1015,12 @@ uint8_t cpuCores() {
 #ifndef _WIN32
 /// Call `f` with every entry of the host's interface list, one per interface and address family, as getifaddrs gives them.
 template <typename F>
-static void eachInterface(F f) {
+static bool eachInterface(F f) {
     ifaddrs* list = nullptr;
-    if (::getifaddrs(&list) != 0) return;
+    if (::getifaddrs(&list) != 0) return false;
     for (const ifaddrs* a = list; a; a = a->ifa_next) f(*a);
     ::freeifaddrs(list);
+    return true;
 }
 #endif
 static std::mutex deviceIpMutex_;   ///< guards deviceIp()'s cache and deviceIf_, since the scheduler and the fleet clock's worker both ask
@@ -1097,47 +1098,87 @@ const char* deviceIp() {
     return copy;
 }
 
-static std::mutex onLinkMutex_;   ///< guards netOnLink's networks, since every sender asks from its own thread
-static bool testOnLinkSet_ = false;   ///< a host test's one network answers in place of the interfaces
-static uint8_t testOnLink_[2][4] = {};   ///< that network's address and mask
+/// The up IPv4 networks of one interface walk: each address and mask, and whether more were up than the slots hold.
+struct OnLinkNets {
+    uint8_t net[16][2][4] = {};
+    size_t count = 0;
+    bool overflow = false;   ///< an up network found no slot, so an address matching none of the kept ones may be on it
+    /// Keep one network, its address and mask as network-order words, noting an overflow when no slot is free.
+    void keep(uint32_t addr, uint32_t mask) {
+        if (count == std::size(net)) { overflow = true; return; }
+        const uint32_t words[2] = {addr, mask};
+        for (int k = 0; k < 2; k++)
+            for (int i = 0; i < 4; i++) net[count][k][i] = static_cast<uint8_t>((words[k] >> (8 * i)) & 0xff);   // network order: octet 0 is the low byte
+        count++;
+    }
+};
+/// The published networks and a host test's override, behind one mutex held for a copy or a scan and never for a walk.
+struct OnLinkState {
+    std::mutex mutex;
+    OnLinkNets nets{{}, 0, true};   ///< the last successful walk; before one, every address answers on-link
+    bool testSet = false;           ///< a host test's one network answers in place of the interfaces
+    uint8_t test[2][4] = {};        ///< that network's address and mask
+};
+/// Never destroyed (the leaked-static idiom), since the watcher thread runs on past main's return and static destruction.
+static OnLinkState& onLinkState() {
+    static OnLinkState& state = *new OnLinkState;
+    return state;
+}
 void setTestOnLinkNetwork(const uint8_t* ip, const uint8_t* mask) {
-    const std::lock_guard<std::mutex> lock(onLinkMutex_);
-    testOnLinkSet_ = ip && mask;
-    for (int i = 0; i < 4; i++) { testOnLink_[0][i] = ip ? ip[i] : 0; testOnLink_[1][i] = mask ? mask[i] : 0; }
+    OnLinkState& st = onLinkState();
+    const std::lock_guard<std::mutex> lock(st.mutex);
+    st.testSet = ip && mask;
+    for (int i = 0; i < 4; i++) { st.test[0][i] = ip ? ip[i] : 0; st.test[1][i] = mask ? mask[i] : 0; }
 }
 #ifndef _WIN32
-static uint8_t onLinkNets_[16][2][4];   ///< each up interface's address and mask, as netOnLink last walked them
-static size_t onLinkCount_ = 0;         ///< how many of onLinkNets_ are live
-/// Keep `a`'s address and mask in onLinkNets_ when it is an up IPv4 interface and a slot is free.
-static void keepOnLinkNet(const ifaddrs& a) {
-    if (onLinkCount_ == std::size(onLinkNets_) || !a.ifa_addr || !a.ifa_netmask || a.ifa_addr->sa_family != AF_INET || !(a.ifa_flags & IFF_UP)) return;
-    const uint32_t words[2] = {reinterpret_cast<const sockaddr_in*>(a.ifa_addr)->sin_addr.s_addr,
-                               reinterpret_cast<const sockaddr_in*>(a.ifa_netmask)->sin_addr.s_addr};
-    for (int k = 0; k < 2; k++)
-        for (int i = 0; i < 4; i++) onLinkNets_[onLinkCount_][k][i] = static_cast<uint8_t>((words[k] >> (8 * i)) & 0xff);   // network order: octet 0 is the low byte
-    onLinkCount_++;
-}
-/// Walk the interfaces into onLinkNets_, once a second: each sender asks for each receiver each second, and a laptop that moves networks follows within one.
-static void walkOnLinkNets() {
-    static uint32_t walkedAt = 0;
-    const uint32_t now = millis();
-    if (walkedAt && now - walkedAt < 1000) return;
-    walkedAt = now ? now : 1;
-    onLinkCount_ = 0;
-    eachInterface(keepOnLinkNet);
+/// Whether `a` is an up interface's IPv4 address with its mask.
+static bool isUpIPv4(const ifaddrs& a) {
+    return a.ifa_addr && a.ifa_netmask && a.ifa_addr->sa_family == AF_INET && (a.ifa_flags & IFF_UP);
 }
 #endif
+/// Walk the host's up IPv4 interfaces into `out`; answers whether the walk could read them.
+static bool walkOnLinkNets(OnLinkNets& out) {
+#ifdef _WIN32
+    MIB_UNICASTIPADDRESS_TABLE* table = nullptr;
+    if (::GetUnicastIpAddressTable(AF_INET, &table) != NO_ERROR || !table) return false;
+    for (ULONG i = 0; i < table->NumEntries; i++) {
+        const MIB_UNICASTIPADDRESS_ROW& row = table->Table[i];
+        if (row.DadState != IpDadStatePreferred) continue;   // an address its interface holds and uses
+        ULONG mask = 0;
+        if (::ConvertLengthToIpv4Mask(row.OnLinkPrefixLength, &mask) == NO_ERROR) out.keep(row.Address.Ipv4.sin_addr.s_addr, mask);
+    }
+    ::FreeMibTable(table);
+    return true;
+#else
+    return eachInterface([&out](const ifaddrs& a) {
+        if (isUpIPv4(a)) out.keep(reinterpret_cast<const sockaddr_in*>(a.ifa_addr)->sin_addr.s_addr, reinterpret_cast<const sockaddr_in*>(a.ifa_netmask)->sin_addr.s_addr);
+    });
+#endif
+}
+/// Walk the interfaces and publish what was found; a failed walk keeps the last published networks.
+static void publishOnLinkNets() {
+    OnLinkNets walked;
+    if (!walkOnLinkNets(walked)) return;
+    OnLinkState& st = onLinkState();
+    const std::lock_guard<std::mutex> lock(st.mutex);
+    st.nets = walked;
+}
 bool netOnLink(const uint8_t ip[4]) {
     if (ip[0] >= 224) return true;   // multicast, the reserved block above it and the limited broadcast: on-link by scope
-    const std::lock_guard<std::mutex> lock(onLinkMutex_);
-    if (testOnLinkSet_) return inNetwork(ip, testOnLink_[0], testOnLink_[1]);
-#ifdef _WIN32
-    return true;   // no interface walk here, as findDeviceIf names none, so every receiver counts as on-link
-#else
-    walkOnLinkNets();
-    for (size_t k = 0; k < onLinkCount_; k++) if (inNetwork(ip, onLinkNets_[k][0], onLinkNets_[k][1])) return true;
-    return false;
-#endif
+    OnLinkState& st = onLinkState();
+    {
+        const std::lock_guard<std::mutex> lock(st.mutex);
+        if (st.testSet) return inNetwork(ip, st.test[0], st.test[1]);
+    }
+    // The first ask walks once, then a watcher walks once a second off every sender's thread, so a laptop that moves networks follows within one.
+    static std::once_flag watching;
+    std::call_once(watching, [] {
+        publishOnLinkNets();
+        std::thread([] { for (;;) { std::this_thread::sleep_for(std::chrono::seconds(1)); publishOnLinkNets(); } }).detach();
+    });
+    const std::lock_guard<std::mutex> lock(st.mutex);
+    for (size_t k = 0; k < st.nets.count; k++) if (inNetwork(ip, st.nets.net[k][0], st.nets.net[k][1])) return true;
+    return st.nets.overflow;   // a network past the kept ones may hold it, and a stream skipped wrongly is the worse fault
 }
 
 const char* sdkVersion() {

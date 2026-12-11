@@ -487,7 +487,7 @@ void MqttModule::prepare() {
 
 // A broker/port/credentials change re-homes the connection, so drop the socket and let tick1s reconnect live on the next tick. @xref{reconnect-keepalive-and-protocol-errors}
 void MqttModule::onControlChanged(const char* controlName) {
-    if (std::strcmp(controlName, "broker") == 0) prepare();
+    if (std::strcmp(controlName, "broker") == 0 && enabled()) prepare();   // a disabled module holds its settings only; enabling prepares it
     if (std::strcmp(controlName, "broker") == 0 || std::strcmp(controlName, "port") == 0 ||
         std::strcmp(controlName, "username") == 0 || std::strcmp(controlName, "password") == 0) {
         resetConnection(enabled() ? "reconnecting" : "disabled");

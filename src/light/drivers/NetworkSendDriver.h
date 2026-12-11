@@ -588,7 +588,10 @@ private:
         uint8_t waiting = 0;
         for (uint8_t d = 0; unicast && d < nDest_; d++)
             if (!dest_[d].hasAddress()) waiting++;
-        if (waiting) {
+        if (currentLimit() < 1.0f && !corrected_.data()) {
+            // The limited frame needs the corrected buffer and raw bytes would pass the budget, so frames pause until a rebuild allocates it; an error outranks every warning below.
+            setStatus("out of memory for the current-limited frame: sending paused", Severity::Error);
+        } else if (waiting) {
             mm::formatTo(statusBuf_, sizeof(statusBuf_), "%u receiver%s not resolved yet", waiting, waiting == 1 ? "" : "s");
             setStatus(statusBuf_, Severity::Warning);
         } else if (unicast && describeOffLink(statusBuf_, sizeof(statusBuf_), dest_, nDest_)) {
@@ -601,9 +604,6 @@ private:
             setStatus("multicast blocked here: use unicast", Severity::Warning);
         } else if (prepareWarn_) {
             setStatus(prepareWarn_, Severity::Warning);
-        } else if (currentLimit() < 1.0f && !corrected_.data()) {
-            // The limited frame needs the corrected buffer and raw bytes would pass the budget, so frames pause until a rebuild allocates it.
-            setStatus("out of memory for the current-limited frame: sending paused", Severity::Error);
         } else {
             // What reached the wire this second, so a rate the receiver sees can be told from one the driver sends.
             const uint32_t spacing = packetSpacing_.load(std::memory_order_relaxed);
