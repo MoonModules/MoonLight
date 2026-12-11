@@ -60,6 +60,8 @@ BOOT_CONTROLS = {
     # a viewer comparing two of them sees the effect change rather than the colors, and a take that
     # left another palette selected made the next clip open on it.
     "Drivers": {"palette": PARTY_PALETTE},
+    # User mode, index 0 (user, expert, developer): a device left in expert recorded every clip with the expert controls showing.
+    "System": {"mode": 0},
 }
 
 

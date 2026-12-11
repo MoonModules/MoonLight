@@ -1058,6 +1058,24 @@ def test_the_app_help_fits_a_glance_per_control_per_section_and_in_total():
     assert sum("guide 'Wiring'" in msg for _, msg in check_docgen._help_size(help_file)) == 2
 
 
+def test_a_control_the_page_base_declares_counts_its_guide_once_against_the_base():
+    """Every driver inherits DriverBase's controls, so their longer help is written once: it is measured once, against the base and a cap of its own, and leaves each driver's own total to its own words."""
+    import check_docgen
+    shared = " ".join(["word"] * 40)
+    own = " ".join(["word"] * 230)
+    help_file = {"catalogs": {"light/drivers.md": {"base": "DriverBase", "shared": ["maxCurrent"]}},
+                 "modules": {name: {"doc": "light/drivers.md#x", "source": f"https://x/blob/main/src/light/{name}.h", "summary": own,
+                                    "controls": {"maxCurrent": {"line": "The budget.", "more": shared}}}
+                             for name in ("DriverA", "DriverB")}}
+    assert check_docgen._help_size(help_file) == []   # 230 own words each, the 40 shared counted against the base
+    help_file["catalogs"]["light/drivers.md"]["shared"] = []
+    assert {src for src, msg in check_docgen._help_size(help_file) if "270 words > 250" in msg} == {"src/light/DriverA.h", "src/light/DriverB.h"}
+    help_file["catalogs"]["light/drivers.md"]["shared"] = ["maxCurrent"]
+    for m in help_file["modules"].values():
+        m["controls"]["maxCurrent"]["more"] = " ".join(["word"] * 130)
+    assert check_docgen._help_size(help_file) == [("DriverBase", f"app help too long: `maxCurrent`'s guide 130 words > {check_docgen.MAX_MORE_WORDS}"),
+                                                  ("DriverBase", f"app help too long: its shared controls' guides 130 words > {check_docgen.MAX_SHARED_WORDS}")]
+
 def test_a_control_is_explained_on_its_member_never_in_the_module_guide():
     import check_docgen
     help_file = {"modules": {"DemoDriver": {"source": "https://x/blob/main/src/light/DemoDriver.h", "controls": {"pins": {"line": "The pins."}},

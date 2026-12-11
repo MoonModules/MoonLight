@@ -48,7 +48,7 @@ TEST_CASE("a host name that stops resolving keeps its last known address") {
     mm::platform::setTestNowMs(0);
 }
 
-TEST_CASE("a host name that never resolves stays waiting, and costs no lookup until it is due") {
+TEST_CASE("a host name that never resolves answers unresolved after its first lookup, and costs no lookup until it is due") {
     const mm::NameResolver::LookupForTest resolver(&fakeResolve);
     mm::platform::setTestNowMs(1000);
     uint8_t ip[4] = {};
@@ -57,7 +57,7 @@ TEST_CASE("a host name that never resolves stays waiting, and costs no lookup un
     mm::NameResolver::passForTest();
     mm::NameResolver::passForTest();   // too soon to retry
     CHECK(gCalls == 1);
-    CHECK(mm::NameResolver::lookup("nowhere.lan", ip) == mm::NameResolver::State::Waiting);
+    CHECK(mm::NameResolver::lookup("nowhere.lan", ip) == mm::NameResolver::State::Unresolved);
     mm::platform::setTestNowMs(0);
 }
 

@@ -4154,7 +4154,8 @@
      "line": "The supply's rating less the board's own draw, in mA, per output; 0 for no limit."
     },
     "lightCurrent": {
-     "line": "One light at full white in mA: 60 is a WS2812B's 3 × 20; higher acts sooner."
+     "line": "One light at full white in mA; higher acts sooner.",
+     "more": "A WS2812 measures 42 mA, under the datasheet's 3 × 20 mA; lower it for small LEDs such as 2020s."
     },
     "whiteMode": {
      "line": "How the white channel is derived, shown when the profile carries one."
@@ -4620,7 +4621,8 @@
      "line": "The supply's rating less the board's own draw, in mA, per output; 0 for no limit."
     },
     "lightCurrent": {
-     "line": "One light at full white in mA: 60 is a WS2812B's 3 × 20; higher acts sooner."
+     "line": "One light at full white in mA; higher acts sooner.",
+     "more": "A WS2812 measures 42 mA, under the datasheet's 3 × 20 mA; lower it for small LEDs such as 2020s."
     },
     "whiteMode": {
      "line": "How the white channel is derived, shown when the profile carries one."
@@ -4683,7 +4685,8 @@
      "line": "The supply's rating less the board's own draw, in mA, per output; 0 for no limit."
     },
     "lightCurrent": {
-     "line": "One light at full white in mA: 60 is a WS2812B's 3 × 20; higher acts sooner."
+     "line": "One light at full white in mA; higher acts sooner.",
+     "more": "A WS2812 measures 42 mA, under the datasheet's 3 × 20 mA; lower it for small LEDs such as 2020s."
     },
     "whiteMode": {
      "line": "How the white channel is derived, shown when the profile carries one."
@@ -4770,7 +4773,8 @@
      "line": "The supply's rating less the board's own draw, in mA, per output; 0 for no limit."
     },
     "lightCurrent": {
-     "line": "One light at full white in mA: 60 is a WS2812B's 3 × 20; higher acts sooner."
+     "line": "One light at full white in mA; higher acts sooner.",
+     "more": "A WS2812 measures 42 mA, under the datasheet's 3 × 20 mA; lower it for small LEDs such as 2020s."
     },
     "whiteMode": {
      "line": "How the white channel is derived, shown when the profile carries one."
@@ -4889,7 +4893,8 @@
      "line": "The supply's rating less the board's own draw, in mA, per output; 0 for no limit."
     },
     "lightCurrent": {
-     "line": "One light at full white in mA: 60 is a WS2812B's 3 × 20; higher acts sooner."
+     "line": "One light at full white in mA; higher acts sooner.",
+     "more": "A WS2812 measures 42 mA, under the datasheet's 3 × 20 mA; lower it for small LEDs such as 2020s."
     },
     "whiteMode": {
      "line": "How the white channel is derived, shown when the profile carries one."
@@ -6051,7 +6056,7 @@
    "controls": {
     "broker": {
      "line": "The broker's hostname or IP address.",
-     "more": "A hostname such as `homeassistant.lan` is resolved through DNS. On a laptop broker use its LAN address."
+     "more": "A hostname such as `homeassistant.local` or `homeassistant.lan` is looked up in the background, the status reading `looking up` until it answers and `not found` while no lookup finds it. On a laptop broker use its LAN address."
     },
     "port": {
      "line": "The broker's TCP port."
@@ -6239,6 +6244,9 @@
        "url": "https://moonmodules.org/MoonLight/reference/tests.html#firmwareupdatemodule:live:scenario_Firmware_MoonBase_joins_the_apps_network"
       }
      ]
+    },
+    "routedReceivers": {
+     "line": "Streams also reach receivers behind a gateway: a VPN peer, a bridged container."
     }
    },
    "role": "generic",
@@ -6490,6 +6498,13 @@
      "video": "https://moonmodules.org/MoonLight/assets/moontube/05-layouts.webm",
      "caption": "Layouts: a grid, a ring, a spiral, a cube, tubes, and two written in MoonLive."
     }
+   ],
+   "shared": [
+    "positionX",
+    "positionY",
+    "positionZ",
+    "rotate",
+    "mirror"
    ]
   },
   "light/effects.md": {
@@ -6512,6 +6527,17 @@
      "video": "https://moonmodules.org/MoonLight/assets/moontube/07-drivers-esp32.webm",
      "caption": "Drivers on a device: RMT and parallel LED pins, HUB75, panel cards, and the network senders."
     }
+   ],
+   "shared": [
+    "localBrightness",
+    "curve",
+    "fixture",
+    "maxCurrent",
+    "lightCurrent",
+    "whiteMode",
+    "maxWhite",
+    "start",
+    "count"
    ]
   },
   "light/supporting.md": {

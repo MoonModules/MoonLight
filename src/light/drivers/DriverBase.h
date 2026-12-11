@@ -123,14 +123,19 @@ public:
     bool budgetsCurrent() const;
     /// The share of its lights lit at once at full white: 1 for a strip, while a HUB75 panel lights one row in its scan.
     virtual float load() const { return 1.0f; }
-    /// One light's draw while black, in mA, which the budget pays before any light: FastLED's power model counts 1 mA as an addressable LED's dark draw.
+    /// One light's draw while black, in mA, which the budget pays before any light: an addressable LED draws about 1 mA dark.
     virtual uint16_t idleCurrent() const { return 1; }
-    /// Recompute the current limit for `lights`, the count the driver's prepare resolved, from the budget and the light's current: settings rather than a per-frame estimate, so the brightness table carries it and every frame dims alike.
+    /// Recompute the current limit for `lights`, the count the driver's prepare resolved, from the budget and the light's current: settings rather than a per-frame estimate, so the brightness table carries the ceiling and every frame holds it alike.
     void applyCurrentLimit(nrOfLightsType lights);
     /// How many lights of the window are lit: every one unless the budget carries fewer at the floor; a driver sends black past it.
     nrOfLightsType litLights() const MM_NONBLOCKING { return litLights_; }
     /// The share of full white the limit allows, 1 when the budget carries every light at full white.
     float currentLimit() const { return limit_; }
+    /// The highest brightness whose full white the current limit allows, where brightness stops rising: on-time is linear in light, so a driver that dims by time stops at the limit's share of 255, and a table where its curve reaches the limit.
+    uint8_t brightnessCeiling() const MM_NONBLOCKING {
+        if (limit_ >= 1.0f) return 255;
+        return dimsByTime() ? static_cast<uint8_t>(std::max(1.0f, 255.0f * limit_)) : correction_.brightnessCeiling();
+    }
     /// The lowest share of full white the limit goes to, keeping about 25 levels in an 8-bit table; a smaller budget lights fewer lights instead.
     static constexpr float kLimitFloor = 0.1f;
 
@@ -307,13 +312,16 @@ protected:
 
     /// The supply's rating less the board's own draw, in mA, per output; 0 for no limit.
     int32_t maxCurrent_ = 2000;
-    /// One light at full white in mA: 60 is a WS2812B's 3 × 20; higher acts sooner.
-    uint16_t lightCurrent_ = 60;
+    /// One light at full white in mA; higher acts sooner.
+    /// @guide A WS2812 measures 42 mA, under the datasheet's 3 × 20 mA; lower it for small LEDs such as 2020s.
+    uint16_t lightCurrent_ = 42;
     /// The share of full white the limit allows, in percent, shown on the card.
     int8_t maxWhite_ = 100;
 
-    /// Show the driver's healthy `line`: the current limit's warning or error takes its place when the budget lights fewer lights, and while it only dims, the line ends with the cap.
+    /// Show the driver's healthy `line`: the current limit's warning or error takes its place when the budget lights fewer lights, and while only the ceiling holds brightness, the line ends with it.
     void showStatusLine(const char* line) MM_NONBLOCKING;
+    /// Compose the driving line again with the ceiling a curve change moved, for the drivers that show it only at a build; the others re-show theirs every second.
+    void recomposeDrivingLine();
 
 private:
     bool claimRefused_ = false;                    ///< the last claim was refused while siblings held what it asked for
@@ -323,13 +331,16 @@ private:
     /// Add the two window controls, which defineControls places after the correction block.
     void addWindowControls();
 
+    /// The level the global brightness and this driver's own make together.
+    uint8_t levelFor(uint8_t globalBrightness) const MM_NONBLOCKING { return static_cast<uint8_t>((globalBrightness * localBrightness_) / 255); }
     /// Take the global level, remembered for self-triggered rebuilds, and answer the level the table bakes.
     uint8_t adoptBrightness(uint8_t globalBrightness) MM_NONBLOCKING {
         lastGlobalBrightness_ = globalBrightness;
-        effectiveBrightness_ = static_cast<uint8_t>((globalBrightness * localBrightness_) / 255);
-        // A driver that dims by on-time keeps full values in its table, so the colors keep every level, and takes the current limit in its time, a lit level staying at 1 or more.
-        if (dimsByTime() && effectiveBrightness_) effectiveBrightness_ = static_cast<uint8_t>(std::max(1.0f, effectiveBrightness_ * limit_ + 0.5f));
-        return dimsByTime() ? 255 : effectiveBrightness_;
+        // A driver that dims by on-time keeps full values in its table, so the colors keep every level, and holds its time under the current limit's ceiling.
+        const bool byTime = dimsByTime();
+        const uint8_t level = levelFor(globalBrightness);
+        effectiveBrightness_ = byTime ? std::min(level, brightnessCeiling()) : level;   // one store, since the encode task reads it
+        return byTime ? 255 : level;
     }
     /// Why the budget lights fewer lights than the window holds.
     enum class LimitVerdict : uint8_t {
@@ -352,6 +363,7 @@ private:
     char* limitLine() { return lines_ ? lines_.data() + kFailBufLen : nullptr; }
     LimitVerdict limitVerdict_ = LimitVerdict::None;
     nrOfLightsType litLights_ = static_cast<nrOfLightsType>(~nrOfLightsType{0});   ///< every light until a budget says otherwise
+    const char* composedFrom_ = nullptr;   ///< the driver's line the status last composed with the ceiling
     float limit_ = 1.0f;   ///< the share of full white the limit allows
     nrOfLightsType limitLights_ = 0;   ///< the lights the limit was last applied for, which a fixture change re-applies it to
     bool budgeted_ = true;   ///< whether the fixture was budgeted when the limit was last applied

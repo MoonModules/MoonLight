@@ -17,7 +17,7 @@ namespace mm {
 
 /// A cache that answers a name's last known address at once, while one low-priority task looks names up.
 ///
-/// The asking side runs on the render thread and only reads the cache, since a lookup there stalls a frame; a new name answers `Waiting`, a failing one `Stale`.
+/// The asking side runs on the render thread and only reads the cache, since a lookup there stalls a frame; a new name answers `Waiting`, one no lookup has found `Unresolved`, one that stopped resolving `Stale`.
 ///
 /// A board with no worker task looks names up from the asking side instead, one non-blocking step per ask.
 class NameResolver {
@@ -26,6 +26,7 @@ public:
     enum class State : uint8_t {
         Busy,       ///< the lookup task held the cache this instant; keep what you had
         Waiting,    ///< no address yet, the first lookup pending
+        Unresolved, ///< no address, every lookup so far having failed; the task keeps retrying
         Resolved,   ///< the address, confirmed by the latest lookup
         Stale,      ///< the last known address, the latest lookup having failed
         Full,       ///< every slot holds a name asked for recently
@@ -82,7 +83,7 @@ public:
             if (!slot.name[0] || now - slot.askedMs > kForgetMs) { if (!free) free = &slot; continue; }
             if (std::strcmp(slot.name, name) != 0) continue;
             slot.askedMs = now;
-            if (!slot.known) return State::Waiting;
+            if (!slot.known) return slot.looked ? State::Unresolved : State::Waiting;
             std::memcpy(ip, slot.ip, 4);
             return slot.stale ? State::Stale : State::Resolved;
         }
@@ -258,12 +259,13 @@ inline uint8_t resolveAt(const char* text, const Receiver* last, uint8_t lastCou
 
 }  // namespace detail
 
-/// Resolve a receivers text into `list`, each name at its latest address and a group's name as its members, a busy resolver keeping a name's last address; returns how many the bound left out.
+/// Resolve a receivers text into `list`, each name at its latest address and a group's name as its members, a busy resolver keeping a name's last address, and mark which are on-link; returns how many the bound left out.
 inline uint8_t resolveReceivers(const char* text, Receiver* list, uint8_t& n) {
     Receiver now[kMaxReceivers];
     uint8_t m = 0, left = 0;
     if (parseReceiverList(text, now, kMaxReceivers, m)) { n = 0; return 0; }
     for (uint8_t i = 0; i < m;) i = detail::resolveAt(text, list, n, now, m, i, left);
+    for (uint8_t i = 0; i < m; i++) now[i].onLink = !now[i].hasAddress() || platform::netOnLink(now[i].ip);
     std::memcpy(list, now, sizeof(Receiver) * m);
     n = m;
     return left;

@@ -42,6 +42,7 @@ struct Receiver {
     uint8_t nameAt = 0;    ///< where the name starts in the list's text
     uint8_t nameLen = 0;   ///< the name's length, 0 for a literal address
     bool    member = false;   ///< one of a device group's members, which a group's name in the list expanded to
+    bool    onLink = true;    ///< on a network this device holds, as resolveReceivers last checked: a stream skips one that is not
     /// Whether this receiver is a name to resolve.
     bool isName() const { return nameLen != 0; }
     /// Whether this receiver has an address to send to.

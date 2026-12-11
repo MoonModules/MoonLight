@@ -33,8 +33,11 @@ namespace mm {
 /// **References.** FPP's ColorLight-5a-75.cpp and Harald Kubota's 5A-75B write-up agree on this layout, but print the MAC pair the other way round. The cards filter on destination `11:22:33:44:55:66` and source `22:22:33:44:55:66`.
 class PanelCardDriver : public DriverBase {
 public:
-    /// Default to the RGB profile, as the network sinks do, rather than the strips' GRB.
-    PanelCardDriver() { setDefaultFixtureName("RGB"); }
+    /// Default to the RGB profile, as the network sinks do, rather than the strips' GRB, and to no current budget: the panels take their own supply.
+    PanelCardDriver() {
+        setDefaultFixtureName("RGB");
+        maxCurrent_ = 0;
+    }
 
     /// The card's own gain, held at full so it does not compound our own brightness.
     static constexpr uint8_t kCardGain = 0xFF;

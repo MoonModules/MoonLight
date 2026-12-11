@@ -654,6 +654,40 @@ TEST_CASE("AudioService Local+send: turning send off clears the sending status")
     a.release();
 }
 
+// Every message the sync puts on the line goes when it idles, a refused receiver list too.
+TEST_CASE("AudioService Local+send: turning send off clears a refused receiver list") {
+    FrozenClock clk(1);
+    AudioService a;
+    a.mode = AudioService::kLocalMode;
+    a.send = true;
+    a.addressing = AudioService::kAddressUnicast;
+    std::snprintf(a.receivers, sizeof(a.receivers), "%s", "1.2.3");
+    a.syncPort = kTestSyncPort;
+    a.applyState();
+    a.tick();
+    REQUIRE(std::strcmp(a.syncStatusForTest(), "invalid receiver list") == 0);
+    a.send = false;
+    a.applyState();
+    CHECK(std::strstr(a.syncStatusForTest(), "invalid receiver list") == nullptr);   // read before tick1s, whose mic retry rewrites the status
+    a.release();
+}
+
+// The sync clears only its own message: one its owner wrote after it stays when the sync idles.
+TEST_CASE("audio sync idling clears its own status and keeps the owner's") {
+    MoonModule owner;
+    AudioSync sync(owner);
+    sync.reset(AudioSync::kSend);
+    REQUIRE(std::strcmp(owner.status(), "send: waiting for network") == 0);
+    sync.reset(AudioSync::kNone);
+    CHECK(owner.status() == nullptr);
+
+    sync.reset(AudioSync::kSend);
+    owner.setStatus("mic: owner's message", MoonModule::Severity::Warning);
+    sync.reset(AudioSync::kNone);
+    CHECK(std::strcmp(owner.status(), "mic: owner's message") == 0);
+    sync.close();
+}
+
 // A MoonModules-format sender that leaves out the smoothed bands gets them smoothed here, as a WLED one does, so the bars rise rather than read zero.
 TEST_CASE("AudioService Receive: a MoonModules packet without the smoothed bands is smoothed here") {
     FrozenClock clk(1);

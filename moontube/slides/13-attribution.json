@@ -115,7 +115,7 @@
           "clockless drivers, and ESPLiveScript"
         ]
       ],
-      "say": "Before the clips, the part that matters most. None of this was invented here. MoonLight is built on the work of the people on this slide, some of whom we learned from and some of whom we worked with directly: the WLED and FastLED communities, the driver authors who worked out how to clock thousands of lights from one chip, and the artists whose shader and effect vocabulary the whole LED world now speaks. Every one of them is credited in the source file that carries their idea, next to the code it shaped. Take a moment if you want to read it."
+      "say": "Here they are, the part that matters most. None of this was invented here. MoonLight is built on the work of the people on this slide, some of whom we learned from and some of whom we worked with directly: the WLED and FastLED communities, the driver authors who worked out how to clock thousands of lights from one chip, and the artists whose shader and effect vocabulary the whole LED world now speaks. Every one of them is credited in the source file that carries their idea, next to the code it shaped. Take a moment if you want to read it."
     },
     {
       "kicker": "Standing on shoulders",

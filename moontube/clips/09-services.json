@@ -21,25 +21,25 @@
       "title": "Services",
       "description": "Everything that drives a control",
       "caption": "Services. Everything that drives a control.",
-      "seconds": 4.7
+      "seconds": 4.8
     },
     {
       "action": "open_card",
       "module": "Services",
       "caption": "Services are the inputs and the sources. An effect decides what the lights show, and a service is whatever reaches in from outside and changes it, or feeds it.",
-      "speech": 12.7
+      "speech": 12.9
     },
     {
       "action": "open_card",
       "module": "Audio",
-      "caption": "Audio is here at boot, and it is the one you have already seen working: it acquires a source and publishes a level, sixteen bands and a peak, which every audio effect reads.",
-      "speech": 13.0
+      "caption": "Audio is here at boot, and it is the one you have already seen working: it acquires a source and publishes a level, the third octave bands, the drum hits, the notes and the beat, which every audio effect reads.",
+      "speech": 16.0
     },
     {
       "action": "open_card",
       "module": "Audio",
       "caption": "It starts out synthesized on every device, so the audio effects react before anything is wired. Switch it to local audio and it reads the microphone or the line in on the board.",
-      "speech": 14.4
+      "speech": 14.0
     },
     {
       "action": "add_module",
@@ -47,7 +47,7 @@
       "type": "ButtonService",
       "as": "button",
       "caption": "Button is the physical twin of a click in this interface. A list of push buttons, each on its own pin, each pointed at a surface control: a switch, an encoder, a fader or a pad.",
-      "speech": 18.2
+      "speech": 16.1
     },
     {
       "action": "open_card",
@@ -59,13 +59,13 @@
       "action": "click",
       "selector": "[data-module=\"Button\"] .list-add-btn",
       "caption": "So you add one. Press plus, and there is the row: a pin to read, a live pressed readout, and a surface control to drive when it closes.",
-      "speech": 11.5
+      "speech": 11.4
     },
     {
       "action": "delete_module",
       "module": "{button}",
       "caption": "Out again, because the next one is the same idea with a value instead of an event.",
-      "speech": 6.4
+      "speech": 6.8
     },
     {
       "action": "add_module",
@@ -73,25 +73,25 @@
       "type": "AnalogService",
       "as": "analog",
       "caption": "Analog reads a voltage rather than a contact, so a potentiometer or a pedal drives a fader or an encoder continuously instead of switching it.",
-      "speech": 11.0
+      "speech": 10.9
     },
     {
       "action": "open_card",
       "module": "{analog}",
       "caption": "Same shape: press plus for a row, and this one reads a pin rather than watching it.",
-      "speech": 6.8
+      "speech": 7.0
     },
     {
       "action": "click",
       "selector": "[data-module=\"Analog\"] .list-add-btn",
       "caption": "A potentiometer or a sensor on that pin now drives that surface control continuously, instead of switching it on and off.",
-      "speech": 9.7
+      "speech": 11.8
     },
     {
       "action": "delete_module",
       "module": "{analog}",
       "caption": "And away.",
-      "speech": 2.1
+      "speech": 2.2
     },
     {
       "action": "add_module",
@@ -99,7 +99,7 @@
       "type": "InfraredService",
       "as": "ir",
       "caption": "Infrared decodes a remote, and it ships with no codes at all: no firmware can carry a table for every handset in the world.",
-      "speech": 9.6
+      "speech": 9.8
     },
     {
       "action": "open_card",
@@ -111,13 +111,13 @@
       "action": "click",
       "selector": "[data-module=\"Infrared\"] .list-add-btn",
       "caption": "Add one, and it starts out bound to nothing: no pin to guess, no code to assume.",
-      "speech": 9.1
+      "speech": 7.5
     },
     {
       "action": "open_card",
       "module": "{ir}",
       "caption": "Then press learn, and the row waits. The next code the receiver decodes binds to it, so you point the handset, press the key you want, and that key is yours.",
-      "speech": 15.4
+      "speech": 12.8
     },
     {
       "action": "delete_module",
@@ -131,13 +131,13 @@
       "type": "MidiService",
       "as": "midi",
       "caption": "Two more inputs arrive through the browser. A MIDI desk, a Mackie or an Akai, plugs into this computer, into the device itself, or speaks RTP MIDI over the network, and its faders and knobs land on the same control surface.",
-      "speech": 18.6
+      "speech": 18.4
     },
     {
       "action": "delete_module",
       "module": "{midi}",
       "caption": "And away, because a game pad is the same idea.",
-      "speech": 4.9
+      "speech": 5.6
     },
     {
       "action": "add_module",
@@ -145,13 +145,13 @@
       "type": "GamepadService",
       "as": "pad",
       "caption": "A game pad, over USB or Bluetooth, drives the surface the same way: its sticks and buttons go through the same rows every input service uses.",
-      "speech": 13.9
+      "speech": 14.3
     },
     {
       "action": "delete_module",
       "module": "{pad}",
       "caption": "Out again, and on to the scripted one.",
-      "speech": 4.1
+      "speech": 4.0
     },
     {
       "action": "add_module",
@@ -159,7 +159,7 @@
       "type": "MoonLiveService",
       "as": "live",
       "caption": "MoonLive service: the input twin of a scripted effect. Instead of rows it takes a script, which can hold state and decide between outcomes. It can also read JSON from the internet, a weather report or a score, and build its look from that.",
-      "speech": 18.6
+      "speech": 18.8
     },
     {
       "action": "pick_file",
@@ -167,31 +167,31 @@
       "control": "script",
       "value": "sweep.mls",
       "caption": "This one sweeps four faders on a slow triangle, two of them inverted. It compiles on the device the moment it is chosen.",
-      "speech": 10.5
+      "speech": 9.9
     },
     {
       "action": "open_card",
       "module": "Control",
       "caption": "The script is driving the faders, and they are further down this card.",
-      "speech": 6.0
+      "speech": 5.7
     },
     {
       "action": "scroll_to",
       "selector": "[data-module=\"Control\"] .control-row[data-key=\"fader5\"]",
       "caption": "There they are, five to eight, sweeping. Nothing is wired to this computer: the script is moving them, and anything bound to them follows.",
-      "speech": 11.0
+      "speech": 10.9
     },
     {
       "action": "open_card",
       "module": "Services",
       "caption": "Back to the service itself, which is a tab inside Services.",
-      "speech": 5.8
+      "speech": 5.9
     },
     {
       "action": "open_card",
       "module": "{live}",
       "caption": "The script's own controls appear on its card, because it declared them. Its speed is a slider here rather than a number buried in the file.",
-      "speech": 10.9
+      "speech": 10.6
     },
     {
       "action": "pick_file",
@@ -199,7 +199,7 @@
       "control": "script",
       "value": "button.mls",
       "caption": "A different script, and the service is a different thing: this one watches a pin and flips a switch when it changes, which is the button service written out by hand.",
-      "speech": 11.7
+      "speech": 11.8
     },
     {
       "action": "pick_file",
@@ -207,21 +207,21 @@
       "control": "script",
       "value": "power.mls",
       "caption": "And this one reads supply voltage and current from two analog pins, into readouts you can watch. A condition in the middle, which no list of mappings could express.",
-      "speech": 13.2
+      "speech": 13.4
     },
     {
       "action": "open_card",
       "module": "Services",
       "caption": "Back to the service, for the one that makes the case.",
-      "speech": 4.8
+      "speech": 4.9
     },
     {
       "action": "pick_file",
       "module": "{live}",
       "control": "script",
       "value": "chase.mls",
-      "caption": "And the last one is the point of the whole thing: a loop and a condition. This lights one fader at a time and steps on the beat.",
-      "speech": 12.2
+      "caption": "And the last one is the point of the whole thing: a loop and a condition. This lights one fader at a time and steps at its own tempo.",
+      "speech": 10.3
     },
     {
       "action": "open_card",
@@ -233,13 +233,13 @@
       "action": "scroll_to",
       "selector": "[data-module=\"Control\"] .control-row[data-key=\"fader5\"]",
       "caption": "There it goes, one at a time. The script holds which step it is on between frames, and an if decides which fader that means: a row in a table has nowhere to keep either.",
-      "speech": 13.7
+      "speech": 13.3
     },
     {
       "action": "open_card",
       "module": "Services",
       "caption": "Compiled services for the common shapes, a button, a pedal, a remote, a game pad, a MIDI desk and O S C, and a scripted one for everything else: the same split as the layouts, and the same reason for it.",
-      "speech": 15.6
+      "speech": 15.9
     }
   ]
 }

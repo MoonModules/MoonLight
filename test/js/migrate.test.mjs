@@ -39,7 +39,7 @@ test("Network's Ethernet controls move onto its Ethernet child, which starts wit
     assert.equal(net.Ethernet.ipSettings, 1);
     assert.equal(net.Ethernet.ip, "192.168.1.9");
     assert.equal(net.addressing, undefined);
-    assert.equal(net.mDNS, true);
+    assert.equal(net.mDNS, undefined);   // retired: mDNS is always on
     assert.ok(report.some(r => r.detail.includes("moved to EthernetModule")));
     // A backup without a network keeps no empty WiFi row, and says what its network keys came to.
     assert.equal(net.WiFi, undefined);
@@ -51,7 +51,7 @@ test("Network's Ethernet controls move onto its Ethernet child, which starts wit
     assert.equal(kids(w, "EthernetModule").length, 0);
     // A backup without Ethernet settings keeps its controls and gains no child.
     const plain = applyMigrations({ "/.config/NetworkModule.json": JSON.stringify({ enabled: true, mDNS: false }) }, NETWORK_LIVE);
-    assert.deepEqual(docOf(plain.files, "/.config/NetworkModule.json"), { Network: { "$patch": "replace", enabled: true, mDNS: false } });
+    assert.deepEqual(docOf(plain.files, "/.config/NetworkModule.json"), { Network: { "$patch": "replace", enabled: true } });
 });
 
 test("Network's one WiFi network becomes the first known network of its WiFi child", () => {
@@ -67,7 +67,7 @@ test("Network's one WiFi network becomes the first known network of its WiFi chi
     assert.equal(net.WiFi.txPowerSetting, 8);
     assert.equal(net.ssid, undefined);
     assert.equal(net.password, undefined);
-    assert.equal(net.mDNS, true);
+    assert.equal(net.mDNS, undefined);   // retired: mDNS is always on
 });
 
 test("a driver's preset control migrates to fixture with its value", () => {
@@ -536,6 +536,38 @@ test("a saved MIDI service's host restores as its participant", () => {
     const M = JSON.parse(files["/.config/Services.json"]).Services.M;
     assert.equal(M.participant, "MM-MIDI-rtp.local");
     assert.ok(!("host" in M));
+});
+
+test("a v7 Network card's mDNS switch restores as retired, mDNS being always on", () => {
+    const path = "/.config/NetworkModule.json";
+    const { files, report } = applyMigrations({ [path]: JSON.stringify({ mDNS: false, enabled: true }) }, []);
+    assert.ok(!("mDNS" in docOf(files, path).Network));
+    assert.ok(report.some(r => r.kind === "retired" && r.where.includes("mDNS") && r.detail.includes("always on")));
+});
+
+test("a v7 System card's Tasks child restores as retired, its band living in MoonShine, and the rest of System stays", () => {
+    const doc = { System: { type: "SystemModule", mode: 2, Tasks: { type: "TasksModule", enabled: true } } };
+    const { files, report } = applyMigrations({ "/.config/SystemModule.json": JSON.stringify(doc) }, []);
+    const System = JSON.parse(files["/.config/SystemModule.json"]).System;
+    assert.ok(!("Tasks" in System));
+    assert.equal(System.mode, 2);
+    assert.ok(report.some(r => r.kind === "retired" && r.where.endsWith("System.Tasks") && r.detail.includes("MoonShine")));
+    // A flat v7 file drops the child's keys the same way, reported once at its type.
+    const flat = { enabled: true, mode: 2, "0.type": "TasksModule", "0.enabled": true, "1.type": "FilesModule", "1.enabled": true };
+    const old = applyMigrations({ "/.config/SystemModule.json": JSON.stringify(flat) }, []);
+    const restored = JSON.stringify(JSON.parse(old.files["/.config/SystemModule.json"]));
+    assert.ok(!restored.includes("TasksModule"));
+    assert.ok(restored.includes("FilesModule"));   // the child after the gap the retired one left
+    assert.equal(old.report.filter(r => r.kind === "retired" && r.detail.includes("MoonShine")).length, 1);
+});
+
+test("a saved name that matches an Object prototype key is a name like any other", () => {
+    const doc = { Drivers: { X: { type: "constructor", toString: 3, enabled: true } } };
+    const { files, report } = applyMigrations({ "/.config/Drivers.json": JSON.stringify(doc) }, []);
+    const X = JSON.parse(files["/.config/Drivers.json"]).Drivers.X;
+    assert.equal(X.type, "constructor");
+    assert.equal(X.toString, 3);
+    assert.equal(report.length, 0);
 });
 
 test("Hub75Driver retires rows/cols/panelsPerLane and renames scanRate to scan with review", () => {

@@ -2,13 +2,13 @@
   "name": "16-restore-a-backup",
   "description": "A backup from before config files were state documents, restored through the File Manager's Restore",
   "speed": 1.7,
-  "voice": "prudence",
+  "voice": "spike",
   "steps": [
     {
       "action": "open_card",
       "module": "File Manager",
       "caption": "A backup carries every setting, and Restore puts them back, on this device or another.",
-      "speech": 7.1
+      "speech": 7.5
     },
     {
       "action": "upload_file",
@@ -16,26 +16,26 @@
       "file": "test/fixtures/backup-flat-2026-09-30.json",
       "caption": "Restore asks twice, so a click cannot overwrite anything by accident. This backup was made in September, before the config files changed shape.",
       "presses": 2,
-      "speech": 12.3
+      "speech": 11.8
     },
     {
       "action": "click",
       "selector": ".fw-overlay-box button:has-text('restore')",
       "caption": "Then it asks what the backup is for. Restore puts this device back as it was; Clone makes it another device like the backup, keeping its own name and network.",
-      "speech": 13.3
+      "speech": 12.8
     },
     {
       "action": "wait_for",
       "selector": ".fw-overlay-box h2",
       "text": "Restore complete",
       "caption": "The report lists what was renamed on the way, and anything that did not carry over.",
-      "speech": 6.7
+      "speech": 6.3
     },
     {
       "action": "click",
       "selector": ".fw-overlay-box button:has-text('close')",
       "caption": "Close the report, and look at the cards.",
-      "speech": 4.3
+      "speech": 3.8
     },
     {
       "action": "open_card",
@@ -46,7 +46,7 @@
         "control": "speed",
         "value": 30
       },
-      "speech": 6.4
+      "speech": 6.3
     },
     {
       "action": "open_card",
@@ -57,7 +57,7 @@
         "control": "brightness",
         "value": 46
       },
-      "speech": 3.7
+      "speech": 3.3
     }
   ]
 }

@@ -183,7 +183,7 @@ TEST_CASE("HttpServer: a page load past the send slots gets every file whole or 
     // Each connects and sends its request at once, as a browser's burst does; a tick between them keeps the listen backlog from filling.
     const char* req = "GET /app.js HTTP/1.1\r\nHost: test\r\n\r\n";
     for (auto& c : clients) {
-        REQUIRE(c.connectStart("127.0.0.1", kTestPort));
+        REQUIRE(c.connectStart(kLoopback, kTestPort));
         CR r = CR::Pending;
         for (int i = 0; i < 500 && r == CR::Pending; i++) {
             r = c.connectPoll();

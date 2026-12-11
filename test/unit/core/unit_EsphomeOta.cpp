@@ -96,13 +96,12 @@ TEST_CASE("a byte while the client's own bytes are still going out ends the upda
 
 TEST_CASE("the relay's query takes a whole dotted-quad host and a whole 32-digit lowercase MD5, and refuses anything else") {
     using mm::esphomeota::parseRelayQuery;
-    char host[16], md5[33];
+    char md5[33];
     uint8_t ip[4];
-    REQUIRE(parseRelayQuery("host=192.168.1.227&md5=0123456789abcdef0123456789abcdef", host, ip, md5));
-    CHECK(std::string(host) == "192.168.1.227");
-    CHECK(ip[3] == 227);
+    REQUIRE(parseRelayQuery("host=192.168.1.227&md5=0123456789abcdef0123456789abcdef", ip, md5));
+    CHECK((ip[0] == 192 && ip[1] == 168 && ip[2] == 1 && ip[3] == 227));
     CHECK(std::string(md5) == kMd5);
-    CHECK(parseRelayQuery("md5=0123456789abcdef0123456789abcdef&host=10.0.0.1", host, ip, md5));   // either order
+    CHECK(parseRelayQuery("md5=0123456789abcdef0123456789abcdef&host=10.0.0.1", ip, md5));   // either order
     const char* refused[] = {
         "",                                                                   // nothing
         "host=192.168.1.227",                                                 // no MD5
@@ -117,5 +116,5 @@ TEST_CASE("the relay's query takes a whole dotted-quad host and a whole 32-digit
         "host=192.168.1.227&md5=0123456789abcdef0123456789abcdef0",           // 33 digits
         "host=192.168.1.227&md5=0123456789abcdef0123456789abcdef%00",         // trailing bytes
     };
-    for (const char* q : refused) CHECK_MESSAGE(!parseRelayQuery(q, host, ip, md5), q);
+    for (const char* q : refused) CHECK_MESSAGE(!parseRelayQuery(q, ip, md5), q);
 }

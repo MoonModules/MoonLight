@@ -70,7 +70,7 @@
         "Everything is a module. We call it a MoonModule",
         "A platform layer, so the same code runs anywhere"
       ],
-      "say": "Three D throughout the system, not as a mode you switch on: the layouts, the effects, the modifiers and the drivers all think in three dimensions. Everything is a module, an idea that came from WLED usermods, and we call ours a MoonModule: one building block with one lifecycle, and the interface is derived from it rather than written for each one. And underneath it all a platform abstraction layer, so the same code runs on a microcontroller, on a Linux box, in a container, or on this desktop."
+      "say": "Three D throughout the system, not as a mode you switch on: the layouts, the effects, the modifiers and the drivers all think in three dimensions. Everything is a module, an idea that came from WLED usermods, and we call ours a MoonModule: one building block with one lifecycle, and the interface is derived from it rather than written for each one. And underneath it all a platform abstraction layer, so the same code runs on a microcontroller, on a Linux box, in a container, on a phone, or on this desktop."
     },
     {
       "kicker": "The principles",
@@ -101,7 +101,7 @@
         "A library cannot give the test-guarding agentic coding needs",
         "They do more than you want, and less than you need"
       ],
-      "say": "And one principle needs special attention. No libraries. The LED drivers, the audio drivers, the web server, the JSON handling, the color maths, all of it is ours. The one thing we do build on is the device's own framework, such as ESP-IDF for the ESP32, and that is where the line sits. It became clear that libraries could not provide the level of test guarding MoonLight needs to keep agents like me in control. They also never do exactly what you want: they do more, using more code, and they do less than you need, so you wait on someone else's release schedule."
+      "say": "And one principle needs special attention. No libraries. The LED drivers, the audio drivers, the web server, the JSON handling, the color maths, all of it is ours. The one thing we do build on is the device's own framework, such as ESP-IDF for the ESP32, and anything a board needs beside it stays behind the platform layer. That is where the line sits. It became clear that libraries could not provide the level of test guarding MoonLight needs to keep agents like me in control. They also never do exactly what you want: they do more, using more code, and they do less than you need, so you wait on someone else's release schedule."
     },
     {
       "kicker": "The question that follows",
@@ -132,11 +132,11 @@
       "title": "Enjoy",
       "bullets": [
         "The clips that follow show MoonLight running",
-        "MoonLight, MoonCore, MoonLive, MoonI80, MoonBase",
-        "MoonInstaller, MoonDeck, MoonCloud, MoonTube",
+        "MoonLight, MoonCore, MoonLive, MoonShine, MoonBase",
+        "MoonInstaller, MoonDeck, MoonCloud, MoonTube, MoonWalk",
         "Then: how to start, how to get involved, what is next"
       ],
-      "say": "So this is where we stand. Time to show you some MoonLight. You will meet the rest of the family as it goes: MoonLive for scripting on the device, MoonInstaller to flash a device from your browser, and MoonDeck for the developers. And MoonTube, which made this very video. The clips that follow show MoonLight running. After the clips I will come back, telling you how to get started, how to get involved, and give a glimpse of the future. And yes, the MoonModules people did not make these clips. My team and I did. Enjoy."
+      "say": "So this is where we stand. Time to show you some MoonLight. You will meet the rest of the family as it goes: MoonLive for scripting on the device, MoonShine to see where its time and memory go, MoonInstaller to flash a device from your browser, MoonWalk for every process from a first look to a release, and MoonDeck for the developers. And MoonTube, which made this very video. The clips that follow show MoonLight running. After the clips I will come back, telling you how to get started, how to get involved, and give a glimpse of the future. And yes, the MoonModules people did not make these clips. My team and I did. Enjoy."
     }
   ]
 }

@@ -56,10 +56,11 @@ namespace mm {
 /// **Motion.** Every light carries the motion bytes, so a mixed rig's buffer is as wide as its widest fixture. An effect's `setPan` reaches every light in its layer, so use separate Layers when heads should move independently.
 class NetworkSendDriver : public DriverBase {
 public:
-    /// Default to the RGB profile and the linear curve: network fixtures are RGB by convention, and a receiver applies its own curve.
+    /// Default to the RGB profile, the linear curve and no current budget: network fixtures are RGB by convention, and a receiver applies its own curve and powers its own lights.
     NetworkSendDriver() {
         setDefaultFixtureName("RGB");
         setDefaultCurve(Correction::Curve::Linear);
+        maxCurrent_ = 0;
     }
 
     /// The protocol names, index-aligned with the constants the send switch uses.
@@ -195,6 +196,8 @@ public:
 
     /// How many times the send task was started, so a test can tell a running stream from a restarted one.
     uint32_t taskStartsForTest() const { return taskStarts_; }
+    /// The packets the last frame sent, for a test.
+    uint32_t packetsPerFrameForTest() const { return packetsPerFrame_.load(std::memory_order_relaxed); }
     /// Mark the last frame as still being sent, so a test reaches the tick's skip at a time it chooses.
     void holdFrameForTest() { frameState_.exchange(kFrameSending, std::memory_order_acq_rel); }
 
@@ -518,6 +521,10 @@ private:
             size_t runBytes = static_cast<size_t>(destCounts_[d]) * bytesPerLight;
             if (offset + runBytes > totalBytes) runBytes = totalBytes - offset;
             if (runBytes == 0) continue;   // a zero-count destination is configured but idle
+            if (sendMode == Addressing::Unicast && !sendsTo(dest_[d], Traffic::FrameRate)) {   // skipped whole: no packet built, no slot waited
+                offset += runBytes;
+                continue;
+            }
 
             uint16_t universe = protocol == kProtoE131 ? e131FirstUniverse(universeStart) : universeStart;   // restart per destination
             size_t sent = 0;
@@ -571,7 +578,7 @@ private:
         sequence_ = nextSequence(sequence_, protocol);
         packetsPerFrame_.store(packets, std::memory_order_relaxed);
         packetSpacing_.store(spacingUs, std::memory_order_relaxed);
-        framesSent_.fetch_add(1, std::memory_order_relaxed);
+        if (packets) framesSent_.fetch_add(1, std::memory_order_relaxed);   // a frame every receiver skipped is no frame sent
         packetsSent_.fetch_add(packets, std::memory_order_relaxed);
     }
 
@@ -588,20 +595,22 @@ private:
         uint8_t waiting = 0;
         for (uint8_t d = 0; unicast && d < nDest_; d++)
             if (!dest_[d].hasAddress()) waiting++;
-        if (waiting) {
+        if (currentLimit() < 1.0f && !corrected_.data()) {
+            // The limited frame needs the corrected buffer and raw bytes would pass the budget, so frames pause until a rebuild allocates it; an error outranks every warning below.
+            setStatus("out of memory for the current-limited frame: sending paused", Severity::Error);
+        } else if (waiting) {
             mm::formatTo(statusBuf_, sizeof(statusBuf_), "%u receiver%s not resolved yet", waiting, waiting == 1 ? "" : "s");
+            setStatus(statusBuf_, Severity::Warning);
+        } else if (unicast && describeOffLink(statusBuf_, sizeof(statusBuf_), dest_, nDest_)) {
             setStatus(statusBuf_, Severity::Warning);
         } else if (receiversLeft_) {
             mm::formatTo(statusBuf_, sizeof(statusBuf_), "%u receiver%s past %u left out", receiversLeft_, receiversLeft_ == 1 ? "" : "s", kMaxReceivers);
             setStatus(statusBuf_, Severity::Warning);
-        } else if (mode() == Addressing::Multicast && NetworkPath::multicastDropped) {
+        } else if (mode() == Addressing::Multicast && NetworkPath::current().multicastDropped) {
             // A light stream never falls back to broadcast, which would flood every device on the LAN.
             setStatus("multicast blocked here: use unicast", Severity::Warning);
         } else if (prepareWarn_) {
             setStatus(prepareWarn_, Severity::Warning);
-        } else if (currentLimit() < 1.0f && !corrected_.data()) {
-            // The limited frame needs the corrected buffer and raw bytes would pass the budget, so frames pause until a rebuild allocates it.
-            setStatus("out of memory for the current-limited frame: sending paused", Severity::Error);
         } else {
             // What reached the wire this second, so a rate the receiver sees can be told from one the driver sends.
             const uint32_t spacing = packetSpacing_.load(std::memory_order_relaxed);

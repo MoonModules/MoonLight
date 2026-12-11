@@ -12,10 +12,10 @@
 #include "platform/Hub75Pio.h"    // setTestHub75PioGateOpen: no case opens the real PIO; hub75PioTestRealOpens: the count the run ends on
 #include "platform/machine.h"     // setTestMachineRest: no case depends on the board it runs on
 #include "platform/platform_clock.h"   // setTestNowMs, setTestClockStep
-#include "platform/platform_net.h"   // setTestJoin, TestJoin
+#include "platform/platform_net.h"   // setTestJoin, TestJoin, setTestOnLinkNetwork
 #include "platform/platform_video.h"   // hdmiTestClear
 
-// Every case and subcase rerun starts on the real clock and its own local time, the HDMI stand-in, a multicast off the host's network, a machine and a SoC that are `Other` whatever the board, the real PIO and GPIO out of reach and the default palette.
+// Every case and subcase rerun starts on the real clock and its own local time, the HDMI stand-in, a multicast off the host's network, `Other` as machine and SoC, the real PIO and GPIO out of reach, the default palette, every receiver on-link.
 struct FreshFixturesPerTest : doctest::IReporter {
     explicit FreshFixturesPerTest(const doctest::ContextOptions&) {}
     static void reset() {
@@ -29,6 +29,8 @@ struct FreshFixturesPerTest : doctest::IReporter {
         mm::platform::setTestHub75PioGateOpen(false);
         mm::Palettes::setActive(0);   // the default palette back, which also drops a request a case's DemoReel left pending
         mm::platform::setTestHub75GpioGateOpen(false);
+        static constexpr uint8_t kAnyAddress[4] = {1, 0, 0, 0}, kNoMask[4] = {};
+        mm::platform::setTestOnLinkNetwork(kAnyAddress, kNoMask);   // a network holding every address, so a case's receivers are on-link whatever host runs it
     }
     void test_case_start(const doctest::TestCaseData&) override { reset(); }
     void test_case_reenter(const doctest::TestCaseData&) override { reset(); }

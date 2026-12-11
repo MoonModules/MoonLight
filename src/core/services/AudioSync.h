@@ -117,9 +117,9 @@ public:
         // The receive buffer is taken here, where allocating is allowed, and only for receiving.
         if (role == kReceive) rx_.reset(new (std::nothrow) uint8_t[kMmSyncMaxDatagram]);
         // Only when there IS a socket to wait for.
-        if (role == kSend)         owner_.setStatus("send: waiting for network");
-        else if (role == kReceive) owner_.setStatus("receive: waiting for network");
-        else if (isOwnStatus(owner_.status())) owner_.setStatus("");
+        if (role == kSend)         say("send: waiting for network");
+        else if (role == kReceive) say("receive: waiting for network");
+        else if (owner_.status() == said_) owner_.clearStatus();   // the line still shows the sync's own message
     }
 
     /// Close the socket and free the receive buffer.
@@ -141,7 +141,7 @@ public:
         open_ = (role == kSend || rx_) && sock_.open() && (role == kSend || sock_.bind(port));
         if (!open_) {
             sock_.close();
-            owner_.setStatus(role == kSend ? "send: socket failed" : !rx_ ? "receive: no memory for packets" : "receive: bind failed", MoonModule::Severity::Error);
+            say(role == kSend ? "send: socket failed" : !rx_ ? "receive: no memory for packets" : "receive: bind failed", MoonModule::Severity::Error);
         } else if (role == kSend) {
             reportSending(unicast);
         } else {
@@ -161,6 +161,7 @@ public:
         const uint32_t now = platform::millis();
         if (now - lastSendMs_ < kSendIntervalMs) return;
         lastSendMs_ = now;
+        unicast_ = unicast;
         frame_ = frame;
         hits_.applyTo(frame_);
         hits_ = {};
@@ -222,7 +223,7 @@ public:
         NameResolver::formatPeer(peer, sizeof(peer), peer_);
         mm::formatTo(status_, sizeof(status_), "receiving %s from %s%s", rxWled_ ? "WLED" : "MoMo", peer,
                      selection_.othersIgnored(platform::millis(), kFallbackMs) ? ", ignoring another sender" : "");
-        owner_.setStatus(status_);
+        say(status_);
     }
 
     /// Whether the socket is open.
@@ -273,6 +274,8 @@ private:
     uint8_t  receiverCount_ = 0;
     uint8_t  receiversLeft_ = 0;             // receivers past kMaxReceivers, left out, which the status names
     const char* receiversError_ = nullptr;   // why the receiver list was refused, shown on the status
+    const char* said_ = nullptr;             // the message the sync last put on the status line, which the idle role clears while it still shows
+    bool unicast_ = false;   // the last send went to the receivers, whose off-link ones the status names
     uint32_t lastSendMs_ = 0;        // the send throttle
     uint32_t sendCount_ = 0;
     uint32_t takeCount_ = 0;         // packets taken from the followed sender
@@ -312,31 +315,30 @@ private:
 
     /// Where a send goes, or why a unicast send reaches nobody.
     void reportSending(bool unicast) {
-        if (unicast && receiversError_) owner_.setStatus(receiversError_, MoonModule::Severity::Error);
-        else if (unicast && receiverCount_ == 0) owner_.setStatus("set receivers to send to", MoonModule::Severity::Warning);
-        else owner_.setStatus("sending");
+        if (unicast && receiversError_) say(receiversError_, MoonModule::Severity::Error);
+        else if (unicast && receiverCount_ == 0) say("set receivers to send to", MoonModule::Severity::Warning);
+        else say("sending");
     }
 
     /// A send under way, saying so when a device group had more members than the list holds.
     void reportSendingLive() {
-        if (!receiversLeft_) { owner_.setStatus("sending"); return; }
+        if (unicast_ && describeOffLink(status_, sizeof(status_), receivers_, receiverCount_)) { say(status_, MoonModule::Severity::Warning); return; }
+        if (!receiversLeft_) { say("sending"); return; }
         mm::formatTo(status_, sizeof(status_), "sending, %u receiver%s past %u left out", static_cast<unsigned>(receiversLeft_), receiversLeft_ == 1 ? "" : "s", static_cast<unsigned>(kMaxReceivers));
-        owner_.setStatus(status_, MoonModule::Severity::Warning);
+        say(status_, MoonModule::Severity::Warning);
     }
 
     /// An open receive socket, saying so when only unicast can reach it.
     void reportListening() {
         const uint8_t joined = sock_.multicastJoined();
-        if (joined == kGroupCount) owner_.setStatus("listening");
-        else owner_.setStatus(joined ? "listening, one format's multicast group refused" : "listening, unicast only: multicast unavailable", MoonModule::Severity::Warning);
+        if (joined == kGroupCount) say("listening");
+        else say(joined ? "listening, one format's multicast group refused" : "listening, unicast only: multicast unavailable", MoonModule::Severity::Warning);
     }
 
-    /// Whether status line `s` holds one of the sync's own messages, which a mode without a socket clears.
-    static bool isOwnStatus(const char* s) {
-        static constexpr const char* kOwn[] = {"waiting for network", "socket failed", "bind failed", "no memory for packets", "from ", "listening", "sending", "set receivers"};
-        if (!s) return false;
-        for (const char* k : kOwn) if (std::strstr(s, k)) return true;
-        return false;
+    /// Show `msg` on the owner's status line, remembering it as the sync's own.
+    void say(const char* msg, MoonModule::Severity sev = MoonModule::Severity::Status) {
+        said_ = msg;
+        owner_.setStatus(msg, sev);
     }
 };
 

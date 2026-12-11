@@ -36,7 +36,7 @@ With one 5 V corner fed, all of the current goes through one standoff stack (0.3
 
 On the pin expander the 5 V goes by wire to one bottom 5 V corner. Both GND corners sit on metal standoffs on the expander's ground, and the 5 V corners stand on nylon.
 
-**Setting it up:** MoonLight has no current limiter, so the Drivers brightness caps the draw. On the default CIE 1931 curve, brightness 178 of 255 keeps full white near 5 A, the setting until the joints are known to be good, and 215 keeps it near 8 A; on the linear curve the same currents sit at 104 and 166. Wiring the second 5 V corner makes the full 12.3 A usable on tight joints, and 9.5 A on mediocre ones. Rain and a thin plane light 5 to 20% of the LEDs, so in use they draw a fraction of these figures; a thick plane or a dense effect lights far more, and the brightness is what holds the line.
+**Setting it up:** the LED driver's `maxCurrent` caps the draw: 5000 keeps full white at or under 5 A, the setting until the joints are known to be good, and 8000 at or under 8 A. The Drivers brightness caps it by hand: on the default CIE 1931 curve, brightness 178 of 255 keeps full white near 5 A and 215 keeps it near 8 A; on the linear curve the same currents sit at 104 and 166. Wiring the second 5 V corner makes the full 12.3 A usable on tight joints, and 9.5 A on mediocre ones. Rain and a thin plane light 5 to 20% of the LEDs, so in use they draw a fraction of these figures; a thick plane or a dense effect lights far more, and the brightness is what holds the line.
 
 The numbers are calculated, none measured: joints of 2 or 10 mΩ, 1 oz copper, the expander's ground taken as perfect, and 4.5 V as the lowest an LED should see, taken from the 1010's datasheet since the V6 datasheet was unreadable.
 

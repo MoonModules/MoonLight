@@ -49,6 +49,7 @@ void DriverBase::rebuildCorrection(uint8_t globalBrightness) {
     if (firstTable || firstGain) correction_.rebuildBrightness(tableBrightness);   // a table that existed was filled by the rebuild above
     showGainShortage();
     if (budgetsCurrent() != budgeted_) applyCurrentLimit(limitLights_);   // a DMX head picked or left: the driver's prepare may not rerun
+    recomposeDrivingLine();   // a curve change moves the ceiling the status names
     onCorrectionChanged();      // let a driver resize its correction-applied buffer
 }
 
@@ -95,11 +96,14 @@ void DriverBase::applyCurrentLimit(nrOfLightsType lights) {
     limitVerdict_ = c.verdict;
     litLights_ = c.lit;
     maxWhite_ = static_cast<int8_t>(std::lround(c.limit * 100.0f));
-    // Rebaked only when the limit moved: a driver that dims by time takes it in its on-time, the rest in its table.
+    // Rebaked only when the held level moves or a table top clipped or would clip full white: a ceiling change above the brightness in use changes no light, so the table stays.
     if (c.limit != limit_) {
+        const uint8_t level = levelFor(lastGlobalBrightness_);
+        const uint8_t before = std::min(level, brightnessCeiling());
+        const int top8 = correction_.limitedTop(255), top16 = correction_.limitedTop(65535);
         limit_ = c.limit;
         correction_.limit = dimsByTime() ? 1.0f : c.limit;
-        rampBrightness(lastGlobalBrightness_);
+        if (std::min(level, brightnessCeiling()) != before || !correction_.tablesHold(top8, top16)) rampBrightness(lastGlobalBrightness_);
     }
     writeLimitLine(lights);
 }
@@ -117,9 +121,9 @@ void DriverBase::writeLimitLine(nrOfLightsType lights) {
     unsigned bw, bt;
     amps(static_cast<uint32_t>(maxCurrent_), bw, bt);
     if (limitVerdict_ == LimitVerdict::Idle) {
-        unsigned iw, it;
-        amps(static_cast<uint32_t>(lights) * idleCurrent(), iw, it);
-        std::snprintf(limitLine(), kFailBufLen, "maxCurrent %u.%u A is below the %u.%u A these lights idle at: set it to the supply's rating", bw, bt, iw, it);
+        // In mA, the control's unit, since the two values compared can round to the same tenth of an amp.
+        std::snprintf(limitLine(), kFailBufLen, "maxCurrent %u mA is at or below the %u mA these lights idle at: set it to the supply's rating",
+                      static_cast<unsigned>(maxCurrent_), static_cast<unsigned>(static_cast<uint32_t>(lights) * idleCurrent()));
     } else {
         std::snprintf(limitLine(), kFailBufLen, "%u of %u lights lit: %u.%u A carries no more at 10%%, set maxCurrent to the supply's rating",
                       static_cast<unsigned>(std::min(litLights_, lights)), static_cast<unsigned>(lights), bw, bt);
@@ -136,9 +140,14 @@ void DriverBase::showStatusLine(const char* line) MM_NONBLOCKING {
     limit = limitLine();
     // The limit slot is free while every light is lit, so the line and its cap are composed there.
     const uint32_t tenths = (static_cast<uint32_t>(maxCurrent_) + 50) / 100;
-    formatTo(limit, kFailBufLen, "%s, white capped at %d%% for %u.%u A", line, maxWhite_,
+    composedFrom_ = line;
+    formatTo(limit, kFailBufLen, "%s, brightness stops at %u for %u.%u A", line, static_cast<unsigned>(brightnessCeiling()),
              static_cast<unsigned>(tenths / 10), static_cast<unsigned>(tenths % 10));
     setStatus(limit, Severity::Status);
+}
+
+void DriverBase::recomposeDrivingLine() {
+    if (composedFrom_ && composedFrom_ == failBuf() && status() == limitLine()) showStatusLine(failBuf());
 }
 
 void DriverBase::retractLimitLine() {

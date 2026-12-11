@@ -5,7 +5,7 @@
 #include "correction_presets.h"
 #include "unit/core/conditional_controls.h"   // isVisible, isHidden
 #include "platform/platform_clock.h"   // setTestNowMs, delayUs, micros
-#include "platform/platform_net.h"   // UdpSocket
+#include "platform/platform_net.h"   // UdpSocket, setTestOnLinkNetwork
 
 #include <cstring>
 #include <cstdio>
@@ -207,7 +207,7 @@ TEST_CASE("NetworkSendDriver budgets the lights its receivers take, not the whol
     d.setSourceBuffer(&src);
     d.prepare();
     REQUIRE(d.lightsAt(0) == 1);
-    CHECK(d.currentLimit() == 1.0f);   // one light at full white is 61 mA; the window's 300 would be 18 A
+    CHECK(d.currentLimit() == 1.0f);   // one light at full white is 43 mA; the window's 300 would be 12.9 A
     d.release();
 }
 
@@ -405,10 +405,10 @@ TEST_CASE("NetworkSendDriver: E1.31 multicast on a network that drops it says to
     d.setSourceBuffer(&src);
     d.protocol = mm::NetworkSendDriver::kProtoE131;
     d.addressing = 1;
-    mm::NetworkPath::multicastDropped = true;
+    mm::NetworkPath::current().multicastDropped = true;
     d.prepare();
     const std::string status = d.status() ? d.status() : "";
-    mm::NetworkPath::multicastDropped = false;
+    mm::NetworkPath::current().multicastDropped = false;
     CHECK(status.find("use unicast") != std::string::npos);
 }
 
@@ -419,7 +419,6 @@ struct PaceRig {
     mm::NetworkSendDriver driver;
     mm::platform::UdpSocket rx;
     PaceRig(mm::nrOfLightsType lights, uint16_t gapUs, uint8_t fps, uint16_t port = mm::DDP_PORT) {
-        driver.setMaxCurrentForTest(0);   // these tests read the send's own status, not the current limit's
         REQUIRE(source.allocate(lights, 3));
         REQUIRE(rx.open());
         REQUIRE(rx.bind(port));   // a running desktop app holds 4048: don't run it and the tests at once
@@ -513,6 +512,40 @@ TEST_CASE("NetworkSendDriver: a frame is paced across the period the render deli
     CHECK(D::pacingPeriodUs(120, 20833) == 20833);   // a 48 fps render under a 120 cap: its own period
     CHECK(D::pacingPeriodUs(40, 8333) == 25000);     // a 120 fps render under a 40 cap: the cap's
     CHECK(D::pacingPeriodUs(40, 0) == 25000);        // before the first frame: the cap's
+}
+
+// A device carried to another network keeps its receivers' addresses; a receiver on none of its networks gets no frames, the card says so, and the check follows the device's own network within a second.
+TEST_CASE("NetworkSendDriver: a receiver on no network the device holds gets no frames and the card names it, until the device is on its network") {
+    const uint8_t travel[4] = {192, 168, 8, 150}, mask[4] = {255, 255, 255, 0};
+    mm::platform::setTestOnLinkNetwork(travel, mask);   // the rig's receiver, 127.0.0.1, is on none of the device's networks
+    PaceRig r(1000, 0, 20);
+    r.driver.tick();
+    CHECK(r.arrivals(1).empty());
+    r.driver.tick1s();
+    REQUIRE(r.driver.status() != nullptr);
+    CHECK(std::string(r.driver.status()) == "127.0.0.1 not on this network: skipped");
+    const uint8_t loopback[4] = {127, 0, 0, 1}, mask8[4] = {255, 0, 0, 0};
+    mm::platform::setTestOnLinkNetwork(loopback, mask8);   // now on the receiver's network
+    r.driver.tick1s();
+    mm::platform::setTestNowMs(1100);   // past the fps limiter again
+    r.driver.tick();
+    CHECK(r.arrivals(3).size() == 3);
+}
+
+// A skipped receiver is skipped before its packets are built, so it costs the frame no packets and, paced, no slots.
+TEST_CASE("NetworkSendDriver: a receiver off this device's networks costs the frame no packets") {
+    const uint8_t loopback[4] = {127, 0, 0, 1}, mask8[4] = {255, 0, 0, 0};
+    mm::platform::setTestOnLinkNetwork(loopback, mask8);
+    PaceRig r(1000, 0, 20);
+    r.driver.tick();
+    REQUIRE(r.arrivals(1).size() == 1);
+    CHECK(r.driver.packetsPerFrameForTest() > 0);
+    const uint8_t travel[4] = {192, 168, 8, 150}, mask[4] = {255, 255, 255, 0};
+    mm::platform::setTestOnLinkNetwork(travel, mask);
+    r.driver.tick1s();   // the second's resolution reads the device's networks again
+    mm::platform::setTestNowMs(1100);
+    r.driver.tick();
+    CHECK(r.driver.packetsPerFrameForTest() == 0);
 }
 
 // The card says what went out in the last second, so a rate a receiver reports can be told from the one the driver sends.
@@ -669,9 +702,9 @@ TEST_CASE("NetworkSendDriver: its headroom is the pacing budget the gap leaves u
 
 TEST_CASE("NetworkSendDriver sends the lights its current budget carries and sends the rest black") {
     PaceRig rig(10, 0, 10, 4067);
-    rig.driver.setMaxCurrentForTest(16);   // 10 lights idle at 10 mA, which leaves 6: one light at a tenth of 60 mA
+    rig.driver.setMaxCurrentForTest(16);   // 10 lights idle at 10 mA, which leaves 6: one light at a tenth of 42 mA
     rig.driver.applyState();
-    rig.driver.rampBrightness(255);   // the level the container pushes, which the limit scales
+    rig.driver.rampBrightness(255);   // the level the container pushes, which the limit caps
     REQUIRE(rig.driver.litLights() == 1);
     REQUIRE(rig.driver.status() != nullptr);
     CHECK(std::strstr(rig.driver.status(), "1 of 10 lights lit") != nullptr);

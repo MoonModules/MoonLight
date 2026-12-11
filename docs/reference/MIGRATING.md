@@ -34,6 +34,12 @@ v9.0.0 drops the firmware's two temporary migrations and the migrate.js entries 
 
 ## v7.1.0
 
+### A light or audio stream reaches only receivers on this device's networks
+
+**Action: *re-set a control* only where a receiver sits behind a router: a routed lighting network, a VPN peer, or MoonLight in a container on a bridge network. Turn on the Network card's `routedReceivers` (expert).**
+
+Network Send and Audio sync in unicast skip a receiver outside the network of every interface the device holds, its station, cable or own access point, and the card names it: "192.168.1.156 not on this network: skipped". A receiver behind the gateway is almost always a stale address, such as a laptop carried from its bench to another network, which otherwise floods that network's uplink. OSC feedback and discovery still go anywhere.
+
 ### A driver saves its fixture profile only by name
 
 **Action: *re-set a control* only on a device updated over the air straight from a build before 2026-10-05: pick each driver's `fixture` again. A Backup from such a build restores the profiles by name.**
@@ -46,11 +52,11 @@ A driver saves its fixture profile's name in `fixture`, and reads only that. Res
 
 The Panel Card driver draws each light where the layout puts it, as the HDMI and stream drivers do, so a layout's `position` and `rotate` reach the card as they show in the preview. A Panels layout's wiring order sets how the lights are numbered and leaves the card's picture as it is ([panel cards](hardware/panel-cards.md#4-describe-the-wall)).
 
-### Every LED driver keeps its lights within a current budget, 2 A by default
+### Every LED driver on a board keeps its lights within a current budget, 2 A by default
 
-**Action: *re-set a control*. A driver whose lights at full white pass 2 A shows dimmer at every brightness, and one past the floor lights only its first lights, until `maxCurrent` is set to its supply's rating, or to 0 for no limit.**
+**Action: *re-set a control*. On a driver whose lights at full white pass 2 A, brightness stops rising at the level 2 A carries, and one past the floor lights only its first lights, until `maxCurrent` is set to its supply's rating, or to 0 for no limit.**
 
-Each LED driver's card carries `maxCurrent` (mA, the supply's rating less the board's own draw; for a network output, its receivers' supply; a device model sets it for a board sold with its supply) and, in expert mode, `lightCurrent` (one light at full white, 60 mA). The driver pays the lights' idle draw first, about 1 mA each, then scales full white into what is left, so brightness 255 is the most the supply carries and `maxWhite` shows that share. Below a tenth of full white it lights the first lights in wire order, as many as the budget carries, and its status names the count; a budget below the lights' idle draw shows an error: the idle draw alone passes it, so fewer lights on the output or a supply rated for their idle draw ends it. A HUB75 panel counts one row in its scan. Screens, streams, Hue, PWM lights and DMX heads carry no budget, a head being a fixture profile with motion or a dimmer channel, whose own supply is sized for every channel at full.
+Each LED driver's card carries `maxCurrent` (mA, the supply's rating less the board's own draw; a device model sets it for a board sold with its supply) and, in expert mode, `lightCurrent` (one light at full white, 42 mA, a WS2812's measured draw). The driver pays the lights' idle draw first, about 1 mA each, and the brightness that fills what is left is the ceiling: below it the slider acts as with no budget, which is brighter than before where the old budget scaled every level, above it brightness holds, and `maxWhite` and the status show that share and level. Network outputs and panel cards start at 0, no budget, since their receivers and panels take their own supply; setting `maxCurrent` budgets them too. Below a tenth of full white it lights the first lights in wire order, as many as the budget carries, and its status names the count; a budget at or below the lights' idle draw shows an error: the idle draw alone passes it, so fewer lights on the output or a supply rated for their idle draw ends it. A HUB75 panel counts one row in its scan. Screens, streams, Hue, PWM lights and DMX heads carry no budget, a head being a fixture profile with motion or a dimmer channel, whose own supply is sized for every channel at full.
 
 ### The preview's positions travel in chunks, as real 16-bit coordinates
 

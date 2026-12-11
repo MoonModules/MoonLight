@@ -74,7 +74,7 @@ TEST_CASE("RmtLedDriver applies its current budget at a build and shows the ligh
     mm::Correction corr;
     std::strcpy(d.pins, "16");
     std::strcpy(d.ledsPerPin, "64");
-    d.setMaxCurrentForTest(100);   // 64 lights idle at 64 mA, which leaves 36: six lights at a tenth of 60 mA
+    d.setMaxCurrentForTest(92);   // 64 lights idle at 64 mA, which leaves 28: six lights at a tenth of 42 mA
     wire(d, src, corr, 64);
     CHECK(d.currentLimit() == doctest::Approx(0.1f));
     CHECK(d.litLights() == 6);
@@ -90,7 +90,7 @@ TEST_CASE("RmtLedDriver sends the lights its budget carries and black past them"
     mm::Correction corr;
     std::strcpy(d.pins, "16");
     std::strcpy(d.ledsPerPin, "64");
-    d.setMaxCurrentForTest(100);   // six lights, as above
+    d.setMaxCurrentForTest(92);   // six lights, as above
     wire(d, src, corr, 64);
     REQUIRE(d.litLights() == 6);
     std::memset(src.data(), 255, 64 * 3);

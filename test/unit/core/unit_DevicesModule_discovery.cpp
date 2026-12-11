@@ -139,30 +139,30 @@ void injectCopy(DevicesModule& dev, uint8_t d, bool broadcast) {
 
 // A peer heard only over broadcast proves the group does not reach this device, so every multicast send adds a broadcast copy.
 TEST_CASE("DevicesModule: a peer heard only over broadcast proves the network drops multicast, and its multicast copy clears it") {
-    NetworkPath::multicastDropped = false;
+    NetworkPath::current().multicastDropped = false;
     DevicesModule dev;
     for (int i = 0; i < 3; i++) injectCopy(dev, 61, /*broadcast=*/true);
-    const bool proven = NetworkPath::multicastDropped;
+    const bool proven = NetworkPath::current().multicastDropped;
     // A multicast copy turning up later means the group arrives after all, a slow join being the likelier story.
     injectCopy(dev, 61, /*broadcast=*/false);
-    const bool cleared = !NetworkPath::multicastDropped;
-    NetworkPath::multicastDropped = false;   // reset before asserting, so a failure leaks into no later test
+    const bool cleared = !NetworkPath::current().multicastDropped;
+    NetworkPath::current().multicastDropped = false;   // reset before asserting, so a failure leaks into no later test
     CHECK(proven);
     CHECK(cleared);
 }
 
 // The device list is not saved, so neither a new device nor a verdict flip arms a save.
 TEST_CASE("DevicesModule: neither a new device nor the multicast verdict changing arms a save") {
-    NetworkPath::multicastDropped = false;
+    NetworkPath::current().multicastDropped = false;
     DevicesModule dev;
     injectCopy(dev, 62, /*broadcast=*/true);
     const bool newRowSaves = dev.dirty();
     for (int i = 0; i < 2; i++) injectCopy(dev, 62, /*broadcast=*/true);   // the third copy proves the drop
-    const bool proven = NetworkPath::multicastDropped;
+    const bool proven = NetworkPath::current().multicastDropped;
     const bool dirtyAfterProof = dev.dirty();
     injectCopy(dev, 62, /*broadcast=*/false);                              // and a multicast copy clears it
     const bool dirtyAfterClear = dev.dirty();
-    NetworkPath::multicastDropped = false;
+    NetworkPath::current().multicastDropped = false;
     CHECK_FALSE(newRowSaves);
     CHECK(proven);
     CHECK_FALSE(dirtyAfterProof);
@@ -170,47 +170,47 @@ TEST_CASE("DevicesModule: neither a new device nor the multicast verdict changin
 }
 
 TEST_CASE("DevicesModule: a peer heard both ways, or not at all, proves nothing") {
-    NetworkPath::multicastDropped = false;
+    NetworkPath::current().multicastDropped = false;
     DevicesModule other;
     for (int i = 0; i < 5; i++) {
         injectCopy(other, 63, /*broadcast=*/false);
         injectCopy(other, 63, /*broadcast=*/true);
     }
-    const bool bothWays = NetworkPath::multicastDropped;
+    const bool bothWays = NetworkPath::current().multicastDropped;
     // Silence is what a device alone on the network hears too.
     DevicesModule alone;
-    const bool silence = NetworkPath::multicastDropped;
-    NetworkPath::multicastDropped = false;
+    const bool silence = NetworkPath::current().multicastDropped;
+    NetworkPath::current().multicastDropped = false;
     CHECK_FALSE(bothWays);
     CHECK_FALSE(silence);
 }
 
 // A switch that forgets the group minutes in is the classic snooping failure, so multicast copies heard earlier must not hide it.
 TEST_CASE("DevicesModule: a group that stops arriving after it worked is caught") {
-    NetworkPath::multicastDropped = false;
+    NetworkPath::current().multicastDropped = false;
     DevicesModule dev;
     for (int i = 0; i < 10; i++) {
         injectCopy(dev, 65, /*broadcast=*/false);
         injectCopy(dev, 65, /*broadcast=*/true);
     }
-    const bool whileWorking = NetworkPath::multicastDropped;
+    const bool whileWorking = NetworkPath::current().multicastDropped;
     for (int i = 0; i < 3; i++) injectCopy(dev, 65, /*broadcast=*/true);
-    const bool afterOutage = NetworkPath::multicastDropped;
-    NetworkPath::multicastDropped = false;
+    const bool afterOutage = NetworkPath::current().multicastDropped;
+    NetworkPath::current().multicastDropped = false;
     CHECK_FALSE(whileWorking);
     CHECK(afterOutage);
 }
 
 // One peer whose group never arrives must not flip the flag back after every multicast copy from another, a status write each time.
 TEST_CASE("DevicesModule: a peer without multicast does not undo another peer's multicast every round") {
-    NetworkPath::multicastDropped = false;
+    NetworkPath::current().multicastDropped = false;
     DevicesModule dev;
     for (int i = 0; i < 3; i++) injectCopy(dev, 66, /*broadcast=*/true);
-    const bool proven = NetworkPath::multicastDropped;
+    const bool proven = NetworkPath::current().multicastDropped;
     injectCopy(dev, 67, /*broadcast=*/false);   // another peer's multicast arrives: the group does reach us
     for (int i = 0; i < 5; i++) injectCopy(dev, 66, /*broadcast=*/true);
-    const bool stillCleared = !NetworkPath::multicastDropped;
-    NetworkPath::multicastDropped = false;
+    const bool stillCleared = !NetworkPath::current().multicastDropped;
+    NetworkPath::current().multicastDropped = false;
     CHECK(proven);
     CHECK(stillCleared);
 }

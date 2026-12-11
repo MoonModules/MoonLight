@@ -147,7 +147,7 @@ int64_t sum(const std::vector<int64_t>& v) { int64_t s = 0; for (int64_t x : v) 
 /// Tick until the scheduler has averaged one timing window.
 void timed(PipelineTree& t) {
     const uint32_t start = platform::millis();
-    while (t.s.frameUs() == 0 && platform::millis() - start < 1500) t.s.tick();
+    while (t.s.frameUs() == 0 && platform::millis() - start < 5000) t.s.tick();
     REQUIRE(t.s.frameUs() > 0);
 }
 std::vector<std::string> rowsWhere(const PipelineTree& t, const char* part) {

@@ -120,11 +120,11 @@
 ///
 /// ## Reconnect, keepalive and protocol errors
 ///
-/// Connecting is non-blocking throughout: `connectStart` kicks off getaddrinfo and connect and returns, and `tick1s` polls it in `ConnectingTcp` so an unreachable broker never stalls the render loop.
+/// Connecting is non-blocking throughout: a broker given by name takes its address from NameResolver, whose task does the lookup, and `connectStart` kicks off the connect to that address and returns, so `tick1s` polls it in `ConnectingTcp` and the render loop runs on through a slow name or an unreachable broker.
 ///
 /// Failure is assumed until a full connect succeeds, and cleared only in the CONNACK-accepted path. Every failure route resets to Idle without clearing it, so the next attempt uses the longer backoff.
 ///
-/// Backoff keeps a down broker from being hammered every tick. A prior failure, an unreachable broker or a bad hostname costing a synchronous getaddrinfo each try, backs off harder to keep that DNS stall rare.
+/// Backoff keeps a down broker from being hammered every tick, harder after a prior failure. A name still being looked up asks again on the next tick, since asking is a cache read.
 ///
 /// A broker that accepts TCP and withholds its CONNACK, the silent-broker wedge, is bounded by the same connect timeout. PINGREQ goes out at half the keepalive, and a broker silent past 1.5 times the keepalive is dropped.
 ///
@@ -159,6 +159,7 @@
 
 #include "core/module/Scheduler.h"     // setControl: the shared apply-core
 #include "core/util/JsonUtil.h"      // json::hasKey/parseBool/parseInt/parseString: the inbound ha/set parse
+#include "core/util/NameResolver.h"  // a broker given by name, looked up off the render loop
 #include "core/util/parse.h"         // parseIntStr: a plain-number payload
 #include "core/system/ControlModule.h"  // look-only presets -> the HA effect list
 #include "core/util/JsonSink.h"      // jsonEscape: escape the editable deviceName into the discovery JSON
@@ -478,8 +479,15 @@ void MqttModule::defineControls() {
     MoonModule::defineControls();
 }
 
+// A broker given by name starts the lookup task here, where allocating is allowed.
+void MqttModule::prepare() {
+    uint8_t ip[4];
+    if (broker_[0] && !parseDottedQuad(broker_, ip)) NameResolver::ensureStarted();
+}
+
 // A broker/port/credentials change re-homes the connection, so drop the socket and let tick1s reconnect live on the next tick. @xref{reconnect-keepalive-and-protocol-errors}
 void MqttModule::onControlChanged(const char* controlName) {
+    if (std::strcmp(controlName, "broker") == 0 && enabled()) prepare();   // a disabled module holds its settings only; enabling prepares it
     if (std::strcmp(controlName, "broker") == 0 || std::strcmp(controlName, "port") == 0 ||
         std::strcmp(controlName, "username") == 0 || std::strcmp(controlName, "password") == 0) {
         resetConnection(enabled() ? "reconnecting" : "disabled");
@@ -585,10 +593,20 @@ void MqttModule::tick1s() MM_NONBLOCKING {
 
 // Begin a NON-BLOCKING TCP connect, which tick1s polls in ConnectingTcp. @xref{reconnect-keepalive-and-protocol-errors}
 void MqttModule::startConnect() {
+    // A name takes its address from the lookup task; while none is known, ask again on the next tick.
+    if (!parseDottedQuad(broker_, brokerIp_)) {
+        const NameResolver::State st = NameResolver::lookup(broker_, brokerIp_);
+        if (st == NameResolver::State::Full) { resetConnection("error: too many names being looked up"); return; }
+        if (st != NameResolver::State::Resolved && st != NameResolver::State::Stale) {
+            mm::formatTo(statusStr_, sizeof(statusStr_), st == NameResolver::State::Unresolved ? "error: %s not found" : "looking up %s", broker_);
+            lastConnectTry_ = 0;
+            return;
+        }
+    }
     setStatusLine("connecting");
     // Assume failure until a full connect succeeds, so every failure route leaves the longer backoff armed. @xref{reconnect-keepalive-and-protocol-errors}
     lastConnectFailed_ = true;
-    if (!conn_.connectStart(broker_, port_)) {   // immediate failure (DNS / socket)
+    if (!conn_.connectStart(brokerIp_, port_)) {   // immediate socket failure
         resetConnection("error: connect failed");
         return;
     }

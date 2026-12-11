@@ -658,10 +658,8 @@ private:
         if (p.state == 0) {
             if (p.receiver == 0 && ++probeTick_ < kProbeEverySec) return;
             probeTick_ = 0;
-            char ip[16];
-            formatDottedQuad(ip, addedReceivers_[p.receiver].ip);
             p.ticks = 0;
-            p.state = p.conn.connectStart(ip, WledPacket::kDefaultHttpPort) ? 1 : 0;
+            p.state = p.conn.connectStart(addedReceivers_[p.receiver].ip, WledPacket::kDefaultHttpPort) ? 1 : 0;
             if (!p.state) nextAdded();
             return;
         }
@@ -759,7 +757,7 @@ private:
     void noteCopy(const uint8_t ip[4], bool broadcast) {
         Device* d = findByIp(ip);
         if (!d || d->self) return;   // our own copies loop back and prove nothing
-        bool dropped = NetworkPath::multicastDropped;
+        bool dropped = NetworkPath::current().multicastDropped;
         if (!broadcast) {
             // A multicast copy from any peer proves the group arrives, a slow join being the likelier story.
             d->broadcastRun = 0;
@@ -769,8 +767,8 @@ private:
             // Only the run reaching the threshold sets it, so a peer whose group never arrives cannot undo another's multicast every ten seconds.
             if (d->broadcastRun == kEvidence) dropped = true;
         }
-        if (dropped != NetworkPath::multicastDropped) {
-            NetworkPath::multicastDropped = dropped;
+        if (dropped != NetworkPath::current().multicastDropped) {
+            NetworkPath::current().multicastDropped = dropped;
             refreshStatus();
         }
     }
@@ -970,7 +968,7 @@ private:
     void refreshStatus() {
         mm::formatTo(statusBuf_, sizeof(statusBuf_), "%u device%s%s%s%s%s",
                       deviceCount_, deviceCount_ == 1 ? "" : "s",
-                      NetworkPath::multicastDropped ? ", multicast blocked: broadcasting too" : "",
+                      NetworkPath::current().multicastDropped ? ", multicast blocked: broadcasting too" : "",
                       memoryFull_ ? ", memory full" : "", addedError_ ? ", " : "", addedError_ ? addedError_ : "");
         setStatus(statusBuf_, addedError_ ? Severity::Warning : Severity::Status);
     }

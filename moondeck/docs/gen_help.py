@@ -631,10 +631,12 @@ def generate(ref: str = "main") -> tuple[dict, dict]:
                     videos.append({"video": url, "caption": c.strip()})
                 else:
                     report["missing_assets"].append(f"{base}: {v}")
+            # The controls the base declares, which every module on the page inherits: the size check counts their longer help once, against the page.
             catalogs[page] = {k: v for k, v in {"title": title, "base": base, "line": h["line"], "summary": h["summary"],
                                                  "image": asset_url(image) if image else None, "alt": alt.strip(),
                                                  "videos": videos,
-                                                 "guide": h["guide"], "attribution": h.get("attribution")}.items() if v}
+                                                 "guide": h["guide"], "attribution": h.get("attribution"),
+                                                 "shared": list(controls_of(cls))}.items() if v}
     return {"version": ref, "modules": modules, "catalogs": catalogs}, report
 
 

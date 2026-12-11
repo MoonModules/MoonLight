@@ -164,6 +164,14 @@ export const CONTROL_RETIREMENTS = {
     "levels": { date: "2026-11-04", onTypes: AUDIO_SERVICE, detail: "the levels set themselves" },
     "gain": { date: "2026-11-04", onTypes: AUDIO_SERVICE, detail: "the levels set themselves" },
     "floor": { date: "2026-11-04", onTypes: AUDIO_SERVICE, detail: "now squelch, dB over the learned floor; not carried over" },
+    // A board always answers on its name (MIGRATING: mDNS is always on).
+    "mDNS": { date: "2026-11-11", onTypes: ["NetworkModule"], detail: "mDNS is always on" },
+};
+
+// A module type removed on purpose → why. A saved child of that type is dropped, since no module takes it.
+export const TYPE_RETIREMENTS = {
+    // MIGRATING: the Tasks card is MoonShine's System tasks band.
+    "TasksModule": { date: "2026-11-27", detail: "the Tasks card is MoonShine's System tasks band" },
 };
 
 // Old control VALUE → new, keyed by the control's (post-rename) name. Same honesty levels:
@@ -223,7 +231,9 @@ function documentNode(cfg, prefix, type, unique, live) {
         if (rest !== null && !rest.includes(".") && rest !== "type" && rest !== "$name") node[rest] = v;
     }
     const liveLeft = [...((live && live.children) || [])];
-    for (let i = 0; Object.prototype.hasOwnProperty.call(cfg, `${prefix}${i}.type`); i++) {
+    // Every child index the file holds, in order: a retired child leaves a gap, and the children after it still restore.
+    const indices = Object.keys(cfg).map(k => k.startsWith(prefix) && /^(\d+)\.type$/.exec(k.slice(prefix.length))).filter(Boolean).map(m => Number(m[1]));
+    for (const i of indices.sort((a, b) => a - b)) {
         const t = cfg[`${prefix}${i}.type`];
         const at = liveLeft.findIndex(c => c.type === t);
         const match = at >= 0 ? liveLeft.splice(at, 1)[0] : undefined;
@@ -365,14 +375,22 @@ function renameKeys(obj, file, report) {
     // Pre-pass: each prefix chain's module type, POST type-rename (key order in the file is
     // arbitrary, so this cannot ride the main loop). The top-level type is the filename stem.
     const stem = file.slice(file.lastIndexOf("/") + 1, -".json".length);
-    const nodeTypes = { "": TYPE_RENAMES[stem] ? TYPE_RENAMES[stem].type : stem };
+    const nodeTypes = { "": own(TYPE_RENAMES, stem)?.type ?? stem };
     const replaced = new Set();   // keys a `replaces` rename wrote, which a plain key of the same name leaves alone
     for (const [key, value] of Object.entries(obj)) {
         if (key.endsWith(".type") && typeof value === "string") {
-            nodeTypes[key.slice(0, -"type".length)] = TYPE_RENAMES[value] ? TYPE_RENAMES[value].type : value;
+            nodeTypes[key.slice(0, -"type".length)] = own(TYPE_RENAMES, value)?.type ?? value;
         }
     }
+    // A child of a retired type goes with every key under it, reported once at its type, as migrateDocument drops the node.
+    const retiredAt = Object.keys(nodeTypes).filter(p => p && own(TYPE_RETIREMENTS, nodeTypes[p]));
     for (const [key, value] of Object.entries(obj)) {
+        const under = retiredAt.find(p => key.startsWith(p));
+        if (under) {
+            const rt = own(TYPE_RETIREMENTS, nodeTypes[under]);
+            if (key === `${under}type`) report.push({ kind: "retired", where: `${file} ${under}`, detail: `${nodeTypes[under]}: ${rt.detail} (${rt.date})` });
+            continue;
+        }
         // A key is a chain of child prefixes ("0.1.") plus the control name; "type" keys carry
         // module types as VALUES.
         const dot = key.lastIndexOf(".");
@@ -384,8 +402,8 @@ function renameKeys(obj, file, report) {
             if (k in out) report.push({ kind: "review", where: `${file} ${k}`,
                 detail: "two entries map to this key; the later one won" });
         };
-        if (name === "type" && typeof value === "string" && TYPE_RENAMES[value]) {
-            const r = TYPE_RENAMES[value];
+        if (name === "type" && typeof value === "string" && own(TYPE_RENAMES, value)) {
+            const r = own(TYPE_RENAMES, value);
             out[key] = r.type;
             report.push({ kind: "renamed", where: `${file} ${key}`, detail: `${value} → ${r.type} (${r.date})` });
             if (r.review) report.push({ kind: "review", where: `${file} ${prefix}`, detail: r.review });
@@ -393,20 +411,20 @@ function renameKeys(obj, file, report) {
             continue;
         }
         const nodeType = nodeTypes[prefix];
-        const retired = CONTROL_RETIREMENTS[name];
+        const retired = own(CONTROL_RETIREMENTS, name);
         if (retired && typeInScope(retired.onTypes, nodeType)) {
             report.push({ kind: "retired", where: `${file} ${key}`, detail: `${retired.detail} (${retired.date})` });
             continue;
         }
-        const cr0 = CONTROL_RENAMES[name];
+        const cr0 = own(CONTROL_RENAMES, name);
         const cr = cr0 && typeInScope(cr0.onTypes, nodeType) ? cr0 : null;
         if (cr?.replaces && isEmpty(value)) continue;
         const newName = cr ? cr.name : name;
         const target = prefix + newName;
         if (!cr?.replaces && replaced.has(target)) continue;   // a replacing key already set it: dropped before any report
         let newValue = cr?.values?.get(value) ?? value;
-        const vmap = CONTROL_VALUE_RENAMES[newName];
-        const vr = vmap && typeInScope(vmap.onTypes, nodeType) ? vmap.values[value] : null;
+        const vmap = own(CONTROL_VALUE_RENAMES, newName);
+        const vr = vmap && typeInScope(vmap.onTypes, nodeType) ? own(vmap.values, value) : null;
         if (vr) {
             if (vr.value !== undefined) {
                 newValue = vr.value;
@@ -431,7 +449,7 @@ function migrateDocument(doc, type, file, report) {
     let changed = false;
     const walk = (node, nodeType, where) => {
         // A renamed type first, so the control renames below scope on the name it takes.
-        const tr = typeof node.type === "string" ? TYPE_RENAMES[node.type] : null;
+        const tr = typeof node.type === "string" ? own(TYPE_RENAMES, node.type) : null;
         if (tr) {
             report.push({ kind: "renamed", where: `${file} ${where}`, detail: `type ${node.type} → ${tr.type} (${tr.date})` });
             node.type = nodeType = tr.type;
@@ -445,9 +463,16 @@ function migrateDocument(doc, type, file, report) {
         }
         const replacedHere = new Set();   // keys a replacing rename wrote in this node
         for (const [key, value] of Object.entries(node)) {
+            const rt = isObject(value) ? own(TYPE_RETIREMENTS, value.type) : null;
+            if (rt) {
+                delete node[key];
+                report.push({ kind: "retired", where: `${file} ${where}.${key}`, detail: `${value.type}: ${rt.detail} (${rt.date})` });
+                changed = true;
+                continue;
+            }
             if (isObject(value)) { walk(value, value.type, `${where}.${key}`); continue; }
-            const retired = CONTROL_RETIREMENTS[key];
-            const cr = CONTROL_RENAMES[key];
+            const retired = own(CONTROL_RETIREMENTS, key);
+            const cr = own(CONTROL_RENAMES, key);
             if (retired && typeInScope(retired.onTypes, nodeType)) {
                 delete node[key];
                 report.push({ kind: "retired", where: `${file} ${where}.${key}`, detail: `${retired.detail} (${retired.date})` });
@@ -648,6 +673,8 @@ export function diffRestore(files, stateModules, typeNames = []) {
 
 /// A plain JSON object, neither null nor an array.
 const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+// A table's own entry for `key`: a saved name such as "constructor" is a name like any other, not a key into Object's prototype.
+const own = (table, key) => (Object.hasOwn(table, key) ? table[key] : undefined);
 // A saved value that holds no name or number: an empty string, null or absent.
 const isEmpty = (v) => v === "" || v == null;
 

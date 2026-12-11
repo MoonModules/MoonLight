@@ -173,7 +173,7 @@
 #include <sys/select.h>   // select: a receive task's wait over its UDP sockets
 #include <netinet/in.h>
 #include <arpa/inet.h>
-#include <netdb.h>      // getaddrinfo: hostname resolution for TcpConnection::connect
+#include <netdb.h>      // getaddrinfo: resolveName, the lookup NameResolver runs off the render loop
 #include <unistd.h>
 #include <fcntl.h>
 #include <sys/wait.h>   // waitpid: reaping the spawned ffmpeg (encoderRunning/Stop)
@@ -1015,11 +1015,12 @@ uint8_t cpuCores() {
 #ifndef _WIN32
 /// Call `f` with every entry of the host's interface list, one per interface and address family, as getifaddrs gives them.
 template <typename F>
-static void eachInterface(F f) {
+static bool eachInterface(F f) {
     ifaddrs* list = nullptr;
-    if (::getifaddrs(&list) != 0) return;
+    if (::getifaddrs(&list) != 0) return false;
     for (const ifaddrs* a = list; a; a = a->ifa_next) f(*a);
     ::freeifaddrs(list);
+    return true;
 }
 #endif
 static std::mutex deviceIpMutex_;   ///< guards deviceIp()'s cache and deviceIf_, since the scheduler and the fleet clock's worker both ask
@@ -1095,6 +1096,87 @@ const char* deviceIp() {
     std::memcpy(copy, ip, sizeof(copy));
     std::memcpy(deviceIfSeen_, deviceIf_, sizeof(deviceIfSeen_));
     return copy;
+}
+
+/// The up IPv4 networks of one interface walk: each address and mask, and whether more were up than the slots hold.
+struct OnLinkNets {
+    uint8_t net[16][2][4] = {};
+    size_t count = 0;
+    bool overflow = false;   ///< an up network found no slot, so an address matching none of the kept ones may be on it
+    /// Keep one network, its address and mask as network-order words, noting an overflow when no slot is free.
+    void keep(uint32_t addr, uint32_t mask) {
+        if (count == std::size(net)) { overflow = true; return; }
+        std::memcpy(net[count][0], &addr, 4);   // a network-order word's bytes are the octets in order, on any host
+        std::memcpy(net[count][1], &mask, 4);
+        count++;
+    }
+};
+/// The published networks and a host test's override, behind one mutex held for a copy or a scan and never for a walk.
+struct OnLinkState {
+    std::mutex mutex;
+    OnLinkNets nets{{}, 0, true};   ///< the last successful walk; before one, every address answers on-link
+    bool testSet = false;           ///< a host test's one network answers in place of the interfaces
+    uint8_t test[2][4] = {};        ///< that network's address and mask
+};
+/// Never destroyed (the leaked-static idiom), since the watcher thread runs on past main's return and static destruction.
+static OnLinkState& onLinkState() {
+    static OnLinkState& state = *new OnLinkState;
+    return state;
+}
+void setTestOnLinkNetwork(const uint8_t* ip, const uint8_t* mask) {
+    OnLinkState& st = onLinkState();
+    const std::lock_guard<std::mutex> lock(st.mutex);
+    st.testSet = ip && mask;
+    for (int i = 0; i < 4; i++) { st.test[0][i] = ip ? ip[i] : 0; st.test[1][i] = mask ? mask[i] : 0; }
+}
+#ifndef _WIN32
+/// Whether `a` is an up interface's IPv4 address with its mask.
+static bool isUpIPv4(const ifaddrs& a) {
+    return a.ifa_addr && a.ifa_netmask && a.ifa_addr->sa_family == AF_INET && (a.ifa_flags & IFF_UP);
+}
+#endif
+/// Walk the host's up IPv4 interfaces into `out`; answers whether the walk could read them.
+static bool walkOnLinkNets(OnLinkNets& out) {
+#ifdef _WIN32
+    MIB_UNICASTIPADDRESS_TABLE* table = nullptr;
+    if (::GetUnicastIpAddressTable(AF_INET, &table) != NO_ERROR || !table) return false;
+    for (ULONG i = 0; i < table->NumEntries; i++) {
+        const MIB_UNICASTIPADDRESS_ROW& row = table->Table[i];
+        if (row.DadState != IpDadStatePreferred) continue;   // an address its interface holds and uses
+        ULONG mask = 0;
+        if (::ConvertLengthToIpv4Mask(row.OnLinkPrefixLength, &mask) == NO_ERROR) out.keep(row.Address.Ipv4.sin_addr.s_addr, mask);
+    }
+    ::FreeMibTable(table);
+    return true;
+#else
+    return eachInterface([&out](const ifaddrs& a) {
+        if (isUpIPv4(a)) out.keep(reinterpret_cast<const sockaddr_in*>(a.ifa_addr)->sin_addr.s_addr, reinterpret_cast<const sockaddr_in*>(a.ifa_netmask)->sin_addr.s_addr);
+    });
+#endif
+}
+/// Walk the interfaces and publish what was found; a failed walk keeps the last published networks.
+static void publishOnLinkNets() {
+    OnLinkNets walked;
+    if (!walkOnLinkNets(walked)) return;
+    OnLinkState& st = onLinkState();
+    const std::lock_guard<std::mutex> lock(st.mutex);
+    st.nets = walked;
+}
+bool netHolds(const uint8_t ip[4]) {
+    OnLinkState& st = onLinkState();
+    {
+        const std::lock_guard<std::mutex> lock(st.mutex);
+        if (st.testSet) return inNetwork(ip, st.test[0], st.test[1]);
+    }
+    // The first ask walks once, then a watcher walks once a second off every sender's thread, so a laptop that moves networks follows within one.
+    static std::once_flag watching;
+    std::call_once(watching, [] {
+        publishOnLinkNets();
+        std::thread([] { for (;;) { std::this_thread::sleep_for(std::chrono::seconds(1)); publishOnLinkNets(); } }).detach();
+    });
+    const std::lock_guard<std::mutex> lock(st.mutex);
+    for (size_t k = 0; k < st.nets.count; k++) if (inNetwork(ip, st.nets.net[k][0], st.nets.net[k][1])) return true;
+    return st.nets.overflow;   // a network past the kept ones may hold it, and a stream skipped wrongly is the worse fault
 }
 
 const char* sdkVersion() {
@@ -2755,24 +2837,15 @@ int TcpConnection::writeSome(const uint8_t* data, size_t len) {
 }
 
 
-bool TcpConnection::connectStart(const char* host, uint16_t port) {
-    if (!host || !host[0]) return false;
-    close();
-
-    // One bounded name lookup up front, the single unavoidable blocking step; the connect itself then proceeds without blocking.
-    char portStr[6];
-    std::snprintf(portStr, sizeof(portStr), "%u", static_cast<unsigned>(port));
-    addrinfo hints{};
-    hints.ai_family = AF_INET;
-    hints.ai_socktype = SOCK_STREAM;
-    addrinfo* res = nullptr;
-    if (::getaddrinfo(host, portStr, &hints, &res) != 0 || !res) return false;
-    struct AiGuard { addrinfo* p; ~AiGuard() { if (p) ::freeaddrinfo(p); } } aiGuard{res};
-
-    int fd = open_sock(res->ai_family, res->ai_socktype, res->ai_protocol);
+bool TcpConnection::connectTo(const uint8_t ip[4], uint16_t port) {
+    sockaddr_in to{};
+    to.sin_family = AF_INET;
+    to.sin_port = htons(port);
+    std::memcpy(&to.sin_addr.s_addr, ip, 4);
+    int fd = open_sock(AF_INET, SOCK_STREAM, 0);
     if (fd < 0) return false;
     if (make_nonblocking(fd) != 0) { close_sock(fd); return false; }
-    int cr = ::connect(sock(fd), res->ai_addr, static_cast<int>(res->ai_addrlen));
+    int cr = ::connect(sock(fd), reinterpret_cast<const sockaddr*>(&to), static_cast<int>(sizeof(to)));
 #ifdef _WIN32
     const bool inProgress = (cr != 0 && ::WSAGetLastError() == WSAEWOULDBLOCK);
 #else

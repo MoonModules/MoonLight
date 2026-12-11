@@ -9,6 +9,7 @@
 #include "core/system/EthernetModule.h"
 #include "core/system/WiFiModule.h"
 #include "core/system/AccessPointModule.h"
+#include "core/util/Addressing.h"   // NetworkPath: the network-wide facts every sender reads
 #include "core/util/CaptivePortal.h"
 #include "core/util/JoinWindow.h"   // kStaGraceMs, kDhcpWaitMs: the windows the provisioning answer shares
 #include "platform/platform_clock.h"   // millis
@@ -153,6 +154,8 @@ public:
 
         // Always present, since every variant has a mode.
         controls_.addReadOnly("mode", modeStr_, sizeof(modeStr_));
+        controls_.addControl("routedReceivers", NetworkPath::current().routedReceivers);   // bound to the record every sender reads
+        controls_.setAdvanced(controls_.count() - 1);
     }
 
     /// Advance the cascade, then apply anything a control changed live.

@@ -1075,9 +1075,9 @@ void HttpServerModule::handleFirmwareUpload(platform::TcpConnection& conn, platf
 }
 
 void HttpServerModule::handleRelay(platform::TcpConnection& conn, const char* query, const char* initialBody, size_t initialLen, size_t contentLen) {
-    char host[16] = {}, md5[33] = {};
+    char md5[33] = {};
     uint8_t ip[4];
-    if (!query || !esphomeota::parseRelayQuery(query, host, ip, md5) || contentLen == 0) {
+    if (!query || !esphomeota::parseRelayQuery(query, ip, md5) || contentLen == 0) {
         sendResponse(conn, 400, "application/json", "{\"error\":\"a host address and the image's 32-digit MD5 are needed\"}");
         return;
     }
@@ -1090,7 +1090,7 @@ void HttpServerModule::handleRelay(platform::TcpConnection& conn, const char* qu
     t->kind = FileTransfer::Kind::Relay;
     t->peerUp = false;
     t->refused = false;
-    if (!t->peer.connectStart(host, esphomeota::kPort)) {
+    if (!t->peer.connectStart(ip, esphomeota::kPort)) {
         sendResponse(conn, 502, "application/json", "{\"error\":\"the ESPHome device is not reachable\"}");
         finishTransfer(*t, true);
         return;

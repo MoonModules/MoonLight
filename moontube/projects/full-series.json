@@ -1,5 +1,5 @@
 {
-  "name": "MoonLight-v7",
+  "name": "MoonLight-v8",
   "title": "MoonLight",
   "description": "All twenty-one clips in the order a newcomer meets them, from why it was rebuilt to who it was learned from.",
   "width": 1280,
@@ -13,8 +13,9 @@
       }
     },
     {
-      "clip": "17-whats-new-in-7",
-      "title": "What is new in seven"
+      "clip": "18-whats-new-in-8",
+      "bars": 0,
+      "title": "What is new in eight"
     },
     {
       "clip": "01-install-host",
@@ -94,14 +95,17 @@
     },
     {
       "clip": "14-help-and-moonwalk",
+      "bars": 0,
       "title": "Help on every card"
     },
     {
       "clip": "15-the-website",
+      "bars": 0,
       "title": "The website, tab by tab"
     },
     {
       "clip": "16-restore-a-backup",
+      "bars": 0,
       "title": "Restore a backup"
     },
     {

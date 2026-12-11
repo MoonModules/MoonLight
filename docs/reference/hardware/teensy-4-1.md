@@ -106,8 +106,9 @@ A jumper from a lane-capable pin (`loopbackTxPin`) to any input pin (`loopbackRx
 - **LEDs** get their own 5 V supply, rated for the strip, its GND joined to the board's.
   On the bench a few LEDs can take their 5 V from VIN while USB powers the board, within what the USB budget leaves.
   A port gives 500 mA, and the Teensy with the W5500 takes about 230 mA.
-  A WS2812B draws about 1 mA idle and up to about 60 mA at full white.
-  So even 64 LEDs at brightness 20 can pass the remaining 270 mA on a white frame.
+  A WS2812B draws about 1 mA idle and about 42 mA at full white, under the datasheet's 3 × 20 mA.
+  So 64 LEDs at full white draw about 2.7 A, ten times the 270 mA left. A `maxCurrent` of 270 keeps them within it by lighting 49 of the 64 at a tenth of full white; all 64 take a supply of their own.
+  The budget counts that 42 mA per LED: set `lightCurrent` to the LEDs' own full-white draw where it differs.
   The 3.3 V pin is no supply for LEDs, below the WS2812B's 3.5 V minimum.
 
 ## An example setup on a breadboard

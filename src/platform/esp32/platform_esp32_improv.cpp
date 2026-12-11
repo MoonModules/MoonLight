@@ -166,6 +166,15 @@ static void improvSendDeviceInfo() {
     improvSend(ImprovFrameType::RpcResponse, rpc);
 }
 
+// Send the device's URL, on WiFi or Ethernet, as the WIFI_SETTINGS reply Improv reads it from.
+static void improvSendUrl(const uint8_t ip[4]) {
+    // Format the dotted-quad inline (platform layer doesn't pull core/Control.h's formatDottedQuad).
+    char url[64];
+    std::snprintf(url, sizeof(url), "http://%u.%u.%u.%u/", ip[0], ip[1], ip[2], ip[3]);
+    std::vector<std::string> urls = { url };
+    improvSend(ImprovFrameType::RpcResponse, improv::build_rpc_response(improv::WIFI_SETTINGS, urls, false));
+}
+
 #ifndef MM_NO_WIFI
 // --- WiFi-provisioning RPCs: only on WiFi builds. On Ethernet-only (MM_NO_WIFI)
 // these aren't offered (no STA to provision) and the esp_wifi_* calls aren't linked. ---
@@ -200,8 +209,27 @@ static void improvSendWifiNetworks() {
                improv::build_rpc_response(improv::GET_WIFI_NETWORKS, {}, false));
 }
 
+// Answer a join with the device's URL, the success Improv's WIFI_SETTINGS reply names.
+static void improvSendJoined(const uint8_t ip[4], const char* ssid) {
+    improvSetStatus("connected: %s", ssid);
+    improvSendUrl(ip);
+    improvSendCurrentState(improv::STATE_PROVISIONED);
+}
+
+// Whether the station is on network `ssid` with an address, written to `ip`.
+static bool improvOnNetwork(const std::string& ssid, uint8_t ip[4]) {
+    wifi_ap_record_t ap{};
+    if (!wifiStaConnected() || esp_wifi_sta_get_ap_info(&ap) != ESP_OK) return false;
+    if (ssid != reinterpret_cast<const char*>(ap.ssid)) return false;
+    wifiStaGetIPv4(ip);
+    return ip[0] || ip[1] || ip[2] || ip[3];
+}
+
 // Stash the credentials for the module to consume on its own tick, rather than bringing the radio up from the parser task's stack.
 static void improvHandleProvision(const improv::ImprovCommand& cmd) {
+    // Credentials for the network the board is on are a join already made: its saved WiFi can join after the installer stopped reading the boot log.
+    uint8_t ip[4] = {};
+    if (improvOnNetwork(cmd.ssid, ip)) { improvSendJoined(ip, cmd.ssid.c_str()); return; }
     if (wifiStaConnected()) {
         improvSetStatus("error: already connected");
         improvSendError(improv::ERROR_UNABLE_TO_CONNECT);
@@ -217,7 +245,6 @@ static void improvHandleProvision(const improv::ImprovCommand& cmd) {
     improvSendCurrentState(improv::STATE_PROVISIONING);
 
     // Wait for an address over the station window so a wrong password or missing network is answered inside the installer's 30 s; the module joins on its next 1 s tick, which the 2 s margin covers.
-    uint8_t ip[4] = {};
     bool associated = false;
     for (uint32_t waited = 0; waited < mm::staWindowMs(associated) + 2000; waited += 100) {
         vTaskDelay(pdMS_TO_TICKS(100));
@@ -234,14 +261,7 @@ static void improvHandleProvision(const improv::ImprovCommand& cmd) {
         improvSendError(improv::ERROR_UNABLE_TO_CONNECT);
         return;
     }
-    improvSetStatus("connected: %s", cmd.ssid.c_str());
-    // Success frame: RPC response carrying the device URL. Format the dotted-quad inline (platform layer doesn't pull core/Control.h's formatDottedQuad).
-    char url[64];
-    std::snprintf(url, sizeof(url), "http://%u.%u.%u.%u/", ip[0], ip[1], ip[2], ip[3]);
-    std::vector<std::string> urls = { url };
-    auto rpc = improv::build_rpc_response(improv::WIFI_SETTINGS, urls, false);
-    improvSend(ImprovFrameType::RpcResponse, rpc);
-    improvSendCurrentState(improv::STATE_PROVISIONED);
+    improvSendJoined(ip, cmd.ssid.c_str());
 }
 
 #endif // MM_NO_WIFI: end of the WiFi-provisioning RPCs
@@ -317,13 +337,7 @@ static void improvDispatchFrame(const ImprovFrameParser& parser) {
             if (ethConnected()) { ethGetIPv4(ip); connected = true; }
             if (connected) {
                 improvSendCurrentState(improv::STATE_PROVISIONED);
-                if (ip[0] || ip[1] || ip[2] || ip[3]) {
-                    char url[64];
-                    std::snprintf(url, sizeof(url), "http://%u.%u.%u.%u/", ip[0], ip[1], ip[2], ip[3]);
-                    std::vector<std::string> urls = { url };
-                    improvSend(ImprovFrameType::RpcResponse,
-                               improv::build_rpc_response(improv::WIFI_SETTINGS, urls, false));
-                }
+                if (ip[0] || ip[1] || ip[2] || ip[3]) improvSendUrl(ip);
             } else {
                 improvSendCurrentState(improv::STATE_AUTHORIZED);
             }

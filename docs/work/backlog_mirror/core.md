@@ -582,3 +582,19 @@ Kind: Restructure · Trigger: the v9.0.0 release · Stage: Release · [Card](htt
 This card is the window part of "Renames migrate on the first page load after an update, within a two-release window"; that card keeps the migration on the first page load.
 
 **Out.** Migrations older than the previous major release.
+
+### Name lookups as non-blocking steps on every platform, the ESP32's task gone (2026-12-11)
+
+Kind: Restructure · [Card](https://github.com/users/MoonModules/projects/5?pane=issue&itemId=337769919)
+
+NameResolver looks names up two ways: a low-priority task on the ESP32 and on computers, and non-blocking steps on the asking side on the Teensy. One way in core, steps everywhere, with each platform's `resolveNameStep` hiding what it needs:
+
+- **ESP32:** IDF's async mDNS query (`mdns_query_async_new`) for `.local` names and lwIP's callback DNS (`dns_gethostbyname`) for the rest, so the task and its 5 KB stack go.
+- **Teensy:** as it is.
+- **Computers:** `getaddrinfo` has no portable async form, so a thread stays, inside the platform layer.
+
+**Care.** `dns_gethostbyname` runs under lwIP's core lock or posted to its thread, never waiting on the render path; an mDNS query in flight is deleted before the Network module frees the mDNS stack.
+
+**Verified by** bench checks the release rows lack: MQTT on `homeassistant.local` and a Network Send receiver by `.local` name on an S3, a DNS name such as `homeassistant.lan` on a classic ESP32, the same on a C3; each also with the name gone, the status reading stale and then not found.
+
+Raised by an asynchronous-mDNS discussion on the WLED Discord (2026-12-11).

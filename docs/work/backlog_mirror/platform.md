@@ -529,3 +529,15 @@ Kind: Feature · Platform: Android · [Card](https://github.com/users/MoonModule
 What: IR receive and RMT LED output together on the two chips whose RMT refill runs in the high-priority handler (`platform_esp32_rmt.cpp`). All RMT channels share one interrupt source, and the handler serves the transmit channels only (two on the C3, whose receive bits sit where a third and fourth transmit channel's would; eight on the classic), so a receiver's events reach no handler while the refill owns the line, and the IR service says it is unavailable beside RMT LEDs. A receive channel created after the LEDs takes the line back, so the refill drops to the SDK's level and the flicker returns.
 Why: an IR remote on a C3 or classic cube with RMT LEDs is a plain setup, and the refill's headroom (90 to 92% on a C3 cube) is what keeps it flicker-free.
 What it takes: the IR receive polled on these two chips: the SDK allocates the channel, the receiver arms through the low-level calls with its interrupts off, and `irRead`, ticked by InfraredService, reads the raw receive-done bit, copies the symbols and re-arms (an NEC frame stays in channel memory until then). The RMT file exports its re-route, run on the LEDs' core after any receive channel is created, as its re-routing rule says. About 100 to 150 lines, then a bench with an IR module and an NEC remote on a C3 cube.
+
+### ESP-NOW as a sync transport on ESP32 (2026-12-11)
+
+Kind: Feature · [Card](https://github.com/users/MoonModules/projects/5?pane=issue&itemId=337760258)
+
+Every sync today travels over UDP/IP (discovery, the fleet clock, shared controls, SuperSync), so a site with no router runs on one board's access point, bounded in range and in the stations it takes. ESP-NOW broadcast needs no association: festivals without WiFi, parades, costumes, large outdoor sites.
+
+**Shape.** A second transport in the platform layer that carries the same sync packets, on the ESP32s with a radio (classic, S3, C3, C6, S31; the P4 through its C6 where esp_hosted allows); one sync, two carriers, never a parallel sync. The packets fit ESP-NOW v1's 250 bytes; v2 (IDF 5.4 and later) carries 1470.
+
+**By the book.** WLED is sketching an ESP-NOW sync of its own (WLED Discord, 2026-12-11: about 15 KB of flash, devices moving in and out of WiFi range, groups by hashed name, relays). MoonLight already speaks WLED's UDP sync and audio formats; adopt its ESP-NOW format once it settles, so MoonLight boards join WLED's ESP-NOW groups.
+
+**Open.** The WiFi channel: ESP-NOW shares the station's channel, and moving between channels ("sidestepping") is the delicate part. Flash on the `-lite` firmwares. Multi-hop relays come later, as their own card.
