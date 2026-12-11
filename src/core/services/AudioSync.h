@@ -161,6 +161,7 @@ public:
         const uint32_t now = platform::millis();
         if (now - lastSendMs_ < kSendIntervalMs) return;
         lastSendMs_ = now;
+        unicast_ = unicast;
         frame_ = frame;
         hits_.applyTo(frame_);
         hits_ = {};
@@ -273,6 +274,7 @@ private:
     uint8_t  receiverCount_ = 0;
     uint8_t  receiversLeft_ = 0;             // receivers past kMaxReceivers, left out, which the status names
     const char* receiversError_ = nullptr;   // why the receiver list was refused, shown on the status
+    bool unicast_ = false;   // the last send went to the receivers, whose off-link ones the status names
     uint32_t lastSendMs_ = 0;        // the send throttle
     uint32_t sendCount_ = 0;
     uint32_t takeCount_ = 0;         // packets taken from the followed sender
@@ -319,6 +321,7 @@ private:
 
     /// A send under way, saying so when a device group had more members than the list holds.
     void reportSendingLive() {
+        if (unicast_ && describeOffLink(status_, sizeof(status_), receivers_, receiverCount_)) { owner_.setStatus(status_, MoonModule::Severity::Warning); return; }
         if (!receiversLeft_) { owner_.setStatus("sending"); return; }
         mm::formatTo(status_, sizeof(status_), "sending, %u receiver%s past %u left out", static_cast<unsigned>(receiversLeft_), receiversLeft_ == 1 ? "" : "s", static_cast<unsigned>(kMaxReceivers));
         owner_.setStatus(status_, MoonModule::Severity::Warning);

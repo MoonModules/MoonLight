@@ -34,6 +34,12 @@ v9.0.0 drops the firmware's two temporary migrations and the migrate.js entries 
 
 ## v7.1.0
 
+### A light or audio stream reaches only receivers on this device's networks
+
+**Action: *re-set a control* only where a receiver sits behind a router: a routed lighting network, a VPN peer, or MoonLight in a container on a bridge network. Turn on the Network card's `routedReceivers` (expert).**
+
+Network Send and Audio sync in unicast skip a receiver outside the network of every interface the device holds, its station, cable or own access point, and the card names it: "192.168.1.156 not on this network: skipped". A receiver behind the gateway is almost always a stale address, such as a laptop carried from its bench to another network, which otherwise floods that network's uplink. OSC feedback and discovery still go anywhere.
+
 ### A driver saves its fixture profile only by name
 
 **Action: *re-set a control* only on a device updated over the air straight from a build before 2026-10-05: pick each driver's `fixture` again. A Backup from such a build restores the profiles by name.**

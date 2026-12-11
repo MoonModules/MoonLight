@@ -591,10 +591,12 @@ private:
         if (waiting) {
             mm::formatTo(statusBuf_, sizeof(statusBuf_), "%u receiver%s not resolved yet", waiting, waiting == 1 ? "" : "s");
             setStatus(statusBuf_, Severity::Warning);
+        } else if (unicast && describeOffLink(statusBuf_, sizeof(statusBuf_), dest_, nDest_)) {
+            setStatus(statusBuf_, Severity::Warning);
         } else if (receiversLeft_) {
             mm::formatTo(statusBuf_, sizeof(statusBuf_), "%u receiver%s past %u left out", receiversLeft_, receiversLeft_ == 1 ? "" : "s", kMaxReceivers);
             setStatus(statusBuf_, Severity::Warning);
-        } else if (mode() == Addressing::Multicast && NetworkPath::multicastDropped) {
+        } else if (mode() == Addressing::Multicast && NetworkPath::current().multicastDropped) {
             // A light stream never falls back to broadcast, which would flood every device on the LAN.
             setStatus("multicast blocked here: use unicast", Severity::Warning);
         } else if (prepareWarn_) {

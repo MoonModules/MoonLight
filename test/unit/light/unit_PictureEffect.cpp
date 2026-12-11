@@ -307,8 +307,7 @@ TEST_CASE("PictureEffect selects among named PictureService instances and hides 
 
         // Switching fx1 to "Right" picks up pic2's blue frame.
         fx1.picture = 1;
-        fx1.onControlChanged("picture");
-        fx1.prepare();
+        fx1.prepare();   // the effect's prepare names the service its index picks
         layer1.tick();
         CHECK(layer1.buffer().data()[0] == 0);
         CHECK(layer1.buffer().data()[2] == 220);
@@ -365,4 +364,40 @@ TEST_CASE("PictureEffect's picture select follows a third Picture service in and
     }
     tree.prepareTree();
     CHECK(pictureOptions(fx) == 2);
+}
+
+// The write a card or the REST API makes: the scheduler rebuilds the controls before the effect hears the change, so the rebuild keeps the index the write set rather than the name the effect held.
+TEST_CASE("PictureEffect switches to the Picture service picked in its select, by name or by index") {
+    mm::Layouts layouts;
+    mm::GridLayout grid;
+    grid.width = 4;
+    grid.height = 4;
+    grid.depth = 1;
+    layouts.addChild(&grid);
+
+    mm::PictureService left, right, third;
+    left.setName("Left");
+    right.setName("Right");
+    third.setName("Third");
+
+    mm::Layer layer;
+    mm::PictureEffect fx;
+    fx.setName("Fx");
+    layer.setLayouts(&layouts);
+    layer.setChannelsPerLight(3);
+    layer.addChild(&fx);
+    fx.defineControls();
+    mm::Scheduler tree;
+    tree.addModule(&layer);
+    tree.prepareTree();
+
+    REQUIRE(tree.setControl("Fx", "picture", "{\"value\":\"Right\"}") == mm::Scheduler::SetControlResult::Ok);
+    CHECK(fx.picture == 1);
+    CHECK(std::strcmp(fx.selectedPictureName(), "Right") == 0);
+
+    REQUIRE(tree.setControl("Fx", "picture", "{\"value\":2}") == mm::Scheduler::SetControlResult::Ok);
+    CHECK(fx.picture == 2);
+    CHECK(std::strcmp(fx.selectedPictureName(), "Third") == 0);
+    tree.prepareTree();
+    CHECK(std::strcmp(fx.selectedPictureName(), "Third") == 0);
 }

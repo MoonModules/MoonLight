@@ -9,21 +9,21 @@
       "action": "chapter",
       "title": "Install it on your computer",
       "description": "No device required",
-      "seconds": 5.9,
+      "seconds": 5.8,
       "caption": "Install it on your computer. No device required."
     },
     {
       "action": "goto",
-      "url": "http://localhost:8421/install/?release=latest",
+      "url": "http://localhost:8421/install/",
       "caption": "The same installer that flashes a device also runs MoonLight on your computer, with no hardware at all.",
-      "speech": 9.0
+      "speech": 9.1
     },
     {
       "action": "choose_option",
       "selector": "#port-select",
       "value": "This computer*",
-      "caption": "Instead of picking a USB port, pick this computer. The same list carries the Teensy four point one and the ESP32 C3 for a device.",
-      "speech": 13.9
+      "caption": "Under Install to, pick this computer instead of a board on a USB port. The same page has a build for macOS, Windows and Linux.",
+      "speech": 12.4
     },
     {
       "action": "wait_for",
@@ -36,8 +36,8 @@
     {
       "action": "click",
       "selector": "#rp-install",
-      "caption": "One button, and the app downloads. That is the whole installation.",
-      "speech": 7.4
+      "caption": "One button, and the app downloads. That is the whole installation, and from here it updates itself.",
+      "speech": 10.2
     }
   ]
 }

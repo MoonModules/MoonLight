@@ -535,6 +535,15 @@ void netGetIPv4(NetIface, uint8_t ip[4], uint8_t gw[4], uint8_t mask[4], uint8_t
     copyIp(Ethernet.dnsServerIP(), dns);
 }
 
+// On-link through the one Ethernet interface.
+bool netOnLink(const uint8_t ip[4]) {
+    if (ip[0] >= 224) return true;   // multicast, the reserved block above it and the limited broadcast: on-link by scope
+    uint8_t own[4], mask[4];
+    copyIp(Ethernet.localIP(), own);
+    copyIp(Ethernet.subnetMask(), mask);
+    return inNetwork(ip, own, mask);
+}
+
 void setHostname(const char* name) { if (name) Ethernet.setHostname(name); }
 
 // --- mDNS: QNEthernet's responder, with the records the ESP32 announces ---------------------------
@@ -852,11 +861,9 @@ bool TcpConnection::write(const uint8_t* data, size_t len) {
     return true;
 }
 
-bool TcpConnection::connectStart(const char* host, uint16_t port) {
-    if (!host || !host[0]) return false;
-    close();
+bool TcpConnection::connectTo(const uint8_t ip[4], uint16_t port) {
     EthernetClient c;
-    if (!c.connectNoWait(host, port)) return false;
+    if (!c.connectNoWait(IPAddress(ip[0], ip[1], ip[2], ip[3]), port)) return false;
     fd_ = claimTcp(c);
     return fd_ >= 0;
 }

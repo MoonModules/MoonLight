@@ -18,9 +18,12 @@ namespace http_loopback {
 
 using CR = mm::platform::TcpConnection::ConnectResult;
 
+/// 127.0.0.1, where the test's server listens.
+inline constexpr uint8_t kLoopback[4] = {127, 0, 0, 1};
+
 /// Connects `client` to the server on `port`, then ticks once so the server accepts it.
 inline bool connectAndAccept(mm::HttpServerModule& http, mm::platform::TcpConnection& client, uint16_t port) {
-    if (!client.connectStart("127.0.0.1", port)) return false;
+    if (!client.connectStart(kLoopback, port)) return false;
     CR r = CR::Pending;
     for (int i = 0; i < 500 && r == CR::Pending; i++) {
         r = client.connectPoll();

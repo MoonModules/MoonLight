@@ -48,7 +48,7 @@ then `sudo systemctl daemon-reload` and `sudo systemctl restart moonlight`. `CAP
 
 ## Docker
 
-**Use `--network host`.** The web UI and unicast fixture output work through ordinary port mapping (`-p 8080:8080`). mDNS discovery and Art-Net's broadcast mode are multicast, and neither crosses a bridge network. Host networking is what lets a container find boards and be found by them. Verified on a NanoPi R28S driving a ColorLight card.
+**Use `--network host`,** as `docker-compose.yml` does. Host networking is what lets a container find boards and be found by them: mDNS discovery and Art-Net's broadcast mode are multicast, which a bridge network stops. A bridge (`-p 8080:8080`) carries the web UI, and unicast fixture output with the Network card's `routedReceivers` on, since the fixtures sit behind the bridge's gateway. Verified on a NanoPi R28S driving a ColorLight card.
 
 `:latest` follows the rolling prerelease, the same build the installer offers; a version tag such as `:6.0.0` pins one. The release workflow builds each image from the `.deb` that release ships, so the image and the package are the same build.
 

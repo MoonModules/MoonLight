@@ -173,7 +173,7 @@
 #include <sys/select.h>   // select: a receive task's wait over its UDP sockets
 #include <netinet/in.h>
 #include <arpa/inet.h>
-#include <netdb.h>      // getaddrinfo: hostname resolution for TcpConnection::connect
+#include <netdb.h>      // getaddrinfo: resolveName, the lookup NameResolver runs off the render loop
 #include <unistd.h>
 #include <fcntl.h>
 #include <sys/wait.h>   // waitpid: reaping the spawned ffmpeg (encoderRunning/Stop)
@@ -1095,6 +1095,49 @@ const char* deviceIp() {
     std::memcpy(copy, ip, sizeof(copy));
     std::memcpy(deviceIfSeen_, deviceIf_, sizeof(deviceIfSeen_));
     return copy;
+}
+
+static std::mutex onLinkMutex_;   ///< guards netOnLink's networks, since every sender asks from its own thread
+static bool testOnLinkSet_ = false;   ///< a host test's one network answers in place of the interfaces
+static uint8_t testOnLink_[2][4] = {};   ///< that network's address and mask
+void setTestOnLinkNetwork(const uint8_t* ip, const uint8_t* mask) {
+    const std::lock_guard<std::mutex> lock(onLinkMutex_);
+    testOnLinkSet_ = ip && mask;
+    for (int i = 0; i < 4; i++) { testOnLink_[0][i] = ip ? ip[i] : 0; testOnLink_[1][i] = mask ? mask[i] : 0; }
+}
+#ifndef _WIN32
+static uint8_t onLinkNets_[16][2][4];   ///< each up interface's address and mask, as netOnLink last walked them
+static size_t onLinkCount_ = 0;         ///< how many of onLinkNets_ are live
+/// Keep `a`'s address and mask in onLinkNets_ when it is an up IPv4 interface and a slot is free.
+static void keepOnLinkNet(const ifaddrs& a) {
+    if (onLinkCount_ == std::size(onLinkNets_) || !a.ifa_addr || !a.ifa_netmask || a.ifa_addr->sa_family != AF_INET || !(a.ifa_flags & IFF_UP)) return;
+    const uint32_t words[2] = {reinterpret_cast<const sockaddr_in*>(a.ifa_addr)->sin_addr.s_addr,
+                               reinterpret_cast<const sockaddr_in*>(a.ifa_netmask)->sin_addr.s_addr};
+    for (int k = 0; k < 2; k++)
+        for (int i = 0; i < 4; i++) onLinkNets_[onLinkCount_][k][i] = static_cast<uint8_t>((words[k] >> (8 * i)) & 0xff);   // network order: octet 0 is the low byte
+    onLinkCount_++;
+}
+/// Walk the interfaces into onLinkNets_, once a second: each sender asks for each receiver each second, and a laptop that moves networks follows within one.
+static void walkOnLinkNets() {
+    static uint32_t walkedAt = 0;
+    const uint32_t now = millis();
+    if (walkedAt && now - walkedAt < 1000) return;
+    walkedAt = now ? now : 1;
+    onLinkCount_ = 0;
+    eachInterface(keepOnLinkNet);
+}
+#endif
+bool netOnLink(const uint8_t ip[4]) {
+    if (ip[0] >= 224) return true;   // multicast, the reserved block above it and the limited broadcast: on-link by scope
+    const std::lock_guard<std::mutex> lock(onLinkMutex_);
+    if (testOnLinkSet_) return inNetwork(ip, testOnLink_[0], testOnLink_[1]);
+#ifdef _WIN32
+    return true;   // no interface walk here, as findDeviceIf names none, so every receiver counts as on-link
+#else
+    walkOnLinkNets();
+    for (size_t k = 0; k < onLinkCount_; k++) if (inNetwork(ip, onLinkNets_[k][0], onLinkNets_[k][1])) return true;
+    return false;
+#endif
 }
 
 const char* sdkVersion() {
@@ -2755,24 +2798,16 @@ int TcpConnection::writeSome(const uint8_t* data, size_t len) {
 }
 
 
-bool TcpConnection::connectStart(const char* host, uint16_t port) {
-    if (!host || !host[0]) return false;
-    close();
+bool TcpConnection::connectTo(const uint8_t ip[4], uint16_t port) {
 
-    // One bounded name lookup up front, the single unavoidable blocking step; the connect itself then proceeds without blocking.
-    char portStr[6];
-    std::snprintf(portStr, sizeof(portStr), "%u", static_cast<unsigned>(port));
-    addrinfo hints{};
-    hints.ai_family = AF_INET;
-    hints.ai_socktype = SOCK_STREAM;
-    addrinfo* res = nullptr;
-    if (::getaddrinfo(host, portStr, &hints, &res) != 0 || !res) return false;
-    struct AiGuard { addrinfo* p; ~AiGuard() { if (p) ::freeaddrinfo(p); } } aiGuard{res};
-
-    int fd = open_sock(res->ai_family, res->ai_socktype, res->ai_protocol);
+    sockaddr_in to{};
+    to.sin_family = AF_INET;
+    to.sin_port = htons(port);
+    std::memcpy(&to.sin_addr.s_addr, ip, 4);
+    int fd = open_sock(AF_INET, SOCK_STREAM, 0);
     if (fd < 0) return false;
     if (make_nonblocking(fd) != 0) { close_sock(fd); return false; }
-    int cr = ::connect(sock(fd), res->ai_addr, static_cast<int>(res->ai_addrlen));
+    int cr = ::connect(sock(fd), reinterpret_cast<const sockaddr*>(&to), static_cast<int>(sizeof(to)));
 #ifdef _WIN32
     const bool inProgress = (cr != 0 && ::WSAGetLastError() == WSAEWOULDBLOCK);
 #else

@@ -790,6 +790,26 @@
   "number": null
  },
  {
+  "title": "NetworkSend floods the uplink with frames for a receiver on no local network (2026-12-10)",
+  "area": "Drivers",
+  "module": "NetworkSendDriver",
+  "kind": "Bug",
+  "status": "Backlog",
+  "process": "",
+  "card": "https://github.com/users/MoonModules/projects/5?pane=issue&itemId=336852889",
+  "number": null
+ },
+ {
+  "title": "NetworkSend sends only changed frames, then a compressed MoonLight-to-MoonLight stream (2026-12-10)",
+  "area": "Drivers",
+  "module": "",
+  "kind": "Feature",
+  "status": "Backlog",
+  "process": "",
+  "card": "https://github.com/users/MoonModules/projects/5?pane=issue&itemId=336984024",
+  "number": null
+ },
+ {
   "title": "One encode, two readers: HLS and RTSP sharing the encoder (2026-09-22)",
   "area": "Drivers",
   "module": "",

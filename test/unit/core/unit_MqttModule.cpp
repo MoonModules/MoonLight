@@ -56,12 +56,15 @@
 #include "core/system/ControlModule.h"
 #include "core/system/FilesystemModule.h"
 #include "core/util/ModuleFactory.h"
+#include "core/util/NameResolver.h"   // LookupForTest: a broker name answered by a fake lookup
 #include "fake_light_output.h"   // the fake Drivers is the light output too
 #include "light/effects/NoiseEffect.h"
 #include "light/layers/Layer.h"
 #include "light/layers/Effects.h"
 #include "platform/platform_system.h"   // getMacAddress
 #include "platform/platform_fs.h"   // fsSetRoot, fsMkdir, fsWriteAtomic
+#include "platform/platform_net.h"  // TcpServer: the broker the named connect reaches
+#include "platform/platform_clock.h"  // delayMs
 #include "unit/system_temp_dir.h"   // mm::systemTempDir: the system temp folder, which Android and Windows place elsewhere than /tmp
 
 #include <filesystem>
@@ -432,4 +435,57 @@ TEST_CASE("MqttModule publishes state when only the applied look changed") {
 
     const std::string sent = r.capturedSince(before, cap);
     CHECK(sent.find("\"effect\":\"only-look\"") != std::string::npos);
+}
+
+namespace {
+/// The MQTT status line, as the card shows it.
+std::string mqttStatus(MqttModule& m) {
+    for (uint8_t i = 0; i < m.controls().count(); i++)
+        if (std::strcmp(m.controls()[i].name, "mqtt_status") == 0) return static_cast<const char*>(m.controls()[i].ptr);
+    return "";
+}
+bool answerBrokerTest(const char* name, uint8_t* ip) {
+    if (std::strcmp(name, "broker.test") != 0) return false;
+    ip[0] = 127; ip[1] = 0; ip[2] = 0; ip[3] = 1;
+    return true;
+}
+}  // namespace
+
+// A broker given by name is looked up by NameResolver's task, so the tick only reads the cache: it waits while the name is pending, then connects to the address the lookup answered.
+TEST_CASE("MqttModule looks a broker's name up in the background and connects to the address it answers") {
+    Rig r;
+    const NameResolver::LookupForTest resolver(&answerBrokerTest);
+    platform::TcpServer server;
+    uint16_t port = 0;
+    for (uint16_t p = 34760; p < 34800; p++) { if (server.open(p)) { port = p; break; } }
+    REQUIRE(port != 0);
+    char portJson[24];
+    std::snprintf(portJson, sizeof(portJson), "{\"value\":%u}", static_cast<unsigned>(port));
+    Scheduler::instance()->setControl("Mqtt", "port", portJson);
+    Scheduler::instance()->setControl("Mqtt", "broker", "{\"value\":\"broker.test\"}");
+
+    r.mqtt->tick1s();
+    CHECK(mqttStatus(*r.mqtt) == "looking up broker.test");
+
+    NameResolver::passForTest();   // the lookup task's pass
+    r.mqtt->tick1s();
+    CHECK(mqttStatus(*r.mqtt) == "connecting");
+    platform::TcpConnection accepted;
+    for (int i = 0; i < 200 && !accepted.valid(); i++) { accepted = server.accept(); platform::delayMs(1); }
+    CHECK(accepted.valid());   // the connect reached 127.0.0.1, the address the name answered
+    server.close();
+}
+
+// A typo in the broker's name reads as an error once a lookup has failed, rather than as a lookup that goes on forever; the task keeps retrying.
+TEST_CASE("MqttModule reports a broker name no lookup finds as not found") {
+    Rig r;
+    const NameResolver::LookupForTest resolver(&answerBrokerTest);
+    Scheduler::instance()->setControl("Mqtt", "broker", "{\"value\":\"nowhere.test\"}");
+
+    r.mqtt->tick1s();
+    CHECK(mqttStatus(*r.mqtt) == "looking up nowhere.test");
+
+    NameResolver::passForTest();   // the lookup task's pass, which finds no address
+    r.mqtt->tick1s();
+    CHECK(mqttStatus(*r.mqtt) == "error: nowhere.test not found");
 }

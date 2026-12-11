@@ -1,0 +1,87 @@
+{
+  "name": "18-whats-new-in-8",
+  "description": "What version eight adds that you can see on a screen: MoonShine, devices and groups, music the effects understand, and new effects.",
+  "speed": 1.7,
+  "voice": "poppy",
+  "steps": [
+    {
+      "action": "chapter",
+      "title": "What is new in eight",
+      "description": "A device you can see into",
+      "seconds": 5.4,
+      "caption": "What is new in eight. A device you can see into."
+    },
+    {
+      "action": "open_card",
+      "module": "System",
+      "caption": "Version eight, the parts you can see on a screen, starting on the System card.",
+      "speech": 7.3
+    },
+    {
+      "action": "open_card",
+      "module": "MoonShine",
+      "caption": "MoonShine shows the whole device as one flow, with the time and the memory each part takes.",
+      "speech": 7.9
+    },
+    {
+      "action": "open_card",
+      "module": "Devices",
+      "caption": "Devices has its own place in the menu now. Discovery finds every MoonLight on the network, WLED and ESPHome devices too, and draws them as a map.",
+      "speech": 13.1
+    },
+    {
+      "action": "add_module",
+      "parent": "Devices",
+      "type": "DeviceGroup",
+      "as": "group",
+      "caption": "A device group makes several devices act as one, sharing their switches, faders and looks.",
+      "speech": 8.3
+    },
+    {
+      "action": "delete_module",
+      "module": "{group}",
+      "caption": "Its members are kept by their hardware address, so a renamed device stays in. Out it goes again.",
+      "speech": 9.4
+    },
+    {
+      "action": "open_card",
+      "module": "Services",
+      "caption": "Audio understands the music now.",
+      "speech": 4.7
+    },
+    {
+      "action": "open_card",
+      "module": "Audio",
+      "caption": "The beat, the tempo, the key and the notes, and every effect and script can read them.",
+      "speech": 7.6
+    },
+    {
+      "action": "replace_module",
+      "module": "Pulse",
+      "type": "MoonManEffect",
+      "as": "moonman",
+      "caption": "New effects too: MoonMan chomps across the wall while the invaders drift past.",
+      "speech": 7.0
+    },
+    {
+      "action": "wait",
+      "seconds": 5,
+      "caption": "The invaders take their colors from the palette, and MoonMan keeps his yellow.",
+      "speech": 6.3
+    },
+    {
+      "action": "replace_module",
+      "module": "{moonman}",
+      "type": "TextEffect",
+      "as": "text",
+      "caption": "Text has a built in four by six face, small enough for a sixteen pixel panel.",
+      "speech": 7.6
+    },
+    {
+      "action": "wait",
+      "seconds": 4,
+      "caption": "Every LED driver now keeps within your supply's current too. The rest is in the release notes and the other clips.",
+      "speech": 10.2
+    }
+  ]
+}

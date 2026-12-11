@@ -73,11 +73,13 @@ Identity, network, files, firmware. This half knows *nothing* about lights: it w
 | Card | What it's for |
 |---|---|
 | **System** | Device name, chip, memory, uptime, why it last rebooted |
-| **Network** | WiFi and Ethernet, plus MQTT and finding other devices |
+| **Network** | WiFi and Ethernet, plus MQTT |
+| **Devices** | The other devices on the network as a map, and device groups that share controls and looks |
 | **File Manager** | Browse, edit and upload files on the device |
 | **Firmware** | Your version, and updates over the air |
 | **Services** | Hardware that isn't lighting, a microphone, a sensor |
 | **Control** | Drive controls from MIDI, a remote, or another device |
+| **MoonCloud** | What MoonLight does with a MoonModules server, each part off until you agree: install stats and a message board |
 
 ### Light: what you build with
 

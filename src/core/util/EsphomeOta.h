@@ -31,9 +31,10 @@ enum Reply : uint8_t {
     kMd5Ok = 0x43, kReceiveOk = 0x44, kEndOk = 0x45, kSupportsCompression = 0x46, kChunkOk = 0x47, kFeatureFlags = 0x48, kFirstError = 0x80,
 };
 
-/// The relay's query, `host=<dotted quad>&md5=<32 lowercase hex digits>`, into `host`, `ip` and `md5`; false when either is missing, malformed or followed by more.
-inline bool parseRelayQuery(const char* query, char (&host)[16], uint8_t (&ip)[4], char (&md5)[33]) {
-    host[0] = md5[0] = '\0';
+/// The relay's query, `host=<dotted quad>&md5=<32 lowercase hex digits>`, into `ip` and `md5`; false when either is missing, malformed or followed by more.
+inline bool parseRelayQuery(const char* query, uint8_t (&ip)[4], char (&md5)[33]) {
+    char host[16] = {};
+    md5[0] = '\0';
     const char* h = http::queryValue(query, "host");
     const char* m = http::queryValue(query, "md5");
     if (!h || !m || std::sscanf(h, "%15[0-9.]", host) != 1 || std::sscanf(m, "%32[0-9a-f]", md5) != 1) return false;

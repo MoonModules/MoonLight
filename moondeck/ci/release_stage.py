@@ -139,9 +139,12 @@ def migrate_chips(images: list[Path]) -> list[tuple[Path, str]]:
 
 
 def old_name_plan(dist_names: list[str], version: str) -> list[tuple[str, str]]:
-    """Each (app image in dist/, its copy under the name an installed device asks for): every renamed firmware's successor, and every
-    app image whose name predates the plan under the old prefix. The plan's new names have no device asking for them by `firmware-`."""
+    """Each (file in dist/, its copy under the name an installed device asks for): every renamed firmware's successor image and manifest,
+    and every app image whose name predates the plan under the old prefix. The plan's new names have no device asking for them by `firmware-`.
+    The manifest copy is what makes an older Firmware card list the image: its picker offers a firmware only with both files.
+    An old name that still ships (`esp32`) keeps its own manifest, which the web installer reads, and the card needs only that it exists."""
     plan = [(f"{APP_ASSET_PREFIX}-{new}-v{version}.bin", f"firmware-{old}-v{version}.bin") for old, new in OLD_NAMES.items()]
+    plan += [(f"manifest-{new}.json", f"manifest-{old}.json") for old, new in OLD_NAMES.items() if old not in ESP32_FIRMWARES]
     planned = set(OLD_NAMES) | set(OLD_NAMES.values())
     for name in sorted(dist_names):
         m = re.fullmatch(rf"{APP_ASSET_PREFIX}-(.+)-v{re.escape(version)}\.(bin|hex)", name)
@@ -151,8 +154,11 @@ def old_name_plan(dist_names: list[str], version: str) -> list[tuple[str, str]]:
 
 
 def stage_old_names(version: str) -> None:
-    """Copy each app image under the name an installed device asks for (old_name_plan); a successor missing from dist/ stops the release."""
+    """Copy each app image and manifest under the name an installed device asks for (old_name_plan); a successor missing from dist/ or a name
+    already there stops the release, since a copy over a shipping file would hand its users another firmware."""
     for source, name in old_name_plan([p.name for p in DIST.iterdir()], version):
+        if (DIST / name).exists():
+            raise SystemExit(f"old-names: {name} already in dist/, refusing to overwrite it with {source}")
         shutil.copy(DIST / source, DIST / name)
         print(f"  {name} <- {source}")
 
@@ -421,7 +427,7 @@ def main() -> int:
     teensy.add_argument("--version", required=True)
     sub.add_parser("gather", help="Flatten artifacts/ into dist/.")
     sub.add_parser("extras", help="Copy the control-surface session and the module help into dist/.")
-    old = sub.add_parser("old-names", help="Copy each app image in dist/ under the name an installed device asks for (OLD_NAMES).")
+    old = sub.add_parser("old-names", help="Copy each app image and manifest in dist/ under the name an installed device asks for (OLD_NAMES).")
     old.add_argument("--version", required=True)
     manifest = sub.add_parser("manifests", help="Write dist/manifest-<firmware>.json for every shipping firmware.")
     manifest.add_argument("--tag", required=True)

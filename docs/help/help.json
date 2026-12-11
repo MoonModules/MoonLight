@@ -6051,7 +6051,7 @@
    "controls": {
     "broker": {
      "line": "The broker's hostname or IP address.",
-     "more": "A hostname such as `homeassistant.lan` is resolved through DNS. On a laptop broker use its LAN address."
+     "more": "A hostname such as `homeassistant.local` or `homeassistant.lan` is looked up in the background, the status reading `looking up` until it answers and `not found` while no lookup finds it. On a laptop broker use its LAN address."
     },
     "port": {
      "line": "The broker's TCP port."
@@ -6239,6 +6239,9 @@
        "url": "https://moonmodules.org/MoonLight/reference/tests.html#firmwareupdatemodule:live:scenario_Firmware_MoonBase_joins_the_apps_network"
       }
      ]
+    },
+    "routedReceivers": {
+     "line": "Streams also reach receivers behind a gateway: a VPN peer, a bridged container."
     }
    },
    "role": "generic",

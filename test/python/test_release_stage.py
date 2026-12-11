@@ -149,6 +149,33 @@ def test_every_old_name_an_installed_device_asks_for_gets_the_firmware_that_serv
     assert plan["firmware-host-linux-x64-v8.0.0.bin"] == "moonlight-host-linux-x64-v8.0.0.bin"
 
 
+def test_every_renamed_firmware_gets_its_successors_manifest_under_the_old_name_so_an_older_firmware_card_lists_it():
+    # A v7 Firmware card offers a firmware only when the release holds both firmware-<name>-v<ver>.bin and manifest-<name>.json (2026-12-10, a v7 S3 saw none in dev.321).
+    plan = dict((old, new) for new, old in rs.old_name_plan([], "8.0.0"))
+    assert plan["manifest-esp32s3-n16r8.json"] == "manifest-esp32s3-opi.json"
+    assert all(f"manifest-{old}.json" in plan for old in rs.OLD_NAMES if old not in rs.ESP32_FIRMWARES)
+
+
+def test_an_old_name_that_still_ships_keeps_its_own_manifest_so_the_web_installer_flashes_that_firmware():
+    # esp32 is both v7's name for esp32-lite and a v8 firmware: a copy would put esp32-lite's parts behind the installer's esp32 entry.
+    plan = dict((old, new) for new, old in rs.old_name_plan([], "8.0.0"))
+    assert "esp32" in rs.ESP32_FIRMWARES and "manifest-esp32.json" not in plan
+    assert plan["firmware-esp32-v8.0.0.bin"] == "moonlight-esp32-lite-v8.0.0.bin"
+
+
+def test_staging_old_names_refuses_to_overwrite_a_file_already_in_dist(tmp_path, monkeypatch):
+    monkeypatch.setattr(rs, "DIST", tmp_path)
+    (tmp_path / "moonlight-esp32-lite-v8.0.0.bin").write_bytes(b"lite")
+    (tmp_path / "firmware-esp32-v8.0.0.bin").write_bytes(b"shipping")
+    monkeypatch.setattr(rs, "old_name_plan", lambda names, version: [("moonlight-esp32-lite-v8.0.0.bin", "firmware-esp32-v8.0.0.bin")])
+    try:
+        rs.stage_old_names("8.0.0")
+        refused = False
+    except SystemExit:
+        refused = True
+    assert refused and (tmp_path / "firmware-esp32-v8.0.0.bin").read_bytes() == b"shipping"
+
+
 def test_a_new_name_and_an_install_part_get_no_old_name_copy():
     dist = ["moonlight-esp32-lite-v8.0.0.bin", "moonlight-esp32-lite-v8.0.0-bootloader.bin"]
     olds = [old for _, old in rs.old_name_plan(dist, "8.0.0")]

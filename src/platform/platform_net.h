@@ -205,7 +205,17 @@ void netSetStaticIPv4(NetIface iface, const uint8_t ip[4], const uint8_t gw[4],
 void netSetDhcp(NetIface iface);
 /// A client interface's addressing as it runs now, leased or static; all zero where it has none.
 void netGetIPv4(NetIface iface, uint8_t ip[4], uint8_t gw[4], uint8_t mask[4], uint8_t dns[4]);
+/// Whether `ip` sits inside the network of an interface holding `ifIp` with `mask`; an interface with no address holds no network.
+inline bool inNetwork(const uint8_t ip[4], const uint8_t ifIp[4], const uint8_t mask[4]) {
+    if (!(ifIp[0] | ifIp[1] | ifIp[2] | ifIp[3])) return false;
+    for (int i = 0; i < 4; i++) if ((ip[i] & mask[i]) != (ifIp[i] & mask[i])) return false;
+    return true;
+}
+/// Whether `ip` is on-link (RFC 4861): inside the network of an interface this device holds, so a packet reaches it with no gateway; multicast and the limited broadcast are on-link by their scope.
+bool netOnLink(const uint8_t ip[4]);
 #ifndef ESP_PLATFORM   // host-test seams, which no ESP32 code calls
+/// Answer netOnLink from one network, `ip` with `mask`, in place of the host's interfaces; null returns to them.
+void setTestOnLinkNetwork(const uint8_t* ip, const uint8_t* mask);
 /// Make wifiStaInit succeed, so a host test can drive the station cascade a radio-less host otherwise skips.
 void setTestWifiStaAvailable(bool available);
 /// Make the station joined to its network while it waits for an address, for a host test.
@@ -443,8 +453,12 @@ public:
 
     /// How an in-flight connect is going.
     enum class ConnectResult : uint8_t { Pending, Connected, Failed };
-    /// Start a connect and return at once; false is an immediate DNS or socket failure. The caller polls across ticks, enforces its own timeout and gates on networkReady().
-    bool connectStart(const char* host, uint16_t port);
+    /// Start a connect to an address and return at once, a name being the caller's to look up off the render loop; false on a socket failure or 0.0.0.0. The caller polls, times out and gates on networkReady().
+    bool connectStart(const uint8_t ip[4], uint16_t port) {
+        if (!ip || (ip[0] | ip[1] | ip[2] | ip[3]) == 0) return false;
+        close();
+        return connectTo(ip, port);
+    }
     /// Check that connect, non-blocking; call it after connectStart.
     ConnectResult connectPoll();
 
@@ -466,6 +480,9 @@ public:
     void close();
 
 private:
+    /// The platform's half of connectStart: open a non-blocking socket to a checked address, this connection already closed.
+    bool connectTo(const uint8_t ip[4], uint16_t port);
+
     int fd_ = -1;
 };
 

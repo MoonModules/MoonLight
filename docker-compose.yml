@@ -16,12 +16,13 @@ services:
     #   image: ghcr.io/moonmodules/moonlight:6.0.0     # a fixed version
     container_name: moonlight
 
-    ports:
-      # CHANGE ME: the port YOU open in the browser is the left one. 8081 rather than 8080 so a
-      # container never fights a MoonLight already installed on the machine. The right side is the
-      # port inside the container and does not change: containers do not share a port space, so
-      # several instances can all listen on 8080 internally with different left-hand numbers.
-      - "8081:8080"
+    # Host networking: the container joins the machine's own network, so discovery, broadcast
+    # output and its receivers' network all work as on the machine itself. A bridge network
+    # (`ports: - "8081:8080"` in place of this line) carries the UI and unicast output only, the
+    # latter with the Network card's `routedReceivers` on. Docker Desktop (macOS, Windows) runs
+    # containers in a VM, so there host networking needs its setting on (Settings > Resources >
+    # Network, Docker Desktop 4.34 and later), or use the bridge line.
+    network_mode: host
 
     volumes:
       # Config, presets and scripts. Everything the app writes lands in /data/MoonLight, so this one
@@ -29,9 +30,10 @@ services:
       - moonlight-data:/data
 
     # The container has no browser to open, and an unknown argument is a hard error rather than
-    # something ignored, so this is the one flag worth passing by default. The other is --port,
-    # which only matters under host networking (see the bottom of this file).
-    command: ["--no-browser"]
+    # something ignored. CHANGE ME: --port is the port YOU open in the browser, 8081 rather than
+    # 8080 so a container never fights a MoonLight already installed on the machine; give each
+    # instance its own.
+    command: ["--no-browser", "--port", "8081"]
 
     # NAMING an instance happens in the UI (System > deviceName), not on the command line: it is
     # persisted state, so it lives in the volume above and survives a restart. It is not a hostname
@@ -49,15 +51,6 @@ services:
     #   resources:
     #     limits:
     #       cpus: "0.5"
-
-    # For DISCOVERY and BROADCAST output, replace the `ports:` block above with host networking:
-    #
-    #   network_mode: host
-    #
-    # Unicast Art-Net (UDP 6454), DDP (4048) and E1.31 (5568) reach a fixture perfectly well through
-    # the ordinary port mapping above; it is broadcast and multicast that a bridge network does not
-    # carry. With host networking there is no port mapping, so add `--port 8081` to `command:` above to
-    # keep clear of anything already on 8080.
 
 volumes:
   moonlight-data:

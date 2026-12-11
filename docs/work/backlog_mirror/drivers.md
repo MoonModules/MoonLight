@@ -183,6 +183,20 @@ Kind: Feature · [Card](https://github.com/users/MoonModules/projects/5?pane=iss
 
 Do it as its own increment. The multi-destination unicast it builds on has shipped.
 
+### NetworkSend floods the uplink with frames for a receiver on no local network (2026-12-10)
+
+Kind: Bug · [Card](https://github.com/users/MoonModules/projects/5?pane=issue&itemId=336852889)
+
+`NetworkSendDriver` sends to every receiver at full rate whatever the route to it. A receiver on no directly connected network goes out through the default gateway, so a stale address keeps streaming into the uplink. On 2026-12-10 the desktop app, carried from the bench network to a travel router, kept sending DDP at 50 fps to a bench receiver on 192.168.1.x: about 25 Mbit/s one way, 15 GB in one flow. Without the router's VPN it clogged the venue Wi-Fi (pings 64-376 ms, 11 ms once stopped); with a full-tunnel VPN it filled the tunnel, drove the router's load to 10 and took every client offline.
+
+**The rule (core):** a stream (`Traffic::FrameRate`: NetworkSend, AudioSync) goes only to on-link receivers, inside the address and mask of an interface the device holds (RFC 4861's on-link); occasional traffic (OSC, presence) still goes anywhere. DDP, Art-Net and E1.31 are LAN protocols (E1.31 multicast is scoped to the local network by design), so a routed receiver is almost always a stale one.
+
+- `platform::netOnLink(ip)` answers per platform: the host's interfaces, walked once a second (Windows counts every receiver on-link); the ESP32's station, Ethernet and its own access point; the Teensy's Ethernet. Multicast and the broadcast are on-link by scope.
+- `resolveReceivers` marks each receiver once a second as names resolve, so a device that moves networks follows within one; `sendAddressed` skips an off-link receiver for a stream.
+- The card warns: "192.168.1.156 not on this network: skipped", with "and N more" past the first. The other receivers keep sending.
+
+**Cost:** a receiver behind a router or over a VPN no longer gets frames; an override control can follow if a setup needs one. Related: the ArtPoll discovery card, which answers whether a receiver on the network is alive.
+
 ## PanelCard
 
 ### Stutter past 76 fps on NanoPi R3S driving a ColorLight PanelCard over DDP (2026-11-04)
@@ -723,3 +737,20 @@ Keep: `I80Peripheral` (the i80 bus esp_lcd drives, on LCD_CAM and on the classic
 [Card](https://github.com/users/MoonModules/projects/5?pane=issue&itemId=332237504)
 
 HUB75 on a P4's LCD_CAM is built in PR #286 (one circular DMA chain on the shared LCD_CAM core, repeated planes, the minRefresh dial, laps per end-of-chain interrupt) and traced in review, but has never run on hardware: no P4 HUB75 panel is on the bench. On a P4 with a HUB75 panel on LCD_CAM: the panel lights at 6-bit and 8-bit, the measured refresh matches the status line's computed one, a dragged minRefresh reopens the bus only when the drive changes, teardown leaves the panel dark (after LCD_CAM and after a switch from Parlio to LCD_CAM on the same pins), and a small layout keeps the interrupt rate bounded. docs/reference/hardware/light-outputs.md lists the path as existing; this card is its verification.
+
+### NetworkSend sends only changed frames, then a compressed MoonLight-to-MoonLight stream (2026-12-10)
+
+Kind: Feature · Trigger: NetworkSendDriver · [Card](https://github.com/users/MoonModules/projects/5?pane=issue&itemId=336984024)
+
+**Why.** `NetworkSendDriver` sends every frame at the full rate, whether anything changed or not. The stream is raw RGB, so it grows with lights × fps: 2,000 lights at 50 fps is about 2.4 Mbit/s, 20,000 lights about 25 Mbit/s. On WiFi that airtime is taken from every network on the same channel (raised on 2026-12-10 after the travel-router flood).
+
+**Step 1, works with every receiver: send only changed frames.** A frame identical to the last one sent is skipped, and the last frame is resent now and then (about once a second) so a receiver that restarts or lost a packet catches up. Receivers hold their last frame, so a still or dark scene costs almost nothing. DDP, Art-Net and E1.31 receivers need no change.
+
+**Step 2, MoonLight to MoonLight: a compressed stream.** No live LED protocol compresses today (Art-Net, DDP, E1.31 and WLED's formats send raw bytes; xLights and FPP compress only their offline FSEQ files, with zstd or zlib). The textbook is lossless video: a key frame now and then, in between the XOR difference from the previous frame, compressed with LZ4 ([Espressif component](https://components.espressif.com/components/espressif/lz4)). A sequence number per frame, and a receiver that misses one waits for the next key frame. A frame that does not shrink goes raw, so guaranteed capacity stays the raw rate; still, dark or slow scenes shrink 10× or more, noise and fire about 1.5×. Only MoonLight receivers understand it, so it is a per-receiver choice beside the existing protocols.
+
+**What it takes.**
+1. Measure first: LZ4 encode and decode time on an S3 for a 60 KB frame, and the compression ratio of delta frames on our own effects (a scenario across the effect set). A poor ratio or a decode over a few ms at 20,000 lights ends step 2.
+2. Step 1 in the driver, with a test: an unchanged frame sends nothing, the periodic resend arrives, a change sends on the next frame.
+3. Step 2: the packet format (key/delta flag, sequence, length), the receiver side in the network receive driver, tests for loss and recovery, a bench run between two boards.
+
+H.264 (lossy, the P4's encoder) shrinks far more but shifts colors and needs a hardware encoder; out of scope here.

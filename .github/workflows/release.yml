@@ -621,7 +621,7 @@ jobs:
           V: ${{ steps.ver.outputs.version }}
         run: uv run moondeck/ci/release_stage.py manifests --tag "$TAG" --version "$V" --repo "$GITHUB_REPOSITORY"
 
-      # An installed device from before the firmware plan of 2026-11-21 asks for firmware-<its name>-v<version>.bin: each such name gets the image that serves it now (OLD_NAMES in release_stage.py).
+      # An installed device from before the firmware plan of 2026-11-21 asks for firmware-<its name>-v<version>.bin and manifest-<its name>.json: each such name gets the image and manifest that serve it now (OLD_NAMES in release_stage.py).
       - name: Stage the images under the names installed devices ask for
         env:
           V: ${{ steps.ver.outputs.version }}

@@ -133,7 +133,7 @@ extern "C" uint8_t is_transport_tx_ready(void);
 #include "freertos/task.h"
 #include "lwip/sockets.h"
 #include "lwip/inet.h"
-#include "lwip/netdb.h"   // getaddrinfo: hostname resolution for TcpConnection::connect
+#include "lwip/netdb.h"   // getaddrinfo: resolveName, the lookup NameResolver runs off the render loop
 #include "lwip/etharp.h"  // etharp_get_entry: a neighbor's MAC (arpLookup)
 #include "lwip/tcpip.h"   // LOCK_TCPIP_CORE: the table is read under the stack's lock
 #include "platform/select_wait.h"   // the select() wait the host shares
@@ -1761,6 +1761,30 @@ void netGetIPv4(NetIface iface, uint8_t ip[4], uint8_t gw[4], uint8_t mask[4], u
     for (int i = 0; i < 4; i++) dns[i] = static_cast<uint8_t>((d >> (8 * i)) & 0xff);
 }
 
+/// Whether `ip` is inside `netif`'s network; an absent or unaddressed interface holds none.
+static bool netifHolds(esp_netif_t* netif, const uint8_t ip[4]) {
+    esp_netif_ip_info_t info;
+    if (!netif || esp_netif_get_ip_info(netif, &info) != ESP_OK) return false;
+    uint8_t own[4], mask[4];
+    for (int i = 0; i < 4; i++) {
+        own[i] = static_cast<uint8_t>((info.ip.addr >> (8 * i)) & 0xff);
+        mask[i] = static_cast<uint8_t>((info.netmask.addr >> (8 * i)) & 0xff);
+    }
+    return inNetwork(ip, own, mask);
+}
+
+// On-link through the station, the cable, or the board's own access point, whose joined devices are receivers too.
+bool netOnLink(const uint8_t ip[4]) {
+    if (ip[0] >= 224) return true;   // multicast, the reserved block above it and the limited broadcast: on-link by scope
+#ifndef MM_NO_WIFI
+    if (netifHolds(staNetif_, ip) || netifHolds(apNetif_, ip)) return true;
+#endif
+#ifndef MM_NO_ETH
+    if (netifHolds(ethNetif_, ip)) return true;
+#endif
+    return false;
+}
+
 // Return a client interface to DHCP: (re)start its DHCP client so it re-leases without a reboot. The counterpart to netSetStaticIPv4 for a Static→DHCP toggle. Safe if already running.
 void netSetDhcp(NetIface iface) {
     esp_netif_t* netif = resolveNetif(iface);
@@ -2232,25 +2256,17 @@ int TcpConnection::writeSome(const uint8_t* data, size_t len) {
 }
 
 
-bool TcpConnection::connectStart(const char* host, uint16_t port) {
-    if (!host || !host[0]) return false;
-    close();
+bool TcpConnection::connectTo(const uint8_t ip[4], uint16_t port) {
 
-    // One bounded DNS lookup up front (lwip_getaddrinfo is synchronous, the one unavoidable block); the CONNECT itself then proceeds non-blocking and is polled across ticks.
-    char portStr[6];
-    std::snprintf(portStr, sizeof(portStr), "%u", static_cast<unsigned>(port));
-    struct addrinfo hints = {};
-    hints.ai_family = AF_INET;
-    hints.ai_socktype = SOCK_STREAM;
-    struct addrinfo* res = nullptr;
-    if (lwip_getaddrinfo(host, portStr, &hints, &res) != 0 || !res) return false;
-    struct AiGuard { struct addrinfo* p; ~AiGuard() { if (p) lwip_freeaddrinfo(p); } } aiGuard{res};
-
-    int fd = lwip_socket(res->ai_family, res->ai_socktype, res->ai_protocol);
+    struct sockaddr_in to = {};
+    to.sin_family = AF_INET;
+    to.sin_port = htons(port);
+    std::memcpy(&to.sin_addr.s_addr, ip, 4);
+    int fd = lwip_socket(AF_INET, SOCK_STREAM, 0);
     if (fd < 0) return false;
     const int flags = fcntl(fd, F_GETFL, 0);
     fcntl(fd, F_SETFL, flags | O_NONBLOCK);
-    int cr = lwip_connect(fd, res->ai_addr, res->ai_addrlen);
+    int cr = lwip_connect(fd, reinterpret_cast<const struct sockaddr*>(&to), sizeof(to));
     const bool inProgress = (cr != 0 && errno == EINPROGRESS);
     if (cr != 0 && !inProgress) { lwip_close(fd); return false; }   // immediate hard failure
     fd_ = fd;   // in flight, connectPoll() resolves which

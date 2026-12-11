@@ -1,6 +1,8 @@
 #pragma once
 
 #include "core/util/ReceiverList.h"   // Receiver: a unicast send goes to each parsed receiver
+#include "core/util/format.h"         // formatTo: the skipped receivers named into a status buffer
+#include "platform/nonblocking.h"     // MM_NONBLOCKING: senders read the record on the render path
 
 #include <cstdint>
 
@@ -24,11 +26,19 @@ inline constexpr const char* kAddressingNames[] = {"unicast", "multicast", "mult
 /// The limited broadcast address, which every device on the subnet receives.
 inline constexpr uint8_t kBroadcastAddress[4] = {255, 255, 255, 255};
 
-/// What the network has proven about multicast, set by discovery's evidence.
+/// What the network has proven about multicast, set by discovery's evidence, and how far a stream may reach, set on the Network card: one record per device.
 struct NetworkPath {
     /// A peer's presence kept arriving over broadcast with no multicast copy, so the group does not reach this device.
-    static inline bool multicastDropped = false;
+    bool multicastDropped = false;
+    /// Streams also reach receivers behind a gateway: a VPN peer, a bridged container.
+    bool routedReceivers = false;
+    /// The device's record, which discovery and the Network card write and every sender reads.
+    static NetworkPath& current() MM_NONBLOCKING;
 };
+
+/// The record itself, a constant-initialized global, so reading it costs no function-local static's guard on the render path.
+inline NetworkPath networkPath;
+inline NetworkPath& NetworkPath::current() MM_NONBLOCKING { return networkPath; }
 
 /// How often a service sends, which decides whether a network that drops multicast gets a broadcast copy.
 enum class Traffic : uint8_t {
@@ -39,16 +49,37 @@ enum class Traffic : uint8_t {
 /// Whether a send in `mode` also goes to the broadcast address, by choice or because the network proved it must.
 inline bool alsoBroadcast(Addressing mode, Traffic traffic) {
     return mode == Addressing::MulticastBroadcast
-        || (mode == Addressing::Multicast && traffic == Traffic::Occasional && NetworkPath::multicastDropped);
+        || (mode == Addressing::Multicast && traffic == Traffic::Occasional && NetworkPath::current().multicastDropped);
 }
 
-/// Send one packet where `mode` says through `send(ip)`, skipping a receiver with no address yet: a name not resolved, a group's member not heard.
+/// Whether a send of `traffic` goes to `r`: it has an address, and a stream goes on-link only unless routed receivers are allowed, since a receiver behind the gateway is almost always a stale address.
+inline bool sendsTo(const Receiver& r, Traffic traffic) {
+    return r.hasAddress() && (r.onLink || traffic == Traffic::Occasional || NetworkPath::current().routedReceivers);
+}
+
+/// Name into `out` the receivers a stream skips as off-link, the first by address and the rest by count, for the sender's status; false when none is.
+inline bool describeOffLink(char* out, size_t size, const Receiver* receivers, uint8_t receiverCount) {
+    if (NetworkPath::current().routedReceivers) return false;
+    const Receiver* first = nullptr;
+    uint8_t more = 0;
+    for (uint8_t i = 0; i < receiverCount; i++) {
+        if (!receivers[i].hasAddress() || receivers[i].onLink) continue;
+        if (first) more++; else first = &receivers[i];
+    }
+    if (!first) return false;
+    const uint8_t* ip = first->ip;
+    if (more) formatTo(out, size, "%u.%u.%u.%u and %u more not on this network: skipped", ip[0], ip[1], ip[2], ip[3], more);
+    else formatTo(out, size, "%u.%u.%u.%u not on this network: skipped", ip[0], ip[1], ip[2], ip[3]);
+    return true;
+}
+
+/// Send one packet where `mode` says through `send(ip)`, skipping a receiver with no address yet (a name not resolved, a group's member not heard) and, for a stream, one off-link.
 template <class Send>
 void sendAddressed(Addressing mode, Traffic traffic, const Receiver* receivers, uint8_t receiverCount, const uint8_t group[4], Send&& send) {
     switch (mode) {
         case Addressing::Unicast:
             for (uint8_t i = 0; i < receiverCount; i++)
-                if (receivers[i].hasAddress()) send(receivers[i].ip);
+                if (sendsTo(receivers[i], traffic)) send(receivers[i].ip);
             return;
         case Addressing::Broadcast:
             send(kBroadcastAddress);

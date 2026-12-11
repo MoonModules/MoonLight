@@ -1,10 +1,10 @@
 /// @module platform
 
-/// Pins platform::TcpConnection::connectStart/connectPoll, the NON-BLOCKING outbound TCP client primitive MqttModule uses to reach a broker without stalling Scheduler::tick.
+/// Pins platform::TcpConnection::connectStart/connectPoll, the NON-BLOCKING outbound TCP client primitive MqttModule uses to reach a broker while Scheduler::tick runs on.
 ///
-/// connectStart resolves a host (name or dotted-quad via getaddrinfo) and kicks off a non-blocking connect; connectPoll reports Pending/Connected/Failed without blocking.
+/// connectStart kicks off a non-blocking connect to an address, a name being NameResolver's to look up; connectPoll reports Pending/Connected/Failed at once.
 ///
-/// Driven over loopback against a real TcpServer (deterministic on host): a listening port connects + the server accepts; a dead port / bad host fails cleanly (no hang, no crash).
+/// Driven over loopback against a real TcpServer (deterministic on host): a listening port connects + the server accepts; a dead port or 0.0.0.0 fails cleanly (no hang, no crash).
 
 #include "doctest.h"
 #include "platform/platform_clock.h"   // delayMs
@@ -14,7 +14,7 @@
 
 using namespace mm;
 
-// connectStart/connectPoll, the NON-BLOCKING outbound connect MqttModule uses so it never stalls Scheduler::tick (reviewer #2). connectStart returns immediately; connectPoll reports Pending/Connected/Failed without blocking. Over loopback the connect completes within a few polls.
+// connectStart returns at once and connectPoll reports Pending/Connected/Failed at once, so MqttModule's connect leaves Scheduler::tick running; over loopback it completes within a few polls.
 TEST_CASE("platform::TcpConnection::connectStart/connectPoll is non-blocking") {
     using CR = platform::TcpConnection::ConnectResult;
     platform::TcpServer server;
@@ -23,7 +23,8 @@ TEST_CASE("platform::TcpConnection::connectStart/connectPoll is non-blocking") {
     REQUIRE(port != 0);
 
     platform::TcpConnection client;
-    REQUIRE(client.connectStart("127.0.0.1", port));   // returns immediately, connect in flight
+    const uint8_t loopback[4] = {127, 0, 0, 1};
+    REQUIRE(client.connectStart(loopback, port));   // returns immediately, connect in flight
     // Poll until connected, accepting on the server side and yielding a little between polls so the loopback TCP handshake can complete (connectPoll never blocks, so a tight spin would just burn 200 microseconds before the kernel finishes the handshake).
     platform::TcpConnection accepted;
     CR r = CR::Pending;
@@ -42,10 +43,11 @@ TEST_CASE("platform::TcpConnection::connectStart/connectPoll is non-blocking") {
     server.close();
 }
 
-// connectStart on a bad/empty host fails immediately (no hang); connectPoll on an unstarted connection reports Failed rather than blocking.
-TEST_CASE("platform::TcpConnection::connectStart rejects a bad host; poll on no-fd is Failed") {
+// connectStart on no address or 0.0.0.0 fails immediately (no hang); connectPoll on an unstarted connection reports Failed rather than blocking.
+TEST_CASE("platform::TcpConnection::connectStart rejects no address and 0.0.0.0; poll on no-fd is Failed") {
     platform::TcpConnection client;
-    CHECK_FALSE(client.connectStart("", 1883));
+    const uint8_t unspecified[4] = {0, 0, 0, 0};
+    CHECK_FALSE(client.connectStart(unspecified, 1883));
     CHECK_FALSE(client.connectStart(nullptr, 1883));
     CHECK(client.connectPoll() == platform::TcpConnection::ConnectResult::Failed);
 }

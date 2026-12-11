@@ -893,11 +893,21 @@ body.help-hidden .control-row.has-help { margin-bottom: 6px; }
 .control-label--mode::after {
     content: "🎚️🔧";
 }
+/* The glyph sits in room the label reserves at its right edge, outside the text the ellipsis cuts,
+   so a long name loses letters rather than its tier. */
+.control-expert > .control-label,
+.control-developer > .control-label,
+.control-label--mode {
+    position: relative;
+    padding-right: 18px;
+}
+.control-label--mode { padding-right: 32px; }
 .control-expert > .control-label::after,
 .control-developer > .control-label::after,
 .control-label--mode::after {
+    position: absolute;
+    right: 0;
     font-size: 10px;
-    margin-left: 4px;
     opacity: 0.7;
 }
 

@@ -5,7 +5,7 @@
 #include "correction_presets.h"
 #include "unit/core/conditional_controls.h"   // isVisible, isHidden
 #include "platform/platform_clock.h"   // setTestNowMs, delayUs, micros
-#include "platform/platform_net.h"   // UdpSocket
+#include "platform/platform_net.h"   // UdpSocket, setTestOnLinkNetwork
 
 #include <cstring>
 #include <cstdio>
@@ -405,10 +405,10 @@ TEST_CASE("NetworkSendDriver: E1.31 multicast on a network that drops it says to
     d.setSourceBuffer(&src);
     d.protocol = mm::NetworkSendDriver::kProtoE131;
     d.addressing = 1;
-    mm::NetworkPath::multicastDropped = true;
+    mm::NetworkPath::current().multicastDropped = true;
     d.prepare();
     const std::string status = d.status() ? d.status() : "";
-    mm::NetworkPath::multicastDropped = false;
+    mm::NetworkPath::current().multicastDropped = false;
     CHECK(status.find("use unicast") != std::string::npos);
 }
 
@@ -513,6 +513,24 @@ TEST_CASE("NetworkSendDriver: a frame is paced across the period the render deli
     CHECK(D::pacingPeriodUs(120, 20833) == 20833);   // a 48 fps render under a 120 cap: its own period
     CHECK(D::pacingPeriodUs(40, 8333) == 25000);     // a 120 fps render under a 40 cap: the cap's
     CHECK(D::pacingPeriodUs(40, 0) == 25000);        // before the first frame: the cap's
+}
+
+// A device carried to another network keeps its receivers' addresses; a receiver on none of its networks gets no frames, the card says so, and the check follows the device's own network within a second.
+TEST_CASE("NetworkSendDriver: a receiver on no network the device holds gets no frames and the card names it, until the device is on its network") {
+    const uint8_t travel[4] = {192, 168, 8, 150}, mask[4] = {255, 255, 255, 0};
+    mm::platform::setTestOnLinkNetwork(travel, mask);   // the rig's receiver, 127.0.0.1, is on none of the device's networks
+    PaceRig r(1000, 0, 20);
+    r.driver.tick();
+    CHECK(r.arrivals(1).empty());
+    r.driver.tick1s();
+    REQUIRE(r.driver.status() != nullptr);
+    CHECK(std::string(r.driver.status()) == "127.0.0.1 not on this network: skipped");
+    const uint8_t loopback[4] = {127, 0, 0, 1}, mask8[4] = {255, 0, 0, 0};
+    mm::platform::setTestOnLinkNetwork(loopback, mask8);   // now on the receiver's network
+    r.driver.tick1s();
+    mm::platform::setTestNowMs(1100);   // past the fps limiter again
+    r.driver.tick();
+    CHECK(r.arrivals(3).size() == 3);
 }
 
 // The card says what went out in the last second, so a rate a receiver reports can be told from the one the driver sends.

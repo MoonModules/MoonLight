@@ -46,6 +46,8 @@ public:
     void release() override;
     /// Declare the broker settings, the discovery opt-in and the status readout.
     void defineControls() override;
+    /// Start the name lookup for a broker given by name, from a path that may allocate.
+    void prepare() override;
     /// Re-home the socket when the broker, port or credentials change.
     void onControlChanged(const char* controlName) override;
     /// Connect on enable, and disconnect cleanly on disable.
@@ -61,10 +63,9 @@ public:
     /// How many bytes that capture holds.
     size_t sentCaptureLenForTest() const { return sendCaptureLen_; }
 
-    /// The broker while connected, an edge when the broker is set as an address; a name is resolved inside the connection, which keeps no address to report.
+    /// The broker while connected, at the address the connect went to, so a broker given by name shows too.
     void reportNetworkUse(NetworkUse& use) const override {
-        uint8_t ip[4];
-        if (state_ == Conn::Connected && parseDottedQuad(broker_, ip)) use.flow("MQTT", true, ip, 0, "");
+        if (state_ == Conn::Connected) use.flow("MQTT", true, brokerIp_, 0, "");
     }
 
     /// The heap floor while discovery announces, so a test asserts against this not a literal.
@@ -134,7 +135,7 @@ private:
     void buildTopic(char* out, size_t cap, const char* suffix) const;
 
     /// The broker's hostname or IP address.
-    /// @guide A hostname such as `homeassistant.lan` is resolved through DNS. On a laptop broker use its LAN address.
+    /// @guide A hostname such as `homeassistant.local` or `homeassistant.lan` is looked up in the background, the status reading `looking up` until it answers and `not found` while no lookup finds it. On a laptop broker use its LAN address.
     char     broker_[64]   = "";
     /// The broker's TCP port.
     uint16_t port_         = 1883;
@@ -154,6 +155,7 @@ private:
     uint32_t lastPingSent_   = 0;         ///< when the last keepalive went out
     uint32_t lastActivity_   = 0;         ///< the last byte either way, which paces the keepalive
     uint32_t lastConnectTry_ = 0;         ///< the backoff clock
+    uint8_t  brokerIp_[4] = {};           ///< the address the latest connect went to
     uint32_t connectStartedMs_ = 0;       ///< when the current attempt began
     uint32_t nameSig_        = 0;         ///< detects a rename while connected
     uint16_t nextPacketId_   = 1;         ///< the next id to hand out

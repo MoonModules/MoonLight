@@ -60,7 +60,10 @@ public:
     void defineControls() override {
         static constexpr const char* kFits[] = {"fit", "fill", "stretch"};
         static constexpr const char* kSamplings[] = {"point", "area"};
+        // The scheduler rebuilds the controls before onControlChanged, so a picked index first names its service in the list it was picked from; the refresh then follows that name.
+        syncNameFromIndex();
         refreshPictureOptions(/*preserveName=*/true);
+        syncNameFromIndex();   // a renamed or removed service: the index keeps its place and names what is there now
         publishedOptions_ = optionCount();
         controls_.addSelect("picture", picture, pictureNames_, publishedOptions_);
         const uint8_t picIdx = static_cast<uint8_t>(controls_.count() - 1);
@@ -75,13 +78,9 @@ public:
         controls_.setHidden(static_cast<uint8_t>(controls_.count() - 1), smoothing == 0);
     }
 
-    /// Track the chosen Picture service name when the `picture` select changes.
-    void onControlChanged(const char* controlName) override {
-        if (controlName && std::strcmp(controlName, "picture") == 0) syncNameFromIndex();
-    }
-
     /// Follow a renamed Picture service and refresh the selector options.
     void onModuleRenamed(const char* from, const char* to) override {
+        // The new name first, so the target below follows it; the rebuild then finds it by index.
         if (from && to && pictureName_[0] && std::strcmp(pictureName_, from) == 0) {
             copyPictureName(to);
         }

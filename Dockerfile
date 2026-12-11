@@ -15,17 +15,13 @@
 #
 # Then open http://localhost:8080/.
 #
-# **Ports.** 8080 is the web UI, and the only port needed to try it out. Driving fixtures is
-# OUTBOUND: Art-Net on UDP 6454, DDP on 4048, E1.31/sACN on 5568. Those are L3 and reach a unicast
-# fixture address through ordinary bridge networking.
-#
-# **When L2 matters.** mDNS discovery (finding boards, being found by them) is multicast and does
-# not cross a bridge network, and Art-Net's broadcast mode has the same problem. For those, attach
-# the container to the host's network directly (`--network host`, or an L2 CNI on Kubernetes).
-# Unicast output needs none of it. Verified on a NanoPi R28S (arm64, Debian 13): the container
-# serves its UI and reaches the LAN through `--network host`. On macOS and Windows the question
-# cannot be answered, because Docker Desktop runs a Linux VM and host networking joins the VM
-# rather than the machine's LAN.
+# **Network.** Run it with host networking (`--network host`, or an L2 CNI on Kubernetes): the
+# container joins the machine's network, so mDNS discovery, Art-Net broadcast and its receivers'
+# network work as on the machine. A bridge network carries the web UI on 8080 and unicast output
+# (Art-Net UDP 6454, DDP 4048, E1.31 5568), whose fixtures sit behind the bridge's gateway, so the
+# Network card's `routedReceivers` must be on. Verified on a NanoPi R28S (arm64, Debian 13)
+# through `--network host`. On macOS and Windows, Docker
+# Desktop runs a Linux VM, and host networking joins the VM rather than the machine's LAN.
 #
 # **Capabilities.** File capability `cap_net_raw=ep` for ColorLight panel frames (`AF_PACKET`);
 # how the runtime grants `NET_RAW`: docs/reference/hardware/panel-cards.md §6.2.

@@ -2,9 +2,9 @@
 
 Every clip of the series, in the order you would meet them. Each one plays on the page that documents its subject; the link under the title goes there.
 
-## What is new in 7
+## What is new in 8
 
-<video src="assets/moontube/17-whats-new-in-7.webm" controls playsinline width="720" title="What version seven adds that you can see on a screen: a game, the FSEQ player, network streams and the Gallery."></video>
+<video src="assets/moontube/18-whats-new-in-8.webm" controls playsinline width="720" title="What version eight adds that you can see on a screen: MoonShine, devices and groups, music the effects understand, and new effects."></video>
 
 ## How they are made
 
