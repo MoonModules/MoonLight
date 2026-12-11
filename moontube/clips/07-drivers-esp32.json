@@ -79,7 +79,7 @@
     {
       "action": "open_card",
       "module": "{rmt}",
-      "caption": "A new line takes its place: max current two amps is below the four point one amps these lights idle at. Every LED driver dims its lights to a current budget, two amps unless you say otherwise. Dark lights still draw, so size the supply for the lights you connect.",
+      "caption": "A new line takes its place: max current two amps is below the four point one amps these lights idle at. Every driver of addressable LEDs dims its lights to a current budget, two amps unless you say otherwise. Dark lights still draw, so size the supply for the lights you connect.",
       "speech": 18.8
     },
     {
