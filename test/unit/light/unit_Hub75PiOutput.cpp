@@ -126,16 +126,16 @@ TEST_CASE_TEMPLATE("Hub75PiOutput refuses unequal panels on a lane and names bot
     r->layouts.removeChild(&second);
 }
 
-TEST_CASE_TEMPLATE("Hub75PiOutput shows a wide profile's red, green and blue, wherever the profile puts them", S, mm::PioSeam, mm::GpioSeam) {
+TEST_CASE_TEMPLATE("Hub75PiOutput shows a wide profile's first three channels, dark where they carry no color", S, mm::PioSeam, mm::GpioSeam) {
     typename S::RecordGuard guard;
     const mm::WideProfile wide;
-    mm::showsColorsThrough<S>(wide.roles, 32);
+    mm::showsFirstThreeThrough<S>(wide.roles, 32);
 }
 
-TEST_CASE_TEMPLATE("Hub75PiOutput shows a white-first profile's colors, not its white", S, mm::PioSeam, mm::GpioSeam) {
+TEST_CASE_TEMPLATE("Hub75PiOutput shows a white-first profile's first three channels", S, mm::PioSeam, mm::GpioSeam) {
     typename S::RecordGuard guard;
     const mm::ChannelRole wrgb[4] = {mm::ChannelRole::White, mm::ChannelRole::Red, mm::ChannelRole::Green, mm::ChannelRole::Blue};
-    mm::showsColorsThrough<S>(wrgb, 4);
+    mm::showsFirstThreeThrough<S>(wrgb, 4);
 }
 
 TEST_CASE_TEMPLATE("Hub75PiOutput hands over a layout with fewer lights than its box, the rest dark", S, mm::PioSeam, mm::GpioSeam) {
@@ -187,7 +187,7 @@ TEST_CASE_TEMPLATE("Hub75PiOutput's lane canvas counts in the driver's memory wh
     CHECK(r->driver.dynamicBytes() < 1024 * 3 * 2);
 }
 
-TEST_CASE_TEMPLATE("Hub75PiOutput's memory readout is the frame, the canvas and the light scratch while the panels run, and 0 after a release, for a wiring of 32 channels", S, mm::PioSeam, mm::GpioSeam) {
+TEST_CASE_TEMPLATE("Hub75PiOutput's memory readout is the frame and the canvas while the panels run, for a wiring of 32 channels too, and 0 after a release", S, mm::PioSeam, mm::GpioSeam) {
     using Rig = mm::PiRig<S>;
     typename S::RecordGuard guard;
     auto r = Rig::cabled(2, 1, 16, 32);   // two 16x32 panels in one lane: a 1024-light canvas
@@ -197,9 +197,9 @@ TEST_CASE_TEMPLATE("Hub75PiOutput's memory readout is the frame, the canvas and 
     const mm::WideProfile wide;
     r->driver.correctionForTest().rebuild(255, wide.roles, 32);
     r->driver.onCorrectionChanged();
-    CHECK(r->driver.dynamicBytes() == 2 * 1024 * 3 + 32);   // the frame, the canvas and one 32-channel light
-    r->driver.prepare();   // a prepare keeps the scratch, the canvas and the readout
-    CHECK(r->driver.dynamicBytes() == 2 * 1024 * 3 + 32);
+    CHECK(r->driver.dynamicBytes() == 2 * 1024 * 3);   // the frame and the canvas: a wider light corrects on the stack
+    r->driver.prepare();   // a prepare keeps the canvas and the readout
+    CHECK(r->driver.dynamicBytes() == 2 * 1024 * 3);
     r->driver.release();
     CHECK(r->driver.dynamicBytes() == 0);
 }

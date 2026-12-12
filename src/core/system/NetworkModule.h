@@ -649,7 +649,6 @@ private:
         if (!eth && !sta) return;
         std::printf("NetworkModule: moved 6.0's network settings onto their cards\n");
         markDirty();
-        FilesystemModule::noteDirty();
     }
 
     /// Whether anything but the access point could reach the device, which is what lets it stay closed.

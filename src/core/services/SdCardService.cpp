@@ -116,14 +116,13 @@ void SdCardService::onControlChanged(const char* controlName) {
     if (std::strcmp(controlName, "format") != 0 || formatting_) return;
     // A card without a filesystem is the one unmounted card a format applies to: it formats and mounts it.
     const bool unformatted = !mounted_ && platform::sdMountError() == platform::SdMountError::NoFilesystem;
-    if (!mounted_ && !unformatted) { setStatus("mount a card before formatting", Severity::Warning); markDirty(); return; }
-    if (platform::sdCardBusy()) { setStatus("busy: transfer in progress", Severity::Warning); markDirty(); return; }
-    if (!platform::sdFormat()) { setStatus("format failed", Severity::Error); markDirty(); return; }
+    if (!mounted_ && !unformatted) { setStatus("mount a card before formatting", Severity::Warning); return; }
+    if (platform::sdCardBusy()) { setStatus("busy: transfer in progress", Severity::Warning); return; }
+    if (!platform::sdFormat()) { setStatus("format failed", Severity::Error); return; }
     formatting_ = true;
     setStatus(kFormatting, Severity::Status);
     if (mounted_) { mounted_ = false; rebuildControls(); }   // the card is unmounted while it formats, so the gauge goes
     finishFormat();   // a backend that formats within the call is done already
-    markDirty();
 }
 
 void SdCardService::finishFormat() {
@@ -134,7 +133,6 @@ void SdCardService::finishFormat() {
     if (state == platform::SdFormatState::Succeeded) { refreshGauge(); showMounted(); }
     else setStatus("format failed: switch this module off and on to try the card again", Severity::Error);
     rebuildControls();
-    markDirty();
 }
 
 void SdCardService::tick1s() MM_NONBLOCKING {

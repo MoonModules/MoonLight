@@ -75,9 +75,6 @@ public:
     /// Force the pending saves through from a static context, as the reboot handler does.
     static void flushPending();
 
-    /// Record that something changed, which starts the debounce.
-    static void noteDirty();
-
     /// Delete `path` and everything under it, `depth` bounding the walk.
     static bool removeTree(const char* path, uint8_t depth = 0);
 
@@ -97,6 +94,8 @@ public:
     void tick20ms() MM_NONBLOCKING override;
 
 private:
+    /// Record that something changed, which starts the debounce: MoonModule::markDirty() reaches it through its dirty hook, the one way a change asks for a save.
+    static void noteDirty() MM_NONBLOCKING;
     static inline FilesystemModule* instance_ = nullptr;
     Scheduler* scheduler_ = nullptr;
     bool mounted_ = false;

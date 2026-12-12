@@ -111,10 +111,6 @@ public:
             setStatus("out of memory for the HDMI frame", Severity::Error);
             return;
         }
-        if (!sizeLightScratch()) {   // its status names the shortage
-            release();
-            return;
-        }
         formatLiveLine();
         writeStatus();
     }
@@ -192,9 +188,9 @@ public:
         if (srcCh < 3) return;   // a non-color buffer (DMX roles) has no picture
         uint8_t* dst = &rgb_[0];
         // Each pixel from the light the layout puts there, corrected like every other driver, so the screen shows what the wall shows.
-        const bool ordered = rgbOrdered();
+        const bool straight = straightToPixel();
         picture_.draw(sourceBuffer_->data(), srcCh, have, 1, dst,
-                      [&](const uint8_t* s, uint8_t* rgb) MM_NONBLOCKING { correctToRgb(s, srcCh, rgb, ordered); });
+                      [&](const uint8_t* s, uint8_t* rgb) MM_NONBLOCKING { correctToPixel(s, srcCh, rgb, straight); });
         platform::hdmiWrite(dst, static_cast<uint16_t>(width_), static_cast<uint16_t>(height_), scaling == kScalingFit);
     }
 

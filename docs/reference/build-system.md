@@ -65,7 +65,9 @@ Register-ScheduledTask -TaskName MoonLight -Action $a -Principal $p -Settings $s
 Start-ScheduledTask MoonLight
 ```
 
-A time limit of zero keeps Windows from ending it after three days; `Stop-ScheduledTask MoonLight`, then `Get-Process MoonLight | Stop-Process`, ends it. A new build copied over the installed `MoonLight.exe` keeps the task and its firewall entry.
+A time limit of zero keeps Windows from ending it after three days; `Stop-ScheduledTask MoonLight`, then `Get-Process MoonLight | Stop-Process`, ends it. A new build copied over the installed `MoonLight.exe` keeps the task and its firewall entry. With no one signed in, `-LogonType S4U` in the principal runs it all the same in a background session, which serves the API and the update path, while HDMI needs the desktop session.
+
+A desktop from a Mac comes through Remote Desktop in Microsoft's Windows App, once macOS allows it on the local network (Privacy & Security, Local Network; error 0x104 until then). A Microsoft account signs in as `MicrosoftAccount\<email>` with its password, which Windows checks only after one sign-in with that password: an account used with a PIN alone takes `ssh -t <user>@<pc> 'runas /user:MicrosoftAccount\<email> whoami'` once, run in a terminal, since it asks for the password.
 
 ## The compiler cache
 

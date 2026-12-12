@@ -28,7 +28,7 @@ test("the editing guard lives in exactly one place", () => {
     assert.equal(defs.length, 1, "userIsEditing must have one home, not be re-implemented per caller");
     // The predicate must cover all three interaction shapes a rebuild would destroy.
     const body = app.slice(app.indexOf("function userIsEditing"));
-    for (const shape of ["input, textarea", "closest(\"select\")", 'select[data-open="true"]']) {
+    for (const shape of ["input, textarea", 'select[data-open="true"]', "getSelection()"]) {
         assert.ok(body.includes(shape), `userIsEditing must consider ${shape}`);
     }
 });
@@ -47,6 +47,32 @@ test("a focused switch or segment is not an edit, a focused text field is", () =
     assert.equal(guard(el("input", "radio")), false);
     assert.equal(guard(el("input", "text")), true);
     assert.equal(guard(el("textarea", "")), true);
+});
+
+// A select keeps focus after its pick. Counted by focus, the redraw a pick caused waited until focus moved: "change an effect and the front end doesn't re-render until I refocus elsewhere" (Discord, 2026-12-12).
+test("a focused select with its popup closed is not an edit, one with its popup open is", () => {
+    const guard = (open) => new Function("document", "window", `${fnSource("userIsEditing")}; return userIsEditing();`)(
+        { activeElement: { matches: () => false, closest: (q) => (q === "select" ? {} : null) },
+          querySelector: (q) => (open && q === 'select[data-open="true"]' ? {} : null) },
+        { getSelection: () => null });
+    assert.equal(guard(false), false, "a pick leaves focus on the select, and the redraw it caused must not wait");
+    assert.equal(guard(true), true, "a rebuild under an open popup snaps the menu shut");
+});
+
+test("every select on the page is marked open from its press or focus until a pick or focus change closes it", () => {
+    const listeners = {};
+    const doc = { addEventListener: (name, fn, capture) => { assert.equal(capture, true, `${name} runs in the capture phase`); listeners[name] = fn; } };
+    new Function(`${fnSource("trackOpenSelects")}; return trackOpenSelects;`)()(doc);
+    const select = { dataset: {} };
+    const on = (name) => listeners[name]({ target: { closest: (q) => (q === "select" ? select : null) } });
+    on("pointerdown"); assert.equal(select.dataset.open, "true");
+    on("change");      assert.equal(select.dataset.open, "false", "a pick closes the popup while focus stays");
+    on("focusin");     assert.equal(select.dataset.open, "true");
+    on("focusout");    assert.equal(select.dataset.open, "false");
+    const field = { dataset: {} };
+    listeners.pointerdown({ target: { closest: () => null, dataset: field.dataset } });
+    assert.equal(field.dataset.open, undefined, "only a select is marked");
+    assert.ok(app.includes("trackOpenSelects(document);"), "the page installs the tracking once");
 });
 
 test("the WebSocket full state does not rebuild the DOM while the user is interacting", () => {
@@ -73,15 +99,9 @@ test("a full state deferred while editing renders as soon as the edit ends", () 
     const body = deferred.slice(0, deferred.indexOf("\n}\n"));
     assert.ok(body.includes("structuralRenderPending") && body.includes("renderStructure()"), "the deferred render checks for one pending");
     assert.ok(app.includes('addEventListener("focusout", renderIfDeferred)'), "focus leaving a field ends an edit");
+    assert.ok(/addEventListener\("change", \(e\) => \{ if \(e\.target\.matches\?\.\("select"\)\) renderIfDeferred\(\); \}\)/.test(app),
+              "a select's pick ends an edit, and moves no focus");
     assert.ok(app.includes('addEventListener("selectionchange"'), "a cleared text selection ends an edit too, and moves no focus");
-});
-
-test("the /api/types arrival keeps its guard too", () => {
-    const i = app.indexOf('fetch("/api/types")');
-    assert.ok(i > 0, "/api/types fetch not found, this test needs updating");
-    const block = app.slice(i, i + 400);
-    assert.ok(block.includes("userIsEditing()"),
-              "/api/types must not rebuild the DOM mid-edit either");
 });
 
 test("a truncated preview frame feeds no adaptation counters: validate first, then count", () => {

@@ -188,6 +188,23 @@ TEST_CASE("PanelCardDriver puts rendered pixels on the wire") {
     CHECK(row[mm::COLORLIGHT_ROW_PREFIX + 3] == 40);
 }
 
+TEST_CASE("PanelCardDriver sends a BGR profile's colors in its own order, since the card's bytes are the panels' wire") {
+    mm::Buffer source;
+    mm::PanelCardDriver driver;
+    Wall wall(1, 1);
+    setUp(driver, source, wall, 1);
+    uint8_t* px = source.data();
+    px[0] = 255; px[1] = 165; px[2] = 0;   // orange
+    const mm::ChannelRole bgr[3] = {mm::ChannelRole::Blue, mm::ChannelRole::Green, mm::ChannelRole::Red};
+    driver.correctionForTest().rebuild(255, bgr, 3);
+    driver.onCorrectionChanged();
+    const uint8_t* row = tickOneRow(driver);
+    CHECK(row[mm::COLORLIGHT_ROW_PREFIX + 0] == 0);
+    CHECK(row[mm::COLORLIGHT_ROW_PREFIX + 1] == 165);
+    CHECK(row[mm::COLORLIGHT_ROW_PREFIX + 2] == 255);
+    mm::platform::setTestNowMs(0);
+}
+
 TEST_CASE("PanelCardDriver sends 0 on a channel the profile gives no role, whatever the profile before it sent there") {
     mm::Buffer source;
     mm::PanelCardDriver driver;

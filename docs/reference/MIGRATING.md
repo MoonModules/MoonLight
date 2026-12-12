@@ -34,6 +34,12 @@ v9.0.0 drops the firmware's two temporary migrations and the migrate.js entries 
 
 ## v7.1.0
 
+### A 4 MB ESP32-S3 on v7.0.0 updates MoonBase before the app
+
+**Action: install MoonBase from the Firmware card's MoonBase tab, then the app from its App tab**, on a board running `esp32s3-zero`.
+
+v7.0.0's MoonBase compares the flash mode built into an app with its own and refuses an app built for quad I/O flash, which every ESP32-S3 app is: the install stops at "the download failed (0x1508)" and leaves the board in MoonBase with no app. MoonBase from this release installs the app in whichever mode it was built. On the MoonBase tab, pick `latest` and install, then install the app as usual. A board already in MoonBase with no app takes it as a file on MoonBase's own page: download `moonlight-esp32s3-qspi-lite-v<version>.bin` from the release and upload it there.
+
 ### A light or audio stream reaches only receivers on this device's networks
 
 **Action: *re-set a control* only where a receiver sits behind a router: a routed lighting network, a VPN peer, or MoonLight in a container on a bridge network. Turn on the Network card's `routedReceivers` (expert).**
@@ -51,6 +57,12 @@ A driver saves its fixture profile's name in `fixture`, and reads only that. Res
 **Action: *re-set a control* only where a Panels layout's wiring was set to suit a card and its panels now show out of order: set the chain order in LEDVision instead.**
 
 The Panel Card driver draws each light where the layout puts it, as the HDMI and stream drivers do, so a layout's `position` and `rotate` reach the card as they show in the preview. A Panels layout's wiring order sets how the lights are numbered and leaves the card's picture as it is ([panel cards](hardware/panel-cards.md#4-describe-the-wall)).
+
+### A screen, a video stream, a HUB75 panel and a panel card send their fixture profile as set
+
+**Action: *re-set a control*, on an HDMI, DSI, NDI, HLS, RTSP, HUB75 or Panel Card driver whose `fixture` is not the output's own order: set RGB, or the panel's order.**
+
+A pixel output takes each light's first three channels as its profile lays them out, the way a strip driver sends every channel. A 3-channel profile goes out in its own order, so a BGR panel shows true colors on BGR, and a screen on GRB shows green as red. A wider profile gives its first three channels, a white-first one its white, red and green. Each of these drivers starts on RGB.
 
 ### Every LED driver on a board keeps its lights within a current budget, 2 A by default
 

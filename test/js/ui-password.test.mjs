@@ -4,6 +4,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { src, fnSource } from "./app-source.mjs";
 
 test("a password control puts the server's mask in the placeholder and leaves the field empty", () => {
@@ -32,12 +33,31 @@ test("a password placeholder is the fixed mask when a password is stored and emp
     assert.equal(passwordPlaceholder(""), "");
 });
 
-test("the hold-to-peek eye shows the typed text while pressed and masks it on release", () => {
-    const listeners = {};
+// A button and an input that record their listeners, for driving peekButton without a page.
+function peekFixture(value) {
+    const listeners = {}, inputListeners = {};
     const peek = { addEventListener(name, fn) { listeners[name] = fn; } };
+    const input = { type: "password", value, addEventListener(name, fn) { inputListeners[name] = fn; } };
     const peekButton = new Function("document", `${fnSource("peekButton")} return peekButton;`)({ createElement: () => peek });
-    const input = { type: "password", value: "typed" };
     peekButton(input);
+    return { peek, input, listeners, inputListeners };
+}
+
+test("the hold-to-peek eye stays hidden over a stored password, appears once text is typed and hides again when it is cleared", () => {
+    const { peek, input, inputListeners } = peekFixture("");
+    assert.equal(peek.disabled, true, "an empty field under the mask has nothing to reveal");
+    input.value = "t";
+    inputListeners.input();
+    assert.equal(peek.disabled, false);
+    input.value = "";
+    inputListeners.input();
+    assert.equal(peek.disabled, true);
+    assert.ok(/\.peek-btn:disabled\s*\{\s*visibility:\s*hidden;/.test(readFileSync(new URL("../../src/ui/style.css", import.meta.url), "utf8")),
+        "a disabled eye is hidden but keeps its place");
+});
+
+test("the hold-to-peek eye shows the typed text while pressed and masks it on release", () => {
+    const { input, listeners } = peekFixture("typed");
     listeners.mousedown();
     assert.equal(input.type, "text");
     assert.equal(input.value, "typed");

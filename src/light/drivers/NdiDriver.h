@@ -99,10 +99,6 @@ public:
             setStatus("out of memory for the NDI frame", Severity::Error);
             return;
         }
-        if (!sizeLightScratch()) {   // its status names the shortage
-            release();
-            return;
-        }
 
         std::snprintf(statusBuf_, sizeof(statusBuf_), "sending %ux%u at %u fps%s",
                       static_cast<unsigned>(width_), static_cast<unsigned>(height_),
@@ -137,8 +133,8 @@ public:
         if (srcCh < 3) return;   // a non-color buffer (DMX roles) has no frame to send
 
         // Each pixel from the light the layout puts there, RGB only as the protocol carries; a pixel no light reaches is black.
-        const bool ordered = rgbOrdered();
-        picture_.draw(src, srcCh, have, 1, dst, [&](const uint8_t* s, uint8_t* rgb) MM_NONBLOCKING { correctToRgb(s, srcCh, rgb, ordered); });
+        const bool straight = straightToPixel();
+        picture_.draw(src, srcCh, have, 1, dst, [&](const uint8_t* s, uint8_t* rgb) MM_NONBLOCKING { correctToPixel(s, srcCh, rgb, straight); });
 
         platform::ndiSendFrame(dst, static_cast<uint16_t>(width_),
                                static_cast<uint16_t>(height_), fps);

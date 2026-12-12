@@ -181,12 +181,6 @@ void DriverBase::onTreePrepared() {
     if (effectivelyEnabled()) applyState();
 }
 
-bool DriverBase::sizeLightScratch() {
-    if (correction_.outChannels <= 3 || lightScratch_.resize(correction_.outChannels)) return true;
-    setStatus(kNoLightMemory, Severity::Error);
-    return false;
-}
-
 void DriverBase::ensureWire(size_t bytes, ScratchRam ram) {
     if (wire_.bytes() >= bytes) return;
     wire_.resize(bytes, ram);   // a DMA frame keeps first claim on internal RAM, so a frame-sized scratch asks for AboveFloor

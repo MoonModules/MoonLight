@@ -182,6 +182,30 @@ TEST_CASE("a device installs only from an https URL, never plain http, a file, a
     CHECK_FALSE(isHttpsUrl(""));
 }
 
+TEST_CASE("an install URL arrives as the app's {\"url\":…} body or as the bare URL, refused whole when it does not fit") {
+    using mm::http::urlFromBody;
+    const char* url = "https://github.com/MoonModules/MoonLight/releases/download/latest/moonlight-esp32-lite-v7.1.0-dev.327.bin";
+    char out[256];
+    CHECK(urlFromBody(url, out, sizeof(out)));
+    CHECK(std::string(out) == url);
+    CHECK(urlFromBody((std::string("{\"url\":\"") + url + "\"}").c_str(), out, sizeof(out)));
+    CHECK(std::string(out) == url);
+    CHECK(urlFromBody((std::string("{\"url\": \"") + url + "\", \"sha256\": \"ab\"}").c_str(), out, sizeof(out)));   // Python's json.dumps spacing
+    CHECK(std::string(out) == url);
+    CHECK(urlFromBody("{\"url\":\"https:\\/\\/host\\/fw.bin\"}", out, sizeof(out)));   // an escaped slash, as some encoders write it
+    CHECK(std::string(out) == "https://host/fw.bin");
+    CHECK(urlFromBody("{\"last_url\":\"https://host/fw.bin\"}", out, sizeof(out)));   // another key holding a URL names none
+    CHECK(std::string(out).empty());
+    CHECK(urlFromBody("{\"url\":\"https://host/fw.bin", out, sizeof(out)));   // an unclosed string names none
+    CHECK(std::string(out).empty());
+    const std::string longUrl = "https://host/" + std::string(250, 'a') + ".bin";
+    CHECK_FALSE(urlFromBody(longUrl.c_str(), out, sizeof(out)));
+    CHECK_FALSE(urlFromBody(("{\"url\":\"" + longUrl + "\"}").c_str(), out, sizeof(out)));
+    const std::string fits = "https://host/" + std::string(235, 'a') + ".bin";   // 252 chars: only the URL counts against the limit, the JSON around it apart
+    CHECK(urlFromBody(("{\"url\":\"" + fits + "\"}").c_str(), out, sizeof(out)));
+    CHECK(std::string(out) == fits);
+}
+
 TEST_CASE("a page's Origin is trusted when it names this network, an address or a local name, and refused when it names the internet") {
     using mm::http::isTrustedOrigin;
     const char* trusted[] = {

@@ -706,14 +706,14 @@ TEST_CASE("DeviceGroup: a member stamped with no room above it is refused, since
 
 namespace {
 
-int g_saves = 0;   ///< saves asked for through a Scheduler's dirty hook
+int g_saves = 0;   ///< saves asked for through MoonModule's dirty hook
 
 }  // namespace
 
 TEST_CASE("DeviceGroup: a received change is saved soon, and a repeated copy asks for no save") {
     ClockGuard clock;
     Scheduler s;
-    s.setNoteDirtyHook([] { g_saves++; });
+    mm::MoonModule::setDirtyHook([]() MM_NONBLOCKING { g_saves++; });
     s.setup();
     Copy a;
     Copy b(a.group->groupId());
@@ -767,7 +767,7 @@ struct Tree {
         devices = ModuleFactory::create("Devices");
         devices->setName("Devices");
         s.addModule(devices);
-        s.setNoteDirtyHook([] { g_saves++; });
+        mm::MoonModule::setDirtyHook([]() MM_NONBLOCKING { g_saves++; });
         s.setup();
         sync = std::make_unique<DeviceGroupSync>(*devices);
         tick();   // the first second loads the saved markers, before anything arrives, as on a device

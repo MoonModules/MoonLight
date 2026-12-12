@@ -94,10 +94,6 @@ public:
             setStatus("out of memory for the panel frame", Severity::Error);
             return;
         }
-        if (!sizeLightScratch()) {
-            release();
-            return;
-        }
         unsent_ = false;
         formatLiveLine();
         writeStatus();
@@ -151,9 +147,9 @@ public:
         const size_t bytes = static_cast<size_t>(width_) * height_ * 3;
         if (rgb_.count() < bytes) return;
         uint8_t* dst = &rgb_[0];
-        const bool ordered = rgbOrdered();
+        const bool straight = straightToPixel();
         picture_.draw(sourceBuffer_->data(), srcCh, sourceBuffer_->count(), 1, dst,
-                      [&](const uint8_t* s, uint8_t* rgb) MM_NONBLOCKING { correctToRgb(s, srcCh, rgb, ordered); });
+                      [&](const uint8_t* s, uint8_t* rgb) MM_NONBLOCKING { correctToPixel(s, srcCh, rgb, straight); });
         // A busy panel keeps this frame. The next tick hands it over and leaves the lights for the effects.
         if (!platform::dsiWrite(dst, static_cast<uint16_t>(width_), static_cast<uint16_t>(height_), quarter(), true)) { unsent_ = true; return; }
         lastSendMs_ = now;

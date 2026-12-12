@@ -6,6 +6,7 @@
 ///
 /// The reads take a `recv(buf, cap)` callable returning the bytes read, 0 or less when the peer is gone, so a test feeds the bytes in whatever pieces it likes: TCP keeps no message boundaries, and a head or a body arrives split anywhere.
 
+#include "core/util/ConfigScrape.h"   // findKey, stringEnd, readString: the URL out of a JSON body, the reads MoonBase already carries
 #include "core/util/Ipv4.h"   // isPrivateIPv4: whether an Origin's address is this network's
 
 #include <cctype>
@@ -245,6 +246,25 @@ inline bool fromBeyondNetwork(const char* head, bool viaAccessPoint, const char*
     const char* origin = findHeader(head, "Origin:");
     if (origin && !isTrustedOrigin(origin + 7) && !isSameHost(origin + 7, host, hostLen) && !isSiblingOrigin(origin + 7, host, hostLen, own)) return true;
     return host && !isOwnHost(host, hostLen, own);   // HTTP/1.0 names none
+}
+
+/// The install URL a `POST /api/firmware/url` body names, the app's `{"url":"…"}` or the bare URL every MoonBase reads, into `out`; false when it does not fit, `out` empty when the body names none.
+inline bool urlFromBody(const char* body, char* out, size_t outLen) {
+    out[0] = '\0';
+    const char* p = skipSpace(body);
+    if (*p != '{') {
+        const size_t n = std::strlen(p);
+        if (n >= outLen) return false;
+        std::memcpy(out, p, n + 1);
+        return true;
+    }
+    const char* v = mm::configscrape::findKey(p, "url");
+    if (v) v = skipSpace(v);
+    const char* e = v && *v == '"' ? mm::configscrape::stringEnd(v) : nullptr;
+    if (!e) return true;
+    if (static_cast<size_t>(e - v - 1) >= outLen) return false;   // the escaped length bounds the decoded one, so a URL that fits arrives whole
+    mm::configscrape::readString(v, out, outLen);
+    return true;
 }
 
 /// Whether `url` is one a device installs from: https only, since TLS is what authenticates an image in transit, and ESP-IDF's `esp_https_ota` refuses plain http too.

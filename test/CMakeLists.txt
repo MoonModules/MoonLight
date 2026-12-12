@@ -271,6 +271,7 @@ add_executable(mm_tests
     unit/light/unit_FixtureProfilesModule.cpp
     unit/light/unit_DriverBase_current.cpp
     unit/light/unit_DriverBase_fixture_persistence.cpp
+    unit/light/unit_DriverBase_pixel.cpp
     unit/light/unit_DriverBase_window.cpp
     unit/light/unit_HueDriver.cpp
     unit/light/unit_Palette.cpp

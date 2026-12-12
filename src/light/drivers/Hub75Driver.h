@@ -126,7 +126,7 @@ public:
         DriverBase::onControlChanged(name);
     }
 
-    /// Whether changing `name` forces a re-prepare: the peripheral and what the output says; a correction control, such as the fixture, resizes the scratch through onCorrectionChanged instead.
+    /// Whether changing `name` forces a re-prepare: the peripheral and what the output says; a correction control, such as the fixture, regrows a short frame through onCorrectionChanged instead.
     bool affectsPrepare(const char* name) const override {
         return std::strcmp(name, "peripheral") == 0 || isLightsControl(name) || output_->affectsPrepare(name);
     }
@@ -165,50 +165,37 @@ public:
             output_->close();
             return;
         }
-        if (!sizeLightScratch()) {   // its status names the shortage
-            output_->close();
-            return;
-        }
 
         running_ = true;
         showStatus();   // a rebuild before this prepare may have left the gains waiting for tables, which the status says too
     }
 
-    /// Correct the frame into one RGB frame and hand it to the output.
+    /// Correct the frame into one 3-byte frame in the profile's order and hand it to the output.
     void tick() MM_NONBLOCKING override {
         if (!running_ || !sourceBuffer_ || !sourceBuffer_->data()) return;
 
         const uint8_t srcCh = sourceBuffer_->channelsPerLight();
-        const uint8_t outCh = correction_.outChannels;
         const nrOfLightsType lights = static_cast<nrOfLightsType>(lights_);
-        if (srcCh == 0 || outCh < 3 || lights == 0) return;
+        if (srcCh < 3 || lights == 0) return;   // a pixel takes three source channels
         if (!wire_ || wire_.bytes() < static_cast<size_t>(lights) * 3) return;   // not ready
         // A layout with fewer lights than the panel's box leaves the rest of the panel dark.
         const nrOfLightsType have = std::min({sourceBuffer_->count(), lights, litLights()});   // past the current budget's lights, dark too
 
-        // A plane reads (x, r) and the pixel half a panel below in one pass, so correct first: a 3-channel profile in its own order, the panel's lines, a wider one to its red, green and blue.
-        if (frameLayoutChanged()) std::memset(wire_.data(), 0, wire_.bytes());   // once per profile change: a line the profile gives no color stays dark
-        if (outCh == 3)
-            for (nrOfLightsType i = 0; i < have; i++)
-                correction_.apply(sourceBuffer_->data() + static_cast<size_t>(i) * srcCh, wire_.data() + static_cast<size_t>(i) * 3, srcCh);
-        else
-            correctFrameToRgb(sourceBuffer_->data(), srcCh, wire_.data(), have);
+        // A plane reads (x, r) and the pixel half a panel below in one pass, so correct first: each light's first three channels on the panel's lines, in the profile's order.
+        correctFrameToPixels(sourceBuffer_->data(), srcCh, wire_.data(), have);
         std::memset(wire_.data() + static_cast<size_t>(have) * 3, 0, static_cast<size_t>(lights - have) * 3);
 
         // Brightness is the planes' lit time, read each frame so the slider applies on the next one.
         output_->show(wire_.data(), effectiveBrightness());
     }
 
-    /// Resize the correction scratch when the wiring changes, once core 1 has finished the frame it writes through it.
+    /// Regrow a frame that came up short, once core 1 has finished the frame it writes through it; a profile change keeps its three bytes a light.
     void onCorrectionChanged() override {
         if (!running_) return;
         const size_t frameBytes = lights_ * 3;
-        const bool rewired = outChannelsChanged();
-        // A brightness change moves no buffer; a light scratch still missing retries at the same width.
-        if (wire_.bytes() < frameBytes || rewired || lightScratchShort()) {
+        if (wire_.bytes() < frameBytes) {
             if (parent()) parent()->quiesce();   // a resize frees the block the encode worker may be writing
             ensureWire(frameBytes, ScratchRam::AboveFloor);
-            sizeLightScratch();
         }
         showStatus();   // the rebuild's verdicts take their place in the order
     }
@@ -221,9 +208,8 @@ public:
     }
 
 private:
-    /// The one status the running panel shows, the same one every call, in this order: a missing light scratch, the output's warning in full, the gains waiting for tables, then the output's describe() while all is healthy.
+    /// The one status the running panel shows, the same one every call, in this order: the output's warning in full, the gains waiting for tables, then the output's describe() while all is healthy.
     void showStatus() MM_NONBLOCKING {
-        if (lightScratchShort()) { setStatus(kNoLightMemory, Severity::Error); return; }
         if (const char* warn = output_->warning()) { setStatus(warn, Severity::Warning); return; }
         if (gainsDropped_) { setStatus(kNoGainMemory, Severity::Warning); return; }
         showStatusLine(output_->describe());
