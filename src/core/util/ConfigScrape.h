@@ -89,16 +89,14 @@ inline const char* memberValue(const char* from, const char* key) {
     return nullptr;
 }
 
-/// Decode the escape after a backslash at `p`, advancing it; false for a code point past ASCII or a malformed `\u`.
+/// Decode the escape after a backslash at `p`, advancing it; false for an escape JSON lacks (RFC 8259), a code point past ASCII or a malformed `\u`.
 inline bool decodeEscape(const char*& p, char& c) {
     // The app's escapes, as JsonUtil reads them; `\u00XX` carries a control byte, and a code point past ASCII is refused, visible as a failed join.
+    static constexpr char kEscape[] = "\"\\/bfnrt";   // RFC 8259's short escapes, and what each stands for
+    static constexpr char kMeans[] = "\"\\/\b\f\n\r\t";
     const char e = *p++;
-    if (e == 'n') { c = '\n'; return true; }
-    if (e == 'r') { c = '\r'; return true; }
-    if (e == 't') { c = '\t'; return true; }
-    if (e == 'b') { c = '\b'; return true; }
-    if (e == 'f') { c = '\f'; return true; }
-    if (e != 'u') { c = e; return true; }   // \" \\ \/ decode to the char itself
+    if (const char* at = e ? std::strchr(kEscape, e) : nullptr) { c = kMeans[at - kEscape]; return true; }
+    if (e != 'u') return false;   // `\q` is no JSON, and dropping its backslash would change the text
     unsigned v = 0;
     for (int k = 0; k < 4; k++, p++) {
         const int d = hexDigit(*p);

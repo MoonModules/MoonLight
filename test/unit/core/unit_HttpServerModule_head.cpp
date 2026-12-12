@@ -213,6 +213,8 @@ TEST_CASE("an install URL arrives as the app's {\"url\":…} body or as the bare
     reads("{\"url\":\"https://host/my file.bin\"}", V::Unreadable);
     reads("{\"url\":\"https://host/fw.bin", V::Unreadable);   // an unclosed string
     reads("{\"url\":42}", V::Unreadable);   // not a string
+    reads("{\"url\":\"https://host/fw.bin\"", V::Unreadable);   // an object that does not close
+    reads("{\"url\":\"https://host/a\\q.bin\"}", V::Unreadable);   // an escape JSON lacks
     reads("{\"url\":\"https://host/a\\u0000.bin\"}", V::Unreadable);   // an escaped NUL
     reads("{\"url\":\"https://host/\xc3\xa9.bin\"}", V::Unreadable);   // a raw byte past ASCII
     reads("https://host/\xc3\xa9.bin", V::Unreadable);   // bare, alike

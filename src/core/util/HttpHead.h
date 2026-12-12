@@ -268,10 +268,13 @@ inline BodyValue decodeWhole(const char* v, const char* e, char* out, size_t out
     return n ? BodyValue::Found : BodyValue::None;
 }
 
-/// The string the JSON object `body` holds at its own `key`, not a nested object's, into `out`.
+/// The string the JSON object `body` holds at its own `key`, not a nested object's, into `out`; a body whose object does not close is unreadable, since it was cut short.
 inline BodyValue memberString(const char* body, const char* key, char* out, size_t outLen) {
     out[0] = '\0';
     const char* p = mm::configscrape::skipJsonSpace(body);
+    const char* end = p + std::strlen(p);
+    while (end > p && mm::configscrape::isJsonSpace(end[-1])) end--;
+    if (*p == '{' && end[-1] != '}') return BodyValue::Unreadable;
     const char* v = *p == '{' ? mm::configscrape::memberValue(p + 1, key) : nullptr;
     if (!v) return BodyValue::None;
     v = mm::configscrape::skipJsonSpace(v);

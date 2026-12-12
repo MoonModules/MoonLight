@@ -187,10 +187,10 @@ processes:
         cores: all
         outputs: ["build/esp32-esp32/*.bin"]
         say: Check the classic firmware and MoonBase are current.
-        given: [{ changed: [moonbase/**] }]
+        given: [{ changed: [moonbase/**, src/core/util/CaptivePortal.h, src/core/util/ConfigScrape.h, src/core/util/DeviceName.h, src/core/util/EthPresets.h, src/core/util/FirmwareImage.h, src/core/util/HttpHead.h, src/core/util/Ipv4.h, src/core/util/hex.h, src/core/system/WledPacket.h, src/platform/WifiFailure.h, src/platform/nonblocking.h] }]
         when: { run: { script: moondeck/check/check_esp32_built.py, args: "--firmware esp32 --build" } }
         detail: |
-          The classic is the firmware that carries the MoonBase image, so a MoonBase change is checked there.
+          The classic is the firmware that carries the MoonBase image, so a MoonBase change is checked there, and so is a change to an app header MoonBase includes, every one of which the trigger names (test_run_gates.py pins the list).
       - id: no-jit
         cores: all
         say: Build the host without the MoonLive backend.
