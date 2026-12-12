@@ -1931,7 +1931,6 @@ void HttpServerModule::handleMoveModule(platform::TcpConnection& conn, const cha
     }
     // A move changes the parent's child ordering: mark the parent dirty so its file is rewritten with the new order (same as add/delete handlers).
     parent->markDirty();
-    FilesystemModule::noteDirty();
     if (scheduler_) scheduler_->requestPrepareTree();
     requestFullResync();   // structural change (see requestFullResync)
     sendResponse(conn, 200, "application/json", "{\"ok\":true}");
@@ -2002,9 +2001,7 @@ ListSource* HttpServerModule::resolveEditableList(platform::TcpConnection& conn,
 
 // After a list mutation: persist the owning module and let consumers re-resolve what they read.
 void HttpServerModule::afterListMutation() {
-    // markDirty plus noteDirty, as the module handlers do: noteDirty alone leaves the subtree clean, so the list would not persist.
     if (listMutationModule_) listMutationModule_->markDirty();
-    FilesystemModule::noteDirty();
     if (scheduler_) {
         // Rebuild every module's controls: a list mutation can change what others present, such as a fixture profile adding to every driver's `fixture` Select, else a new option is unselectable.
         for (uint8_t i = 0; i < scheduler_->moduleCount(); i++)

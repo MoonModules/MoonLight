@@ -48,7 +48,7 @@ TEST_CASE("setControl applies a write whose rebuild moves the control array, and
     REQUIRE(m->controls().capacity() == 8);
     static int saves = 0;
     saves = 0;
-    scheduler.setNoteDirtyHook([] { saves++; });
+    mm::MoonModule::setDirtyHook([]() MM_NONBLOCKING { saves++; });
     CHECK(scheduler.setControl("Five", "last", "{\"value\":7}") == mm::Scheduler::SetControlResult::Ok);
     CHECK(m->v[4] == 7);
     CHECK(m->controls().capacity() == 5);   // the rebuild moved the array to fit

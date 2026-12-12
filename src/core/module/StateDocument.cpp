@@ -703,13 +703,12 @@ void closePath(JsonSink& sink, uint8_t depth) {
 }
 
 // One prepare and one full resync for the whole document, however much it changed; the scripts compile at that prepare, and the controls they declare are set right after it.
-void settle(Scheduler& scheduler, bool structural, const StateDocumentResult& r, bool live) {
+void settle(Scheduler& scheduler, bool structural, const StateDocumentResult& r) {
     if (structural) {
         scheduler.requestPrepareTree();
         MoonModule::notifySchemaChanged();
     }
     if (r.deferred) scheduler.requestPrepareTree();
-    if (r.changes && !live) scheduler.noteDirty();
 }
 
 }  // namespace
@@ -727,7 +726,7 @@ StateDocumentResult applyStateDocument(Scheduler& scheduler, const char* text, S
     // A failed document leaves nothing waiting for the rebuild: what came before the failure stays applied, but no deferred write lands after it.
     if (!r.ok) dropDeferredSince(deferredBefore, r);
     // At boot the phases after the load set up, build and prepare the whole tree, and the file already holds what was loaded.
-    if (source != StateSource::Boot) settle(scheduler, a.structural, r, source == StateSource::Live);
+    if (source != StateSource::Boot) settle(scheduler, a.structural, r);
     return r;
 }
 

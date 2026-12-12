@@ -318,7 +318,7 @@ TEST_CASE("a script's control a live document sets lands after the rebuild, stil
     Tree t;
     static int saves = 0;
     saves = 0;
-    t.s.setNoteDirtyHook([] { saves++; });
+    mm::MoonModule::setDirtyHook([]() MM_NONBLOCKING { saves++; });
     auto r = mm::applyStateDocument(t.s, R"({"Effects": {"Script": {"type": "SdScript", "source": "a", "late": 42}}})", mm::StateSource::Live);
     REQUIRE(r.ok);
     CHECK(r.deferred == 1);
@@ -530,7 +530,7 @@ TEST_CASE("a live document applies as a request does and marks nothing to save")
     Tree t;
     static int saves = 0;
     saves = 0;
-    t.s.setNoteDirtyHook([] { saves++; });
+    mm::MoonModule::setDirtyHook([]() MM_NONBLOCKING { saves++; });
     auto r = mm::applyStateDocument(t.s, R"({"Effects": {"Knob": {"type": "SdKnob", "value": 42}}})", mm::StateSource::Live);
     REQUIRE(r.ok);
     CHECK(valueOf(t.find("Knob")) == 42);

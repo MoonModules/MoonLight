@@ -321,7 +321,7 @@ TEST_CASE("a member takes a pushed look from its chunk, applies it once whole an
     static int notes = 0;
     notes = 0;
     Member m;
-    m.scheduler.setNoteDirtyHook([] { notes++; });
+    mm::MoonModule::setDirtyHook([]() MM_NONBLOCKING { notes++; });
     {
         RecordingSync sync(*m.devices);
         sync.tick(*m.devices, m.saved, sizeof(m.saved));
@@ -338,7 +338,7 @@ TEST_CASE("a member takes a pushed look from its chunk, applies it once whole an
         CHECK(m.lamp->speed == 1);
         sync.close();
     }
-    m.scheduler.setNoteDirtyHook(nullptr);
+    mm::MoonModule::setDirtyHook(nullptr);
 }
 
 TEST_CASE("a large look whose middle chunk is lost is asked for, and applied once it arrives") {

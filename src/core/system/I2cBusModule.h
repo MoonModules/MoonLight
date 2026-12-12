@@ -113,7 +113,6 @@ private:
         resultStr_[0] = '\0';
         if (n == platform::kI2cBusUnavailable) {
             setStatus(sda_ < 0 || scl_ < 0 ? "set sda + scl pins first" : "bus not open on these pins", Severity::Warning);
-            markDirty();
             return;
         }
         Claim claims[kMaxAddrs];
@@ -143,7 +142,6 @@ private:
         if (missing) std::snprintf(statusBuf_, sizeof(statusBuf_), "%u found, %u missing", found8, static_cast<unsigned>(static_cast<uint8_t>(missing)));
         else std::snprintf(statusBuf_, sizeof(statusBuf_), "%u device%s found", found8, n == 1 ? "" : "s");
         setStatus(statusBuf_, missing ? Severity::Warning : Severity::Status);
-        markDirty();   // push the updated result + status to the UI
     }
 
     static constexpr size_t kMaxAddrs = 16;  ///< plenty for one bus

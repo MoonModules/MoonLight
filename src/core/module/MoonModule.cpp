@@ -35,7 +35,7 @@ void MoonModule::rebuildControls() {
     clearControlsRecursive();
     defineControls();
     shrinkControlsRecursive();
-    if (schemaChangedHook_ && schemaSignature() != before) schemaChangedHook_();
+    if (hooks_.schemaChanged && schemaSignature() != before) hooks_.schemaChanged();
 }
 
 void MoonModule::shrinkControlsRecursive() {
@@ -145,7 +145,7 @@ bool MoonModule::acceptsRole(ModuleRole childRole) const {
 void MoonModule::quiesceForMutation() {
     if (Scheduler* sched = Scheduler::instance()) sched->bumpStructureVersion();
     quiesce();
-    if (quiesceRenderHook_) quiesceRenderHook_();
+    if (hooks_.quiesceRender) hooks_.quiesceRender();
 }
 
 bool MoonModule::addChild(MoonModule* child) {

@@ -3,7 +3,6 @@
 #include "core/util/format.h"   // formatTo: nonblocking formatting into a fixed buffer
 #include "core/module/MoonModule.h"
 #include "core/system/IpSettings.h"
-#include "core/system/FilesystemModule.h"
 #include "core/util/JsonSink.h"
 #include "core/util/JsonUtil.h"   // restoreList: the recursive reader for the persisted rows
 #include "platform/platform_clock.h"   // millis
@@ -171,7 +170,6 @@ public:
         mm::formatTo(rows_[i].password, sizeof(rows_[i].password), "%s", password ? password : "");
         moveTo(static_cast<uint8_t>(i), 0);
         markDirty();
-        FilesystemModule::noteDirty();
         return true;
     }
 
@@ -184,7 +182,6 @@ public:
         if (dBm > 21) return;
         txPowerSetting_ = dBm;
         markDirty();
-        FilesystemModule::noteDirty();
     }
 
     /// Show the radio's readings and which known network carries the device, by its row id, rebuilding the card only when what is visible changes.

@@ -1,7 +1,6 @@
 /// A device group's members against Discovery, and its definition merged and repeated, in a source of its own so Discovery's header can include the group's.
 #include "core/system/DeviceGroup.h"
 
-#include "core/module/Scheduler.h"       // noteDirty: a merged definition is saved
 #include "core/services/OscPacket.h"     // Writer, Reader: the definition's message
 #include "core/system/Devices.h"         // the fleet's clock
 #include "core/system/DevicesModule.h"   // Discovery: the devices a member is picked from, and whether one was heard lately
@@ -38,12 +37,6 @@ void formatStamp(char* out, size_t cap, const Stamp& s) {
 Stamp parseStamp(const char* text) {
     Stamp s;
     return Stamp::parse(text, s) ? s : Stamp{};
-}
-
-/// Mark `m` changed and ask for the debounced save, for a change no API request saves: a merged definition.
-void saveSoon(MoonModule& m) {
-    m.markDirty();
-    if (Scheduler* s = Scheduler::instance()) s->noteDirty();
 }
 
 /// The device an edit names, by its index in the offered devices (the UI) or by its MAC (an API caller); false when it names none.
@@ -403,7 +396,7 @@ bool DeviceGroup::merge(osc::Reader& r, const char*& wantName) {
         const bool removed = r.i32() != 0;
         changed |= mergeMember(hex, s, removed, r.str());
     }
-    if (changed) saveSoon(*this);
+    if (changed) markDirty();
     // Trickle: a copy that agrees counts toward silence; one that differs, before or after the merge, brings the interval back to 1 s.
     if (senderDigest == digest() && !changed) { if (heard_ < 255) heard_++; }
     else hearInconsistent();

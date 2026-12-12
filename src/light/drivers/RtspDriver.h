@@ -95,7 +95,6 @@ public:
             setStatus("out of memory for the video frame", Severity::Error);
             return;
         }
-        if (!sizeLightScratch()) return;   // its status names the shortage
 
         platform::EncoderConfig cfg{};
         cfg.width       = static_cast<uint16_t>(width_);
@@ -258,9 +257,9 @@ private:
 
         // Each light where the layout puts it, as a scale x scale block that replication keeps pixel-exact; a pixel no light reaches is black.
         uint8_t* dst = rgb_.data();
-        const bool ordered = rgbOrdered();
+        const bool straight = straightToPixel();
         picture_.draw(src, srcCh, static_cast<nrOfLightsType>(have), scale_, dst,
-                      [&](const uint8_t* s, uint8_t* rgb) MM_NONBLOCKING { correctToRgb(s, srcCh, rgb, ordered); });
+                      [&](const uint8_t* s, uint8_t* rgb) MM_NONBLOCKING { correctToPixel(s, srcCh, rgb, straight); });
         platform::encoderWrite(dst, frameBytes);
     }
 

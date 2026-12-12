@@ -110,7 +110,7 @@ TEST_CASE("NdiDriver applies the driver's own brightness correction") {
 }
 
 // A wire that carries RGB alone takes a wider profile's color from where the profile puts it, not its first three channels.
-TEST_CASE("NdiDriver sends a white-first profile's colors, not its white") {
+TEST_CASE("NdiDriver sends a white-first profile's first three channels, the profile passed through as set") {
     NdiSeamGuard seam{mm::platform::NdiTestMode::ForceAvailable};
     // On the heap: a driver and a layer outgrow a test's stack frame.
     auto source = std::make_unique<mm::Buffer>();
@@ -132,7 +132,8 @@ TEST_CASE("NdiDriver sends a white-first profile's colors, not its white") {
     REQUIRE(mm::platform::ndiTestFrameCount() == 1);
     const uint8_t* f = mm::platform::ndiTestFrameData(0);
     REQUIRE(f != nullptr);
-    CHECK(f[0] == 10); CHECK(f[1] == 20); CHECK(f[2] == 30);
+    const auto want = mm::firstThree(*wrgb, 10, 20, 30);
+    CHECK(f[0] == want[0]); CHECK(f[1] == want[1]); CHECK(f[2] == want[2]);
 }
 
 // fps is a CEILING: a second tick inside the interval must not produce a second frame, or a fast render loop would flood the receiver with frames it never asked for.

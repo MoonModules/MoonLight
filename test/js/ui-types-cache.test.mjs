@@ -1,0 +1,75 @@
+// The type catalog shows the copy the device sent last at once, then the fresh answer only when it changed, since a board takes seconds to build one.
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { fnSource } from "./app-source.mjs";
+
+const catalog = (...names) => JSON.stringify({ types: names.map(name => ({ name })) });
+
+// loadTypes with its globals stubbed: the stored copy, the device's answer, and the renders it asks for.
+function harness({ cached = null, answer = null, status = 200, editing = false, stateKnown = true }) {
+    const store = { mm_types: cached };
+    const renders = [];
+    const fetch = () => Promise.resolve({ ok: status === 200, status, text: () => Promise.resolve(answer) });
+    const run = new Function("lsRead", "state", "userIsEditing", "renderCards", "fetch", "localStorage", "setTimeout",
+        "let availableTypes = [], structuralRenderPending = false;\nconst LS_TYPES = 'mm_types';\n" +
+        fnSource("loadTypes") +
+        "\nreturn { loadTypes, types: () => availableTypes.map(t => t.name), pending: () => structuralRenderPending };")(
+        (k, d) => store[k] ?? d, stateKnown ? { modules: [] } : null, () => editing, () => renders.push(1), fetch,
+        { setItem: (k, v) => { store[k] = v; } }, () => {});
+    return { ...run, store, renders };
+}
+const settle = () => new Promise((r) => setTimeout(r, 0));
+
+test("the cached catalog shows at once, before the device answers", () => {
+    const h = harness({ cached: catalog("Rainbow") });
+    h.loadTypes();
+    assert.deepEqual(h.types(), ["Rainbow"]);
+    assert.equal(h.renders.length, 1);
+});
+
+test("an answer equal to the cached copy draws nothing more", async () => {
+    const h = harness({ cached: catalog("Rainbow"), answer: catalog("Rainbow") });
+    h.loadTypes();
+    await settle(); await settle();
+    assert.equal(h.renders.length, 1);
+});
+
+test("a changed answer replaces the catalog, is stored, and redraws", async () => {
+    const h = harness({ cached: catalog("Rainbow"), answer: catalog("Rainbow", "Fire") });
+    h.loadTypes();
+    await settle(); await settle();
+    assert.deepEqual(h.types(), ["Rainbow", "Fire"]);
+    assert.equal(h.store.mm_types, catalog("Rainbow", "Fire"));
+    assert.equal(h.renders.length, 2);
+});
+
+test("with no cached copy the first answer shows and is stored", async () => {
+    const h = harness({ answer: catalog("Fire") });
+    h.loadTypes();
+    assert.deepEqual(h.types(), []);
+    await settle(); await settle();
+    assert.deepEqual(h.types(), ["Fire"]);
+    assert.equal(h.store.mm_types, catalog("Fire"));
+});
+
+test("a refused or cut-short answer keeps the cached copy and stays out of the store", async () => {
+    for (const bad of [{ status: 507, answer: "{\"error\":\"out of memory\"}" }, { answer: "{\"types\":[{\"na" }]) {
+        const h = harness({ cached: catalog("Rainbow"), ...bad });
+        h.loadTypes();
+        await settle(); await settle();
+        assert.deepEqual(h.types(), ["Rainbow"]);
+        assert.equal(h.store.mm_types, catalog("Rainbow"));
+    }
+});
+
+test("a field being edited holds the redraw as pending, and no state means no redraw yet", () => {
+    const editing = harness({ cached: catalog("Rainbow"), editing: true });
+    editing.loadTypes();
+    assert.equal(editing.renders.length, 0);
+    assert.equal(editing.pending(), true);
+    const early = harness({ cached: catalog("Rainbow"), stateKnown: false });
+    early.loadTypes();
+    assert.deepEqual(early.types(), ["Rainbow"]);
+    assert.equal(early.renders.length, 0);
+});

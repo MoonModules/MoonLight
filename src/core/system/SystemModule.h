@@ -5,7 +5,7 @@
 #include "core/moonlive/MoonLiveMissing.h"   // the missing scripts an open page downloads
 #include "core/module/MoonModule.h"
 #include "core/module/Scheduler.h"
-#include "core/system/FilesystemModule.h"   // setDeviceModel() arms the debounced save (noteDirty)
+#include "core/system/FilesystemModule.h"   // factoryReset() removes the config folder
 #include "core/system/DeviceSummary.h"   // formatHardware: the board facts persisted for MoonBase
 #include "core/util/build_info.h"        // kFirmwareName: the variant persisted for MoonBase
 #include "platform/platform_heap.h"   // totalInternalHeap, totalHeap, freeHeap

@@ -39,8 +39,7 @@ void DeviceGroupSync::tick(MoonModule& devices, char* saved, size_t savedCap) {
     if (tombsChanged_) {
         saveTombs(saved, savedCap);
         tombsChanged_ = false;
-        owner_.markDirty();   // the markers are Discovery's saved text, written here rather than through the API, so the save is asked for here
-        if (Scheduler* s = Scheduler::instance()) s->noteDirty();
+        owner_.markDirty();   // the markers are Discovery's saved text, written here rather than through the API
     }
 }
 

@@ -188,14 +188,6 @@ public:
         MoonModule::tick1s();
     }
 
-    /// A fixture change re-sizes only what the wiring's width sets, after the output task's frame; the picture and the current limit follow the layout and the lights, set in prepare.
-    void onCorrectionChanged() override {
-        if (!sourceBuffer_ || !effectivelyEnabled() || !layer()) return;
-        if (!outChannelsChanged() && !lightScratchShort()) return;
-        if (parent()) parent()->quiesce();   // a resize frees the scratch the output task may be correcting through
-        sizeLightScratch();
-    }
-
     /// The cards it drives, a service rather than an edge: ColorLight frames go out as raw Ethernet, with no IP peer to draw a line to.
     void reportNetworkUse(NetworkUse& use) const override {
         if (claimed_) use.service("ColorLight", 0);
@@ -219,14 +211,14 @@ public:
         windowSlice(sourceBuffer_->count(), winStart, nLights);
         const uint8_t srcCh = sourceBuffer_->channelsPerLight();
         // The frame waits for its picture: no layer, no lights, a non-color buffer, or a buffer still being sized.
-        if (cells == 0 || nLights == 0 || srcCh < 3 || corrected_.count() < cells || lightScratchShort()) return;
+        if (cells == 0 || nLights == 0 || srcCh < 3 || corrected_.count() < cells) return;
 
         // Every pixel drawn from the light the layout puts there; a pixel no light reaches, or one past the current budget's lights, is black.
         uint8_t* data = corrected_.data();
         const nrOfLightsType have = static_cast<nrOfLightsType>(winStart + std::min(nLights, litLights()));
-        const bool ordered = rgbOrdered();
+        const bool straight = straightToPixel();
         picture_.draw(sourceBuffer_->data(), srcCh, have, 1, data,
-                      [&](const uint8_t* s, uint8_t* rgb) MM_NONBLOCKING { correctToRgb(s, srcCh, rgb, ordered); });
+                      [&](const uint8_t* s, uint8_t* px) MM_NONBLOCKING { correctToPixel(s, srcCh, px, straight); });
 
         // Sending two to a card that acts on the first is not harmless, hence a choice.
         const int frameCopies = (firmware == kFirmwareV13) ? 2 : 1;
@@ -278,11 +270,10 @@ public:
         showPictureMemory();
     }
 
-    /// The card's memory faults, below a link error such as a failed restart, whose action they would hide: a frame or one light that could not be sized pauses every frame, a refused placement shows the lights in wire order.
+    /// The card's memory faults, below a link error such as a failed restart, whose action they would hide: a frame that could not be sized pauses every frame, a refused placement shows the lights in wire order.
     void showPictureMemory() MM_NONBLOCKING {
         if (severity() == Severity::Error) return;
         if (frameShort_) setStatus("not enough memory for the card's RGB frame: sending paused", Severity::Error);
-        else if (lightScratchShort()) setStatus(kNoLightMemory, Severity::Error);
         else if (!picture_.placed()) setStatus("no memory to place the lights by the layout: the card shows them in wire order", Severity::Warning);
     }
 
@@ -388,7 +379,6 @@ private:
         windowSlice(sourceBuffer_->count(), winStart, n);
         applyCurrentLimit(n);
         placeWindowed(picture_, *layer(), sourceBuffer_);
-        sizeLightScratch();
         const size_t cells = static_cast<size_t>(picture_.width()) * picture_.height();
         frameShort_ = false;
         if (cells == 0 || corrected_.count() >= cells) return;
@@ -402,7 +392,7 @@ private:
     LayoutPicture picture_{*this};
     /// The RGB frame the picture needs could not be allocated, so every frame waits.
     bool frameShort_ = false;
-    /// Owned: the card's picture, RGB, each pixel corrected from its light. Sized off the hot path.
+    /// Owned: the card's picture, each pixel corrected from its light in the profile's channel order. Sized off the hot path.
     Buffer corrected_;
     /// The staging frame beside the base's scratch, so the memory readout counts it.
     HeapBytes driverHeapBytes() const override { return DriverBase::driverHeapBytes() + corrected_.heap(); }

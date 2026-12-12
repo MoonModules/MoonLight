@@ -611,7 +611,7 @@ const char kPage[] =
     "catch(_){document.getElementById('rs').textContent='could not reach the installer: use a URL or a file below';}})();"
     // Installing a release is installing its URL: one path, so the vetting, the progress and the retry all behave identically however the URL was chosen.
     "async function url(){const u=document.getElementById('u').value.trim();if(!u)return;"
-    "const r=await fetch('/api/firmware/url',{method:'POST',body:u});S(await r.text());if(r.ok)W();}"
+    "const r=await fetch('/api/firmware/url',{method:'POST',body:JSON.stringify({url:u})});S(await r.text());if(r.ok)W();}"
     // Prefill the URL field with the last install source (RAM-held), so Install doubles as retry: the escape after a cancel or failure wiped the app slot.
     "fetch('/api/firmware/last-url').then(r=>r.text()).then(u=>{if(u)document.getElementById('u').value=u;})"
     ".catch(()=>{});"
@@ -948,17 +948,15 @@ void serveOne(int sock) {
     if (std::strncmp(head, "POST /api/firmware/url", 22) == 0 && installing_) {
         sendResponse(sock, "409 Conflict", "text/plain", "error: an install is already running");
     } else if (std::strncmp(head, "POST /api/firmware/url", 22) == 0) {
-        // The body is the URL itself; small enough to finish reading into the same buffer.
+        // The body, the app's {"url":"…"} or the bare URL (mm::http::urlFromBody), is small enough to finish reading into the same buffer.
         const size_t room = sizeof(head) - 1 - headLen;
         prefixLen = mm::http::fillTo(head + headLen, prefixLen, contentLen < room ? contentLen : room, SocketRecv{sock});
-        if (contentLen >= sizeof(stagedUrlTask_)) {
+        head[headLen + (prefixLen < contentLen ? prefixLen : contentLen)] = '\0';   // at most the declared body: bytes past it are not the URL
+        if (contentLen > room || !mm::http::urlFromBody(head + headLen, stagedUrlTask_, sizeof(stagedUrlTask_))) {
+            stagedUrlTask_[0] = '\0';
             // Same 255-byte contract the app's route enforces (platform.h): refusing beats truncating into a URL that fails later as a misleading download error.
             sendResponse(sock, "400 Bad Request", "text/plain", "error: url too long (max 255)");
         } else {
-            // At most the declared body: bytes past it are not the URL, and the check above sized the buffer by it.
-            const size_t urlLen = prefixLen < contentLen ? prefixLen : contentLen;
-            std::memcpy(stagedUrlTask_, head + headLen, urlLen);
-            stagedUrlTask_[urlLen] = '\0';
             if (!mm::http::isHttpsUrl(stagedUrlTask_)) {
                 stagedUrlTask_[0] = '\0';   // the retry field stays empty
                 sendResponse(sock, "400 Bad Request", "text/plain", "error: url must start with https://");

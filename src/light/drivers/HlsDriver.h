@@ -118,7 +118,6 @@ public:
             setStatus("out of memory for the video frame", Severity::Error);
             return;
         }
-        if (!sizeLightScratch()) return;   // its status names the shortage
 
         // Only where the encoder writes segments to disk rather than keeping them in RAM.
         if constexpr (platform::hasFsSegments) {
@@ -189,9 +188,9 @@ public:
 
         // Each light where the layout puts it, corrected as the wall is, one conversion per light in scale x scale blocks; a pixel no light reaches is black.
         uint8_t* dst = &rgb_[0];
-        const bool ordered = rgbOrdered();
+        const bool straight = straightToPixel();
         picture_.draw(src, srcCh, static_cast<nrOfLightsType>(have), scale_, dst,
-                      [&](const uint8_t* s, uint8_t* rgb) MM_NONBLOCKING { correctToRgb(s, srcCh, rgb, ordered); });
+                      [&](const uint8_t* s, uint8_t* rgb) MM_NONBLOCKING { correctToPixel(s, srcCh, rgb, straight); });
 
         // Non-blocking: a full pipe drops the frame, and a dead process schedules a restart.
         const int wrote = platform::encoderWrite(dst, frameBytes);

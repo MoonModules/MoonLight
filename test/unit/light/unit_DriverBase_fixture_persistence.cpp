@@ -54,7 +54,6 @@ std::string bootFixture(const char* root, bool save = false, const char* restore
         got = wiring(drv->correction());
         if (save) {
             drivers->markDirty();
-            mm::FilesystemModule::noteDirty();
             fs->flush();
         }
         scheduler.release();

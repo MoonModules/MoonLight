@@ -151,17 +151,19 @@ TEST_CASE("Hub75Driver packs an RGB light into the panel's bit planes") {
     CHECK(paintAndShow(*r, 0, 0, 0) == -1);
 }
 
-TEST_CASE("Hub75Driver shows a wide profile's red, green and blue, wherever the profile puts them") {
-    // A 32-channel moving head, its color at 9 to 11: correcting one light writes all 32 channels, past any small fixed array.
+TEST_CASE("Hub75Driver shows a wide profile's first three channels on the panel's lines") {
+    // A 32-channel moving head, blue and red first and green at 10: correcting one light writes all 32 channels, and the panel shows the first three.
     mm::PortGuard guard;
     auto r = rig();
     r->open();
     mm::ChannelRole roles[32] = {};
-    roles[9] = mm::ChannelRole::Red;
+    roles[0] = mm::ChannelRole::Blue;
+    roles[1] = mm::ChannelRole::Red;
     roles[10] = mm::ChannelRole::Green;
-    roles[11] = mm::ChannelRole::Blue;
     rewire(*r, roles, 32);
-    CHECK(paintAndShow(*r, 0, 0, 0) == -1);
+    r->paint(0, 200, 100, 50);
+    r->driver.tick();
+    CHECK(firstDifference(onePixel(0, 0, 50, 200, 0)) == -1);
 }
 
 TEST_CASE("Hub75Driver puts a BGR panel's colors on the lines its profile names") {
@@ -190,13 +192,16 @@ TEST_CASE("Hub75Driver leaves a line dark when the profile gives it no color, wh
     CHECK(firstDifference(onePixel(0, 0, 200, 100, 0)) == -1);
 }
 
-TEST_CASE("Hub75Driver shows a white-first profile's colors, not its white") {
+TEST_CASE("Hub75Driver shows a white-first profile's first three channels, the profile passed through as set") {
     mm::PortGuard guard;
     auto r = rig();
     r->open();
     const mm::ChannelRole wrgb[4] = {mm::ChannelRole::White, mm::ChannelRole::Red, mm::ChannelRole::Green, mm::ChannelRole::Blue};
     rewire(*r, wrgb, 4);
-    CHECK(paintAndShow(*r, 0, 0, 0) == -1);
+    r->paint(0, 200, 100, 50);
+    r->driver.tick();
+    const auto want = mm::firstThree(r->driver.correction(), 200, 100, 50);
+    CHECK(firstDifference(onePixel(0, 0, want[0], want[1], want[2])) == -1);
 }
 
 TEST_CASE("Hub75Driver lights a layout with fewer lights than its box, the rest of the panel dark") {
@@ -219,7 +224,7 @@ struct Parking : mm::MoonModule {
 };
 }  // namespace
 
-TEST_CASE("Hub75Driver parks its container's worker before a wider wiring moves its scratch, and not for a brightness change") {
+TEST_CASE("Hub75Driver keeps its frame through a wider wiring, so its container's worker stays running") {
     mm::PortGuard guard;
     Parking owner;   // outlives the rig, whose driver points at it
     auto r = rig();
@@ -228,10 +233,7 @@ TEST_CASE("Hub75Driver parks its container's worker before a wider wiring moves 
     const mm::ChannelRole wrgb[4] = {mm::ChannelRole::White, mm::ChannelRole::Red, mm::ChannelRole::Green, mm::ChannelRole::Blue};
     const uint32_t before = owner.parks;
     rewire(*r, wrgb, 4);
-    CHECK(owner.parks == before + 1);
-    r->driver.onCorrectionChanged();   // the same wiring again, as a brightness change reaches it
-    CHECK(owner.parks == before + 1);
-    CHECK(paintAndShow(*r, 0, 0, 0) == -1);
+    CHECK(owner.parks == before);   // three bytes a light whatever the wiring, so the frame stays where it is
     owner.removeChild(&r->driver);
 }
 

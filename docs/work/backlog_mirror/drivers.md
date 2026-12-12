@@ -193,20 +193,6 @@ Kind: Feature · [Card](https://github.com/users/MoonModules/projects/5?pane=iss
 
 Do it as its own increment. The multi-destination unicast it builds on has shipped.
 
-### NetworkSend floods the uplink with frames for a receiver on no local network (2026-12-10)
-
-Kind: Bug · [Card](https://github.com/users/MoonModules/projects/5?pane=issue&itemId=336852889)
-
-`NetworkSendDriver` sends to every receiver at full rate whatever the route to it. A receiver on no directly connected network goes out through the default gateway, so a stale address keeps streaming into the uplink. On 2026-12-10 the desktop app, carried from the bench network to a travel router, kept sending DDP at 50 fps to a bench receiver on 192.168.1.x: about 25 Mbit/s one way, 15 GB in one flow. Without the router's VPN it clogged the venue Wi-Fi (pings 64-376 ms, 11 ms once stopped); with a full-tunnel VPN it filled the tunnel, drove the router's load to 10 and took every client offline.
-
-**The rule (core):** a stream (`Traffic::FrameRate`: NetworkSend, AudioSync) goes only to on-link receivers, inside the address and mask of an interface the device holds (RFC 4861's on-link); occasional traffic (OSC, presence) still goes anywhere. DDP, Art-Net and E1.31 are LAN protocols (E1.31 multicast is scoped to the local network by design), so a routed receiver is almost always a stale one.
-
-- `platform::netOnLink(ip)` answers per platform: the host's interfaces, walked once a second, Windows through its unicast address table; the ESP32's station, Ethernet and its own access point; the Teensy's Ethernet. Multicast and the broadcast are on-link by scope.
-- `resolveReceivers` marks each receiver once a second as names resolve, so a device that moves networks follows within one; `sendAddressed` skips an off-link receiver for a stream.
-- The card warns: "192.168.1.156 not on this network: skipped", with "and N more" past the first. The other receivers keep sending.
-
-**Cost:** a receiver behind a router or over a VPN no longer gets frames; an override control can follow if a setup needs one. Related: the ArtPoll discovery card, which answers whether a receiver on the network is alive.
-
 ## PanelCard
 
 ### Stutter past 76 fps on NanoPi R3S driving a ColorLight PanelCard over DDP (2026-11-04)
