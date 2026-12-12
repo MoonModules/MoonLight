@@ -7,9 +7,11 @@
 /// ## Why a scraper, and why it is shared
 ///
 /// MoonBase has no room for a JSON parser, so it scrapes a handful of keys it knows the application writes.
-/// The file's shape, the module's state document, is a contract between two images built from one tree, so the scraper lives here once.
-/// MoonBase includes it, and `unit_MoonBaseContract` runs it against the file the application writes.
+///
+/// The file's shape, the module's state document, is a contract between two images built from one tree, so the scraper lives here once: MoonBase includes it, and `unit_MoonBaseContract` runs it against the file the application writes.
+///
 /// `findKey` matches a whole key anywhere, the first one in the file; a child's key is read among that child's own members, the child found by its `type`.
+///
 /// Until the release after 2026-10-08 it also reads the flat format older builds wrote (`"0.key":` beside `"0.type":`), since MoonBase can boot before the app has converted the file.
 ///
 /// Depends on nothing but the standard C headers and `hex.h`, which is what lets the small image include it.
@@ -43,9 +45,16 @@ inline const char* stringEnd(const char* p) {
     return nullptr;
 }
 
+/// Past the colon that follows a member name's closing quote `e`, JSON whitespace allowed before it, or null where no colon follows.
+inline const char* afterColon(const char* e) {
+    const char* c = e + 1;
+    while (*c == ' ' || *c == '\t' || *c == '\n' || *c == '\r') c++;
+    return *c == ':' ? c + 1 : nullptr;
+}
+
 /// Whether the string from `p` to its closing quote `e` is `key` used as a member name.
 inline bool isKey(const char* p, const char* e, const char* key, size_t kl) {
-    return static_cast<size_t>(e - p - 1) == kl && std::strncmp(p + 1, key, kl) == 0 && e[1] == ':';
+    return static_cast<size_t>(e - p - 1) == kl && std::strncmp(p + 1, key, kl) == 0 && afterColon(e);
 }
 
 /// Track the nesting `c` opens or closes; false when it closes the object the walk started in.
@@ -66,7 +75,7 @@ inline const char* memberValue(const char* from, const char* key) {
         }
         const char* e = stringEnd(p);
         if (!e) return nullptr;
-        if (depth == 0 && isKey(p, e, key, kl)) return e + 2;
+        if (depth == 0 && isKey(p, e, key, kl)) return afterColon(e);
         p = e;
     }
     return nullptr;

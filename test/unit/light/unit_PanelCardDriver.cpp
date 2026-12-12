@@ -582,7 +582,7 @@ TEST_CASE("PanelCardDriver lights only the lights its current budget carries, an
     mm::PanelCardDriver driver;
     Wall wall(64, 1);
     setUp(driver, source, wall, 64);
-    driver.setMaxCurrentForTest(70);   // the panels' chips idle per chip, so 70 mA carries 16 lights at a tenth of 42 mA
+    driver.setMaxCurrentForTest(40);   // the panels' chips idle per chip, so 40 mA carries 16 lights at a tenth of a panel pixel's 24 mA
     driver.applyState();
     driver.rampBrightness(255);   // the level the container pushes, which the limit caps
     REQUIRE(driver.litLights() == 16);

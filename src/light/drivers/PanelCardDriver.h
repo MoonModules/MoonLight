@@ -37,6 +37,7 @@ public:
     PanelCardDriver() {
         setDefaultFixtureName("RGB");
         maxCurrent_ = 0;
+        lightCurrent_ = kPanelLightCurrent;
     }
 
     /// The card's own gain, held at full so it does not compound our own brightness.

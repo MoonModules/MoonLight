@@ -952,10 +952,11 @@ void serveOne(int sock) {
         const size_t room = sizeof(head) - 1 - headLen;
         prefixLen = mm::http::fillTo(head + headLen, prefixLen, contentLen < room ? contentLen : room, SocketRecv{sock});
         head[headLen + (prefixLen < contentLen ? prefixLen : contentLen)] = '\0';   // at most the declared body: bytes past it are not the URL
-        if (contentLen > room || !mm::http::urlFromBody(head + headLen, stagedUrlTask_, sizeof(stagedUrlTask_))) {
+        const bool cut = contentLen <= room && prefixLen < contentLen;   // the client closed before its declared body arrived
+        if (cut || contentLen > room || !mm::http::urlFromBody(head + headLen, stagedUrlTask_, sizeof(stagedUrlTask_))) {
             stagedUrlTask_[0] = '\0';
             // Same 255-byte contract the app's route enforces (platform.h): refusing beats truncating into a URL that fails later as a misleading download error.
-            sendResponse(sock, "400 Bad Request", "text/plain", "error: url too long (max 255)");
+            sendResponse(sock, "400 Bad Request", "text/plain", cut ? "error: the body ended before its Content-Length" : "error: url too long (max 255)");
         } else {
             if (!mm::http::isHttpsUrl(stagedUrlTask_)) {
                 stagedUrlTask_[0] = '\0';   // the retry field stays empty

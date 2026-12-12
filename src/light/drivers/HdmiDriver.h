@@ -1,10 +1,8 @@
 #pragma once
 #include "core/module/Control.h"
 #include "core/module/Scheduler.h"   // requestPrepare: a refused output is opened again
-#include "core/util/ScratchBuffer.h"
 #include "core/util/format.h"   // formatTo: the monitor line, written once a second without blocking
-#include "light/drivers/DriverBase.h"
-#include "light/drivers/LayoutPicture.h"   // which light each pixel shows
+#include "light/drivers/ScreenDriverBase.h"   // the shared picture, staging and screen defaults
 #include "platform/edid.h"   // edid::Monitor, the monitor readout
 #include "platform/platform_clock.h"   // millis
 #include "platform/platform_video.h"   // HdmiMode, hdmiModes, hdmiClose
@@ -41,23 +39,8 @@ namespace mm {
 /// | `output did not come up, retrying` | No bridge answers, or a desktop holds it |
 /// | `no monitor connected` | Plug one in, or set `ownScreen` |
 /// | `<w>x<h> on <mode>` | Live; orange when the display lacks that size |
-class HdmiDriver : public DriverBase {
+class HdmiDriver : public ScreenDriverBase {
 public:
-    /// A screen draws from its own supply, so its card carries no current budget.
-    bool limitsCurrent() const override { return false; }
-    /// The catalog tag this driver carries.
-    static constexpr const char* kTags = "🖥️";
-
-    /// Bind the frame buffer to this module, so its registration puts its memory in the report.
-    HdmiDriver() : rgb_(*this), picture_(*this) {}
-
-    /// The catalog tags shown on this driver's card.
-    const char* tags() const override { return kTags; }
-
-    /// Point the driver at the shared source buffer.
-    void setSourceBuffer(Buffer* buf) override { sourceBuffer_ = buf; }
-
-
     /// Bind the display mode, fit or stretch, and the frame-rate ceiling.
     void defineDriverControls() override {
         const platform::HdmiMode* modes = nullptr;
@@ -273,7 +256,6 @@ private:
                          static_cast<unsigned>(modes[mode].width), static_cast<unsigned>(modes[mode].height));
     }
 
-    Buffer*        sourceBuffer_ = nullptr;
     lengthType     width_  = 0;
     lengthType     height_ = 0;
     bool           open_   = false;
@@ -289,8 +271,6 @@ private:
     uint8_t        modeCount_ = 0;
     char           modeNames_[kMaxModes][20]{};
     const char*    modeOptions_[kMaxModes]{};
-    ScratchBuffer<uint8_t> rgb_;          ///< tight RGB staging, sized in prepare()
-    LayoutPicture picture_;               ///< which light each pixel shows
     char           statusBuf_[112]{};
     char           monitorStr_[64]{};
     char           bridgeStr_[48]{};

@@ -121,7 +121,7 @@ public:
     virtual bool limitsCurrent() const { return drivesLights(); }
     /// Whether the budget applies: a driver that limits current, on a fixture that draws from that supply rather than a DMX head's own.
     bool budgetsCurrent() const;
-    /// The share of its lights lit at once at full white: 1 for a strip, while a HUB75 panel lights one row in its scan.
+    /// The share of its lights lit at once at full white: 1 for a strip, while a HUB75 panel lights one row in its scan for its duty.
     virtual float load() const { return 1.0f; }
     /// One light's draw while black, in mA, which the budget pays before any light: an addressable LED draws about 1 mA dark.
     virtual uint16_t idleCurrent() const { return 1; }
@@ -298,8 +298,10 @@ protected:
     /// The supply's rating less the board's own draw, in mA, per output; 0 for no limit.
     int32_t maxCurrent_ = 2000;
     /// One light at full white in mA; higher acts sooner.
-    /// @guide A WS2812 measures 42 mA, under the datasheet's 3 × 20 mA; lower it for small LEDs such as 2020s.
+    /// @guide 42 mA for a WS2812, less for small LEDs, 24 for a panel pixel. Measure with the limit off: (white − black) × scan ÷ lights, ÷ duty on HUB75.
     uint16_t lightCurrent_ = 42;
+    /// A HUB75 pixel's draw while its row is lit, measured on a 64x64 1/32-scan indoor panel: 1.04 A at full white, 33% duty.
+    static constexpr uint16_t kPanelLightCurrent = 24;
     /// The share of full white the limit allows, in percent, shown on the card.
     int8_t maxWhite_ = 100;
 

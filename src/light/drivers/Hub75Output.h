@@ -165,6 +165,8 @@ public:
     virtual size_t lights() const MM_NONBLOCKING = 0;
     /// The scan rate of the drive it opened: one row in this many lit at a time, 1 where the output does not say, as if every row were lit.
     virtual uint8_t scan() const { return 1; }
+    /// The share of the time a lit row's LEDs are on at full brightness, in percent: 100 where the output does not say, as if always on.
+    virtual uint8_t dutyPercent() const { return 100; }
     /// Put one corrected RGB frame of lights() lights on the panel, lit at `brightness`.
     virtual void show(const uint8_t* rgb, uint8_t brightness) MM_NONBLOCKING = 0;
     /// Refresh the output's measured readouts, once a second while it runs.

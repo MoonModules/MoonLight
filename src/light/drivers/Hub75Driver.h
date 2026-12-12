@@ -71,6 +71,7 @@ public:
     /// Bind every output to this driver, which they read their settings through.
     Hub75Driver() : pioOutput_(*this), gpioOutput_(*this) {
         setDefaultFixtureName("RGB");
+        lightCurrent_ = kPanelLightCurrent;
         busOutput_.attach(this);
         if (Hub75Output* pio = asHub75Output(pioOutput_)) pio->attach(this);
         if (Hub75Output* gpio = asHub75Output(gpioOutput_)) gpio->attach(this);
@@ -93,8 +94,8 @@ public:
 
     /// A panel shows a level only as lit time, so brightness shortens the planes' windows rather than scaling values.
     bool dimsByTime() const MM_NONBLOCKING override { return true; }
-    /// One row in its scan is lit at a time, so a panel draws as if every lit row were lit all the time: the safe side, whatever duty the drive reached.
-    float load() const override { return output_ ? 1.0f / output_->scan() : 1.0f; }
+    /// One row in its scan is lit at a time, and that row for the drive's duty, so a 64x64 panel at 1/32 scan and 33% duty draws as 4,096 x 0.33 / 32 lights.
+    float load() const override { return output_ ? output_->dutyPercent() / (100.0f * output_->scan()) : 1.0f; }
     /// The panel's driver chips draw per chip rather than per light.
     uint16_t idleCurrent() const override { return 0; }
 

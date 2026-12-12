@@ -1,8 +1,6 @@
 #pragma once
 #include "core/module/Control.h"
-#include "core/util/ScratchBuffer.h"
-#include "light/drivers/DriverBase.h"
-#include "light/drivers/LayoutPicture.h"   // which light each pixel shows
+#include "light/drivers/ScreenDriverBase.h"   // the shared picture, staging and screen defaults
 #include "platform/platform_clock.h"   // millis
 #include "platform/platform_video.h"   // ndiAvailable, ndiSenderOpen, ndiSenderClose
 
@@ -43,22 +41,8 @@ namespace mm {
 /// **Why NDI.** One implementation covers every host platform, discovers by name and crosses machines, where Spout and Syphon do not. At LED-wall pixel counts the latency difference sits far below one frame.
 ///
 /// **The runtime is the user's.** MoonLight is GPL-3.0 and the runtime is a proprietary closed binary, so it is never bundled or linked. The platform layer resolves it on demand, and no NDI type appears in this header.
-class NdiDriver : public DriverBase {
+class NdiDriver : public ScreenDriverBase {
 public:
-    /// A stream is pictures on the network, so its card carries no current budget.
-    bool limitsCurrent() const override { return false; }
-    /// The catalog tag this driver carries.
-    static constexpr const char* kTags = "🖥️";
-
-    /// Bind the frame buffer to this module, so its registration puts its memory in the report.
-    NdiDriver() : rgb_(*this), picture_(*this) {}
-
-    /// The catalog tags shown on this driver's card.
-    const char* tags() const override { return kTags; }
-
-    /// Point the driver at the shared source buffer.
-    void setSourceBuffer(Buffer* buf) override { sourceBuffer_ = buf; }
-
     /// Bind the source name a receiver lists, and the frame-rate ceiling.
     void defineDriverControls() override {
         // Blank means the device's own name, which is what a user scanning a source list expects.
@@ -146,14 +130,11 @@ public:
     uint8_t fps            = 30;
 
 private:
-    Buffer*        sourceBuffer_ = nullptr;
     lengthType     width_  = 0;
     lengthType     height_ = 0;
     bool           open_   = false;
     uint32_t       lastSendMs_ = 0;
-    ScratchBuffer<uint8_t> rgb_;          ///< tight RGB staging, sized in prepare()
     char           statusBuf_[96]{};
-    LayoutPicture  picture_;              ///< which light each pixel shows
 };
 
 }  // namespace mm

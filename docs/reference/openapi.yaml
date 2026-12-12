@@ -62,7 +62,7 @@ paths:
         - name: live
           in: query
           required: false
-          description: 1 applies a document that drives rather than configures, such as a show building its look on another device, checked the same way and marking nothing to save.
+          description: 1 applies a document that drives rather than configures, such as a show building its look on another device, checked the same way and marking nothing to save; a rename (`$name`) is refused, since a rename configures.
           schema: { type: integer, enum: [0, 1] }
       requestBody: { $ref: "#/components/requestBodies/StateDocument" }
       responses: &stateResponses

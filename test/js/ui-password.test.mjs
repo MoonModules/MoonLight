@@ -33,7 +33,7 @@ test("a password placeholder is the fixed mask when a password is stored and emp
     assert.equal(passwordPlaceholder(""), "");
 });
 
-// A button and an input that record their listeners, for driving peekButton without a page.
+// A button and an input that record their listeners, for driving peekButton in node.
 function peekFixture(value) {
     const listeners = {}, inputListeners = {};
     const peek = { addEventListener(name, fn) { listeners[name] = fn; } };
@@ -45,7 +45,7 @@ function peekFixture(value) {
 
 test("the hold-to-peek eye stays hidden over a stored password, appears once text is typed and hides again when it is cleared", () => {
     const { peek, input, inputListeners } = peekFixture("");
-    assert.equal(peek.disabled, true, "an empty field under the mask has nothing to reveal");
+    assert.equal(peek.disabled, true, "an empty field under the mask shows only the mask");
     input.value = "t";
     inputListeners.input();
     assert.equal(peek.disabled, false);
@@ -64,4 +64,14 @@ test("the hold-to-peek eye shows the typed text while pressed and masks it on re
     listeners.mouseup();
     assert.equal(input.type, "password");
     assert.equal(input.value, "typed");
+});
+
+test("a draft put back after a rebuild shows its eye, with no input event and so no write", () => {
+    const { peek, input, inputListeners } = peekFixture("");
+    assert.equal(peek.disabled, true);
+    input.value = "draft";
+    inputListeners.restored();
+    assert.equal(peek.disabled, false);
+    const app = readFileSync(new URL("../../src/ui/app.js", import.meta.url), "utf8");
+    assert.ok(/el\.value = held\.get\(el\.dataset\.dragkey\);\s*el\.dispatchEvent\(new Event\("restored"\)\)/.test(app), "the rebuild announces each value it puts back");
 });

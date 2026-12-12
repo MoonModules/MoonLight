@@ -1,20 +1,20 @@
 {
-  "commit": "04d980213",
+  "commit": "cee84b3e5",
   "flash": {
-    "esp32": 2576944,
+    "esp32": 2577008,
     "esp32s31": 2887824,
     "qemu": 1383648,
-    "host-macos": 3098272,
+    "host-macos": 3098224,
     "host-windows": 1925120,
-    "esp32c3": 2553056,
+    "esp32c3": 2555552,
     "host-linux": 2548000,
     "teensy41": 1489892,
     "esp32-ethonly": 2171680,
     "esp32-lite": 2444384,
     "esp32-rev1-lite": 2441664,
     "esp32p4rev1": 3038272,
-    "esp32s3-opi": 2676592,
-    "esp32s3-opi-oflash": 2677072,
+    "esp32s3-opi": 2676704,
+    "esp32s3-opi-oflash": 2677104,
     "esp32s3-qspi": 2656240,
     "esp32s3-qspi-lite": 2437136,
     "esp32p4rev3": 3014416
@@ -758,8 +758,8 @@
       }
     },
     "host-macos": {
-      "tick_us": 13,
-      "fps": 76923,
+      "tick_us": 84,
+      "fps": 11904,
       "scenario_p50": {
         "Effects_pipeline_builds_and_renders": {
           "p50": 7,
@@ -799,20 +799,20 @@
     }
   },
   "loc": {
-    "core": 45827,
-    "light": 42729,
+    "core": 45848,
+    "light": 42680,
     "platform": 37061,
-    "ui": 16399,
-    "test": 114348,
+    "ui": 16408,
+    "test": 114433,
     "moondeck": 37146
   },
   "comments": {
     "core": {
-      "lines": 8317,
+      "lines": 8321,
       "ratio": 0.203
     },
     "light": {
-      "lines": 8921,
+      "lines": 8907,
       "ratio": 0.234
     },
     "platform": {
@@ -820,11 +820,11 @@
       "ratio": 0.2
     },
     "ui": {
-      "lines": 3890,
+      "lines": 3891,
       "ratio": 0.252
     },
     "test": {
-      "lines": 9097,
+      "lines": 9104,
       "ratio": 0.091
     },
     "moondeck": {
@@ -833,12 +833,12 @@
     }
   },
   "tests": {
-    "cases": 4405,
+    "cases": 4408,
     "scenarios": 37
   },
   "docs": {
     "md_files": 139,
-    "md_lines": 21957,
+    "md_lines": 21963,
     "plans_files": 21,
     "backlog_lines": 3249,
     "lessons_lines": 452,
@@ -846,7 +846,7 @@
     "moonwalk_kb": 51
   },
   "complexity": {
-    "functions": 8463,
+    "functions": 8451,
     "over_threshold": 304,
     "worst_ccn": 130
   }

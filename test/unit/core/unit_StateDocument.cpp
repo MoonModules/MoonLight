@@ -541,6 +541,17 @@ TEST_CASE("a live document applies as a request does and marks nothing to save")
     auto bad = mm::applyStateDocument(t.s, R"({"Effects": {"Knob": {"value": 7}, "X": {"type": "Nope"}}})", mm::StateSource::Live);
     CHECK_FALSE(bad.ok);
     CHECK(valueOf(t.find("Knob")) == 42);
+    // Switching a module off drives the device too, so it stays unsaved.
+    REQUIRE(mm::applyStateDocument(t.s, R"({"Effects": {"Knob": {"enabled": false}}})", mm::StateSource::Live).ok);
+    CHECK_FALSE(t.find("Knob")->enabledSetting());
+    CHECK(saves == 0);
+    CHECK_FALSE(t.find("Knob")->dirty());
+    // A rename configures the device, so a live document that renames is refused whole.
+    auto renamed = mm::applyStateDocument(t.s, R"({"Effects": {"Knob": {"$name": "Dial"}}})", mm::StateSource::Live);
+    CHECK_FALSE(renamed.ok);
+    CHECK(t.find("Knob") != nullptr);
+    CHECK(saves == 0);
+    mm::MoonModule::setDirtyHook(nullptr);
 }
 
 TEST_CASE("a live document queued from a tick applies at the frame boundary and reports back") {

@@ -256,6 +256,7 @@ struct Applier {
         if (!m) return fail("$name renames a module that exists");   // a module the document creates takes its key as its name
         if (const char* why = renameRefusal(m, to)) return fail(why);
         if (std::strcmp(to->str, m->name()) == 0) return true;
+        if (live()) return fail("a live document drives the device and a rename configures it: send the rename without live=1");
         if (typedElsewhere(nullptr, to->str) || renamedTwice(to)) return fail("that name is used twice in the document");
         MoonModule* holder = s.firstByName(to->str);
         if (holder && survivesPrune(holder)) return fail("that name is used elsewhere in the tree");

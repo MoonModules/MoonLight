@@ -198,12 +198,22 @@ TEST_CASE("an install URL arrives as the app's {\"url\":…} body or as the bare
     CHECK(std::string(out).empty());
     CHECK(urlFromBody("{\"url\":\"https://host/fw.bin", out, sizeof(out)));   // an unclosed string names none
     CHECK(std::string(out).empty());
+    CHECK(urlFromBody("{\"url\":\"https://host/a\\u0000.bin\"}", out, sizeof(out)));   // an escaped NUL would cut the URL short, so it names none
+    CHECK(std::string(out).empty());
     const std::string longUrl = "https://host/" + std::string(250, 'a') + ".bin";
     CHECK_FALSE(urlFromBody(longUrl.c_str(), out, sizeof(out)));
     CHECK_FALSE(urlFromBody(("{\"url\":\"" + longUrl + "\"}").c_str(), out, sizeof(out)));
     const std::string fits = "https://host/" + std::string(235, 'a') + ".bin";   // 252 chars: only the URL counts against the limit, the JSON around it apart
     CHECK(urlFromBody(("{\"url\":\"" + fits + "\"}").c_str(), out, sizeof(out)));
     CHECK(std::string(out) == fits);
+    // The limit counts the decoded URL: its first letter written as \u0068 makes the body longer and the URL the same.
+    CHECK(urlFromBody(("{\"url\":\"\\u0068" + fits.substr(1) + "\"}").c_str(), out, sizeof(out)));
+    CHECK(std::string(out) == fits);
+    CHECK(urlFromBody("{\"url\" : \"https://host/fw.bin\"}", out, sizeof(out)));   // JSON whitespace before the colon too
+    CHECK(std::string(out) == "https://host/fw.bin");
+    // The body's own url, not a nested object's, whichever comes first.
+    CHECK(urlFromBody("{\"meta\":{\"url\":\"https://a/x\"},\"url\":\"https://b/y\"}", out, sizeof(out)));
+    CHECK(std::string(out) == "https://b/y");
 }
 
 TEST_CASE("a page's Origin is trusted when it names this network, an address or a local name, and refused when it names the internet") {

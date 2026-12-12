@@ -329,22 +329,49 @@ TEST_CASE("A HUB75 driver starts on the RGB profile") {
     CHECK(std::string(drv.defaultFixtureName()) == "RGB");
 }
 
-TEST_CASE("Hub75Driver counts one row in its scan, draws no idle current, and lights only the lights its budget carries, at the limit in its lit time") {
+TEST_CASE("Hub75Driver counts one row in its scan for its duty, draws no idle current, and lights only the lights its budget carries, at the limit in its lit time") {
     mm::PortGuard guard;
+    // The default drive's load, one row in sixteen for its duty, read from a panel with no budget.
+    float load = 0;
+    {
+        auto probe = rig();
+        probe->open();
+        load = probe->driver.load();
+    }
+    REQUIRE(load > 0);
+    REQUIRE(load < 1.0f / 16);   // the duty counts: a row is lit only part of its time
+    // 512 lights at 24 mA times that load: 10 mA carries this many at a tenth of full white.
+    REQUIRE(10.0f < 512 * 24.0f * load * mm::DriverBase::kLimitFloor);   // below the floor, so the budget lights fewer lights
+    const auto lit = static_cast<mm::nrOfLightsType>(10.0f / (24.0f * load * mm::DriverBase::kLimitFloor));
+    REQUIRE(lit > 0);
+    REQUIRE(lit < 512);
     auto r = rig();
-    r->driver.setMaxCurrentForTest(60);   // 512 lights at a sixteenth of 42 mA: 60 mA carries 228 at a tenth of full white
-    r->open("228 of 512 lights lit");
-    CHECK(r->driver.load() == doctest::Approx(1.0f / 16));
+    r->driver.setMaxCurrentForTest(10);
+    r->open((std::to_string(lit) + " of 512 lights lit").c_str());
     CHECK(r->driver.idleCurrent() == 0);
-    CHECK(r->driver.litLights() == 228);
+    CHECK(r->driver.litLights() == lit);
     r->driver.rampBrightness(255);
     CHECK(r->driver.effectiveBrightness() == 25);   // the ceiling: a tenth of full brightness, rounded down, in the planes' lit time
     CHECK(r->driver.correction().briLut[255] == 255);   // the table keeps every level
 
-    r->paint(228, 200, 100, 50);   // past the budget: dark
+    r->paint(lit, 200, 100, 50);   // past the budget: dark
     r->driver.tick();
     CHECK(firstDifference(std::vector<uint8_t>(static_cast<size_t>(kWidth) * kHeight * 3, 0), 16, 6, 25) == -1);
-    r->paint(227, 200, 100, 50);   // the last light the budget carries
+    r->paint(lit - 1, 200, 100, 50);   // the last light the budget carries
     r->driver.tick();
-    CHECK(firstDifference(onePixel(3, 14, 200, 100, 50), 16, 6, 25) == -1);
+    CHECK(firstDifference(onePixel((lit - 1) % kWidth, (lit - 1) / kWidth, 200, 100, 50), 16, 6, 25) == -1);
+}
+
+TEST_CASE("a HUB75 panel's current budget counts one row in its scan for the duty the drive lights, as its status shows it") {
+    mm::PortGuard guard;
+    auto r = rig();
+    r->open();
+    const std::string status = r->driver.status() ? r->driver.status() : "";
+    const size_t at = status.find("% duty");
+    REQUIRE(at != std::string::npos);
+    const size_t from = status.rfind(' ', at) + 1;
+    const int duty = std::stoi(status.substr(from, at - from));
+    CHECK(duty > 0);
+    CHECK(duty < 100);   // a plain 6-bit drive lights about a third
+    CHECK(r->driver.load() == doctest::Approx(duty / (100.0f * 16)));
 }

@@ -10,14 +10,15 @@ const catalog = (...names) => JSON.stringify({ types: names.map(name => ({ name 
 function harness({ cached = null, answer = null, status = 200, editing = false, stateKnown = true }) {
     const store = { mm_types: cached };
     const renders = [];
-    const fetch = () => Promise.resolve({ ok: status === 200, status, text: () => Promise.resolve(answer) });
+    const io = { answer, status };   // what the device answers next, which a test may change between attempts
+    const fetch = () => Promise.resolve({ ok: io.status === 200, status: io.status, text: () => Promise.resolve(io.answer) });
     const run = new Function("lsRead", "state", "userIsEditing", "renderCards", "fetch", "localStorage", "setTimeout",
-        "let availableTypes = [], structuralRenderPending = false;\nconst LS_TYPES = 'mm_types';\n" +
+        "let availableTypes = [], structuralRenderPending = false, typesShown = null;\nconst LS_TYPES = 'mm_types';\n" +
         fnSource("loadTypes") +
         "\nreturn { loadTypes, types: () => availableTypes.map(t => t.name), pending: () => structuralRenderPending };")(
         (k, d) => store[k] ?? d, stateKnown ? { modules: [] } : null, () => editing, () => renders.push(1), fetch,
         { setItem: (k, v) => { store[k] = v; } }, () => {});
-    return { ...run, store, renders };
+    return { ...run, store, renders, io };
 }
 const settle = () => new Promise((r) => setTimeout(r, 0));
 
@@ -28,7 +29,7 @@ test("the cached catalog shows at once, before the device answers", () => {
     assert.equal(h.renders.length, 1);
 });
 
-test("an answer equal to the cached copy draws nothing more", async () => {
+test("an answer equal to the cached copy keeps the one draw", async () => {
     const h = harness({ cached: catalog("Rainbow"), answer: catalog("Rainbow") });
     h.loadTypes();
     await settle(); await settle();
@@ -72,4 +73,16 @@ test("a field being edited holds the redraw as pending, and no state means no re
     early.loadTypes();
     assert.deepEqual(early.types(), ["Rainbow"]);
     assert.equal(early.renders.length, 0);
+});
+
+test("a retry compares the answer with the catalog on screen, not with what another tab stored meanwhile", async () => {
+    const h = harness({ cached: catalog("Rainbow"), status: 500 });
+    h.loadTypes();   // shows the cached copy; the request fails
+    await settle(); await settle();
+    h.store.mm_types = catalog("Rainbow", "Fire");   // another tab stored the fresh catalog
+    h.io.status = 200;
+    h.io.answer = catalog("Rainbow", "Fire");
+    h.loadTypes(1);
+    await settle(); await settle();
+    assert.deepEqual(h.types(), ["Rainbow", "Fire"]);
 });

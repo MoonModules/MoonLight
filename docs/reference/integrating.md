@@ -34,36 +34,28 @@ Each recipe is a process in MoonWalk, whose API steps link their route in the re
 
 ## Setting everything at once
 
-`PATCH /api/state` takes a **state document**: the part of the tree you want, keyed by module name, applied the way JSON Merge Patch ([RFC 7386](https://www.rfc-editor.org/rfc/rfc7386)) applies one.
-Its shape is the module tree, not the interface schema `GET /api/state` returns; `GET /api/modules/<name>/document`, below, reads it back.
+`PATCH /api/state` takes a **state document**: the part of the tree you want, keyed by module name, applied as JSON Merge Patch ([RFC 7386](https://www.rfc-editor.org/rfc/rfc7386)) applies one.
+Its shape is the module tree, not the schema `GET /api/state` returns.
 
-- A value sets a control of the module it sits in, with the same checks `POST /api/control` runs.
+- A value sets a control of its module, with the checks `POST /api/control` runs.
 - An object is a child module: found by name, created when it is missing and names a `type`, replaced in place when its `type` differs.
-- `null` removes a module, and `"$patch": "replace"` in a module's object keeps only the children it lists, in its order, besides the ones the firmware wires itself, such as the WiFi card or Drivers' FixtureProfiles.
-  Its controls stay as they are.
+- `null` removes a module. `"$patch": "replace"` in a module's object keeps only the children it lists, in its order, besides the ones the firmware wires itself, such as the WiFi card; its controls stay as they are.
 - What would fail at creation is found before anything changes: an unknown container or type, a role the parent refuses, a name the tree cannot hold.
-- Every removal applies next, the children of a re-typed module included, so a module can move to another branch under its name.
-  The rest applies in document order, and the tree rebuilds once at the end.
-- A new or re-pointed script declares its controls when it compiles, so the document sets them after that rebuild. The answer counts them as `deferred`.
-- Past 16 new or re-pointed modules in one document, an unknown control on a script module is deferred as well, and the device log names it after the rebuild.
-- A root key starting with `$` is the file's own, such as a preset's `$slot` (its pad), so a preset file applies as it is.
-- `"$name": "<new>"` in a module's object renames that module in place: its controls, its children and its place stay, and a control surface binding to it follows the new name.
-  It takes a module you can remove or replace, below the top level, and a name of 1 to 15 characters no other module holds.
-  A preset, a gallery look or a backup saved before the rename still names the old one, so applying it brings that module back under its old name.
+- Every removal applies first, a re-typed module's children included, so a module can move to another branch under its name; the rest applies in document order, and the tree rebuilds once.
+- A script declares its controls when it compiles, so they are set after the rebuild, counted as `deferred`; past 16 new or re-pointed modules, an unknown script control is deferred too, and the log names it.
+- A root key starting with `$` is the file's own, such as a preset's `$slot`, so a preset file applies as it is.
+- `"$name": "<new>"` renames a module in place, keeping its controls, its children, its place and a control surface's binding. It takes a module you can remove, below the top level, and a free name of 1 to 15 characters. An older preset or backup still names the old one and brings it back.
 
 The answer is `{"ok":true,"changes":N}`, or a 400 naming the first failure and where it is, such as `{"error":"no such control","at":"Effects.Layer.Swirl.nope","changes":2}`.
 A failure only writing finds, such as a value out of range, leaves what came before it applied.
-A document is at most 32 KB, and a larger one is refused with a 413.
-`POST /api/state` takes the same document, for a client that cannot send `PATCH`.
-`PATCH /api/state?live=1` applies a document that drives rather than configures, as a show building its look on another device does. It is checked and applied the same way, and nothing it changes is marked to save, so a reboot returns the device to its saved state.
-Adding, replacing, renaming and removing a module through `/api/modules` applies a one-member document, so the same rules hold on both paths.
-`PATCH /api/modules/<name>` with `{"name":"<new>"}` renames, answering `{"ok":true,"name":"<new>"}`, or a 409 when another module holds the name.
+A document is at most 32 KB, and a larger one gets a 413. `POST /api/state` takes the same document, for a client that cannot send `PATCH`.
+`PATCH /api/state?live=1` applies a document that drives rather than configures, such as a show on another device: checked the same way, its changes stay unsaved until a reboot restores the saved state, and a rename, which configures, is refused.
+Adding, replacing, renaming and removing a module through `/api/modules` applies a one-member document, so the same rules hold. `PATCH /api/modules/<name>` with `{"name":"<new>"}` renames, answering `{"ok":true,"name":"<new>"}`, or a 409 when another module holds the name.
 
-`GET /api/modules/<name>/document` reads a module back as a document, its path from the top level around it, and a card's `{ }` button shows the same.
-A secret stays out of every document, and applying one leaves the secret as it is.
-That is a password control, and a list holding one, whole, such as WiFi's known networks with their names and addresses.
+`GET /api/modules/<name>/document` reads a module back as a document, as a card's `{ }` button shows.
+A secret stays out of every document, and applying one leaves it as it is: a password control, and a list holding one, whole, such as WiFi's known networks.
 
-A [preset](presets.md) is such a document saved on the device, recalled with one click, and kept across a reboot, and the [gallery](https://github.com/MoonModules/MoonLight-Gallery) shares them.
+A [preset](presets.md) is such a document saved on the device, and the [gallery](https://github.com/MoonModules/MoonLight-Gallery) shares them.
 
 ## What a control is called
 

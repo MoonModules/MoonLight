@@ -376,20 +376,21 @@ async function init() {
 
 // The type catalog, stale-while-revalidate (RFC 5861): the copy this device sent last shows at once, since a board takes seconds to build a fresh one, and the fetch replaces it only when it changed.
 // The pickers list its types and the mode filter reads it, so a lost request is asked again with a growing pause rather than left until a reload. A render skipped for an edit in progress is marked pending, so the next focusout applies the filter.
+let typesShown = null;   // the catalog text on screen, which another tab's cache write leaves as it is
 function loadTypes(attempt = 0) {
     const show = (text) => {
+        typesShown = text;
         try { availableTypes = JSON.parse(text).types || []; } catch { availableTypes = []; }
         if (!state) return;
         if (userIsEditing()) structuralRenderPending = true;
         else renderCards();
     };
     const cached = lsRead(LS_TYPES, null);
-    if (cached && !attempt) show(cached);
+    if (cached && typesShown === null) show(cached);
     fetch("/api/types").then(r => r.ok ? r.text() : Promise.reject(r.status)).then(text => {
         JSON.parse(text);   // an answer cut short throws, so it is retried and stays out of the cache
-        if (text === cached) return;
-        try { localStorage.setItem(LS_TYPES, text); } catch { /* full storage: the fresh catalog still shows this session */ }
-        show(text);
+        if (text !== cached) try { localStorage.setItem(LS_TYPES, text); } catch { /* full storage: the fresh catalog still shows this session */ }
+        if (text !== typesShown) show(text);
     }).catch(() => { if (attempt < 3) setTimeout(() => loadTypes(attempt + 1), 1000 << attempt); });
 }
 
@@ -599,6 +600,12 @@ function trackOpenSelects(doc) {
     doc.addEventListener("focusin", mark("true"), true);
     doc.addEventListener("change", mark("false"), true);
     doc.addEventListener("focusout", mark("false"), true);
+    // The keyboard opens a focused select's popup with Space, Enter, F4 or an arrow (macOS opens on a plain arrow, Windows steps the value and fires change, which clears the mark), and Escape closes it with the value as it was.
+    doc.addEventListener("keydown", (e) => {
+        const opens = e.key === " " || e.key === "Enter" || e.key === "F4" || e.key === "ArrowDown" || e.key === "ArrowUp";
+        if (opens) mark("true")(e);
+        else if (e.key === "Escape") mark("false")(e);
+    }, true);
 }
 trackOpenSelects(document);
 // An edit ends one of two ways: focus leaves a field or a select, a select's pick closes its popup, or a text selection clears, which moves no focus.
@@ -4499,6 +4506,7 @@ function peekButton(input) {
     const sync = () => { peek.disabled = !input.value; };
     sync();
     input.addEventListener("input", sync);
+    input.addEventListener("restored", sync);   // a draft put back after a rebuild, which fires no input
     const show = () => { input.type = "text"; };
     const hide = () => { input.type = "password"; };
     peek.addEventListener("mousedown", show);
@@ -5260,6 +5268,7 @@ function updateModuleControls(mod) {
                     if (!held.has(el.dataset.dragkey)) continue;
                     const wasFocused = el.dataset.dragkey === focusedKey;
                     el.value = held.get(el.dataset.dragkey);
+                    el.dispatchEvent(new Event("restored"));   // for what shows from the value, such as a password's eye; the write handler listens to input
                     if (wasFocused) el.focus();
                     if (wasFocused && typeof el.setSelectionRange === "function") {
                         const end = el.value.length;

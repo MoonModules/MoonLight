@@ -59,7 +59,7 @@ test("a focused select with its popup closed is not an edit, one with its popup 
     assert.equal(guard(true), true, "a rebuild under an open popup snaps the menu shut");
 });
 
-test("every select on the page is marked open from its press or focus until a pick or focus change closes it", () => {
+test("every select on the page is marked open from its press, focus or opening key until a pick, Escape or focus change closes it", () => {
     const listeners = {};
     const doc = { addEventListener: (name, fn, capture) => { assert.equal(capture, true, `${name} runs in the capture phase`); listeners[name] = fn; } };
     new Function(`${fnSource("trackOpenSelects")}; return trackOpenSelects;`)()(doc);
@@ -69,6 +69,11 @@ test("every select on the page is marked open from its press or focus until a pi
     on("change");      assert.equal(select.dataset.open, "false", "a pick closes the popup while focus stays");
     on("focusin");     assert.equal(select.dataset.open, "true");
     on("focusout");    assert.equal(select.dataset.open, "false");
+    const key = (k) => listeners.keydown({ key: k, target: { closest: (q) => (q === "select" ? select : null) } });
+    key(" ");                 assert.equal(select.dataset.open, "true", "Space opens a focused select's popup");
+    key("Escape");            assert.equal(select.dataset.open, "false", "Escape closes it with the value as it was");
+    key("ArrowDown");         assert.equal(select.dataset.open, "true", "an arrow opens it on macOS");
+    on("change");             assert.equal(select.dataset.open, "false", "where an arrow steps the value instead, its change clears the mark");
     const field = { dataset: {} };
     listeners.pointerdown({ target: { closest: () => null, dataset: field.dataset } });
     assert.equal(field.dataset.open, undefined, "only a select is marked");

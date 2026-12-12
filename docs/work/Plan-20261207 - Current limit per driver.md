@@ -17,7 +17,7 @@ Plan of 2026-12-07, a Feature, for approval. **Goal: no output draws more than t
 - **A board's own supply in its device model.** A board sold with a bigger supply sets `maxCurrent` in its `deviceModels.json` entry, in the `state` it already patches its drivers with, so no new mechanism carries it (product owner, 2026-12-09).
 - **A floor, then fewer lights.** The cap goes no lower than 10% of full white, which keeps about 25 levels in an 8-bit table. A budget too small for every light at that floor lights the first lights in wire order, as many as it carries, and sends black to the rest, with a status warning that names the count. A wall too big for its budget shows light and the reason rather than going dark (product owner, 2026-12-09).
 - **Idle current first.** An addressable LED draws current while black, about 1 mA for a WS2812B. The budget pays for it before any light: a black light past `litLights` still draws it, and a supply too small for every light dark says so (product owner, 2026-12-09).
-- **HUB75 by its scan alone.** A panel's load is 1 ÷ scan, as if every lit row were lit all the time, rather than the duty its drive measured (product owner, 2026-12-09).
+- **HUB75 by its scan and its duty.** A panel's load is duty ÷ scan: one row in its scan is lit, for the share of time its drive measured, so a pixel is counted at 24 mA, a 64x64 1/32-scan panel's measured peak (product owner, 2026-12-12, replacing scan alone of 2026-12-09).
 
 ## The model
 
@@ -32,7 +32,7 @@ A driver's worst case is all its lights at full white and full brightness, above
 - `lights` is its window's length.
 - `idleCurrent` is one light while black: 1 mA for an addressable LED, 0 for a HUB75 panel, whose driver chips draw per chip rather than per light.
 - `lightCurrent` is one light at full white, as this driver sends it, above its idle draw.
-- `load` is 1 for a strip. For a HUB75 panel it is 1 ÷ scan, since one row in `scan` is lit at a time.
+- `load` is 1 for a strip. For a HUB75 panel it is duty ÷ scan, since one row in `scan` is lit at a time, for the drive's duty; for a panel card 2 ÷ the layout's panel rows.
 
 The limit is `min(1, available ÷ worst)`, and 1 when `maxCurrent` is 0.
 
@@ -77,7 +77,7 @@ The costs of simplicity:
    - Raising the budget past the floor lights every light again.
    - A device model's `maxCurrent` lands on the driver it installs.
    - The soft start and identify keep the cap.
-4. ✅ **HUB75 reports its load.** `Hub75Driver` returns 1 ÷ scan from `load()`, read from its panel settings, and 0 from `idleCurrent()`, and holds its lit time at the limit's ceiling. Test: a 1/16-scan panel's worst case is a sixteenth of a strip's with the same light count, and a 1/32-scan panel's a thirty-second.
+4. ✅ **HUB75 reports its load.** `Hub75Driver` returns duty ÷ scan from `load()` (duty since 2026-12-12), read from its panel settings, and 0 from `idleCurrent()`, and holds its lit time at the limit's ceiling. Test: a 1/16-scan panel's worst case is a sixteenth of a strip's with the same light count, and a 1/32-scan panel's a thirty-second.
 5. ✅ **Drivers that light no LEDs opt out.** `HdmiDriver`, `DsiDriver`, `NdiDriver`, `RtspDriver` and `HlsDriver` are screens and streams, with `limitsCurrent()` false on each; `HueDriver` drives mains bulbs through a bridge and carries no correction block, so the budget's controls never reach it. Their cards show neither control. `PreviewDriver` lights nothing already. Test: a screen driver's card has no `maxCurrent`.
 6. ✅ **Docs.**
    - The two controls in the drivers page's correction block, with what a budget is: the supply's rating less the board's own draw, per output.
