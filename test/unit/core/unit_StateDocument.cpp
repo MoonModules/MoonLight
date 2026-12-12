@@ -4,6 +4,7 @@
 #include "core/module/StateDocument.h"
 #include "core/module/MoonModule.h"
 #include "core/module/Scheduler.h"
+#include "dirty_hook.h"   // DirtyHookGuard
 #include "core/util/ModuleFactory.h"
 #include "core/util/JsonSink.h"
 #include "platform/platform_heap.h"   // alloc, free
@@ -304,6 +305,18 @@ TEST_CASE("a document leaves a secret out, and applying it leaves the secret as 
     CHECK(std::string(static_cast<SdSecret*>(t.find("Vault"))->pass) == "hunter2");
 }
 
+// The table of rebuilt modules counts each once: one script written again and again leaves room for the rest, so another script's unknown control is still named.
+TEST_CASE("a script written many times in one document counts once toward the rebuilt modules") {
+    Tree t;
+    REQUIRE(t.apply(R"({"Effects": {"One": {"type": "SdScript", "source": "a"}, "Two": {"type": "SdScript", "source": "a"}}})").ok);
+    t.s.prepareTree();
+    std::string doc = R"({"Effects": {"One": {)";
+    for (int i = 0; i < 20; i++) doc += std::string(i ? "," : "") + "\"source\": \"s" + std::to_string(i) + "\"";
+    doc += R"(}, "Two": {"nope": 1}}})";
+    auto r = t.apply(doc.c_str());
+    CHECK_FALSE(r.ok);   // Two is unchanged, so its unknown control is refused rather than deferred
+}
+
 TEST_CASE("a control a script declares waits for the rebuild, and lands after it") {
     Tree t;
     auto r = t.apply(R"({"Effects": {"Script": {"type": "SdScript", "source": "a", "late": 42}}})");
@@ -318,7 +331,7 @@ TEST_CASE("a script's control a live document sets lands after the rebuild, stil
     Tree t;
     static int saves = 0;
     saves = 0;
-    mm::MoonModule::setDirtyHook([]() MM_NONBLOCKING { saves++; });
+    mm::DirtyHookGuard hook([]() MM_NONBLOCKING { saves++; });
     auto r = mm::applyStateDocument(t.s, R"({"Effects": {"Script": {"type": "SdScript", "source": "a", "late": 42}}})", mm::StateSource::Live);
     REQUIRE(r.ok);
     CHECK(r.deferred == 1);
@@ -530,7 +543,7 @@ TEST_CASE("a live document applies as a request does and marks nothing to save")
     Tree t;
     static int saves = 0;
     saves = 0;
-    mm::MoonModule::setDirtyHook([]() MM_NONBLOCKING { saves++; });
+    mm::DirtyHookGuard hook([]() MM_NONBLOCKING { saves++; });
     auto r = mm::applyStateDocument(t.s, R"({"Effects": {"Knob": {"type": "SdKnob", "value": 42}}})", mm::StateSource::Live);
     REQUIRE(r.ok);
     CHECK(valueOf(t.find("Knob")) == 42);
@@ -551,7 +564,6 @@ TEST_CASE("a live document applies as a request does and marks nothing to save")
     CHECK_FALSE(renamed.ok);
     CHECK(t.find("Knob") != nullptr);
     CHECK(saves == 0);
-    mm::MoonModule::setDirtyHook(nullptr);
 }
 
 TEST_CASE("a live document queued from a tick applies at the frame boundary and reports back") {

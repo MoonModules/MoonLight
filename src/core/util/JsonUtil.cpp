@@ -1,6 +1,6 @@
 /// Out-of-line half of JsonUtil.h: only what must not be inlined lives here.
 ///
-/// The header's small first-match readers stay inline for their callers. `parseInt` is out of line: every integer setting reads through it, which measured 1.3 KB less flash on the classic ESP32, and every caller is off the hot path.
+/// The header's small first-match readers stay inline for their callers. `parseInt` and `parseString` are out of line: every integer and string setting reads through them, and inlined copies cost flash (1.3 KB for `parseInt` on the classic ESP32, 5.4 KB for `parseString` on the C3), while every caller is off the hot path.
 ///
 /// The number reader, the JSON Pointer walk, the edits and the writer live here for that reason: each has a few callers, none on a hot path.
 
@@ -12,6 +12,43 @@
 #include <cstring>
 
 namespace mm::json {
+
+void parseString(const char* json, const char* key, char* out, size_t maxLen) {
+    if (!out || maxLen == 0) return;
+    const char* start = valueAfterKey(json, key);
+    if (!start || *start != '"') return;
+    start++;
+    // Copy to the real closing quote, decoding our own writer's escapes: a bare search stops at an escaped one inside the value.
+    size_t oi = 0;
+    for (const char* p = start; *p && oi + 1 < maxLen; p++) {
+        if (*p == '\\' && p[1]) {
+            p++;                 // consume the backslash; map the escape
+            switch (*p) {
+                case 'n': out[oi++] = '\n'; break;
+                case 'r': out[oi++] = '\r'; break;
+                case 't': out[oi++] = '\t'; break;
+                case 'b': out[oi++] = '\b'; break;
+                case 'f': out[oi++] = '\f'; break;
+                case 'u': {     // \uXXXX: decode the low byte (the writer only emits \u00XX)
+                    int h1 = p[1] ? hexDigit(p[1]) : -1, h2 = (p[1] && p[2]) ? hexDigit(p[2]) : -1;
+                    int h3 = (p[1] && p[2] && p[3]) ? hexDigit(p[3]) : -1;
+                    int h4 = (p[1] && p[2] && p[3] && p[4]) ? hexDigit(p[4]) : -1;
+                    if (h1 >= 0 && h2 >= 0 && h3 >= 0 && h4 >= 0) {
+                        out[oi++] = static_cast<char>((h3 << 4) | h4);   // low byte (high byte is 0x00)
+                        p += 4;
+                    } else { out[oi++] = 'u'; }   // malformed \u: copy literally, don't run off
+                    break;
+                }
+                default:  out[oi++] = *p;   break;   // \" \\ / and anything else: copy literally
+            }
+        } else if (*p == '"') {
+            break;               // unescaped quote: end of string
+        } else {
+            out[oi++] = *p;
+        }
+    }
+    out[oi] = 0;
+}
 
 int parseInt(const char* json, const char* key) {
     const char* v = valueAfterKey(json, key);
@@ -68,9 +105,9 @@ const char* readMember(const char* p, JsonMember& m) {
     if (!keyEnd) return nullptr;
     m.key = p + 1;
     m.keyLen = static_cast<size_t>(keyEnd - 1 - m.key);
-    p = skipSpace(keyEnd);
+    p = skipJsonSpace(keyEnd);
     if (*p != ':') return nullptr;
-    m.begin = skipSpace(p + 1);
+    m.begin = skipJsonSpace(p + 1);
     m.end = skipValue(m.begin);
     return m.end;
 }

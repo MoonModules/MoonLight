@@ -116,7 +116,7 @@ public:
         const uint8_t  srcCh = sourceBuffer_->channelsPerLight();
         if (srcCh < 3) return;   // a non-color buffer (DMX roles) has no frame to send
 
-        // Each pixel from the light the layout puts there, RGB only as the protocol carries; a pixel no light reaches is black.
+        // Each pixel from the light the layout puts there, its first three channels in the profile's order; a pixel no light reaches is black.
         const bool straight = straightToPixel();
         picture_.draw(src, srcCh, have, 1, dst, [&](const uint8_t* s, uint8_t* rgb) MM_NONBLOCKING { correctToPixel(s, srcCh, rgb, straight); });
 

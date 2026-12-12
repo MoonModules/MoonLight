@@ -67,6 +67,12 @@ uint8_t frameType(size_t i) {
 }  // namespace
 
 // A panel is sent as one frame per row followed by a single sync, the sync is what latches the image, so it must arrive after every row it applies to.
+TEST_CASE("PanelCardDriver starts on RGB by name, whatever the library's order") {
+    mm::PanelCardDriver driver;
+    REQUIRE(driver.defaultFixtureName() != nullptr);
+    CHECK(std::string(driver.defaultFixtureName()) == "RGB");
+}
+
 TEST_CASE("PanelCardDriver sends one frame per row then one sync") {
     mm::Buffer source;
     mm::PanelCardDriver driver;

@@ -303,7 +303,7 @@ TEST_CASE("every LED driver's card carries the budget, 2 A on a board and none b
     CHECK(limited > 0);
 }
 
-TEST_CASE("every screen and stream starts on the linear curve, since a screen applies its own gamma") {
+TEST_CASE("every screen and stream starts on RGB and the linear curve, since a screen applies its own gamma") {
     mm::registerModuleTypes();
     int screens = 0;
     for (uint8_t i = 0; i < mm::ModuleFactory::typeCount(); i++) {
@@ -316,6 +316,7 @@ TEST_CASE("every screen and stream starts on the linear curve, since a screen ap
         const mm::ControlDescriptor* curve = controlNamed(*d, "curve");
         REQUIRE(curve != nullptr);
         CHECK_MESSAGE(*static_cast<uint8_t*>(curve->ptr) == static_cast<uint8_t>(mm::Correction::Curve::Linear), std::string(type));
+        CHECK_MESSAGE(std::string(d->defaultFixtureName() ? d->defaultFixtureName() : "") == "RGB", std::string(type));   // by name, whatever the library's order
         screens++;
         delete m;
     }

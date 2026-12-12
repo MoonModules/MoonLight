@@ -29,6 +29,7 @@
 #include <cstdlib>
 #include <cstring>
 
+#include "core/util/ConfigScrape.h"   // isJsonSpace, skipJsonSpace: the one home MoonBase shares
 #include "core/util/hex.h"
 
 namespace mm::json {
@@ -43,11 +44,8 @@ inline bool buildKeyPattern(char (&buf)[kSearchLen], const char* key, const char
     return n > 0 && static_cast<size_t>(n) < sizeof(buf);
 }
 
-/// JSON's whitespace, which may stand on either side of a member's colon.
-inline bool isJsonSpace(char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r'; }
-
-/// Past the JSON whitespace at `p`.
-inline const char* skipSpace(const char* p) { while (isJsonSpace(*p)) p++; return p; }
+using mm::configscrape::isJsonSpace;     // JSON's whitespace, which may stand on either side of a member's colon
+using mm::configscrape::skipJsonSpace;
 
 /// Where a key's value starts: past `"key"`, the colon and the whitespace around it, so `{"name" :\n "x"}` reads as `{"name":"x"}`; null when the key is absent or too long. The key's text inside a string value has no colon after it, and is passed over.
 inline const char* valueAfterKey(const char* json, const char* key) {
@@ -56,48 +54,14 @@ inline const char* valueAfterKey(const char* json, const char* key) {
     if (!buildKeyPattern(search, key, "")) return nullptr;   // key too long → treat as absent
     const size_t len = std::strlen(search);
     for (const char* at = std::strstr(json, search); at; at = std::strstr(at + 1, search)) {
-        const char* p = skipSpace(at + len);
-        if (*p == ':') return skipSpace(p + 1);
+        const char* p = skipJsonSpace(at + len);
+        if (*p == ':') return skipJsonSpace(p + 1);
     }
     return nullptr;
 }
 
-inline void parseString(const char* json, const char* key, char* out, size_t maxLen) {
-    if (!out || maxLen == 0) return;
-    const char* start = valueAfterKey(json, key);
-    if (!start || *start != '"') return;
-    start++;
-    // Copy to the real closing quote, decoding our own writer's escapes: a bare search stops at an escaped one inside the value.
-    size_t oi = 0;
-    for (const char* p = start; *p && oi + 1 < maxLen; p++) {
-        if (*p == '\\' && p[1]) {
-            p++;                 // consume the backslash; map the escape
-            switch (*p) {
-                case 'n': out[oi++] = '\n'; break;
-                case 'r': out[oi++] = '\r'; break;
-                case 't': out[oi++] = '\t'; break;
-                case 'b': out[oi++] = '\b'; break;
-                case 'f': out[oi++] = '\f'; break;
-                case 'u': {     // \uXXXX: decode the low byte (the writer only emits \u00XX)
-                    int h1 = p[1] ? hexDigit(p[1]) : -1, h2 = (p[1] && p[2]) ? hexDigit(p[2]) : -1;
-                    int h3 = (p[1] && p[2] && p[3]) ? hexDigit(p[3]) : -1;
-                    int h4 = (p[1] && p[2] && p[3] && p[4]) ? hexDigit(p[4]) : -1;
-                    if (h1 >= 0 && h2 >= 0 && h3 >= 0 && h4 >= 0) {
-                        out[oi++] = static_cast<char>((h3 << 4) | h4);   // low byte (high byte is 0x00)
-                        p += 4;
-                    } else { out[oi++] = 'u'; }   // malformed \u: copy literally, don't run off
-                    break;
-                }
-                default:  out[oi++] = *p;   break;   // \" \\ / and anything else: copy literally
-            }
-        } else if (*p == '"') {
-            break;               // unescaped quote: end of string
-        } else {
-            out[oi++] = *p;
-        }
-    }
-    out[oi] = 0;
-}
+/// A key's string value into `out`, our own writer's escapes decoded; `out` is left as it was when the key is absent or holds no string.
+void parseString(const char* json, const char* key, char* out, size_t maxLen);
 
 /// Whether the key is present at all: @xref{an-absent-key-is-not-a-zero|why a reader cannot tell one from a zero}.
 inline bool hasKey(const char* json, const char* key) { return valueAfterKey(json, key) != nullptr; }
@@ -128,17 +92,17 @@ const char* readMember(const char* p, JsonMember& m);
 /// Visit each member of the top-level object in order, false when the text is no complete object; the members before a fault are still visited.
 template <class Visit>
 bool forEachMember(const char* json, Visit&& visit) {
-    const char* p = json ? skipSpace(json) : nullptr;
+    const char* p = json ? skipJsonSpace(json) : nullptr;
     if (!p || *p != '{') return false;
-    p = skipSpace(p + 1);
-    if (*p == '}') return *skipSpace(p + 1) == '\0';   // complete: only space after the brace
+    p = skipJsonSpace(p + 1);
+    if (*p == '}') return *skipJsonSpace(p + 1) == '\0';   // complete: only space after the brace
     JsonMember m;
     while ((p = readMember(p, m))) {
         visit(static_cast<const JsonMember&>(m));
-        p = skipSpace(p);
-        if (*p == '}') return *skipSpace(p + 1) == '\0';
+        p = skipJsonSpace(p);
+        if (*p == '}') return *skipJsonSpace(p + 1) == '\0';
         if (*p != ',') return false;
-        p = skipSpace(p + 1);
+        p = skipJsonSpace(p + 1);
     }
     return false;
 }

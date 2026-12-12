@@ -1228,7 +1228,7 @@ void HttpServerModule::handleImageUrl(platform::TcpConnection& conn, const char*
         sendResponse(conn, 409, "application/json", "{\"error\":\"ota already in progress\"}");
         return;
     }
-    char url[kMaxImageUrl + 2] = {};
+    char url[kMaxImageUrl + 1] = {};
     if (!readImageUrl(conn, body, url, target == platform::OtaTarget::Coprocessor)) return;
     g_otaBytesRead = 0;
     g_otaBytesTotal = 0;
@@ -2107,15 +2107,16 @@ void HttpServerModule::handleReboot(platform::TcpConnection& conn) {
     platform::reboot();  // noreturn
 }
 
-// The buffer holds one character past the cap, so a value that fills it was cut short by the reader and is refused rather than fetched truncated.
-bool HttpServerModule::readImageUrl(platform::TcpConnection& conn, const char* body, char (&url)[kMaxImageUrl + 2],
+// The body MoonBase reads too, {"url":"…"} or the bare URL; only a body naming none takes the radio chip's default, so a refused URL answers 400 rather than installing another image.
+bool HttpServerModule::readImageUrl(platform::TcpConnection& conn, const char* body, char (&url)[kMaxImageUrl + 1],
                                     bool coprocessorDefault) {
-    mm::json::parseString(body, "url", url, sizeof(url));
-    if (url[0] == 0 && coprocessorDefault) matchingCoprocessorUrl(url, sizeof(url));
-    const char* why = url[0] == 0                              ? "url required"
-                      : std::strlen(url) > kMaxImageUrl        ? "url too long (max 255)"
-                      : !http::isHttpsUrl(url)                 ? "url must start with https://"
-                                                               : nullptr;
+    const http::BodyValue got = http::urlFromBody(body, url, sizeof(url));
+    if (got == http::BodyValue::None && coprocessorDefault) matchingCoprocessorUrl(url, sizeof(url));
+    const char* why = got == http::BodyValue::TooLong      ? "url too long (max 255)"
+                      : got == http::BodyValue::Unreadable ? "url unreadable: printable ASCII with no spaces"
+                      : url[0] == 0                        ? "url required"
+                      : !http::isHttpsUrl(url)             ? "url must start with https://"
+                                                           : nullptr;
     if (!why) return true;
     sendError(conn, 400, why);
     return false;
@@ -2123,8 +2124,8 @@ bool HttpServerModule::readImageUrl(platform::TcpConnection& conn, const char* b
 
 // One character past the 64 digits, so a longer value shows rather than reading as cut to fit.
 bool HttpServerModule::readDigest(platform::TcpConnection& conn, const char* body, char (&sha256)[kDigestText]) {
-    mm::json::parseString(body, "sha256", sha256, sizeof(sha256));
-    if (!sha256[0] || isHexDigits(sha256, kSha256DigestSize * 2)) return true;
+    const http::BodyValue got = http::memberString(body, "sha256", sha256, sizeof(sha256));   // the body's own member, as the url is
+    if (got == http::BodyValue::None || (got == http::BodyValue::Found && isHexDigits(sha256, kSha256DigestSize * 2))) return true;
     sendError(conn, 400, "sha256 must be 64 hex digits");
     return false;
 }
@@ -2158,7 +2159,7 @@ void HttpServerModule::handleFirmwareUrl(platform::TcpConnection& conn, const ch
         return;
     }
 
-    char url[kMaxImageUrl + 2] = {};
+    char url[kMaxImageUrl + 1] = {};
     if (!readImageUrl(conn, body, url, false)) return;
     char sha256[kDigestText] = {};
     if (!readDigest(conn, body, sha256)) return;

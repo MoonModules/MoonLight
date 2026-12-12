@@ -953,10 +953,15 @@ void serveOne(int sock) {
         prefixLen = mm::http::fillTo(head + headLen, prefixLen, contentLen < room ? contentLen : room, SocketRecv{sock});
         head[headLen + (prefixLen < contentLen ? prefixLen : contentLen)] = '\0';   // at most the declared body: bytes past it are not the URL
         const bool cut = contentLen <= room && prefixLen < contentLen;   // the client closed before its declared body arrived
-        if (cut || contentLen > room || !mm::http::urlFromBody(head + headLen, stagedUrlTask_, sizeof(stagedUrlTask_))) {
+        const mm::http::BodyValue got = cut || contentLen > room ? mm::http::BodyValue::None : mm::http::urlFromBody(head + headLen, stagedUrlTask_, sizeof(stagedUrlTask_));
+        if (cut || contentLen > room || got == mm::http::BodyValue::TooLong || got == mm::http::BodyValue::Unreadable) {
             stagedUrlTask_[0] = '\0';
             // Same 255-byte contract the app's route enforces (platform.h): refusing beats truncating into a URL that fails later as a misleading download error.
-            sendResponse(sock, "400 Bad Request", "text/plain", cut ? "error: the body ended before its Content-Length" : "error: url too long (max 255)");
+            const char* why = cut                                       ? "error: the body ended before its Content-Length"
+                            : contentLen > room                         ? "error: the request does not fit, headers and body (url max 255)"
+                            : got == mm::http::BodyValue::Unreadable   ? "error: url unreadable: printable ASCII with no spaces"
+                                                                        : "error: url too long (max 255)";
+            sendResponse(sock, "400 Bad Request", "text/plain", why);
         } else {
             if (!mm::http::isHttpsUrl(stagedUrlTask_)) {
                 stagedUrlTask_[0] = '\0';   // the retry field stays empty

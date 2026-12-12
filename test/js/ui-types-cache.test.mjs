@@ -45,15 +45,6 @@ test("a changed answer replaces the catalog, is stored, and redraws", async () =
     assert.equal(h.renders.length, 2);
 });
 
-test("with no cached copy the first answer shows and is stored", async () => {
-    const h = harness({ answer: catalog("Fire") });
-    h.loadTypes();
-    assert.deepEqual(h.types(), []);
-    await settle(); await settle();
-    assert.deepEqual(h.types(), ["Fire"]);
-    assert.equal(h.store.mm_types, catalog("Fire"));
-});
-
 test("a refused or cut-short answer keeps the cached copy and stays out of the store", async () => {
     for (const bad of [{ status: 507, answer: "{\"error\":\"out of memory\"}" }, { answer: "{\"types\":[{\"na" }]) {
         const h = harness({ cached: catalog("Rainbow"), ...bad });
@@ -61,6 +52,17 @@ test("a refused or cut-short answer keeps the cached copy and stays out of the s
         await settle(); await settle();
         assert.deepEqual(h.types(), ["Rainbow"]);
         assert.equal(h.store.mm_types, catalog("Rainbow"));
+    }
+});
+
+test("with no cached copy, or one of the wrong shape, the list starts empty and the device's answer shows and is stored", async () => {
+    for (const cached of [undefined, '{"types":{}}', '{"types":[null,{"name":7}]}', "not json"]) {
+        const h = harness({ cached, answer: catalog("Fire") });
+        h.loadTypes();
+        assert.deepEqual(h.types(), []);
+        await settle(); await settle();
+        assert.deepEqual(h.types(), ["Fire"]);
+        assert.equal(h.store.mm_types, catalog("Fire"));
     }
 });
 

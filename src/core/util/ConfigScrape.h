@@ -45,10 +45,18 @@ inline const char* stringEnd(const char* p) {
     return nullptr;
 }
 
+/// Whether `c` is JSON whitespace (RFC 8259): space, tab, line feed or carriage return.
+inline bool isJsonSpace(char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r'; }
+
+/// Past the JSON whitespace at `p`.
+inline const char* skipJsonSpace(const char* p) {
+    while (isJsonSpace(*p)) p++;
+    return p;
+}
+
 /// Past the colon that follows a member name's closing quote `e`, JSON whitespace allowed before it, or null where no colon follows.
 inline const char* afterColon(const char* e) {
-    const char* c = e + 1;
-    while (*c == ' ' || *c == '\t' || *c == '\n' || *c == '\r') c++;
+    const char* c = skipJsonSpace(e + 1);
     return *c == ':' ? c + 1 : nullptr;
 }
 

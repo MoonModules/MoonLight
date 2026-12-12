@@ -156,6 +156,7 @@ struct Applier {
     }
 
     void markRebuilt(const MoonModule* m) {
+        for (uint8_t i = 0; i < rebuiltCount; i++) if (rebuilt[i] == m) return;   // a module counts once, however often it is written
         if (rebuiltCount < kMaxRebuilt) rebuilt[rebuiltCount++] = m;
     }
     // Past the table every module counts as rebuilt, so a large document defers rather than refuses.

@@ -380,7 +380,9 @@ let typesShown = null;   // the catalog text on screen, which another tab's cach
 function loadTypes(attempt = 0) {
     const show = (text) => {
         typesShown = text;
-        try { availableTypes = JSON.parse(text).types || []; } catch { availableTypes = []; }
+        let types = [];
+        try { types = JSON.parse(text).types; } catch { /* a damaged copy shows an empty list until the fetch below replaces it */ }
+        availableTypes = Array.isArray(types) ? types.filter(t => t && typeof t.name === "string") : [];   // parsing proves no shape
         if (!state) return;
         if (userIsEditing()) structuralRenderPending = true;
         else renderCards();
@@ -588,6 +590,19 @@ function renderStructure() {
     preview.setTargetFps(previewTargetFps(state));
 }
 
+// A rebuild replaces a focused select, and the next arrow key would scroll the page instead of stepping it: focus moves to its successor, marked closed as a step leaves it.
+function withSelectFocus(render) {
+    const was = document.activeElement;
+    const mid = was && was.matches?.("select[data-mid]") ? was.dataset.mid : null;
+    const key = mid === null ? null : was.dataset.key;
+    render();
+    if (mid === null) return;
+    const next = [...document.querySelectorAll("select[data-mid]")].find(s => s.dataset.mid === mid && s.dataset.key === key);
+    if (!next || next === document.activeElement) return;
+    next.focus({ preventScroll: true });
+    next.dataset.open = "false";   // focusin marked it open; a step is no open popup
+}
+
 // The render a full state deferred mid-edit, once the edit has ended and the browser has settled it.
 function renderIfDeferred() {
     setTimeout(() => { if (structuralRenderPending && state && !userIsEditing()) renderStructure(); }, 0);
@@ -608,9 +623,10 @@ function trackOpenSelects(doc) {
     }, true);
 }
 trackOpenSelects(document);
-// An edit ends one of two ways: focus leaves a field or a select, a select's pick closes its popup, or a text selection clears, which moves no focus.
+// An edit ends when focus leaves a field or a select, a pick or Escape closes a select's popup, or a text selection clears, which moves no focus.
 document.addEventListener("focusout", renderIfDeferred);
 document.addEventListener("change", (e) => { if (e.target.matches?.("select")) renderIfDeferred(); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && e.target.matches?.("select")) renderIfDeferred(); });   // Escape closes a popup with no change
 document.addEventListener("selectionchange", () => { if (structuralRenderPending) renderIfDeferred(); });
 
 // Is the user mid-interaction with the page? A full renderCards() rebuilds the DOM, so it destroys
@@ -1147,7 +1163,10 @@ function shownChildren(mod) {
     return (mod.children || []).filter(c => typeShown(availableTypes.find(t => t.name === c.type)));
 }
 
-function renderCards() {
+// Every rebuild of the cards, so a focused select keeps its focus however the rebuild was asked for.
+function renderCards() { withSelectFocus(buildCards); }
+
+function buildCards() {
     const main = document.getElementById("main");
     if (!main || !state) return;
     renderedMode_ = uiMode();   // what these cards are being built for

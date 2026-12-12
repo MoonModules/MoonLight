@@ -5,6 +5,7 @@
 #include "doctest.h"
 #include "discovery_rows.h"
 #include "group_bench.h"
+#include "dirty_hook.h"   // DirtyHookGuard
 #include "core/system/Devices.h"
 #include "core/system/DevicesModule.h"
 #include "core/system/DeviceGroup.h"
@@ -713,7 +714,7 @@ int g_saves = 0;   ///< saves asked for through MoonModule's dirty hook
 TEST_CASE("DeviceGroup: a received change is saved soon, and a repeated copy asks for no save") {
     ClockGuard clock;
     Scheduler s;
-    mm::MoonModule::setDirtyHook([]() MM_NONBLOCKING { g_saves++; });
+    mm::DirtyHookGuard hook([]() MM_NONBLOCKING { g_saves++; });
     s.setup();
     Copy a;
     Copy b(a.group->groupId());
@@ -758,6 +759,7 @@ struct Tree {
     struct BindGuard { ~BindGuard() { platform::setTestBindFails(false); } };
     ClockGuard clock;
     BindGuard bind;
+    mm::DirtyHookGuard hook{[]() MM_NONBLOCKING { g_saves++; }};
     Scheduler s;
     MoonModule* devices = nullptr;
     std::unique_ptr<DeviceGroupSync> sync;   ///< ends before the release frees Devices, which holds its buffers
@@ -767,7 +769,6 @@ struct Tree {
         devices = ModuleFactory::create("Devices");
         devices->setName("Devices");
         s.addModule(devices);
-        mm::MoonModule::setDirtyHook([]() MM_NONBLOCKING { g_saves++; });
         s.setup();
         sync = std::make_unique<DeviceGroupSync>(*devices);
         tick();   // the first second loads the saved markers, before anything arrives, as on a device

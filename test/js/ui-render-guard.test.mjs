@@ -80,6 +80,23 @@ test("every select on the page is marked open from its press, focus or opening k
     assert.ok(app.includes("trackOpenSelects(document);"), "the page installs the tracking once");
 });
 
+test("a rebuild gives a focused select's focus to its successor, marked closed, so the next arrow steps it", () => {
+    const select = (mid, key) => ({ dataset: { mid, key }, matches: (q) => q === "select[data-mid]", focus() { doc.activeElement = this; this.dataset.open = "true"; } });
+    const old = select("Drivers", "fixture");
+    const doc = { activeElement: old, nodes: [], querySelectorAll() { return this.nodes; } };
+    const withSelectFocus = new Function("document", `${fnSource("withSelectFocus")}; return withSelectFocus;`)(doc);
+    const fresh = select("Drivers", "fixture");
+    withSelectFocus(() => { doc.activeElement = null; doc.nodes = [select("Drivers", "curve"), fresh]; });
+    assert.equal(doc.activeElement, fresh, "the select with the same module and control takes focus");
+    assert.equal(fresh.dataset.open, "false", "a step is no open popup, so the next redraw still runs");
+    const field = { dataset: {}, matches: () => false };
+    doc.activeElement = field;
+    withSelectFocus(() => { doc.nodes = [select("Drivers", "fixture")]; });
+    assert.equal(doc.activeElement, field, "focus elsewhere stays where it is");
+    assert.ok(app.includes('if (e.key === "Escape" && e.target.matches?.("select")) renderIfDeferred();'), "Escape runs a redraw a closed popup deferred");
+    assert.ok(app.includes("function renderCards() { withSelectFocus(buildCards); }"), "every rebuild of the cards hands the focus over");
+});
+
 test("the WebSocket full state does not rebuild the DOM while the user is interacting", () => {
     // The handler stores `state` then decides whether to re-render; the guard must sit between.
     const i = app.indexOf("if (!Array.isArray(data.modules)) return;");

@@ -114,6 +114,12 @@ void rewire(Rig& r, const mm::ChannelRole* roles, uint8_t count) {
 
 }  // namespace
 
+TEST_CASE("Hub75Driver starts on RGB by name, whatever the library's order") {
+    mm::Hub75Driver driver;
+    REQUIRE(driver.defaultFixtureName() != nullptr);
+    CHECK(std::string(driver.defaultFixtureName()) == "RGB");
+}
+
 TEST_CASE("Hub75Driver on a host refuses with the cause, as on a chip without the silicon") {
     auto r = rig();
     r->driver.applyState();

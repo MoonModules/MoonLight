@@ -109,7 +109,7 @@ TEST_CASE("NdiDriver applies the driver's own brightness correction") {
     CHECK(f[0] > 0);
 }
 
-// A wire that carries RGB alone takes a wider profile's color from where the profile puts it, not its first three channels.
+// A wire that carries three channels takes a wider profile's first three, in the profile's order.
 TEST_CASE("NdiDriver sends a white-first profile's first three channels, the profile passed through as set") {
     NdiSeamGuard seam{mm::platform::NdiTestMode::ForceAvailable};
     // On the heap: a driver and a layer outgrow a test's stack frame.
