@@ -62,7 +62,7 @@ paths:
         - name: live
           in: query
           required: false
-          description: 1 applies a document that drives rather than configures, such as a show building its look on another device, checked the same way and marking nothing to save.
+          description: 1 applies a document that drives rather than configures, such as a show building its look on another device, checked the same way and marking nothing to save; a rename (`$name`) is refused, since a rename configures.
           schema: { type: integer, enum: [0, 1] }
       requestBody: { $ref: "#/components/requestBodies/StateDocument" }
       responses: &stateResponses
@@ -726,8 +726,10 @@ components:
             type: object
             required: [url]
             properties:
-              url: { type: string, pattern: "^https://", maxLength: 255, description: "The image to fetch, over https only: nothing authenticates an image fetched over plain http." }
+              url: { type: string, pattern: "^https://[!-~]+$", maxLength: 255, description: "The image to fetch, over https only: nothing authenticates an image fetched over plain http. Printable ASCII with no whitespace, escaped or not." }
               sha256: { type: string, pattern: "^[0-9a-fA-F]{64}$", description: "The image's SHA-256, which a host checks before it installs its new program; a board's image carries its own." }
+        text/plain:
+          schema: { type: string, pattern: "^https://[!-~]+$", maxLength: 255, description: "The bare URL, as MoonBase's install field sends it; whitespace may only end it." }
     Image:
       required: true
       description: The binary image, sent with a Content-Length.

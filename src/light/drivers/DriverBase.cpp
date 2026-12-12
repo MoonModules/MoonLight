@@ -181,12 +181,6 @@ void DriverBase::onTreePrepared() {
     if (effectivelyEnabled()) applyState();
 }
 
-bool DriverBase::sizeLightScratch() {
-    if (correction_.outChannels <= 3 || lightScratch_.resize(correction_.outChannels)) return true;
-    setStatus(kNoLightMemory, Severity::Error);
-    return false;
-}
-
 void DriverBase::ensureWire(size_t bytes, ScratchRam ram) {
     if (wire_.bytes() >= bytes) return;
     wire_.resize(bytes, ram);   // a DMA frame keeps first claim on internal RAM, so a frame-sized scratch asks for AboveFloor
@@ -207,6 +201,7 @@ void DriverBase::defineCorrectionControls() {
     controls_.addSelect("fixture", fixtureSel_, fixtureOptions_, fixtureOptionCount_);
     controls_.setPersistLabel(controls_.count() - 1);   // saved by name, so a longer or reordered library leaves it in place
     const bool budgeted = budgetsCurrent();   // a DMX head hides the budget its own supply makes moot
+    const bool limiting = budgeted && maxCurrent_ > 0;   // no budget hides what only a budget uses: off shows the one 0
     if (limitsCurrent()) {
         controls_.addControl("maxCurrent", maxCurrent_, 0, 1000000);
         controls_.setUnit(controls_.count() - 1, "mA");
@@ -215,7 +210,7 @@ void DriverBase::defineCorrectionControls() {
         controls_.addControl("lightCurrent", lightCurrent_, 1, 1000);
         controls_.setUnit(controls_.count() - 1, "mA");
         controls_.setAdvanced(controls_.count() - 1);
-        controls_.setHidden(controls_.count() - 1, !budgeted);
+        controls_.setHidden(controls_.count() - 1, !limiting);
     }
     controls_.addSelect("whiteMode", whiteMode_, kWhiteModeOptions, kWhiteModeCount);
     // Hidden unless the referenced profile carries a channel there is something to synthesize for.
@@ -223,7 +218,7 @@ void DriverBase::defineCorrectionControls() {
     controls_.setHidden(controls_.count() - 1, !(lib && lib->profileHasSynthChannel(profileId_)));
     if (limitsCurrent()) {
         controls_.addReadOnlyInt("maxWhite", maxWhite_, "%");   // the readout after every control that moves it
-        controls_.setHidden(controls_.count() - 1, !budgeted);
+        controls_.setHidden(controls_.count() - 1, !limiting);
     }
 }
 

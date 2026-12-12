@@ -187,6 +187,32 @@ TEST_CASE("an image URL longer than the MoonBase handoff takes is refused with 4
     http.release();
 }
 
+// The route reads the body MoonBase reads, so a script's request works on both images, and names why it refuses one.
+TEST_CASE("the firmware URL route takes the bare URL as MoonBase does, and names a missing, unreadable or too long one"
+          * doctest::skip(mm::platform::updateMode() != mm::platform::UpdateMode::Self)) {
+    mm::HttpServerModule http;
+    http.port = kTestPort;
+    http.setup();
+    const struct { std::string body; const char* why; } cases[] = {
+        {"http://192.168.1.10/fw.bin", "url must start with https://"},   // bare, read: refused only for its scheme
+        {"{}", "url required"},
+        {"https://host/my file.bin", "url unreadable"},
+        {"{\"url\":\"https://host/\xc3\xa9.bin\"}", "url unreadable"},
+        {"https://host/" + std::string(250, 'a') + ".bin", "url too long"},   // 1 past the 255 the MoonBase handoff takes
+    };
+    for (const auto& c : cases) {
+        mm::platform::TcpConnection client;
+        REQUIRE(connectAndAccept(http, client, kTestPort));
+        const std::string req = withBody("POST /api/firmware/url", c.body);
+        REQUIRE(client.write(reinterpret_cast<const uint8_t*>(req.data()), req.size()));
+        const std::string reply = readUntilClosed(http, client);
+        client.close();
+        CHECK_MESSAGE(reply.rfind("HTTP/1.1 400", 0) == 0, c.body);
+        CHECK_MESSAGE(reply.find(c.why) != std::string::npos, c.body);
+    }
+    http.release();
+}
+
 // Nothing authenticates an image fetched over plain http, so the route refuses it before any download, as ESP-IDF's esp_https_ota does.
 TEST_CASE("a firmware URL over plain http is refused with 400 rather than fetched"
           * doctest::skip(mm::platform::updateMode() != mm::platform::UpdateMode::Self)) {

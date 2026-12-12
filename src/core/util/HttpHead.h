@@ -6,6 +6,7 @@
 ///
 /// The reads take a `recv(buf, cap)` callable returning the bytes read, 0 or less when the peer is gone, so a test feeds the bytes in whatever pieces it likes: TCP keeps no message boundaries, and a head or a body arrives split anywhere.
 
+#include "core/util/ConfigScrape.h"   // memberValue, stringEnd, decodeEscape: the URL out of a JSON body, the reads MoonBase already carries
 #include "core/util/Ipv4.h"   // isPrivateIPv4: whether an Origin's address is this network's
 
 #include <cctype>
@@ -245,6 +246,58 @@ inline bool fromBeyondNetwork(const char* head, bool viaAccessPoint, const char*
     const char* origin = findHeader(head, "Origin:");
     if (origin && !isTrustedOrigin(origin + 7) && !isSameHost(origin + 7, host, hostLen) && !isSiblingOrigin(origin + 7, host, hostLen, own)) return true;
     return host && !isOwnHost(host, hostLen, own);   // HTTP/1.0 names none
+}
+
+/// What a body names for a key: the value, none, one too long for `out`, or one no URL or digest holds (past ASCII, a control character, whitespace inside, not a string).
+enum class BodyValue : uint8_t { Found, None, TooLong, Unreadable };
+
+/// Whether `c` belongs in a URL or a digest: printable ASCII.
+inline bool isPrintableAscii(char c) { return static_cast<unsigned char>(c) > 0x20 && static_cast<unsigned char>(c) < 0x7f; }
+
+/// Decode the JSON string from its opening quote `v` to its closing quote `e` into `out` whole, every byte checked whether escaped or raw; `out` is empty unless Found.
+inline BodyValue decodeWhole(const char* v, const char* e, char* out, size_t outLen) {
+    size_t n = 0;   // decoded, so an escaped character counts once
+    out[0] = '\0';
+    for (const char* q = v + 1; q < e;) {
+        char c = *q++;
+        if ((c == '\\' && !mm::configscrape::decodeEscape(q, c)) || !isPrintableAscii(c)) { out[0] = '\0'; return BodyValue::Unreadable; }
+        if (n + 1 >= outLen) { out[0] = '\0'; return BodyValue::TooLong; }
+        out[n++] = c;
+    }
+    out[n] = '\0';
+    return n ? BodyValue::Found : BodyValue::None;
+}
+
+/// The string the JSON object `body` holds at its own `key`, not a nested object's, into `out`; a body whose object does not close is unreadable, since it was cut short.
+inline BodyValue memberString(const char* body, const char* key, char* out, size_t outLen) {
+    out[0] = '\0';
+    const char* p = mm::configscrape::skipJsonSpace(body);
+    const char* end = p + std::strlen(p);
+    while (end > p && mm::configscrape::isJsonSpace(end[-1])) end--;
+    if (*p == '{' && end[-1] != '}') return BodyValue::Unreadable;
+    const char* v = *p == '{' ? mm::configscrape::memberValue(p + 1, key) : nullptr;
+    if (!v) return BodyValue::None;
+    v = mm::configscrape::skipJsonSpace(v);
+    const char* e = *v == '"' ? mm::configscrape::stringEnd(v) : nullptr;
+    return e ? decodeWhole(v, e, out, outLen) : BodyValue::Unreadable;
+}
+
+/// The install URL a `POST /api/firmware/url` body names, the app's `{"url":"…"}` or the bare URL every MoonBase reads, into `out`.
+inline BodyValue urlFromBody(const char* body, char* out, size_t outLen) {
+    out[0] = '\0';
+    const char* p = mm::configscrape::skipJsonSpace(body);
+    if (*p == '{') return memberString(p, "url", out, outLen);
+    size_t n = 0;   // the bare URL, up to the whitespace that may end the body
+    while (p[n] && !mm::configscrape::isJsonSpace(p[n])) {
+        if (!isPrintableAscii(p[n])) return BodyValue::Unreadable;
+        n++;
+    }
+    if (*mm::configscrape::skipJsonSpace(p + n)) return BodyValue::Unreadable;   // whitespace inside: refused rather than cut
+    if (n == 0) return BodyValue::None;
+    if (n >= outLen) return BodyValue::TooLong;
+    std::memcpy(out, p, n);
+    out[n] = '\0';
+    return BodyValue::Found;
 }
 
 /// Whether `url` is one a device installs from: https only, since TLS is what authenticates an image in transit, and ESP-IDF's `esp_https_ota` refuses plain http too.

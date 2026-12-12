@@ -1144,7 +1144,8 @@ def _help_size(help_file: dict) -> list:
         mores = {c: words(h["more"]) for c, h in m.get("controls", {}).items() if h.get("more") and c not in shared}
         for c, h in m.get("controls", {}).items():
             if h.get("more") and c in shared:
-                inherited.setdefault(page, {})[c] = words(h["more"])   # the base's text, the same on every module that inherits it
+                mine = inherited.setdefault(page, {})
+                mine[c] = max(mine.get(c, 0), words(h["more"]))   # the longest text any module gives it, whatever the order
         sections = [(g["title"], words(g["text"])) for g in m.get("guide", [])]   # a list, so two sections sharing a title each count
         out += [(source, f"{_HELP_SIZE_RULE}: `{c}`'s guide {n} words > {MAX_MORE_WORDS}") for c, n in mores.items() if n > MAX_MORE_WORDS]
         out += [(source, f"{_HELP_SIZE_RULE}: guide '{t}' {n} words > {MAX_GUIDE_WORDS}") for t, n in sections if n > MAX_GUIDE_WORDS]
@@ -1153,7 +1154,7 @@ def _help_size(help_file: dict) -> list:
             out.append((source, f"{_HELP_SIZE_RULE}: {total} words > {MAX_HELP_WORDS}; move steps to a process, tables to reference and reasons to an explanation"))
     # The controls a page's base declares are written once, so their longer help is measured once, against the base.
     for page, mores in sorted(inherited.items()):
-        base = catalogs[page].get("base", page)
+        base = catalogs[page].get("source", "").partition("/blob/")[2].partition("/")[2] or catalogs[page].get("base", page)   # the base's header, as each module's finding names its own
         out += [(base, f"{_HELP_SIZE_RULE}: `{c}`'s guide {n} words > {MAX_MORE_WORDS}") for c, n in mores.items() if n > MAX_MORE_WORDS]
         if sum(mores.values()) > MAX_SHARED_WORDS:
             out.append((base, f"{_HELP_SIZE_RULE}: its shared controls' guides {sum(mores.values())} words > {MAX_SHARED_WORDS}"))

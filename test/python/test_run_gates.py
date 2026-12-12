@@ -34,6 +34,21 @@ def test_a_gates_globs_are_matched_by_the_matcher_moondecks_map_uses():
     assert run_gates.matches is walk_status.matches                             # one matcher for the gates and the map
 
 
+def test_the_moonbase_gate_runs_on_every_app_header_moonbase_includes():
+    import re
+    seen, todo = set(), [ROOT / "moonbase" / "main" / "moonbase_main.cpp"]
+    while todo:   # the quoted includes, followed through the app's headers as the compiler follows them
+        f = todo.pop()
+        for inc in re.findall(r'^\s*#\s*include\s+"([^"]+)"', f.read_text(encoding="utf-8"), re.M):
+            p = next((b / inc for b in (f.parent, ROOT / "src") if (b / inc).is_file()), None)
+            rel = p.resolve().relative_to(ROOT).as_posix() if p else ""
+            if rel.startswith("src/") and rel not in seen:
+                seen.add(rel)
+                todo.append(ROOT / rel)
+    gate = {g["id"]: g for g in run_gates.gates("commit", run_gates.processes())}["commit-code/esp32-fresh-moonbase"]
+    assert seen and [h for h in sorted(seen) if not run_gates.matches(h, gate["globs"])] == []
+
+
 def test_each_gate_declares_what_it_needs_and_the_cores_it_holds():
     gates = {g["id"]: g for g in run_gates.gates("commit", run_gates.processes())}
     assert gates["host-tests/test"]["needs"] == ["host-tests/build-tests"]          # a step id of its own process

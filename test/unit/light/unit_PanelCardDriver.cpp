@@ -67,6 +67,12 @@ uint8_t frameType(size_t i) {
 }  // namespace
 
 // A panel is sent as one frame per row followed by a single sync, the sync is what latches the image, so it must arrive after every row it applies to.
+TEST_CASE("PanelCardDriver starts on RGB by name, whatever the library's order") {
+    mm::PanelCardDriver driver;
+    REQUIRE(driver.defaultFixtureName() != nullptr);
+    CHECK(std::string(driver.defaultFixtureName()) == "RGB");
+}
+
 TEST_CASE("PanelCardDriver sends one frame per row then one sync") {
     mm::Buffer source;
     mm::PanelCardDriver driver;
@@ -186,6 +192,23 @@ TEST_CASE("PanelCardDriver puts rendered pixels on the wire") {
     CHECK(row[mm::COLORLIGHT_ROW_PREFIX + 1] == 20);
     CHECK(row[mm::COLORLIGHT_ROW_PREFIX + 2] == 30);
     CHECK(row[mm::COLORLIGHT_ROW_PREFIX + 3] == 40);
+}
+
+TEST_CASE("PanelCardDriver sends a BGR profile's colors in its own order, since the card's bytes are the panels' wire") {
+    mm::Buffer source;
+    mm::PanelCardDriver driver;
+    Wall wall(1, 1);
+    setUp(driver, source, wall, 1);
+    uint8_t* px = source.data();
+    px[0] = 255; px[1] = 165; px[2] = 0;   // orange
+    const mm::ChannelRole bgr[3] = {mm::ChannelRole::Blue, mm::ChannelRole::Green, mm::ChannelRole::Red};
+    driver.correctionForTest().rebuild(255, bgr, 3);
+    driver.onCorrectionChanged();
+    const uint8_t* row = tickOneRow(driver);
+    CHECK(row[mm::COLORLIGHT_ROW_PREFIX + 0] == 0);
+    CHECK(row[mm::COLORLIGHT_ROW_PREFIX + 1] == 165);
+    CHECK(row[mm::COLORLIGHT_ROW_PREFIX + 2] == 255);
+    mm::platform::setTestNowMs(0);
 }
 
 TEST_CASE("PanelCardDriver sends 0 on a channel the profile gives no role, whatever the profile before it sent there") {
@@ -565,7 +588,7 @@ TEST_CASE("PanelCardDriver lights only the lights its current budget carries, an
     mm::PanelCardDriver driver;
     Wall wall(64, 1);
     setUp(driver, source, wall, 64);
-    driver.setMaxCurrentForTest(70);   // the panels' chips idle per chip, so 70 mA carries 16 lights at a tenth of 42 mA
+    driver.setMaxCurrentForTest(40);   // the panels' chips idle per chip, so 40 mA carries 16 lights at a tenth of a panel pixel's 24 mA
     driver.applyState();
     driver.rampBrightness(255);   // the level the container pushes, which the limit caps
     REQUIRE(driver.litLights() == 16);

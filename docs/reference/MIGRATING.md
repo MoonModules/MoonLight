@@ -34,6 +34,12 @@ v9.0.0 drops the firmware's two temporary migrations and the migrate.js entries 
 
 ## v7.1.0
 
+### A 4 MB ESP32-S3 on v7.0.0 updates MoonBase before the app
+
+**Action: install MoonBase from the Firmware card's MoonBase tab, then the app from its App tab**, on a board running `esp32s3-zero`.
+
+v7.0.0's MoonBase compares the flash mode built into an app with its own and refuses an app built for quad I/O flash, which every ESP32-S3 app is: the install stops at "the download failed (0x1508)" and leaves the board in MoonBase with no app. MoonBase from this release installs the app in whichever mode it was built. On the MoonBase tab, pick `latest` and install, then install the app as usual. A board already in MoonBase with no app takes it as a file on MoonBase's own page: download `moonlight-esp32s3-qspi-lite-v<version>.bin` from the release and upload it there.
+
 ### A light or audio stream reaches only receivers on this device's networks
 
 **Action: *re-set a control* only where a receiver sits behind a router: a routed lighting network, a VPN peer, or MoonLight in a container on a bridge network. Turn on the Network card's `routedReceivers` (expert).**
@@ -52,11 +58,23 @@ A driver saves its fixture profile's name in `fixture`, and reads only that. Res
 
 The Panel Card driver draws each light where the layout puts it, as the HDMI and stream drivers do, so a layout's `position` and `rotate` reach the card as they show in the preview. A Panels layout's wiring order sets how the lights are numbered and leaves the card's picture as it is ([panel cards](hardware/panel-cards.md#4-describe-the-wall)).
 
+### A screen, a video stream, a HUB75 panel and a panel card send their fixture profile as set
+
+**Action: *re-set a control*, on an HDMI, DSI, NDI, HLS, RTSP, HUB75 or Panel Card driver whose `fixture` is not the output's own order: set RGB, or the panel's order.**
+
+A pixel output takes each light's first three channels as its profile lays them out, the way a strip driver sends every channel. A 3-channel profile goes out in its own order, so a BGR panel shows true colors on BGR, and a screen on GRB shows green as red. A wider profile gives its first three channels, a white-first one its white, red and green. Each of these drivers starts on RGB.
+
+### A screen and a video stream start on the linear curve
+
+**Action: *re-set a control*, on an HDMI, DSI, NDI, HLS or RTSP driver added before this release: set `curve` to linear.**
+
+A screen applies its own gamma, so an LED curve on top darkens every mid-tone a second time: a value of 128 shows at about 47 under CIE 1931. A new screen or stream driver starts linear, as a network output does; a saved one keeps its curve.
+
 ### Every LED driver on a board keeps its lights within a current budget, 2 A by default
 
 **Action: *re-set a control*. On a driver whose lights at full white pass 2 A, brightness stops rising at the level 2 A carries, and one past the floor lights only its first lights, until `maxCurrent` is set to its supply's rating, or to 0 for no limit.**
 
-Each LED driver's card carries `maxCurrent` (mA, the supply's rating less the board's own draw; a device model sets it for a board sold with its supply) and, in expert mode, `lightCurrent` (one light at full white, 42 mA, a WS2812's measured draw). The driver pays the lights' idle draw first, about 1 mA each, and the brightness that fills what is left is the ceiling: below it the slider acts as with no budget, which is brighter than before where the old budget scaled every level, above it brightness holds, and `maxWhite` and the status show that share and level. Network outputs and panel cards start at 0, no budget, since their receivers and panels take their own supply; setting `maxCurrent` budgets them too. Below a tenth of full white it lights the first lights in wire order, as many as the budget carries, and its status names the count; a budget at or below the lights' idle draw shows an error: the idle draw alone passes it, so fewer lights on the output or a supply rated for their idle draw ends it. A HUB75 panel counts one row in its scan. Screens, streams, Hue, PWM lights and DMX heads carry no budget, a head being a fixture profile with motion or a dimmer channel, whose own supply is sized for every channel at full.
+Each LED driver's card carries `maxCurrent` (mA, the supply's rating less the board's own draw; a device model sets it for a board sold with its supply) and, in expert mode, `lightCurrent` (one light at full white: 42 mA, a WS2812's measured draw; 24 mA on HUB75 and panel cards, a panel pixel's measured peak; a card saved on a 7.1.0 development build keeps the value it saved). The driver pays the lights' idle draw first, about 1 mA each, and the brightness that fills what is left is the ceiling: below it the slider acts as with no budget, which is brighter than before where the old budget scaled every level, above it brightness holds, and `maxWhite` and the status show that share and level. Network outputs and panel cards start at 0, no budget, since their receivers and panels take their own supply; setting `maxCurrent` budgets them too. At 0 the limit is off, with no work per frame, and the card shows `maxCurrent` alone: `lightCurrent` and `maxWhite` appear once a budget is set. Below a tenth of full white it lights the first lights in wire order, as many as the budget carries, and its status names the count; a budget at or below the lights' idle draw shows an error: the idle draw alone passes it, so fewer lights on the output or a supply rated for their idle draw ends it. A HUB75 panel counts one row in its scan for the duty its drive lights, and a panel card the scan of the layout's panels. Screens, streams, Hue, PWM lights and DMX heads carry no budget, a head being a fixture profile with motion or a dimmer channel, whose own supply is sized for every channel at full.
 
 ### The preview's positions travel in chunks, as real 16-bit coordinates
 

@@ -377,10 +377,7 @@ TEST_CASE("A live control is left out of the saved file, and its neighbors still
 }
 
 TEST_CASE("Writing a live control does not mark its module dirty, so a slow save still lands") {
-    // The defect this exists to remove.
-    // FilesystemModule waits two seconds after the LAST dirty mark, so a control written at 50 Hz re-stamped the timer forever and the module's file was never written AT ALL.
-    // Measured on an ESP32-P4: lastSaved only aged, across minutes.
-    // Everything else in that file, the assignments included, was lost on a power cut.
+    // The defect: the module waits two seconds after the LAST dirty mark, so a control written at 50 Hz re-stamped the timer forever and its file stayed unwritten (measured on an ESP32-P4), losing every assignment on a power cut.
     mm::Scheduler sched;
     auto* m = new LiveAndSaved();
     m->setName("Surface");
@@ -402,12 +399,22 @@ TEST_CASE("Writing a live control does not mark its module dirty, so a slow save
     sched.release();
 }
 
+TEST_CASE("a module that marks itself dirty is saved after the debounce, with no control write to start it") {
+    Tree t;
+    auto* m = static_cast<mm::NoiseEffect*>(t.add(t.add(t.layers, "Layer"), "NoiseEffect"));
+    t.fs->setScheduler(&t.scheduler);   // the save hook routes to whoever holds the static instance
+    t.fs->flush();
+    REQUIRE_FALSE(m->dirty());
+
+    m->markDirty();   // a module's own change, as the HDMI output's Esc switching ownScreen off
+    mm::platform::setTestNowMs(mm::platform::millis() + mm::FilesystemModule::DEBOUNCE_MS + 1000);
+    t.fs->tick1s();
+    mm::platform::setTestNowMs(0);
+    CHECK_FALSE(m->dirty());
+}
+
 TEST_CASE("A continuous writer cannot defer a pending save forever") {
-    // The starvation the deferral ceiling exists to remove, and the reason `live` alone was not enough: marking a surface control live stops IT from marking dirty, but the moment that control is ASSIGNED to something (a fader driving Drivers.brightness, two clicks in the UI) the write lands on an ordinary persisted control and the 50 Hz stream of dirty marks resumes one module downstream.
-    // Measured on an ESP32-P4: an unrelated setting changed while a sweep ran was still unsaved 56 seconds later.
-    //
-    // So the fix belongs in the mechanism: however often marks arrive, a pending save lands within MAX_DEFER_MS.
-    // The debounce still coalesces a burst; it just cannot be extended without end.
+    // The starvation the ceiling removes: assigning a live surface control to a persisted one (a fader driving Drivers.brightness) resumes the 50 Hz dirty marks (56 s unsaved on an ESP32-P4), so a pending save lands within MAX_DEFER_MS.
     CHECK(mm::FilesystemModule::MAX_DEFER_MS > mm::FilesystemModule::DEBOUNCE_MS);
 
     Tree t;
@@ -418,14 +425,12 @@ TEST_CASE("A continuous writer cannot defer a pending save forever") {
           mm::Scheduler::SetControlResult::Ok);
     REQUIRE(m->dirty());
 
-    // Drive the module's clock past the ceiling, re-marking throughout so the debounce never expires on its own.
-    // Each tick1s is a second of device time.
-    // Re-claim the static instance: an earlier test in this binary may still own it, and noteDirty() is a static that routes to whoever holds it.
+    // Drive the module's clock past the ceiling, one tick1s per second of device time, re-marking so the debounce keeps restarting; re-claim the static instance, which an earlier test may still own.
     t.fs->setScheduler(&t.scheduler);
 
-    // A continuous writer: marks arrive faster than the debounce, so the debounce alone would never expire. The ceiling clock is AGED rather than waited out, because what is under test is the comparison in tick1s, not the host's ability to sleep for ten seconds.
+    // A continuous writer: marks arrive faster than the debounce. The ceiling clock is AGED rather than waited out, since the comparison in tick1s is under test, not the host's sleep.
     for (int s = 0; s < 30 && m->dirty(); s++) {
-        mm::FilesystemModule::noteDirty();          // the continuous writer, faster than the debounce
+        t.layers->markDirty();                      // the continuous writer, faster than the debounce
         t.fs->ageDirtyForTest(1000);                // ... and a second of device time goes by
         t.fs->tick1s();
     }

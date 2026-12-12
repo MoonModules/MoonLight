@@ -268,7 +268,7 @@ static bool isScreenOrStream(const char* type) {
     return false;
 }
 
-TEST_CASE("every LED driver's card carries the budget, 2 A on a board and none by default on a network output or panel card, a device model's value lands on it, and a screen or stream carries none") {
+TEST_CASE("every LED driver's card carries the budget, 2 A on a board and none by default on a network output or panel card, 42 mA a light or a panel pixel's 24, a device model's value lands on it, and a screen or stream carries none") {
     mm::registerModuleTypes();
     int limited = 0;
     for (uint8_t i = 0; i < mm::ModuleFactory::typeCount(); i++) {
@@ -285,6 +285,11 @@ TEST_CASE("every LED driver's card carries the budget, 2 A on a board and none b
             // Network receivers and panels take their own supply, so their outputs start with no budget.
             const bool ownSupply = std::strcmp(type, "NetworkSendDriver") == 0 || std::strcmp(type, "PanelCardDriver") == 0;
             CHECK_MESSAGE(*static_cast<int32_t*>(maxCurrent->ptr) == (ownSupply ? 0 : 2000), std::string(type));
+            const mm::ControlDescriptor* lightCurrent = controlNamed(*d, "lightCurrent");
+            REQUIRE(lightCurrent != nullptr);
+            // A WS2812's draw, or a panel pixel's measured peak; each panel driver's own test counts its budget at 24.
+            const uint16_t perLight = *static_cast<uint16_t*>(lightCurrent->ptr);
+            CHECK_MESSAGE((perLight == 42 || perLight == 24), std::string(type));
             // A budget changes which lights a frame drives, so the driver's prepare takes it, as it takes the window.
             CHECK_MESSAGE(m->affectsPrepare("maxCurrent"), std::string(type));
             CHECK_MESSAGE(m->affectsPrepare("lightCurrent"), std::string(type));
@@ -296,6 +301,39 @@ TEST_CASE("every LED driver's card carries the budget, 2 A on a board and none b
         delete m;
     }
     CHECK(limited > 0);
+}
+
+TEST_CASE("every screen and stream starts on RGB and the linear curve, since a screen applies its own gamma") {
+    mm::registerModuleTypes();
+    int screens = 0;
+    for (uint8_t i = 0; i < mm::ModuleFactory::typeCount(); i++) {
+        const char* type = mm::ModuleFactory::typeName(i);
+        if (!isScreenOrStream(type)) continue;
+        mm::MoonModule* m = mm::ModuleFactory::create(type);
+        REQUIRE(m != nullptr);
+        auto* d = static_cast<mm::DriverBase*>(m);   // every screen and stream is a driver
+        d->defineControls();
+        const mm::ControlDescriptor* curve = controlNamed(*d, "curve");
+        REQUIRE(curve != nullptr);
+        CHECK_MESSAGE(*static_cast<uint8_t*>(curve->ptr) == static_cast<uint8_t>(mm::Correction::Curve::Linear), std::string(type));
+        CHECK_MESSAGE(std::string(d->defaultFixtureName() ? d->defaultFixtureName() : "") == "RGB", std::string(type));   // by name, whatever the library's order
+        screens++;
+        delete m;
+    }
+    CHECK(screens > 0);
+}
+
+TEST_CASE("with no budget the card shows only maxCurrent at 0, and a budget shows lightCurrent and maxWhite with it") {
+    BudgetDriver d;
+    d.setBudget(0);
+    d.rebuildControls();
+    CHECK(d.shows("maxCurrent"));
+    CHECK_FALSE(d.shows("lightCurrent"));
+    CHECK_FALSE(d.shows("maxWhite"));
+    d.setBudget(2000);
+    d.rebuildControls();   // as a control change does
+    CHECK(d.shows("lightCurrent"));
+    CHECK(d.shows("maxWhite"));
 }
 
 TEST_CASE("a DMX head, with motion or a dimmer channel, carries no budget and hides it, and an LED profile takes it back live") {

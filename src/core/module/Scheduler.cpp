@@ -371,7 +371,6 @@ Scheduler::SetControlResult Scheduler::setControl(const char* moduleName,
         target->setEnabled(mm::json::parseBool(valueJson, "value"));
         if (!liveWrite_) {   // a service flipping a look is driving it, as for any other control
             target->markDirty();
-            if (noteDirtyHook_) noteDirtyHook_();
         }
         requestPrepareTree();
         // `enabled` rides the FULL state, not the per-leaf patch, so a full resync (the schema-change signal) is what tells the client.
@@ -397,7 +396,6 @@ Scheduler::SetControlResult Scheduler::setControl(const char* moduleName,
         // A live control (ControlDescriptor::live), or a live write such as a service's, is driven rather than configured, so it never marks the tree dirty.
         if (!liveControl && !liveWrite_) {
             target->markDirty();
-            if (noteDirtyHook_) noteDirtyHook_();
             // Every other page shows a configured write on the next transport tick rather than the next second; a driven one rides the second's walk.
             target->notifyValuesChanged();
         }

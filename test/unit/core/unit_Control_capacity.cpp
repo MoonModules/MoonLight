@@ -6,6 +6,7 @@
 #include "core/module/Control.h"
 #include "core/module/MoonModule.h"
 #include "core/module/Scheduler.h"
+#include "dirty_hook.h"   // DirtyHookGuard
 
 #include <cstdint>
 
@@ -48,7 +49,7 @@ TEST_CASE("setControl applies a write whose rebuild moves the control array, and
     REQUIRE(m->controls().capacity() == 8);
     static int saves = 0;
     saves = 0;
-    scheduler.setNoteDirtyHook([] { saves++; });
+    mm::DirtyHookGuard hook([]() MM_NONBLOCKING { saves++; });
     CHECK(scheduler.setControl("Five", "last", "{\"value\":7}") == mm::Scheduler::SetControlResult::Ok);
     CHECK(m->v[4] == 7);
     CHECK(m->controls().capacity() == 5);   // the rebuild moved the array to fit

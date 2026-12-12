@@ -156,6 +156,7 @@ struct Applier {
     }
 
     void markRebuilt(const MoonModule* m) {
+        for (uint8_t i = 0; i < rebuiltCount; i++) if (rebuilt[i] == m) return;   // a module counts once, however often it is written
         if (rebuiltCount < kMaxRebuilt) rebuilt[rebuiltCount++] = m;
     }
     // Past the table every module counts as rebuilt, so a large document defers rather than refuses.
@@ -256,6 +257,7 @@ struct Applier {
         if (!m) return fail("$name renames a module that exists");   // a module the document creates takes its key as its name
         if (const char* why = renameRefusal(m, to)) return fail(why);
         if (std::strcmp(to->str, m->name()) == 0) return true;
+        if (live()) return fail("a live document drives the device and a rename configures it: send the rename without live=1");
         if (typedElsewhere(nullptr, to->str) || renamedTwice(to)) return fail("that name is used twice in the document");
         MoonModule* holder = s.firstByName(to->str);
         if (holder && survivesPrune(holder)) return fail("that name is used elsewhere in the tree");
@@ -703,13 +705,12 @@ void closePath(JsonSink& sink, uint8_t depth) {
 }
 
 // One prepare and one full resync for the whole document, however much it changed; the scripts compile at that prepare, and the controls they declare are set right after it.
-void settle(Scheduler& scheduler, bool structural, const StateDocumentResult& r, bool live) {
+void settle(Scheduler& scheduler, bool structural, const StateDocumentResult& r) {
     if (structural) {
         scheduler.requestPrepareTree();
         MoonModule::notifySchemaChanged();
     }
     if (r.deferred) scheduler.requestPrepareTree();
-    if (r.changes && !live) scheduler.noteDirty();
 }
 
 }  // namespace
@@ -727,7 +728,7 @@ StateDocumentResult applyStateDocument(Scheduler& scheduler, const char* text, S
     // A failed document leaves nothing waiting for the rebuild: what came before the failure stays applied, but no deferred write lands after it.
     if (!r.ok) dropDeferredSince(deferredBefore, r);
     // At boot the phases after the load set up, build and prepare the whole tree, and the file already holds what was loaded.
-    if (source != StateSource::Boot) settle(scheduler, a.structural, r, source == StateSource::Live);
+    if (source != StateSource::Boot) settle(scheduler, a.structural, r);
     return r;
 }
 

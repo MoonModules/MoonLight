@@ -5,7 +5,6 @@
 
 #include "core/util/JsonUtil.h"          // parse the bridge's JSON responses
 #include "core/util/parse.h"             // parseIntStr: a light id
-#include "core/system/FilesystemModule.h"  // noteDirty: persist the app key after pairing
 #include "core/system/DevicesModule.h"     // DevicesModule::active(): list the bridge as a device
 #include "platform/platform_clock.h"   // millis
 #include "platform/platform_net.h"   // httpRequest
@@ -308,7 +307,6 @@ private:
                                                   // (sentMask_/lastRgb_) so the new session re-sends all
                 refreshStatus();
                 markDirty();                      // persist the new app key
-                FilesystemModule::noteDirty();
                 return;
             }
         }

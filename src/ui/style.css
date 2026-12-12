@@ -1732,6 +1732,7 @@ body.help-hidden .control-row.has-help { margin-bottom: 6px; }
     cursor: pointer;
 }
 .peek-btn:hover { color: var(--fg); }
+.peek-btn:disabled { visibility: hidden; }   /* keeps its place, so the row does not shift when the first character is typed */
 
 .reset-btn {
     background: transparent;

@@ -97,8 +97,8 @@ void FilesystemModule::setScheduler(Scheduler* s) {
     mountStorage();
     if (s) {
         s->setLoadAllHook(&loadAllHookTrampoline_);
-        // Scheduler::setControl calls this after a mutation so a control set from anywhere (IR, WLED bridge, /api/control) schedules the same debounced save. noteDirty is a static. A plain function pointer suffices, no trampoline needed.
-        s->setNoteDirtyHook(&FilesystemModule::noteDirty);
+        // Every MoonModule::markDirty() calls this, so a change made anywhere (a control write, IR, a module's own) schedules the same debounced save. noteDirty is a static. A plain function pointer suffices, no trampoline needed.
+        MoonModule::setDirtyHook(&FilesystemModule::noteDirty);
     }
 }
 
@@ -174,7 +174,7 @@ void FilesystemModule::flushPending() {
     if (instance_) instance_->flush();
 }
 
-void FilesystemModule::noteDirty() {
+void FilesystemModule::noteDirty() MM_NONBLOCKING {
     if (!instance_) return;
     const uint32_t now = platform::millis();
     // The FIRST mark of a pending save starts the ceiling clock; later marks only move the debounce. Stamping both on every mark is what let a continuous writer defer the save forever.
@@ -233,7 +233,6 @@ void FilesystemModule::loadSubtree(Scheduler& s, MoonModule* m) {
     if (flat && r.ok) {
         std::printf("FilesystemModule: %s converted to a state document\n", path);
         m->markDirty();
-        noteDirty();
     }
     platform::free(buf);
 }
@@ -278,7 +277,6 @@ bool FilesystemModule::applyConfigFile(const char* path) {
     // Saved again from what the module now runs, so a password written as the mask, or a value the device refused, leaves the file as the next boot needs it.
     if (r.ok) {
         scheduler_->module(static_cast<uint8_t>(idx))->markDirty();
-        noteDirty();
     }
     return r.ok;
 }

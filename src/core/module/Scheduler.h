@@ -38,13 +38,6 @@ public:
     /// Install the hook that overlays persisted values onto bound variables before any setup runs.
     void setLoadAllHook(LoadAllFn fn) { loadAllHook_ = fn; }
 
-    /// The dirty hook's type, the same decoupling as the load hook above.
-    using NoteDirtyFn = void(*)();
-    /// Install the hook that schedules a debounced save after a control mutation.
-    void setNoteDirtyHook(NoteDirtyFn fn) { noteDirtyHook_ = fn; }
-    /// Schedule the debounced save, through the hook persistence installs.
-    void noteDirty() { if (noteDirtyHook_) noteDirtyHook_(); }
-
     /// Tell every module in the tree that a file changed, so one that keeps something read from files updates it.
     void notifyFileChanged(const char* path);
 
@@ -195,7 +188,6 @@ private:
     struct PendingAtBoundary { char* text = nullptr; BoundaryDone done = nullptr; uintptr_t tag = 0; StateSource source = StateSource::Live; };
     std::array<PendingAtBoundary, 4> pendingAtBoundary_{};
     LoadAllFn loadAllHook_ = nullptr;
-    NoteDirtyFn noteDirtyHook_ = nullptr;
     uint32_t startTime_ = 0;
     uint32_t lastLoop20ms_ = 0;
     uint32_t lastLoop1s_ = 0;

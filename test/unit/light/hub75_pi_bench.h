@@ -208,9 +208,9 @@ std::unique_ptr<PiRig<Seam>> sixPanelWall() {
     return r;
 }
 
-/// A light corrected through a profile of `n` channels, `roles` placing its color, shows its red, green and blue on the panel's first pixel.
+/// A light corrected through a profile of `n` channels shows the profile's first three channels on the panel's first pixel, the profile passed through as set.
 template <class Seam>
-void showsColorsThrough(const mm::ChannelRole* roles, uint8_t n) {
+void showsFirstThreeThrough(const mm::ChannelRole* roles, uint8_t n) {
     auto r = PiRig<Seam>::raster(16, 32);
     r->open();
     r->driver.correctionForTest().rebuild(255, roles, n);
@@ -218,7 +218,8 @@ void showsColorsThrough(const mm::ChannelRole* roles, uint8_t n) {
     r->paint(0, 10, 20, 30);
     r->driver.tick();
     REQUIRE(Seam::frameCount() == 1);
-    CHECK(Seam::pixel(0, 0)[0] == 10); CHECK(Seam::pixel(0, 0)[1] == 20); CHECK(Seam::pixel(0, 0)[2] == 30);
+    const auto want = firstThree(r->driver.correction(), 10, 20, 30);
+    CHECK(Seam::pixel(0, 0)[0] == want[0]); CHECK(Seam::pixel(0, 0)[1] == want[1]); CHECK(Seam::pixel(0, 0)[2] == want[2]);
 }
 
 }  // namespace mm

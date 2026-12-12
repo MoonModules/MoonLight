@@ -12,6 +12,7 @@
 
 #include "light/drivers/Correction.h"
 #include "light/drivers/ChannelRole.h"
+#include <array>
 
 namespace mm {
 
@@ -30,6 +31,14 @@ inline void rebuildFromPreset(mm::Correction& c, uint8_t brightness, PresetOrder
         case PresetOrder::RGBW: { R r[] = {R::Red, R::Green, R::Blue, R::White};  c.rebuild(brightness, r, 4); break; }
         case PresetOrder::GRBW: { R r[] = {R::Green, R::Red, R::Blue, R::White};  c.rebuild(brightness, r, 4); break; }
     }
+}
+
+/// The first three channels `c` lays out for one light of red, green and blue: what a 3-byte pixel shows, the profile passed through as set.
+inline std::array<uint8_t, 3> firstThree(const mm::Correction& c, uint8_t r, uint8_t g, uint8_t b) {
+    uint8_t light[256] = {};
+    const uint8_t src[3] = {r, g, b};
+    c.apply(src, light, 3);
+    return {light[0], light[1], light[2]};
 }
 
 /// A 32-channel moving head with its color at channels 9 to 11, so correcting one light writes all 32.

@@ -1,7 +1,7 @@
 #pragma once
 #include "core/module/Scheduler.h"   // requestPrepare: a refused output is opened again
 #include "core/util/format.h"        // formatTo: the status line
-#include "light/drivers/DriverBase.h"
+#include "light/drivers/ScreenDriverBase.h"   // the shared picture, staging and screen defaults
 #include "platform/platform_clock.h"   // millis
 #include "platform/platform_video.h"   // DsiPanel, dsiOpen, the panel seam
 
@@ -36,22 +36,8 @@ namespace mm {
 /// ## The rate
 ///
 /// `fps` is the most frames a second handed to the panel. `shown` is how many it took in the last second. A frame the panel is still taking is tried on the next tick. The glass keeps two scan buffers and reads the one the enlargement is not writing.
-class DsiDriver : public DriverBase {
+class DsiDriver : public ScreenDriverBase {
 public:
-    /// A screen draws from its own supply, so its card carries no current budget.
-    bool limitsCurrent() const override { return false; }
-    /// The catalog tag this driver carries.
-    static constexpr const char* kTags = "🖥️";
-
-    /// Bind the frame buffer to this module, so its registration puts its memory in the report.
-    DsiDriver() : rgb_(*this), picture_(*this) {}
-
-    /// The catalog tags shown on this driver's card.
-    const char* tags() const override { return kTags; }
-
-    /// Point the driver at the shared source buffer.
-    void setSourceBuffer(Buffer* buf) override { sourceBuffer_ = buf; }
-
     /// The panel, the framebuffer depth, how the glass is turned, the board's pins, and the frame-rate ceiling.
     void defineDriverControls() override {
         if (panel >= platform::kDsiPanelCount) panel = 0;
@@ -92,10 +78,6 @@ public:
         if (!rgb_.resize(static_cast<size_t>(width_) * height_ * 3)) {
             release();
             setStatus("out of memory for the panel frame", Severity::Error);
-            return;
-        }
-        if (!sizeLightScratch()) {
-            release();
             return;
         }
         unsent_ = false;
@@ -151,9 +133,9 @@ public:
         const size_t bytes = static_cast<size_t>(width_) * height_ * 3;
         if (rgb_.count() < bytes) return;
         uint8_t* dst = &rgb_[0];
-        const bool ordered = rgbOrdered();
+        const bool straight = straightToPixel();
         picture_.draw(sourceBuffer_->data(), srcCh, sourceBuffer_->count(), 1, dst,
-                      [&](const uint8_t* s, uint8_t* rgb) MM_NONBLOCKING { correctToRgb(s, srcCh, rgb, ordered); });
+                      [&](const uint8_t* s, uint8_t* rgb) MM_NONBLOCKING { correctToPixel(s, srcCh, rgb, straight); });
         // A busy panel keeps this frame. The next tick hands it over and leaves the lights for the effects.
         if (!platform::dsiWrite(dst, static_cast<uint16_t>(width_), static_cast<uint16_t>(height_), quarter(), true)) { unsent_ = true; return; }
         lastSendMs_ = now;
@@ -251,7 +233,6 @@ private:
         setStatus(statusBuf_, picture_.placed() ? Severity::Status : Severity::Warning);
     }
 
-    Buffer*    sourceBuffer_ = nullptr;
     lengthType width_ = 0;
     lengthType height_ = 0;
     bool       open_ = false;
@@ -267,8 +248,6 @@ private:
     uint32_t   framesAtSecond_ = 0;           ///< framesHanded_ at the last tick1s
     uint32_t   lastShown_ = 0;                ///< the rate last written, so an unchanged second does not rewrite
     char       shownStr_[16] = "0 fps";
-    ScratchBuffer<uint8_t> rgb_;
-    LayoutPicture picture_;
     char       statusBuf_[80]{};
 };
 

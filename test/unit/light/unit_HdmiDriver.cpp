@@ -220,16 +220,19 @@ static std::string frameThrough(const mm::ChannelRole* roles, uint8_t n) {
     return std::to_string(f[0]) + "," + std::to_string(f[1]) + "," + std::to_string(f[2]);
 }
 
-// A white-first fixture's colors come from where its profile puts them, not its first three channels.
-TEST_CASE("HdmiDriver shows a white-first profile's colors, not its white") {
+// The profile goes to the screen as set, so picking the screen's own order, RGB, is the user's: a white-first one shows its white, red and green.
+TEST_CASE("HdmiDriver shows a white-first profile's first three channels") {
     const mm::ChannelRole roles[4] = {mm::ChannelRole::White, mm::ChannelRole::Red, mm::ChannelRole::Green, mm::ChannelRole::Blue};
-    CHECK(frameThrough(roles, 4) == "10,20,30");
+    mm::Correction c;
+    c.curve = mm::Correction::Curve::Linear;
+    c.rebuild(255, roles, 4);
+    const auto want = mm::firstThree(c, 10, 20, 30);
+    CHECK(frameThrough(roles, 4) == std::to_string(want[0]) + "," + std::to_string(want[1]) + "," + std::to_string(want[2]));
 }
 
-// A three-channel fixture in another order, the WS2812's GRB, still reaches the screen as red, green, blue.
-TEST_CASE("HdmiDriver shows a GRB profile's colors in screen order") {
+TEST_CASE("HdmiDriver shows a GRB profile in its own order") {
     const mm::ChannelRole roles[3] = {mm::ChannelRole::Green, mm::ChannelRole::Red, mm::ChannelRole::Blue};
-    CHECK(frameThrough(roles, 3) == "10,20,30");
+    CHECK(frameThrough(roles, 3) == "20,10,30");
 }
 
 TEST_CASE("HdmiDriver stretches when scaling is set to stretch") {

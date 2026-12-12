@@ -55,7 +55,7 @@ TEST_CASE("A settings directory given with a trailing separator serves its files
     std::filesystem::remove_all(root);
 }
 
-// The settings directory is created when the filesystem mounts, not left for the first save to discover. A shipped binary starts in a directory that has never held one, and before this the first WRITE was what failed, then every write after it, once per save, forever.
+// The settings directory is created when the filesystem mounts, so a shipped binary that starts in a fresh directory succeeds on its first write and every write after it.
 TEST_CASE("A settings directory that does not exist yet is created when the filesystem mounts") {
     const std::string root = mm::systemTempDir() + "/mm_root_new_" + std::to_string(mm::platform::millis());
     std::filesystem::remove_all(root);
@@ -71,7 +71,7 @@ TEST_CASE("A settings directory that does not exist yet is created when the file
     std::filesystem::remove_all(root);
 }
 
-// A root that exists and is a directory can still reject writes, which is the case the probe exists for and the one a read-only extraction produces. A DIRECTORY where the probe file belongs blocks its creation while leaving the root itself perfectly valid, so this reaches the probe instead of failing earlier at the is_directory check the case above covers.
+// A root that exists and is a directory can still reject writes (a read-only extraction): a DIRECTORY where the probe file belongs blocks its creation and reaches the probe, past the is_directory check the case below covers.
 TEST_CASE("A settings directory that rejects a write fails the mount, not just a missing one") {
     const std::string root = mm::systemTempDir() + "/mm_root_probe_" + std::to_string(mm::platform::millis());
     std::filesystem::remove_all(root);
@@ -118,7 +118,7 @@ TEST_CASE("MM_DATA_DIR chooses the settings directory over any other rule") {
     std::filesystem::remove_all(want);
 }
 
-// An unusable location is refused at mount, which is what lets the caller say "persistence disabled" once instead of emitting a failed save per module per change. A plain file where the directory belongs stands in for the real cases (a read-only extraction, a protected folder, a directory owned by someone else): every one of them accepts the path and rejects the writes.
+// An unusable location is refused at mount, so the caller says "persistence disabled" once instead of a failed save per module per change; a plain file where the directory belongs stands in for read-only and protected folders.
 TEST_CASE("A settings location that cannot be written to fails the mount, not every later save") {
     const std::string root = mm::systemTempDir() + "/mm_root_blocked_" + std::to_string(mm::platform::millis());
     std::filesystem::remove_all(root);
@@ -150,8 +150,7 @@ TEST_CASE("the storage mounts when persistence attaches, before any module binds
     scheduler.release();
 }
 
-// Persistence round-trip: set deviceName → save → recreate Scheduler+modules → load → assert.
-// Uses fsSetRoot to isolate the test from any real /.config/ on disk. A control change (deviceName) saved with flush() reappears on the next boot once a fresh Scheduler loads the same path.
+// Persistence round-trip: set deviceName, save with flush(), recreate Scheduler and modules on the same fsSetRoot path, load, assert; isolated from any real /.config/.
 TEST_CASE("FilesystemModule round-trip") {
     TempRoot temp("persist_test");
     const char* tmpRoot = temp.path.c_str();
@@ -176,7 +175,6 @@ TEST_CASE("FilesystemModule round-trip") {
             if (std::strcmp(c.name, "deviceName") == 0) {
                 std::snprintf(static_cast<char*>(c.ptr), 9, "%s", "MM-ROUND");
                 sys->markDirty();
-                mm::FilesystemModule::noteDirty();
                 break;
             }
         }
@@ -214,8 +212,7 @@ TEST_CASE("FilesystemModule round-trip") {
     mm::platform::fsSetRoot("."); // restore default
 }
 
-// Structural persistence: hand-write a Layer.json describing a different tree shape than the one main.cpp builds, then load and verify the live tree matches the document: a child it names is created, children it leaves out are removed.
-// A document lists a module's children exactly (`$patch` replace), keyed by name.
+// Structural persistence: a hand-written Layer.json lists a module's children exactly (`$patch` replace, keyed by name), so a named child is created and children it leaves out are removed.
 TEST_CASE("FilesystemModule structural load makes the live tree match the document") {
     TempRoot temp("struct_test", /*withConfig=*/true);
     const char* tmpRoot = temp.path.c_str();
@@ -263,12 +260,7 @@ TEST_CASE("FilesystemModule structural load makes the live tree match the docume
     mm::platform::fsSetRoot(".");
 }
 
-// Pins the wiredByCode-preserves-child contract that lets a new firmware revision add a code-created child (e.g.
-// ImprovProvisioning under NetworkModule) without the child getting trimmed on every boot for users whose saved Network.json predates the addition.
-//
-// Setup: an on-disk file describes Layer with zero children.
-// Live tree has Layer with a RainbowEffect child that main.cpp would have wired and marked.
-// After scheduler.setup() runs the persistence load, the wired child must survive. A code-wired child (markWiredByCode) survives a load from older JSON that doesn't mention it, new firmware additions aren't trimmed for existing users.
+// A code-wired child (markWiredByCode) survives a load from older JSON that does not mention it, so a new firmware revision adding one (e.g. ImprovProvisioning under NetworkModule) is not trimmed for existing users.
 TEST_CASE("FilesystemModule preserves code-wired children when JSON predates them") {
     TempRoot temp("wired_test", /*withConfig=*/true);
     const char* tmpRoot = temp.path.c_str();
@@ -311,8 +303,7 @@ TEST_CASE("FilesystemModule preserves code-wired children when JSON predates the
     mm::platform::fsSetRoot(".");
 }
 
-// Companion to the wiredByCode case above: when the document names a different type under the name of a code-wired child, the replacement must NOT kill the code-wired child.
-// That member is skipped and the next save re-writes the file with the actual tree shape. When the saved document wants a different type under a code-wired child's name, the load keeps the wired child.
+// Companion to the wiredByCode case: a document naming a different type under a code-wired child's name keeps the wired child; the next save re-writes the file with the actual tree shape.
 TEST_CASE("FilesystemModule does not replace code-wired child on type mismatch") {
     TempRoot temp("wired_replace_test", /*withConfig=*/true);
     const char* tmpRoot = temp.path.c_str();
@@ -403,10 +394,7 @@ TEST_CASE("a module skipped at boot stays named at every boot until its module s
     CHECK(saved.find("NoSuchEffectXyz") == std::string::npos);
 }
 
-// Round-trip persistence with children.
-// Write a Layer subtree that contains both controls and child modules with controls of their own, then read the file back as text and verify it parses as valid JSON.
-// Regresses a missing comma between a child's "type" field and that child's first member (e.g.
-// "type":"X""$patch":"replace" instead of "type":"X","$patch":"replace"). Saving a Layer with multiple children produces valid JSON, comma separators between a child's `type` and its first member are present.
+// Round-trip persistence with children: a saved Layer with several children reads back as valid JSON, with a comma between each child's "type" and its first member (regression: "type":"X""$patch").
 TEST_CASE("FilesystemModule writes valid JSON with children") {
     TempRoot temp("write_test", /*withConfig=*/true);
     const char* tmpRoot = temp.path.c_str();
@@ -455,9 +443,7 @@ TEST_CASE("FilesystemModule writes valid JSON with children") {
     mm::platform::fsSetRoot(".");
 }
 
-// No size cap: a config LARGER than the old fixed 2 KB save buffer round-trips in full.
-// The save serializes into a growable JsonSink and the load reads a file-sized heap buffer, so neither side truncates.
-// Built from a FixtureProfilesModule with many custom profiles, its persisted array of role wirings comfortably exceeds 2048 bytes, which the old fixed buffer would have silently dropped (returning false → nothing written → config lost on reboot).
+// No size cap: a config larger than the old fixed 2 KB save buffer round-trips in full, because save serializes into a growable JsonSink and load reads a file-sized heap buffer.
 TEST_CASE("FilesystemModule round-trips a config larger than the old 2 KB cap") {
     TempRoot temp("bigcfg_test", /*withConfig=*/true);
     const char* tmpRoot = temp.path.c_str();
@@ -488,7 +474,6 @@ TEST_CASE("FilesystemModule round-trips a config larger than the old 2 KB cap") 
             }
         }
         lp->markDirty();
-        mm::FilesystemModule::noteDirty();
         fs->flush();
 
         // The saved file must exist AND be larger than the old 2048 cap (proving the cap is gone).
@@ -521,10 +506,7 @@ TEST_CASE("FilesystemModule round-trips a config larger than the old 2 KB cap") 
     mm::platform::fsSetRoot(".");
 }
 
-// Singleton survives probe lifecycle: /api/types factory-creates a probe of every registered type (including FilesystemModule) to capture defaults, then deletes it.
-// The probe's destructor must NOT clear the singleton, otherwise every save path (noteDirty, debounced tick1s, flushPending on reboot) silently no-ops for the rest of the device's life.
-// The fix is to register the singleton in setScheduler(), not in the constructor.
-// This test catches that singleton-clear regression. /api/types factory-creates a temporary FilesystemModule probe; its destruction must NOT clear the static singleton (otherwise every later save silently no-ops).
+// Singleton survives the probe lifecycle: /api/types factory-creates and deletes a probe FilesystemModule, and its destructor must not clear the singleton, which setScheduler() registers rather than the constructor.
 TEST_CASE("FilesystemModule singleton survives probe construct+destruct") {
     TempRoot temp("singleton_test", /*withConfig=*/true);
     const char* tmpRoot = temp.path.c_str();
@@ -554,8 +536,7 @@ TEST_CASE("FilesystemModule singleton survives probe construct+destruct") {
         delete probe;
     }
 
-    // 3) After the probe died, noteDirty() must still reach the real singleton.
-    // We verify it indirectly: mark Layer dirty + flush, and observe that the Layer.json file appears on disk. If the singleton was lost, flush would be a no-op (flushPending() returns early when instance_ is null) and the file would not exist.
+    // 3) After the probe died, noteDirty() must still reach the real singleton: mark Layer dirty + flush and the Layer.json file appears (a lost singleton makes flushPending() return early).
     layer->markDirty();
     mm::FilesystemModule::flushPending();
 
@@ -568,10 +549,7 @@ TEST_CASE("FilesystemModule singleton survives probe construct+destruct") {
     mm::platform::fsSetRoot(".");
 }
 
-// Regression.
-// Int16 controls (GridLayout's width/height/depth, Layer's start/end) round-tripped through the filesystem load path were clamped to c.min/c.max, which default to 0,0 because ControlDescriptor.min/max are uint8_t and can't represent an int16 range.
-// Every Int16 control loaded as 0, so a 128×128 grid became 0×0×0 after restart and the whole pipeline allocated no buffers.
-// Int16 controls (GridLayout width/height, RegionModifier start/end) preserve their saved value across load, no zero-clamping from uint8 min/max bounds.
+// Int16 controls (GridLayout width/height, RegionModifier start/end) keep their saved value across load: a uint8 min/max defaulting to 0,0 would clamp them to 0 and load a 128x128 grid as 0x0.
 TEST_CASE("FilesystemModule Int16 controls round-trip preserves the saved value") {
     TempRoot temp("int16_test", /*withConfig=*/true);
     const char* tmpRoot = temp.path.c_str();
@@ -602,8 +580,3 @@ TEST_CASE("FilesystemModule Int16 controls round-trip preserves the saved value"
     std::filesystem::remove_all(tmpRoot);
     mm::platform::fsSetRoot(".");
 }
-
-// Regression: a module whose CONTROL SET depends on one of its own control VALUES must restore its value-dependent controls across a reboot.
-// The canonical case is ParallelLedDriver's `peripheral` Select, which swaps the bus backend and with it the backend-owned controls (clockPin, ring cluster).
-// Without the fix, a single overlay writes the saved `clockPin` onto the DEFAULT backend's member, and the later swap to the saved peripheral discards it, clockPin (and the ring geometry) silently revert to their defaults on any reload that rebuilds the control set (a device reboot, or an INT_WDT restart). applyNode's overlay → rebuildControls → overlay-again fixes it: the second overlay lands on the now-correct backend member.
-// This mock reproduces the structure minimally: `mode` picks which of two backing variables `param` binds to, so a naive single-overlay writes param to the wrong one.

@@ -33,6 +33,7 @@ struct ModeDependentMock : public mm::MoonModule {
 };
 }  // namespace
 
+// A module whose control set depends on one of its own control values (ParallelLedDriver's `peripheral` Select swapping the backend and its clockPin) restores them on reload: overlay, rebuildControls, overlay again.
 TEST_CASE("FilesystemModule restores a value-dependent control across reload (the peripheral/clockPin bug)") {
     TempRoot temp("persist_modedep");
     const char* tmpRoot = temp.path.c_str();
@@ -55,7 +56,6 @@ TEST_CASE("FilesystemModule restores a value-dependent control across reload (th
         m->rebuildControls();      // mode change re-binds `param` to paramB (as the UI swap would)
         m->paramB = 3;             // the value the user sets (the "clockPin=3" analogue)
         m->markDirty();
-        mm::FilesystemModule::noteDirty();
         fs->flush();
         scheduler.release();
     }
@@ -82,10 +82,7 @@ TEST_CASE("FilesystemModule restores a value-dependent control across reload (th
     mm::platform::fsSetRoot(".");
 }
 
-// Regression: a user-added module recorded AFTER two code-wired siblings must survive a load even when the code-wired siblings' boot order differs from the saved order.
-// This is shiffy's "spontaneously lost ParallelLedDriver" bug: the Drivers container boot-wires FixtureProfiles then Preview, but the file was saved as Preview, FixtureProfiles, ParallelLed.
-// A document keys children by name, so the wired modules are found wherever they sit, the user module is created, and the saved order is restored.
-// Modeled with two code-wired effects (singletons per container, like Preview/FixtureProfiles) swapped vs. the file, plus a user effect after them.
+// Regression: a user-added module recorded AFTER two code-wired siblings survives a load when their boot order differs from the saved order (the lost ParallelLedDriver); a document keys children by name, so wired modules are found wherever they sit.
 TEST_CASE("FilesystemModule restores a user module recorded after reordered code-wired siblings") {
     TempRoot temp("wired_reorder", /*withConfig=*/true);
     const char* tmpRoot = temp.path.c_str();
@@ -95,7 +92,7 @@ TEST_CASE("FilesystemModule restores a user module recorded after reordered code
     mm::ModuleFactory::registerType<mm::NoiseEffect>("NoiseEffect");
     mm::ModuleFactory::registerType<mm::MultiplyModifier>("MultiplyModifier");
 
-    // Saved file: child order Noise(0), Rainbow(1), Multiply(2), the two effects are the code-wired singletons, the modifier is the user-added module recorded AFTER them. The Rainbow carries a DISTINCTIVE saved `speed` (137, not its default 20) so the test can prove a reordered code-wired child's own persisted controls are restored, not just its presence.
+    // Saved file: Noise(0), Rainbow(1), Multiply(2): two code-wired effects, then the user-added modifier; Rainbow carries a distinctive saved `speed` (137, default 20) to prove a reordered wired child restores its own controls.
     {
         std::ofstream f(std::string(tmpRoot) + "/.config/Layer.json");
         f << "{\"Layer\":{\"$patch\":\"replace\",\"channelsPerLight\":3,\"enabled\":true,"
@@ -182,8 +179,7 @@ TEST_CASE("FilesystemModule: an unknown entry before a wired child does not dupl
     mm::platform::fsSetRoot(".");
 }
 
-// User-module reorder must round-trip: the drag-reorder UI (moveChildTo) permutes children, saves the new order, and on reboot the load must restore THAT order (user-module order is meaningful, render/composite order).
-// A document lists children in order, so a saved [B, A] loads as [B, A]. Two user effects, no code-wired children, saved in a non-boot order.
+// User-module reorder round-trips: the drag-reorder UI (moveChildTo) saves a new order and the load restores it, since a document lists children in order and user-module order is render order; two user effects, saved in a non-boot order.
 TEST_CASE("FilesystemModule restores a user-module reorder in the saved order") {
     TempRoot temp("user_reorder", /*withConfig=*/true);
     const char* tmpRoot = temp.path.c_str();
@@ -222,8 +218,7 @@ TEST_CASE("FilesystemModule restores a user-module reorder in the saved order") 
     mm::platform::fsSetRoot(".");
 }
 
-// The EXACT shiffy scenario: an UNKNOWN/renamed type mid-list (a pre-consolidation MoonI80Peripheral that no longer registers) followed by a real USER module.
-// The renamed member must drop WITHOUT taking the user module after it, or the user's real driver vanishes on every reboot. This is the dominant cause on shiffy (distinct from the code-wired-reorder case above), pinned here.
+// An unknown or renamed type mid-list (a pre-consolidation MoonI80Peripheral) followed by a real user module: the renamed member drops ALONE and the user module after it stays, so a driver after a renamed type survives every reboot.
 TEST_CASE("FilesystemModule skips an unknown type mid-list and keeps the user module after it") {
     TempRoot temp("unknown_midlist", /*withConfig=*/true);
     const char* tmpRoot = temp.path.c_str();
@@ -263,11 +258,7 @@ TEST_CASE("FilesystemModule skips an unknown type mid-list and keeps the user mo
     mm::platform::fsSetRoot(".");
 }
 
-// A module whose CONTROL SET only exists after prepare() has done work.
-// The MoonLive bindings, whose scripted controls (`cols`, `rows`, an effect's `speed`) are declared by the script and therefore appear only once it has COMPILED, which is prepare()'s job.
-// Boot order is defineControls → load → prepareTree, so at load time those controls are in no list at all and their saved values have nowhere to land.
-// A module that declares its controls at prepare has the file's unknown keys held back and set right after the prepare, which is the deferred table; prepare() seeds the script's own defaults first.
-// Symptom on the bench: a scripted grid layout came back 16x16 however it had been set, while .config/Layouts.json held the right numbers all along.
+// A module whose control set only exists after prepare() (MoonLive scripted controls such as `cols`, `rows`): the deferred table holds the file's unknown keys and sets them right after prepare, so a layout keeps its size across a reboot.
 namespace {
 class LateSchemaModule : public mm::MoonModule {
 public:
@@ -347,7 +338,6 @@ TEST_CASE("The device's own config file holds a secret, and a document written f
     sched.setup();
 
     m->markDirty();
-    mm::FilesystemModule::noteDirty();
     fs->flush();
     std::ifstream f(std::string(root) + "/.config/SecretHolder.json");
     const std::string saved((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
@@ -366,8 +356,7 @@ TEST_CASE("The device's own config file holds a secret, and a document written f
     std::filesystem::remove_all(root);
 }
 
-// Temporary, until the release after 2026-10-08: a device updated from a build that saved flat files keeps its config.
-// The boot load reads the flat file as the document it describes, names a code-wired child as main.cpp named it, keeps a saved `$name`, and saves the result as a document.
+// Temporary, until the release after 2026-10-08: a device updated from a build that saved flat files keeps its config, as the boot load reads the flat file as a document, keeps a saved `$name` and saves the result as a document.
 TEST_CASE("A config file in the flat format older builds wrote loads at boot and is saved back as a document") {
     TempRoot temp("flat_convert_test", /*withConfig=*/true);
     const char* tmpRoot = temp.path.c_str();

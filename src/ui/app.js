@@ -77,6 +77,7 @@ const LS_TABS      = "mm_selectedTabs";   // { [containerName]: childName }: the
 const LS_EXPANDED  = "mm_expanded";       // [moduleName, …]: modules whose "controls" <details> is open
 const LS_TA_SIZE   = "mm_textareaSizes";  // { "<module>:<control>": heightPx }: user-dragged textarea heights
 const LS_CHIPS     = "mm_pickerChips";    // { [role]: [emoji, …] }: the type picker's active chips per role
+const LS_TYPES     = "mm_types";          // the device's last /api/types answer, as its text: the catalog shown while the fresh one loads
 
 // The open tab per container, persisted so a reload doesn't dump you back on the first child.
 let selectedTabs = {};
@@ -369,21 +370,29 @@ async function init() {
     });
     // A tab left open over a device that switched to MoonBase finds MoonBase answering here, and hands over to its page.
     if (await moonbaseHandoff()) return;
-    // /api/types arrived in plan-11; fetch in parallel. When it arrives, the reset-to-default buttons (whose
-    // defaults come from this payload) need to appear: but a full renderCards() rebuilds the DOM, which
-    // would blow away a control the user is mid-edit (this fires ~1 s after first paint, so that's rare but
-    // possible). Skip the re-render while an editable field is focused / a native select is open; the reset
-    // buttons then appear on the next structural render instead of interrupting the edit.
+    // The type catalog loads beside the state; loadTypes holds its re-render while the user edits a field.
     loadTypes();
 }
 
-// The type catalog, retried a few times with a growing pause: the pickers list its types and the mode filter reads it, so a lost first request is asked again rather than left until a reload. A render skipped for an edit in progress is marked pending, so the next focusout applies the filter.
+// The type catalog, stale-while-revalidate (RFC 5861): the copy this device sent last shows at once, since a board takes seconds to build a fresh one, and the fetch replaces it only when it changed.
+// The pickers list its types and the mode filter reads it, so a lost request is asked again with a growing pause rather than left until a reload. A render skipped for an edit in progress is marked pending, so the next focusout applies the filter.
+let typesShown = null;   // the catalog text on screen, which another tab's cache write leaves as it is
 function loadTypes(attempt = 0) {
-    fetch("/api/types").then(r => r.json()).then(j => {
-        availableTypes = j.types || [];
+    const show = (text) => {
+        typesShown = text;
+        let types = [];
+        try { types = JSON.parse(text).types; } catch { /* a damaged copy shows an empty list until the fetch below replaces it */ }
+        availableTypes = Array.isArray(types) ? types.filter(t => t && typeof t.name === "string") : [];   // parsing proves no shape
         if (!state) return;
         if (userIsEditing()) structuralRenderPending = true;
         else renderCards();
+    };
+    const cached = lsRead(LS_TYPES, null);
+    if (cached && typesShown === null) show(cached);
+    fetch("/api/types").then(r => r.ok ? r.text() : Promise.reject(r.status)).then(text => {
+        JSON.parse(text);   // an answer cut short throws, so it is retried and stays out of the cache
+        if (text !== cached) try { localStorage.setItem(LS_TYPES, text); } catch { /* full storage: the fresh catalog still shows this session */ }
+        if (text !== typesShown) show(text);
     }).catch(() => { if (attempt < 3) setTimeout(() => loadTypes(attempt + 1), 1000 << attempt); });
 }
 
@@ -452,23 +461,10 @@ function buildChoice(moduleName, ctrl, key, pick) {
             if (i === selectIndex(ctrl)) o.selected = true;
             el.appendChild(o);
         });
-        // Protect the dropdown while the user has it open. A native <select>
-        // popup stays open for several frames (seconds, if deliberating) while
-        // a continuously-refreshed module keeps pushing state over the WS; an
-        // unguarded `sel.value = ctrl.value` patch during that window snaps the
-        // menu back to the old option and visibly closes it: the user never
-        // gets to pick. We mark the select "open" on pointerdown (fires BEFORE
-        // the popup opens, unlike focus, which some browsers delay or skip) and
-        // clear it on change/blur; updateModuleControls skips any select marked
-        // open. pointerdown also stamps the dragTs cooldown as a belt-and-braces
-        // fallback for the post-close frames.
+        // The open popup is marked page-wide (trackOpenSelects), so updateModuleControls skips it; the press also stamps the dragTs cooldown for the frames after it closes.
         el.dataset.open = "false";
-        const markOpen = () => { el.dataset.open = "true"; dragTs[key] = Date.now(); };
-        el.addEventListener("pointerdown", markOpen);
-        el.addEventListener("focus", markOpen);
-        el.addEventListener("blur", () => { el.dataset.open = "false"; });
+        el.addEventListener("pointerdown", () => { dragTs[key] = Date.now(); });
         el.addEventListener("change", () => {
-            el.dataset.open = "false";
             // No refetch/re-render here: a control that changes the SET (a hidden-flag flip)
             // is reconciled in place by syncVisibleControls on the next WS push, so the card
             // and its expanded state are preserved.
@@ -594,12 +590,43 @@ function renderStructure() {
     preview.setTargetFps(previewTargetFps(state));
 }
 
+// A rebuild replaces a focused select, and the next arrow key would scroll the page instead of stepping it: focus moves to its successor, marked closed as a step leaves it.
+function withSelectFocus(render) {
+    const was = document.activeElement;
+    const mid = was && was.matches?.("select[data-mid]") ? was.dataset.mid : null;
+    const key = mid === null ? null : was.dataset.key;
+    render();
+    if (mid === null) return;
+    const next = [...document.querySelectorAll("select[data-mid]")].find(s => s.dataset.mid === mid && s.dataset.key === key);
+    if (!next || next === document.activeElement) return;
+    next.focus({ preventScroll: true });
+    next.dataset.open = "false";   // focusin marked it open; a step is no open popup
+}
+
 // The render a full state deferred mid-edit, once the edit has ended and the browser has settled it.
 function renderIfDeferred() {
     setTimeout(() => { if (structuralRenderPending && state && !userIsEditing()) renderStructure(); }, 0);
 }
-// An edit ends one of two ways: focus leaves a field or a select, or a text selection clears, which moves no focus.
+// A native select's popup is open from the press or focus that opens it until a pick or a focus change closes it, and a rebuild or a value patch under it snaps the menu shut: every select on the page is marked while open.
+// Capture phase, so the mark is cleared before renderIfDeferred asks whether an edit is still in progress.
+function trackOpenSelects(doc) {
+    const mark = (open) => (e) => { const s = e.target.closest?.("select"); if (s) s.dataset.open = open; };
+    doc.addEventListener("pointerdown", mark("true"), true);
+    doc.addEventListener("focusin", mark("true"), true);
+    doc.addEventListener("change", mark("false"), true);
+    doc.addEventListener("focusout", mark("false"), true);
+    // The keyboard opens a focused select's popup with Space, Enter, F4 or an arrow (macOS opens on a plain arrow, Windows steps the value and fires change, which clears the mark), and Escape closes it with the value as it was.
+    doc.addEventListener("keydown", (e) => {
+        const opens = e.key === " " || e.key === "Enter" || e.key === "F4" || e.key === "ArrowDown" || e.key === "ArrowUp";
+        if (opens) mark("true")(e);
+        else if (e.key === "Escape") mark("false")(e);
+    }, true);
+}
+trackOpenSelects(document);
+// An edit ends when focus leaves a field or a select, a pick or Escape closes a select's popup, or a text selection clears, which moves no focus.
 document.addEventListener("focusout", renderIfDeferred);
+document.addEventListener("change", (e) => { if (e.target.matches?.("select")) renderIfDeferred(); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && e.target.matches?.("select")) renderIfDeferred(); });   // Escape closes a popup with no change
 document.addEventListener("selectionchange", () => { if (structuralRenderPending) renderIfDeferred(); });
 
 // Is the user mid-interaction with the page? A full renderCards() rebuilds the DOM, so it destroys
@@ -619,7 +646,8 @@ function userIsEditing() {
     const el = document.activeElement;
     // A switch or a segment keeps focus after its press, and its press is the whole edit: counting it would hold the card the press changed on stale structure until focus moved.
     const typing = el && el.matches("input, textarea") && !el.matches('[type="checkbox"], [type="radio"]');
-    if (typing || (el && el.closest("select")) || document.querySelector('select[data-open="true"]')) return true;
+    // A select keeps focus after its pick too, so only an open popup counts: counted by focus, the pick's redraw waited until focus moved.
+    if (typing || document.querySelector('select[data-open="true"]')) return true;
     const sel = window.getSelection();
     return !!(sel && !sel.isCollapsed && sel.rangeCount > 0 && String(sel).length > 0);
 }
@@ -1135,7 +1163,10 @@ function shownChildren(mod) {
     return (mod.children || []).filter(c => typeShown(availableTypes.find(t => t.name === c.type)));
 }
 
-function renderCards() {
+// Every rebuild of the cards, so a focused select keeps its focus however the rebuild was asked for.
+function renderCards() { withSelectFocus(buildCards); }
+
+function buildCards() {
     const main = document.getElementById("main");
     if (!main || !state) return;
     renderedMode_ = uiMode();   // what these cards are being built for
@@ -4484,13 +4515,17 @@ function buildListEntries(container, rows, details, openSet, opts) {
 // The mask when a password is stored, else empty: a value the page set itself after a send is the typed text, which stays out of the placeholder.
 function passwordPlaceholder(value) { return value ? "********" : ""; }
 
-// The hold-to-peek eye beside a password input, showing what was typed only while pressed.
+// The hold-to-peek eye beside a password input, showing what was typed only while pressed; the page holds only a stored password's mask, so the eye shows once there is typed text.
 function peekButton(input) {
     const peek = document.createElement("button");
     peek.className = "peek-btn";
     peek.type = "button";
     peek.textContent = "👁";
     peek.title = "Hold to reveal";
+    const sync = () => { peek.disabled = !input.value; };
+    sync();
+    input.addEventListener("input", sync);
+    input.addEventListener("restored", sync);   // a draft put back after a rebuild, which fires no input
     const show = () => { input.type = "text"; };
     const hide = () => { input.type = "password"; };
     peek.addEventListener("mousedown", show);
@@ -5252,6 +5287,7 @@ function updateModuleControls(mod) {
                     if (!held.has(el.dataset.dragkey)) continue;
                     const wasFocused = el.dataset.dragkey === focusedKey;
                     el.value = held.get(el.dataset.dragkey);
+                    el.dispatchEvent(new Event("restored"));   // for what shows from the value, such as a password's eye; the write handler listens to input
                     if (wasFocused) el.focus();
                     if (wasFocused && typeof el.setSelectionRange === "function") {
                         const end = el.value.length;

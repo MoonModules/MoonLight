@@ -2,7 +2,6 @@
 
 #include "core/module/MoonModule.h"
 #include "core/util/InputMapping.h"          // InputAction and its runners: the target half, shared with every input service
-#include "core/system/FilesystemModule.h"    // noteDirty: schedule the debounced save on a learned bind
 
 #include <cstdint>
 #include <cstdio>
@@ -274,7 +273,6 @@ private:
             mm::formatTo(statusBuf_, sizeof(statusBuf_), "learned %s", kGamepadInputs[input]);
             setStatus(statusBuf_);
             markDirty();
-            FilesystemModule::noteDirty();
             return true;
         }
         return false;

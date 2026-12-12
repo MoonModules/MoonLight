@@ -46,7 +46,7 @@ test("a reconnect subscribes again, since the device keeps no subscription acros
 });
 
 test("the cards subscribe to the root they render, and an outline keeps the previous cards until its controls arrive", () => {
-    const render = fnSource("renderCards");
+    const render = fnSource("buildCards");
     const sub = render.indexOf("subscribe(root.name)");
     const wait = render.indexOf("!Array.isArray(root.controls)");
     const clear = render.indexOf('main.innerHTML = ""');

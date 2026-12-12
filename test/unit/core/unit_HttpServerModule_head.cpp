@@ -182,6 +182,52 @@ TEST_CASE("a device installs only from an https URL, never plain http, a file, a
     CHECK_FALSE(isHttpsUrl(""));
 }
 
+TEST_CASE("an install URL arrives as the app's {\"url\":…} body or as the bare URL, refused whole when it does not fit or cannot be a URL") {
+    using mm::http::urlFromBody;
+    using V = mm::http::BodyValue;
+    const char* url = "https://github.com/MoonModules/MoonLight/releases/download/latest/moonlight-esp32-lite-v7.1.0-dev.327.bin";
+    char out[256];
+    // Read, and what it reads as.
+    const auto reads = [&](const std::string& body, V want, const char* as = "") {
+        CHECK_MESSAGE(urlFromBody(body.c_str(), out, sizeof(out)) == want, body);
+        CHECK_MESSAGE(std::string(out) == as, body);
+    };
+    reads(url, V::Found, url);
+    reads(std::string("{\"url\":\"") + url + "\"}", V::Found, url);
+    reads(std::string("{\"url\": \"") + url + "\", \"sha256\": \"ab\"}", V::Found, url);   // Python's json.dumps spacing
+    reads("{\"url\":\"https:\\/\\/host\\/fw.bin\"}", V::Found, "https://host/fw.bin");   // an escaped slash, as some encoders write it
+    reads("{\"url\" : \"https://host/fw.bin\"}", V::Found, "https://host/fw.bin");   // JSON whitespace before the colon
+    reads("\n{\"url\":\n\"https://host/fw.bin\"}", V::Found, "https://host/fw.bin");   // and before the body and the value
+    reads("{\"meta\":{\"url\":\"https://a/x\"},\"url\":\"https://b/y\"}", V::Found, "https://b/y");   // the body's own url, not a nested one
+    // A bare URL ends at the whitespace that ends the body, a line feed or CRLF, and may start after some.
+    reads("https://host/fw.bin\n", V::Found, "https://host/fw.bin");
+    reads("https://host/fw.bin\r\n", V::Found, "https://host/fw.bin");
+    reads("  https://host/fw.bin", V::Found, "https://host/fw.bin");
+    // A body naming none, which a radio chip's install fills with its default.
+    reads("{\"last_url\":\"https://host/fw.bin\"}", V::None);
+    reads("{}", V::None);
+    reads("", V::None);
+    reads("{\"url\":\"\"}", V::None);
+    // A URL named but not one: refused whole, rather than cut short or replaced.
+    reads("https://host/my file.bin", V::Unreadable);   // whitespace inside
+    reads("{\"url\":\"https://host/my file.bin\"}", V::Unreadable);
+    reads("{\"url\":\"https://host/fw.bin", V::Unreadable);   // an unclosed string
+    reads("{\"url\":42}", V::Unreadable);   // not a string
+    reads("{\"url\":\"https://host/fw.bin\"", V::Unreadable);   // an object that does not close
+    reads("{\"url\":\"https://host/a\\q.bin\"}", V::Unreadable);   // an escape JSON lacks
+    reads("{\"url\":\"https://host/a\\u0000.bin\"}", V::Unreadable);   // an escaped NUL
+    reads("{\"url\":\"https://host/\xc3\xa9.bin\"}", V::Unreadable);   // a raw byte past ASCII
+    reads("https://host/\xc3\xa9.bin", V::Unreadable);   // bare, alike
+    reads("https://host/\x01.bin", V::Unreadable);   // a raw control byte
+    // The limit counts the decoded URL, the JSON around it apart.
+    const std::string longUrl = "https://host/" + std::string(250, 'a') + ".bin";
+    reads(longUrl, V::TooLong);
+    reads("{\"url\":\"" + longUrl + "\"}", V::TooLong);
+    const std::string fits = "https://host/" + std::string(235, 'a') + ".bin";   // 252 chars
+    reads("{\"url\":\"" + fits + "\"}", V::Found, fits.c_str());
+    reads("{\"url\":\"\\u0068" + fits.substr(1) + "\"}", V::Found, fits.c_str());   // its first letter as \u0068: a longer body, the same URL
+}
+
 TEST_CASE("a page's Origin is trusted when it names this network, an address or a local name, and refused when it names the internet") {
     using mm::http::isTrustedOrigin;
     const char* trusted[] = {

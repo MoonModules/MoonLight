@@ -139,24 +139,29 @@ public:
     /// The schema-changed hook's type, a function pointer so core needs no web-layer include.
     using SchemaChangedFn = void (*)();
     /// Install the hook that resyncs clients after a schema change.
-    static void setSchemaChangedHook(SchemaChangedFn fn) { schemaChangedHook_ = fn; }
+    static void setSchemaChangedHook(SchemaChangedFn fn) { hooks_.schemaChanged = fn; }
 
     /// The quiesce-render hook's type, the same decoupling from the light domain.
     using QuiesceRenderFn = void (*)();
     /// Install the hook that stops the render worker before a structural mutation.
-    static void setQuiesceRenderHook(QuiesceRenderFn fn) { quiesceRenderHook_ = fn; }
+    static void setQuiesceRenderHook(QuiesceRenderFn fn) { hooks_.quiesceRender = fn; }
     /// Fire the resync directly, for a change the control rebuild does not cover.
-    static void notifySchemaChanged() { if (schemaChangedHook_) schemaChangedHook_(); }
+    static void notifySchemaChanged() { if (hooks_.schemaChanged) hooks_.schemaChanged(); }
 
     /// The values-changed hook's type, the same decoupling as the schema hook.
     using ValuesChangedFn = void (*)(MoonModule*);
     /// Install the hook that pushes a module's changed values ahead of the periodic patch.
-    static void setValuesChangedHook(ValuesChangedFn fn) { valuesChangedHook_ = fn; }
+    static void setValuesChangedHook(ValuesChangedFn fn) { hooks_.valuesChanged = fn; }
     /// Send this module's changed values on the next transport tick rather than the next second, for a value someone watches move.
-    void notifyValuesChanged() { if (valuesChangedHook_) valuesChangedHook_(this); }
+    void notifyValuesChanged() { if (hooks_.valuesChanged) hooks_.valuesChanged(this); }
+
+    /// The dirty hook's type, the same decoupling from persistence, nonblocking since markDirty() runs on the render path too.
+    using DirtyFn = void (*)() MM_NONBLOCKING;
+    /// Install the hook that schedules the debounced save, which markDirty() calls.
+    static void setDirtyHook(DirtyFn fn) { hooks_.dirty = fn; }
 
     /// Stop the render worker directly, for a mutation that frees memory outside the child array.
-    static void notifyQuiesceRender() { if (quiesceRenderHook_) quiesceRenderHook_(); }
+    static void notifyQuiesceRender() { if (hooks_.quiesceRender) hooks_.quiesceRender(); }
     /// Clear this module's controls and every descendant's.
     void clearControlsRecursive();
 
@@ -208,8 +213,8 @@ public:
 
     /// Whether this module's state has been touched since the last save.
     bool dirty() const { return dirty_; }
-    /// Mark the state touched, which the persistence layer observes.
-    void markDirty() { dirty_ = true; }
+    /// Mark the state touched, which schedules the debounced save: the one call a change needs to persist.
+    void markDirty() { dirty_ = true; if (hooks_.dirty) hooks_.dirty(); }
     /// Clear the mark, once the state has been written.
     void clearDirty() { dirty_ = false; }
 
@@ -417,10 +422,14 @@ private:
     std::atomic<uint32_t> childAccumUs_{0};   ///< the children's time on this module's own thread
     std::atomic<uint32_t> accumUs_{0};   ///< a statistic, so relaxed: no other memory is ordered by it
 
-    /// The process-wide hooks the transport installs, one function pointer each, as with the persistence hook.
-    static inline SchemaChangedFn schemaChangedHook_ = nullptr;
-    static inline ValuesChangedFn valuesChangedHook_ = nullptr;
-    static inline QuiesceRenderFn quiesceRenderHook_ = nullptr;
+    /// The process-wide hooks the transport and persistence install, one function pointer each, held together as the one seam core calls out through.
+    struct Hooks {
+        SchemaChangedFn schemaChanged;
+        ValuesChangedFn valuesChanged;
+        QuiesceRenderFn quiesceRender;
+        DirtyFn dirty;
+    };
+    static inline Hooks hooks_{};   // value-initialized: every hook starts null
 };
 
 } // namespace mm

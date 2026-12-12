@@ -114,6 +114,12 @@ void rewire(Rig& r, const mm::ChannelRole* roles, uint8_t count) {
 
 }  // namespace
 
+TEST_CASE("Hub75Driver starts on RGB by name, whatever the library's order") {
+    mm::Hub75Driver driver;
+    REQUIRE(driver.defaultFixtureName() != nullptr);
+    CHECK(std::string(driver.defaultFixtureName()) == "RGB");
+}
+
 TEST_CASE("Hub75Driver on a host refuses with the cause, as on a chip without the silicon") {
     auto r = rig();
     r->driver.applyState();
@@ -151,17 +157,19 @@ TEST_CASE("Hub75Driver packs an RGB light into the panel's bit planes") {
     CHECK(paintAndShow(*r, 0, 0, 0) == -1);
 }
 
-TEST_CASE("Hub75Driver shows a wide profile's red, green and blue, wherever the profile puts them") {
-    // A 32-channel moving head, its color at 9 to 11: correcting one light writes all 32 channels, past any small fixed array.
+TEST_CASE("Hub75Driver shows a wide profile's first three channels on the panel's lines") {
+    // A 32-channel moving head, blue and red first and green at 10: correcting one light writes all 32 channels, and the panel shows the first three.
     mm::PortGuard guard;
     auto r = rig();
     r->open();
     mm::ChannelRole roles[32] = {};
-    roles[9] = mm::ChannelRole::Red;
+    roles[0] = mm::ChannelRole::Blue;
+    roles[1] = mm::ChannelRole::Red;
     roles[10] = mm::ChannelRole::Green;
-    roles[11] = mm::ChannelRole::Blue;
     rewire(*r, roles, 32);
-    CHECK(paintAndShow(*r, 0, 0, 0) == -1);
+    r->paint(0, 200, 100, 50);
+    r->driver.tick();
+    CHECK(firstDifference(onePixel(0, 0, 50, 200, 0)) == -1);
 }
 
 TEST_CASE("Hub75Driver puts a BGR panel's colors on the lines its profile names") {
@@ -190,13 +198,16 @@ TEST_CASE("Hub75Driver leaves a line dark when the profile gives it no color, wh
     CHECK(firstDifference(onePixel(0, 0, 200, 100, 0)) == -1);
 }
 
-TEST_CASE("Hub75Driver shows a white-first profile's colors, not its white") {
+TEST_CASE("Hub75Driver shows a white-first profile's first three channels, the profile passed through as set") {
     mm::PortGuard guard;
     auto r = rig();
     r->open();
     const mm::ChannelRole wrgb[4] = {mm::ChannelRole::White, mm::ChannelRole::Red, mm::ChannelRole::Green, mm::ChannelRole::Blue};
     rewire(*r, wrgb, 4);
-    CHECK(paintAndShow(*r, 0, 0, 0) == -1);
+    r->paint(0, 200, 100, 50);
+    r->driver.tick();
+    const auto want = mm::firstThree(r->driver.correction(), 200, 100, 50);
+    CHECK(firstDifference(onePixel(0, 0, want[0], want[1], want[2])) == -1);
 }
 
 TEST_CASE("Hub75Driver lights a layout with fewer lights than its box, the rest of the panel dark") {
@@ -219,7 +230,7 @@ struct Parking : mm::MoonModule {
 };
 }  // namespace
 
-TEST_CASE("Hub75Driver parks its container's worker before a wider wiring moves its scratch, and not for a brightness change") {
+TEST_CASE("Hub75Driver keeps its frame through a wider wiring, so its container's worker stays running") {
     mm::PortGuard guard;
     Parking owner;   // outlives the rig, whose driver points at it
     auto r = rig();
@@ -228,10 +239,7 @@ TEST_CASE("Hub75Driver parks its container's worker before a wider wiring moves 
     const mm::ChannelRole wrgb[4] = {mm::ChannelRole::White, mm::ChannelRole::Red, mm::ChannelRole::Green, mm::ChannelRole::Blue};
     const uint32_t before = owner.parks;
     rewire(*r, wrgb, 4);
-    CHECK(owner.parks == before + 1);
-    r->driver.onCorrectionChanged();   // the same wiring again, as a brightness change reaches it
-    CHECK(owner.parks == before + 1);
-    CHECK(paintAndShow(*r, 0, 0, 0) == -1);
+    CHECK(owner.parks == before);   // three bytes a light whatever the wiring, so the frame stays where it is
     owner.removeChild(&r->driver);
 }
 
@@ -327,22 +335,49 @@ TEST_CASE("A HUB75 driver starts on the RGB profile") {
     CHECK(std::string(drv.defaultFixtureName()) == "RGB");
 }
 
-TEST_CASE("Hub75Driver counts one row in its scan, draws no idle current, and lights only the lights its budget carries, at the limit in its lit time") {
+TEST_CASE("Hub75Driver counts one row in its scan for its duty, draws no idle current, and lights only the lights its budget carries, at the limit in its lit time") {
     mm::PortGuard guard;
+    // The default drive's load, one row in sixteen for its duty, read from a panel with no budget.
+    float load = 0;
+    {
+        auto probe = rig();
+        probe->open();
+        load = probe->driver.load();
+    }
+    REQUIRE(load > 0);
+    REQUIRE(load < 1.0f / 16);   // the duty counts: a row is lit only part of its time
+    // 512 lights at 24 mA times that load: 10 mA carries this many at a tenth of full white.
+    REQUIRE(10.0f < 512 * 24.0f * load * mm::DriverBase::kLimitFloor);   // below the floor, so the budget lights fewer lights
+    const auto lit = static_cast<mm::nrOfLightsType>(10.0f / (24.0f * load * mm::DriverBase::kLimitFloor));
+    REQUIRE(lit > 0);
+    REQUIRE(lit < 512);
     auto r = rig();
-    r->driver.setMaxCurrentForTest(60);   // 512 lights at a sixteenth of 42 mA: 60 mA carries 228 at a tenth of full white
-    r->open("228 of 512 lights lit");
-    CHECK(r->driver.load() == doctest::Approx(1.0f / 16));
+    r->driver.setMaxCurrentForTest(10);
+    r->open((std::to_string(lit) + " of 512 lights lit").c_str());
     CHECK(r->driver.idleCurrent() == 0);
-    CHECK(r->driver.litLights() == 228);
+    CHECK(r->driver.litLights() == lit);
     r->driver.rampBrightness(255);
     CHECK(r->driver.effectiveBrightness() == 25);   // the ceiling: a tenth of full brightness, rounded down, in the planes' lit time
     CHECK(r->driver.correction().briLut[255] == 255);   // the table keeps every level
 
-    r->paint(228, 200, 100, 50);   // past the budget: dark
+    r->paint(lit, 200, 100, 50);   // past the budget: dark
     r->driver.tick();
     CHECK(firstDifference(std::vector<uint8_t>(static_cast<size_t>(kWidth) * kHeight * 3, 0), 16, 6, 25) == -1);
-    r->paint(227, 200, 100, 50);   // the last light the budget carries
+    r->paint(lit - 1, 200, 100, 50);   // the last light the budget carries
     r->driver.tick();
-    CHECK(firstDifference(onePixel(3, 14, 200, 100, 50), 16, 6, 25) == -1);
+    CHECK(firstDifference(onePixel((lit - 1) % kWidth, (lit - 1) / kWidth, 200, 100, 50), 16, 6, 25) == -1);
+}
+
+TEST_CASE("a HUB75 panel's current budget counts one row in its scan for the duty the drive lights, as its status shows it") {
+    mm::PortGuard guard;
+    auto r = rig();
+    r->open();
+    const std::string status = r->driver.status() ? r->driver.status() : "";
+    const size_t at = status.find("% duty");
+    REQUIRE(at != std::string::npos);
+    const size_t from = status.rfind(' ', at) + 1;
+    const int duty = std::stoi(status.substr(from, at - from));
+    CHECK(duty > 0);
+    CHECK(duty < 100);   // a plain 6-bit drive lights about a third
+    CHECK(r->driver.load() == doctest::Approx(duty / (100.0f * 16)));
 }

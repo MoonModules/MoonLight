@@ -945,7 +945,7 @@ private:
     /// The longest image URL a device fetches, the MoonBase handoff's limit: its NVS read takes 256 bytes with the terminator.
     static constexpr size_t kMaxImageUrl = 255;
     /// Read the image URL from `body`, the release's matching radio-chip image when `coprocessorDefault` and none is named; false after answering 400.
-    bool readImageUrl(platform::TcpConnection& conn, const char* body, char (&url)[kMaxImageUrl + 2], bool coprocessorDefault);
+    bool readImageUrl(platform::TcpConnection& conn, const char* body, char (&url)[kMaxImageUrl + 1], bool coprocessorDefault);
     /// A SHA-256 written out with one character to spare and the terminator.
     static constexpr size_t kDigestText = 66;
     /// Read the image's digest from `body`, which a host checks before it installs its new program, empty when none is named; false after answering 400.

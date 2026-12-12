@@ -16,10 +16,7 @@
 #include <fstream>
 #include <string>
 
-/// Nothing is reported until the user says yes, and declining is permanent.
-///
-/// The default is Unanswered, which is the only state that shows a prompt.
-/// A device whose user never answers, or who answers Never, sends nothing at all: no report, and no record that they declined, since sending one would itself be a report.
+/// A report waits for the user's yes: consent starts off, an explicit off stays quiet, and on makes a report due.
 TEST_CASE("a report is due only after the user consents") {
     mm::MoonStatsModule stats;
     stats.setup();
@@ -36,11 +33,7 @@ TEST_CASE("a report is due only after the user consents") {
 }
 
 
-/// A device serving its own access point sends nothing.
-///
-/// `inApMode()` consults the platform rather than a cached flag, so there is no copy to go stale.
-/// The host stub answers false, so this pins the FALSE branch: with no AP, a consented device has a report due.
-/// The true branch belongs on a board, a state the host cannot enter, so the honest thing is to say so rather than write an assertion that holds either way.
+/// A device serving its own access point stays silent; `inApMode()` consults the platform, and the host stub answers false, so this pins the FALSE branch (a consented device has a report due), the true branch being a board state.
 TEST_CASE("with no access point, a consented device has a report due") {
     mm::MoonStatsModule stats;
     stats.setup();
@@ -52,9 +45,7 @@ TEST_CASE("with no access point, a consented device has a report due") {
     CHECK(stats.reportDue());
 }
 
-/// One report per version, not one per boot.
-///
-/// This is the whole trigger: after reporting, the recorded version matches the running one and nothing further is due, however many times the device restarts.
+/// One report per version, not one per boot: after reporting, the recorded version matches the running one and the next report waits for a new version, however many times the device restarts.
 TEST_CASE("a restart sends nothing once the running version has been reported") {
     mm::MoonStatsModule stats;
     stats.setup();
@@ -65,10 +56,7 @@ TEST_CASE("a restart sends nothing once the running version has been reported") 
     stats.markReported();
     CHECK_FALSE(stats.reportDue());
 
-    // A reboot is a NEW instance reading persisted state.
-    // The value travels through the CONTROL, which is the mechanism that was broken.
-    // `addReadOnly` registers a type the persistence layer skips, so reportedVersion came back empty on every boot and a consented device re-reported forever.
-    // Writing it the way a config load does is what proves the fix.
+    // A reboot is a NEW instance reading persisted state, and the value travels through the CONTROL: `addReadOnly` registers a type persistence skips, so reportedVersion came back empty every boot; write it the way a config load does.
     const mm::ControlList& ctrls = stats.controls();
     uint8_t idx = ctrls.count();
     for (uint8_t i = 0; i < ctrls.count(); i++)
@@ -127,9 +115,7 @@ TEST_CASE("no installation id is produced without consent") {
     CHECK(std::string(id).size() == mm::kInstallationIdChars);
 }
 
-/// An upgrade sends exactly one report: the version changes under an install that already reported, one report becomes due, and the next boot is quiet again.
-///
-/// This is the sequence a real device lives through and the one nothing else covers: the other cases start from a fresh install, where the version never moves.
+/// An upgrade sends exactly one report: the version changes under an install that already reported, one report becomes due, and the next boot is quiet again, a sequence beyond the fresh-install cases.
 TEST_CASE("an upgrade sends one report, and the boot after it sends none") {
     mm::MoonStatsModule stats;
     stats.setup();
@@ -155,13 +141,9 @@ TEST_CASE("an upgrade sends one report, and the boot after it sends none") {
     for (int i = 0; i < 3; i++) CHECK_FALSE(stats.reportDue());
 }
 
-/// Declining stays declined, including across an upgrade.
-///
-/// The four-option consent (unanswered / yes / not now / never) collapsed to a checkbox.
-/// Both ways of saying no meant nothing is sent, and telling them apart cost a persisted version and a branch in setup().
-/// What remains is the contract that matters: off sends nothing, and a firmware change does not quietly turn it back on.
+/// Declining stays declined, including across an upgrade: the four-option consent collapsed to a checkbox, so off stays silent and a firmware change leaves it off.
 TEST_CASE("declining survives a reboot and an upgrade") {
-    // A REAL round trip through the control: calling setup() again reloads nothing, so a case that reused one instance could only have failed if setup() itself flipped the bool. The value has to travel the way a config load moves it, or the case proves nothing about a reboot.
+    // A REAL round trip through the control: calling setup() again keeps the values in memory, so the value travels the way a config load moves it, which is what makes the case prove a reboot.
     mm::MoonStatsModule declined;
     declined.setup();
     declined.defineControls();
@@ -191,9 +173,7 @@ TEST_CASE("declining survives a reboot and an upgrade") {
     CHECK_FALSE(rebooted.reportDue());
 }
 
-/// Consent withdrawn after reporting stops the next one.
-///
-/// A user who says yes, upgrades, then changes their mind must not have that upgrade reported.
+/// Consent withdrawn after reporting stops the next one: a user who says yes, upgrades, then changes their mind must not have that upgrade reported.
 TEST_CASE("withdrawing consent stops a report that would otherwise be due") {
     mm::MoonStatsModule stats;
     stats.setup();
@@ -212,13 +192,7 @@ TEST_CASE("withdrawing consent stops a report that would otherwise be due") {
     CHECK(std::string(id).empty());         // and no id exists to send
 }
 
-/// Toggling consent off and on again reports nothing new.
-///
-/// Yes, then Never, then Yes is a user changing their mind, not a new installation, so the second Yes must not produce a second report.
-/// The version bookkeeping is what enforces it.
-/// Consent gates whether a report may be sent, and the recorded version decides whether one is DUE, so re-granting consent cannot re-arm a report that already went.
-///
-/// Without this, one installation could inflate the totals by toggling a dropdown.
+/// Toggling consent off and on again keeps the device quiet: consent gates whether a report may be sent, and the recorded version decides whether one is DUE, so re-granting cannot re-arm a report that already went.
 TEST_CASE("saying yes, then no, then yes again sends only the first report") {
     mm::MoonStatsModule stats;
     stats.setup();
@@ -241,14 +215,7 @@ TEST_CASE("saying yes, then no, then yes again sends only the first report") {
 }
 
 
-/// Reporting SCHEDULES the save, it does not merely mark the module dirty.
-///
-/// `markDirty()` flags the module; only `FilesystemModule::noteDirty()` sets the pending flag that `FilesystemModule::tick1s` needs before it flushes.
-/// Nothing on the report path called it, and the gap hid behind ordinary use.
-/// On a first INSTALL the consent write leaves a 2 s debounce pending, so `reportedVersion` rode along with that flush and looked saved.
-/// On an UPGRADE boot consent is already on and no control is written, so the new version stayed in RAM and the next reboot reported the same upgrade again, which is the one case the feature exists for.
-///
-/// Pinned through the FILE, because the flag is private and the file is what a reboot reads.
+/// Reporting schedules the save that records it through `markDirty()` alone, which sets the pending flag `tick1s` needs; an upgrade boot writes no control, so a flag-less mark lost the version on reboot. Pinned through the FILE.
 TEST_CASE("a report schedules the save that records it") {
     const std::string tmpRoot = mm::systemTempDir() + "/mm_stats_save_" + std::to_string(mm::platform::millis());
     std::filesystem::remove_all(tmpRoot);
@@ -269,12 +236,13 @@ TEST_CASE("a report schedules the save that records it") {
 
         stats->setConsent(true);
         REQUIRE(stats->reportDue());
+        fs->flush();   // the consent's own save lands first, so the save below is the report's alone
 
         // What sendReport() does once the POST is handed off. No control is written here, which is exactly the upgrade-boot shape.
         stats->markReported();
         CHECK_FALSE(stats->reportDue());
 
-        // Past the debounce, so the pending save lands. Without noteDirty() the flag is never set and this tick returns before flushing.
+        // Past the debounce, so the pending save lands; a mark that left the pending flag unset would return from this tick before flushing.
         mm::platform::setTestNowMs(mm::platform::millis() + 5000);
         fs->tick1s();
         mm::platform::setTestNowMs(0);
@@ -299,11 +267,7 @@ TEST_CASE("a report schedules the save that records it") {
 }
 
 
-/// The explanation lives on the module's status slot, and follows the answer.
-///
-/// The privacy policy states rules and points at the device for the detail, so this line is the disclosure.
-/// It must be there while the setting is off, and gone once it is on.
-/// An earlier shape hand-rolled an element in the UI, which put the text somewhere the module could not keep true.
+/// The explanation lives on the module's status slot and follows the answer: it is the privacy disclosure, present while the setting is off and gone once it is on.
 TEST_CASE("the consent explanation is a status that follows the answer") {
     mm::MoonStatsModule stats;
     stats.setup();
@@ -322,8 +286,7 @@ TEST_CASE("the consent explanation is a status that follows the answer") {
     REQUIRE(stats.status() != nullptr);    // and it comes back if they change their mind
 }
 
-/// On a board without HTTPS the report waits in MoonCloud's outbox for the open page, and counts as sent only once the page has delivered it.
-/// So a reboot before any page opens sends it again rather than losing it.
+/// On a board lacking HTTPS the report waits in MoonCloud's outbox for the open page and counts as sent only once the page has delivered it, so a reboot before any page opens sends it again.
 TEST_CASE("a report handed to the page counts as sent only once the page delivers it") {
     mm::Scheduler scheduler;
     auto* cloud = new mm::MoonCloudModule(mm::MoonCloudModule::Route::Page);   // the relay a board without HTTPS gets

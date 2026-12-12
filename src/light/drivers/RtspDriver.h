@@ -1,9 +1,7 @@
 #pragma once
 #include "core/util/format.h"   // formatTo: nonblocking formatting into a fixed buffer
 #include "core/module/Control.h"
-#include "core/util/ScratchBuffer.h"
-#include "light/drivers/DriverBase.h"
-#include "light/drivers/LayoutPicture.h"   // which light each pixel shows
+#include "light/drivers/ScreenDriverBase.h"   // the shared picture, staging and screen defaults
 #include "light/util/RtpH264.h"
 #include "light/util/RtspSession.h"
 #include "platform/platform_clock.h"   // millis
@@ -46,24 +44,10 @@ namespace mm {
 /// **The newest viewer wins.** A player that vanishes without TEARDOWN leaves a silent socket, since TCP reports a peer's absence only to a write it stops acknowledging. Waiting on that would strand the stream, so a new request outranks it.
 ///
 /// **Transport.** A player asking for interleaved TCP is refused by code, since this server speaks UDP only.
-class RtspDriver : public DriverBase {
+class RtspDriver : public ScreenDriverBase {
 public:
-    /// A stream is pictures on the network, so its card carries no current budget.
-    bool limitsCurrent() const override { return false; }
     /// A destroyed driver releases the encoder, since nothing else can: a claim outliving its owner would refuse every later driver.
     ~RtspDriver() override { platform::encoderRelease(this); }
-
-    /// The catalog tag this driver carries.
-    static constexpr const char* kTags = "🖥️";
-
-    /// Bind the frame buffer to this module, so its memory is accounted for.
-    RtspDriver() : rgb_(*this), picture_(*this) {}
-
-    /// The catalog tags shown on this driver's card.
-    const char* tags() const override { return kTags; }
-
-    /// Point the driver at the shared source buffer.
-    void setSourceBuffer(Buffer* buf) override { sourceBuffer_ = buf; }
 
     /// Bind the frame rate, the scale, and the address a player is pointed at.
     void defineDriverControls() override {
@@ -95,7 +79,6 @@ public:
             setStatus("out of memory for the video frame", Severity::Error);
             return;
         }
-        if (!sizeLightScratch()) return;   // its status names the shortage
 
         platform::EncoderConfig cfg{};
         cfg.width       = static_cast<uint16_t>(width_);
@@ -258,9 +241,9 @@ private:
 
         // Each light where the layout puts it, as a scale x scale block that replication keeps pixel-exact; a pixel no light reaches is black.
         uint8_t* dst = rgb_.data();
-        const bool ordered = rgbOrdered();
+        const bool straight = straightToPixel();
         picture_.draw(src, srcCh, static_cast<nrOfLightsType>(have), scale_, dst,
-                      [&](const uint8_t* s, uint8_t* rgb) MM_NONBLOCKING { correctToRgb(s, srcCh, rgb, ordered); });
+                      [&](const uint8_t* s, uint8_t* rgb) MM_NONBLOCKING { correctToPixel(s, srcCh, rgb, straight); });
         platform::encoderWrite(dst, frameBytes);
     }
 
@@ -335,10 +318,6 @@ public:
     uint8_t scale = 0;
 
 private:
-    Buffer*  sourceBuffer_ = nullptr;
-    ScratchBuffer<uint8_t> rgb_;
-    LayoutPicture          picture_;   ///< which light each pixel shows
-
     platform::TcpServer     control_;
     platform::TcpConnection client_;
     platform::UdpSocket     rtpOut_;

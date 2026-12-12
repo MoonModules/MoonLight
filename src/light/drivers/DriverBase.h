@@ -121,7 +121,7 @@ public:
     virtual bool limitsCurrent() const { return drivesLights(); }
     /// Whether the budget applies: a driver that limits current, on a fixture that draws from that supply rather than a DMX head's own.
     bool budgetsCurrent() const;
-    /// The share of its lights lit at once at full white: 1 for a strip, while a HUB75 panel lights one row in its scan.
+    /// The share of its lights lit at once at full white: 1 for a strip, while a HUB75 panel lights one row in its scan for its duty.
     virtual float load() const { return 1.0f; }
     /// One light's draw while black, in mA, which the budget pays before any light: an addressable LED draws about 1 mA dark.
     virtual uint16_t idleCurrent() const { return 1; }
@@ -192,41 +192,26 @@ protected:
     /// The status of a driver that stays idle because a sibling holds its block.
     static constexpr const char* kBlockInUse = "peripheral already in use by another driver: pick a different one";
 
-    /// One light of a wiring wider than RGB, for correctToRgb, sized off the hot path by sizeLightScratch.
-    ScratchBuffer<uint8_t> lightScratch_{*this};
-    /// The status while one light of the wiring has no scratch to correct through.
-    static constexpr const char* kNoLightMemory = "not enough memory for one light of this fixture";
-    /// Whether the wiring is wider than RGB and the scratch for one light of it is missing or too small.
-    bool lightScratchShort() const MM_NONBLOCKING {
-        return correction_.outChannels > 3 && lightScratch_.bytes() < correction_.outChannels;
-    }
-    /// Size lightScratch_ to the wiring, saying so in the status when memory runs out; true when an RGB wiring needs none or the light fits.
-    bool sizeLightScratch();
-
-    /// Whether the wiring is plain RGB in the frame's own order, so a light corrects straight into an RGB frame; asked once per frame.
-    bool rgbOrdered() const MM_NONBLOCKING {
+    /// Whether the profile writes exactly a pixel's three bytes, red, green and blue in any order, so a light corrects straight into its pixel; asked once per frame.
+    bool straightToPixel() const MM_NONBLOCKING {
         const Correction& c = correction_;
-        return c.outChannels == 3 && c.offRed == 0 && c.offGreen == 1 && c.offBlue == 2;
+        return c.outChannels == 3 && c.offRed != Correction::kAbsent && c.offGreen != Correction::kAbsent && c.offBlue != Correction::kAbsent;
     }
 
-    /// Correct one light for an RGB-only wire: straight into `rgb` when `ordered`, else each color read at its profile offset, 0 for a missing role; a wider wiring corrects through lightScratch_, or passes the colors through while it is missing.
-    void correctToRgb(const uint8_t* src, uint8_t srcCh, uint8_t* rgb, bool ordered) MM_NONBLOCKING {
-        if (ordered) { correction_.apply(src, rgb, srcCh); return; }
-        const uint8_t outCh = correction_.outChannels;
-        uint8_t three[3] = {};   // a wiring of up to three channels, so a two-channel profile is corrected too
-        uint8_t* light = outCh <= 3 ? three : lightScratch_.count() >= outCh ? &lightScratch_[0] : nullptr;
-        if (!light) { rgb[0] = src[0]; rgb[1] = src[1]; rgb[2] = src[2]; return; }
+    /// Correct one light onto a 3-byte pixel, the profile passed through as set: straight in when `straight`, else through a stack light whose first three channels go out, 0 where the profile writes none.
+    void correctToPixel(const uint8_t* src, uint8_t srcCh, uint8_t* px, bool straight) MM_NONBLOCKING {
+        if (straight) { correction_.apply(src, px, srcCh); return; }
+        uint8_t light[256];   // the widest light any profile lays out, outChannels being a byte
+        std::memset(light, 0, std::max<size_t>(correction_.outChannels, 3));   // a channel the profile leaves out stays dark, a profile narrower than a pixel included
         correction_.apply(src, light, srcCh);
-        rgb[0] = correction_.offRed != Correction::kAbsent ? light[correction_.offRed] : 0;
-        rgb[1] = correction_.offGreen != Correction::kAbsent ? light[correction_.offGreen] : 0;
-        rgb[2] = correction_.offBlue != Correction::kAbsent ? light[correction_.offBlue] : 0;
+        px[0] = light[0]; px[1] = light[1]; px[2] = light[2];
     }
 
-    /// The same for `n` lights into a tight RGB frame at `dst`.
-    void correctFrameToRgb(const uint8_t* src, uint8_t srcCh, uint8_t* dst, nrOfLightsType n) MM_NONBLOCKING {
-        const bool ordered = rgbOrdered();
+    /// The same for `n` lights into a tight 3-byte frame at `dst`.
+    void correctFrameToPixels(const uint8_t* src, uint8_t srcCh, uint8_t* dst, nrOfLightsType n) MM_NONBLOCKING {
+        const bool straight = straightToPixel();
         for (nrOfLightsType i = 0; i < n; i++)
-            correctToRgb(src + static_cast<size_t>(i) * srcCh, srcCh, dst + static_cast<size_t>(i) * 3, ordered);
+            correctToPixel(src + static_cast<size_t>(i) * srcCh, srcCh, dst + static_cast<size_t>(i) * 3, straight);
     }
 
     /// The correction scratch; the size differs per driver, so the caller passes the byte count, and the module's release frees it.
@@ -313,8 +298,10 @@ protected:
     /// The supply's rating less the board's own draw, in mA, per output; 0 for no limit.
     int32_t maxCurrent_ = 2000;
     /// One light at full white in mA; higher acts sooner.
-    /// @guide A WS2812 measures 42 mA, under the datasheet's 3 × 20 mA; lower it for small LEDs such as 2020s.
+    /// @guide 42 mA for a WS2812, less for small LEDs, 24 for a panel pixel. Measure with the limit off: (white − black) × scan ÷ lights, ÷ duty on HUB75.
     uint16_t lightCurrent_ = 42;
+    /// A HUB75 pixel's draw while its row is lit, measured on a 64x64 1/32-scan indoor panel: 1.04 A at full white, 33% duty.
+    static constexpr uint16_t kPanelLightCurrent = 24;
     /// The share of full white the limit allows, in percent, shown on the card.
     int8_t maxWhite_ = 100;
 

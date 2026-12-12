@@ -16,7 +16,6 @@
 #include "core/module/MoonModule.h"
 #include "core/system/MoonCloudModule.h"
 #include "core/module/Control.h"
-#include "core/system/FilesystemModule.h"   // noteDirty(): scheduling the save, not just marking it
 #include "core/util/JsonSink.h"
 #include "core/module/Scheduler.h"
 #include "core/util/build_info.h"
@@ -302,9 +301,7 @@ public:
     /// Record that a report was sent, on hand-off rather than on success.
     void markReported() {
         std::snprintf(reportedVersion_, sizeof(reportedVersion_), "%s", runningVersion_);
-        // Marking alone does not schedule a save, and the pair is what a control write does.
         markDirty();
-        FilesystemModule::noteDirty();
     }
 
     /// Record the user's answer, the same way a control write does.

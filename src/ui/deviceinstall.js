@@ -182,7 +182,7 @@ async function fileToMoonBase(job) {
     }
 }
 
-// Hand MoonBase the URL as the whole plain-text body of its /api/firmware/url, where the app takes JSON; MoonBase restarts into the app on success.
+// Hand MoonBase the bare URL as the body of its /api/firmware/url, the one shape every MoonBase reads, an older one on a board included, where a current one reads the app's {"url":…} too; MoonBase restarts into the app on success.
 function toMoonBase({ base, source }) {
     return fetch(`${base}/api/firmware/url`, { method: "POST", body: source.url });
 }

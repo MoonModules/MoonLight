@@ -7,9 +7,11 @@
 /// ## Why a scraper, and why it is shared
 ///
 /// MoonBase has no room for a JSON parser, so it scrapes a handful of keys it knows the application writes.
-/// The file's shape, the module's state document, is a contract between two images built from one tree, so the scraper lives here once.
-/// MoonBase includes it, and `unit_MoonBaseContract` runs it against the file the application writes.
+///
+/// The file's shape, the module's state document, is a contract between two images built from one tree, so the scraper lives here once: MoonBase includes it, and `unit_MoonBaseContract` runs it against the file the application writes.
+///
 /// `findKey` matches a whole key anywhere, the first one in the file; a child's key is read among that child's own members, the child found by its `type`.
+///
 /// Until the release after 2026-10-08 it also reads the flat format older builds wrote (`"0.key":` beside `"0.type":`), since MoonBase can boot before the app has converted the file.
 ///
 /// Depends on nothing but the standard C headers and `hex.h`, which is what lets the small image include it.
@@ -43,9 +45,24 @@ inline const char* stringEnd(const char* p) {
     return nullptr;
 }
 
+/// Whether `c` is JSON whitespace (RFC 8259): space, tab, line feed or carriage return.
+inline bool isJsonSpace(char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r'; }
+
+/// Past the JSON whitespace at `p`.
+inline const char* skipJsonSpace(const char* p) {
+    while (isJsonSpace(*p)) p++;
+    return p;
+}
+
+/// Past the colon that follows a member name's closing quote `e`, JSON whitespace allowed before it, or null where no colon follows.
+inline const char* afterColon(const char* e) {
+    const char* c = skipJsonSpace(e + 1);
+    return *c == ':' ? c + 1 : nullptr;
+}
+
 /// Whether the string from `p` to its closing quote `e` is `key` used as a member name.
 inline bool isKey(const char* p, const char* e, const char* key, size_t kl) {
-    return static_cast<size_t>(e - p - 1) == kl && std::strncmp(p + 1, key, kl) == 0 && e[1] == ':';
+    return static_cast<size_t>(e - p - 1) == kl && std::strncmp(p + 1, key, kl) == 0 && afterColon(e);
 }
 
 /// Track the nesting `c` opens or closes; false when it closes the object the walk started in.
@@ -66,22 +83,20 @@ inline const char* memberValue(const char* from, const char* key) {
         }
         const char* e = stringEnd(p);
         if (!e) return nullptr;
-        if (depth == 0 && isKey(p, e, key, kl)) return e + 2;
+        if (depth == 0 && isKey(p, e, key, kl)) return afterColon(e);
         p = e;
     }
     return nullptr;
 }
 
-/// Decode the escape after a backslash at `p`, advancing it; false for a code point past ASCII or a malformed `\u`.
+/// Decode the escape after a backslash at `p`, advancing it; false for an escape JSON lacks (RFC 8259), a code point past ASCII or a malformed `\u`.
 inline bool decodeEscape(const char*& p, char& c) {
     // The app's escapes, as JsonUtil reads them; `\u00XX` carries a control byte, and a code point past ASCII is refused, visible as a failed join.
+    static constexpr char kEscape[] = "\"\\/bfnrt";   // RFC 8259's short escapes, and what each stands for
+    static constexpr char kMeans[] = "\"\\/\b\f\n\r\t";
     const char e = *p++;
-    if (e == 'n') { c = '\n'; return true; }
-    if (e == 'r') { c = '\r'; return true; }
-    if (e == 't') { c = '\t'; return true; }
-    if (e == 'b') { c = '\b'; return true; }
-    if (e == 'f') { c = '\f'; return true; }
-    if (e != 'u') { c = e; return true; }   // \" \\ \/ decode to the char itself
+    if (const char* at = e ? std::strchr(kEscape, e) : nullptr) { c = kMeans[at - kEscape]; return true; }
+    if (e != 'u') return false;   // `\q` is no JSON, and dropping its backslash would change the text
     unsigned v = 0;
     for (int k = 0; k < 4; k++, p++) {
         const int d = hexDigit(*p);

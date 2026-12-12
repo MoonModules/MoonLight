@@ -100,22 +100,12 @@ std::unique_ptr<WiredDriver> runningWiredDriver() {
     return w;
 }
 
-// Wire `d` for a light of 32 channels under a heap that refuses the scratch for one light, which the status says.
-void wideWiringShort(mm::Hub75Driver& d) {
-    const mm::WideProfile wide;
-    mm::RefuseAbove refuse(16);   // the 32-byte scratch is refused
-    d.correctionForTest().rebuild(255, wide.roles, 32);
-    d.onCorrectionChanged();
-}
-
 // Give `d` a gain, which asks for tables, under a heap that refuses them, which the status says.
 void gainsShort(mm::Hub75Driver& d) {
     d.correctionForTest().gainGreen = 128;
     mm::RefuseAbove refuse(512);   // the gained tables, four rows of 256 bytes, are refused
     d.rebuildCorrection(255);
 }
-
-const char* const kNoLightText = "not enough memory for one light of this fixture";
 
 const char* const kPinNames[] = {"r1", "g1", "b1", "r2", "g2", "b2", "a", "b", "c", "d", "e", "clk", "lat", "oe"};
 
@@ -523,56 +513,6 @@ TEST_CASE("Hub75Driver releases the panel's peripheral when it stops, and when t
     CHECK(d.hwBlock() == mm::LedHwBlock::None);
 }
 
-TEST_CASE("Hub75Driver releases the panel's peripheral when the memory for one light of a wider wiring runs out") {
-    // The correction buffer is kept from the first prepare, so the refusal reaches only the light scratch, which platform::alloc serves.
-    mm::PortGuard guard;
-    auto w = std::make_unique<WiredDriver>();
-    mm::Hub75Driver& d = w->driver;
-    const mm::ChannelRole rgbw[4] = {mm::ChannelRole::Red, mm::ChannelRole::Green, mm::ChannelRole::Blue, mm::ChannelRole::White};
-    d.correctionForTest().rebuild(255, rgbw, 4);   // four channels a light, so a scratch of four bytes
-    const uint32_t before = mm::platform::hub75TestPort().deinits;
-    {
-        mm::RefuseAbove refuse(3);
-        d.prepare();
-    }
-    CHECK(d.severity() == mm::MoonModule::Severity::Error);
-    CHECK(std::string(d.status()) == "not enough memory for one light of this fixture");
-    CHECK(mm::platform::hub75TestFrame(nullptr) == nullptr);   // no frame reaches the port
-    CHECK(d.hwBlock() == mm::LedHwBlock::None);
-    CHECK(mm::platform::hub75TestPort().deinits == before + 2);   // the reinit's stop, then the close after the refusal
-}
-
-TEST_CASE("Hub75Driver keeps a light-memory shortage on its status through the one-second tick, and shows the panel's status once the shortage ends") {
-    mm::PortGuard guard;
-    auto w = runningWiredDriver();
-    mm::Hub75Driver& d = w->driver;
-    wideWiringShort(d);
-    CHECK(d.severity() == mm::MoonModule::Severity::Error);
-    CHECK(std::string(d.status()) == kNoLightText);
-    d.tick1s();
-    CHECK(d.severity() == mm::MoonModule::Severity::Error);
-    CHECK(std::string(d.status()) == kNoLightText);
-
-    mm::rebuildFromPreset(d.correctionForTest(), 255, mm::PresetOrder::RGB);   // an RGB wiring, which corrects straight into the frame
-    d.onCorrectionChanged();
-    CHECK(d.severity() == mm::MoonModule::Severity::Status);
-    CHECK(std::string(d.status()) == kHealthyStatus);
-}
-
-TEST_CASE("Hub75Driver retries the light scratch at the same width once memory is back, and shows the panel's status") {
-    mm::PortGuard guard;
-    auto w = runningWiredDriver();
-    mm::Hub75Driver& d = w->driver;
-    wideWiringShort(d);
-    REQUIRE(std::string(d.status()) == kNoLightText);
-    const mm::WideProfile wide;
-    d.correctionForTest().rebuild(255, wide.roles, 32);   // the same 32 channels, with the memory back
-    d.onCorrectionChanged();
-    CHECK(d.severity() == mm::MoonModule::Severity::Status);
-    CHECK(std::string(d.status()) == kHealthyStatus);
-    CHECK(d.dynamicBytes() == 16u * 32u * 3u + 32u);
-}
-
 TEST_CASE("Hub75Driver keeps the gain-memory warning on its status through a prepare and the one-second tick, and shows the panel's status once the gains fit") {
     mm::PortGuard guard;
     auto w = runningWiredDriver();
@@ -615,21 +555,7 @@ TEST_CASE("Hub75Driver shows the output's warning over the gain warning, and the
     CHECK(std::string(d.status()) == "counting");
 }
 
-TEST_CASE("Hub75Driver keeps the missing light scratch's error over the output's warning, and over the output's status after it ends") {
-    auto w = std::make_unique<CountedDriver>();
-    mm::Hub75Driver& d = w->driver;
-    d.prepare();
-    wideWiringShort(d);
-    w->out.warn = "the output is stalled";
-    d.tick1s();
-    CHECK(d.severity() == mm::MoonModule::Severity::Error);
-    CHECK(std::string(d.status()) == kNoLightText);
-    w->out.warn = nullptr;
-    d.tick1s();
-    CHECK(std::string(d.status()) == kNoLightText);
-}
-
-TEST_CASE("Hub75Driver's memory readout is the frame and the light scratch while it runs, and 0 after a release, for a wiring of 32 channels") {
+TEST_CASE("Hub75Driver's memory readout is its frame of three bytes a light while it runs, for a wiring of 32 channels too, and 0 after a release") {
     mm::PortGuard guard;
     auto w = runningWiredDriver();
     mm::Hub75Driver& d = w->driver;
@@ -637,9 +563,9 @@ TEST_CASE("Hub75Driver's memory readout is the frame and the light scratch while
     const mm::WideProfile wide;
     d.correctionForTest().rebuild(255, wide.roles, 32);
     d.onCorrectionChanged();
-    CHECK(d.dynamicBytes() == 16u * 32u * 3u + 32u);   // the frame and one 32-channel light
-    d.prepare();   // a prepare keeps the scratch and the readout
-    CHECK(d.dynamicBytes() == 16u * 32u * 3u + 32u);
+    CHECK(d.dynamicBytes() == 16u * 32u * 3u);   // a wider light corrects on the stack, its first three channels into the frame
+    d.prepare();
+    CHECK(d.dynamicBytes() == 16u * 32u * 3u);
     d.release();
     CHECK(d.dynamicBytes() == 0);
 }

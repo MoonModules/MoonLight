@@ -1,9 +1,7 @@
 #pragma once
 #include "core/util/format.h"   // formatTo: nonblocking formatting into a fixed buffer
 #include "core/module/Control.h"
-#include "core/util/ScratchBuffer.h"
-#include "light/drivers/DriverBase.h"
-#include "light/drivers/LayoutPicture.h"   // which light each pixel shows
+#include "light/drivers/ScreenDriverBase.h"   // the shared picture, staging and screen defaults
 #include "platform/platform_clock.h"   // millis
 #include "platform/platform_fs.h"   // fsMkdir, fsRootPath, fsList
 #include "platform/platform_video.h"   // encoderRelease, encoderWrite, encoderRunning
@@ -43,26 +41,13 @@ namespace mm {
 /// **Frame pacing.** A fixed schedule, not a last-sent timestamp: millisecond truncation and re-basing on arrival let one late tick shift it, and the drift ends in the player re-buffering.
 ///
 /// **Segments.** On the host they live in the transient `/.hls/` directory, served at `/hls/` and excluded from config backups.
-class HlsDriver : public DriverBase {
+class HlsDriver : public ScreenDriverBase {
 public:
-    /// A stream is pictures on the network, so its card carries no current budget.
-    bool limitsCurrent() const override { return false; }
     /// A destroyed driver releases the encoder, since nothing else can: a claim outliving its owner would refuse every later driver.
     ~HlsDriver() override { platform::encoderRelease(this); }
 
-    /// The catalog tag this driver carries.
-    static constexpr const char* kTags = "🖥️";
     /// Where the encoder's segments are written, under the filesystem mount and served at /hls/, the same literal the file server uses.
     static constexpr const char* kSegmentDir = "/.hls";
-
-    /// Bind the frame buffer to this module, so its memory is accounted for.
-    HlsDriver() : rgb_(*this), picture_(*this) {}
-
-    /// The catalog tags shown on this driver's card.
-    const char* tags() const override { return kTags; }
-
-    /// Point the driver at the shared source buffer.
-    void setSourceBuffer(Buffer* buf) override { sourceBuffer_ = buf; }
 
     /// Bind the frame rate, the scale, and the encoder choice where there is one.
     void defineDriverControls() override {
@@ -118,7 +103,6 @@ public:
             setStatus("out of memory for the video frame", Severity::Error);
             return;
         }
-        if (!sizeLightScratch()) return;   // its status names the shortage
 
         // Only where the encoder writes segments to disk rather than keeping them in RAM.
         if constexpr (platform::hasFsSegments) {
@@ -189,9 +173,9 @@ public:
 
         // Each light where the layout puts it, corrected as the wall is, one conversion per light in scale x scale blocks; a pixel no light reaches is black.
         uint8_t* dst = &rgb_[0];
-        const bool ordered = rgbOrdered();
+        const bool straight = straightToPixel();
         picture_.draw(src, srcCh, static_cast<nrOfLightsType>(have), scale_, dst,
-                      [&](const uint8_t* s, uint8_t* rgb) MM_NONBLOCKING { correctToRgb(s, srcCh, rgb, ordered); });
+                      [&](const uint8_t* s, uint8_t* rgb) MM_NONBLOCKING { correctToPixel(s, srcCh, rgb, straight); });
 
         // Non-blocking: a full pipe drops the frame, and a dead process schedules a restart.
         const int wrote = platform::encoderWrite(dst, frameBytes);
@@ -339,7 +323,6 @@ private:
         }
     }
 
-    Buffer*        sourceBuffer_ = nullptr;
     lengthType     srcWidth_  = 0;   ///< the wall
     lengthType     srcHeight_ = 0;
     lengthType     width_  = 0;      ///< the encoded frame: the wall times scale_
@@ -359,8 +342,6 @@ private:
     std::atomic<uint32_t> warmupUntilMs_{0};
     std::atomic<uint32_t> droppedFrames_{0};
     uint32_t       lastReportedDrops_ = 0; ///< tick1s-only
-    ScratchBuffer<uint8_t> rgb_;          ///< tight RGB staging, sized in prepare()
-    LayoutPicture          picture_;      ///< which light each pixel shows
     char           urlBuf_[64]{};
     char           statusBuf_[112]{};
 };

@@ -4,6 +4,7 @@
 /// A device group carries its members' shared controls: a slot's change goes out as what it drives, by name, value and stamp, the newer stamp winning on every member; a value the group set is not sent on; a look is fetched from its maker once per stamp; only what an effects preset may set applies; a full table keeps the newest values.
 
 #include "doctest.h"
+#include "dirty_hook.h"   // DirtyHookGuard
 #include "core/module/Scheduler.h"
 #include "core/services/OscPacket.h"
 #include "core/system/ControlModule.h"
@@ -321,7 +322,7 @@ TEST_CASE("a member takes a pushed look from its chunk, applies it once whole an
     static int notes = 0;
     notes = 0;
     Member m;
-    m.scheduler.setNoteDirtyHook([] { notes++; });
+    mm::DirtyHookGuard hook([]() MM_NONBLOCKING { notes++; });
     {
         RecordingSync sync(*m.devices);
         sync.tick(*m.devices, m.saved, sizeof(m.saved));
@@ -338,7 +339,6 @@ TEST_CASE("a member takes a pushed look from its chunk, applies it once whole an
         CHECK(m.lamp->speed == 1);
         sync.close();
     }
-    m.scheduler.setNoteDirtyHook(nullptr);
 }
 
 TEST_CASE("a large look whose middle chunk is lost is asked for, and applied once it arrives") {

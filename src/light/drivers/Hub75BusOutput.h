@@ -148,6 +148,8 @@ public:
 
     /// The scan rate the bus opened at.
     uint8_t scan() const override { return geo_.scanRate ? geo_.scanRate : 1; }
+    /// The duty the drive lights, as its status shows it; 100 before a frame has a geometry.
+    uint8_t dutyPercent() const override { const uint8_t d = geo_.dutyPercent(); return d ? d : 100; }
     /// The derived panel chain's total pixels, one light per pixel.
     size_t lights() const MM_NONBLOCKING override {
         return static_cast<size_t>(geo_.width) * geo_.height;
