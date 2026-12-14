@@ -257,7 +257,7 @@ _RULE_LABELS = {
     "@xref": "unresolved @xref",
     "no image": "cards with no image",
     "image is": "wrong image format",
-    "one control": "cards listing one control",
+    "one control": "over-wide control lines",
     _RESTATES_RULE: "controls restating a default or range",
     _GUIDE_REPEATS_RULE: "control guides repeating their line",
     _HELP_SIZE_RULE: "app help over its word caps",

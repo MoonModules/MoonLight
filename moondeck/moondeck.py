@@ -64,6 +64,7 @@ BUILD_PAGES = {
     "/api/history-report": ("build/history.md", "run the History Report button first."),
     "/api/tempo-view": ("build/tempo/view.md", "a run of bench_tempo.py makes it."),
     "/api/notes-view": ("build/notes/view.md", "a run of bench_notes.py makes it."),
+    "/api/moonmodel": ("build/moonmodel/index.html", "run the MoonModel button first."),
 }
 ASSETS_DIR = ROOT / "docs" / "assets"
 STATE_FILE = SCRIPTS_DIR / "moondeck.json"
@@ -1392,6 +1393,9 @@ code {{ background: transparent; color: #c0c0c0; padding: 0; }}
         md_path = ROOT / relpath
         if not md_path.exists():
             self.send_error(404, f"{relpath} not found: {missing}")
+            return
+        if md_path.suffix == ".html":   # a page the script renders itself, as MoonModel's view is
+            self._send_file(md_path, "text/html; charset=utf-8")
             return
         self._serve_markdown_as_html(md_path, "")
 

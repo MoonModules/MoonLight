@@ -1,0 +1,32 @@
+# The metamodel of MoonLight's metadata: the kinds of item the repository holds, where each is declared, and what each needs before it
+# counts as covered. moonmodel/moonmodel.py reads it and builds the graph; the textbook is requirements tracing (OpenFastTrace):
+# an item is declared where it lives, a link is declared at the item it leaves, and one tracer reads both.
+#
+# A link is one tag in a comment, the same in every language: `// @covers <id>` in C++ and JavaScript, `# @covers <id>` in Python
+# and YAML. The item it leaves is the comment's place: its file, line, and the kind its path below gives.
+
+kinds:
+  rule:
+    title: Rule
+    # A section of an architecture page that closes with a `Needs:` line, naming the kinds that must cover it. Its id is
+    # rule:<page>#<heading anchor>, the anchor the docs build gives the heading.
+    pages: docs/explanation/architecture/*.md
+  module:
+    title: Module
+    # A registered type (src/module_types.cpp), its help from help.json and its functions from the module map. Read-only in v8, a proof
+    # of concept: its tests come from their `@module` and `@also` tags until v9 moves them onto `@covers`.
+  check:
+    title: Check
+    paths: [moondeck/check/]
+  test:
+    title: Test
+    paths: [test/]
+
+# The mechanisms the model replaces, each deleted in the commit that moves its links onto the model (Strangler Fig, Fowler).
+# The trace lists the ones still present with their lines, so a half-done move shows; the model is finished when this list is empty.
+legacy:
+  - {file: moondeck/check/check_specs.py, stage: modules}
+  - {file: moondeck/docs/gen_moonwalk.py, functions: [page_exists, anchors_of, link_error, declared_options, _run_lines, run_errors, unverified], stage: processes}
+  - {file: moondeck/docs/gen_tests.py, functions: [step_tests, unknown_steps, gaps, write_steps], stage: tests}
+  - {file: moondeck/check/check_docgen.py, functions: [_slugify_heading], stage: modules}
+  - {file: moondeck/docs/mkdocs_hooks.py, functions: [_slug], stage: modules}

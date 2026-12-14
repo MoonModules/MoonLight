@@ -657,6 +657,7 @@ private:
         PageProbe& p = probe_;
         if (p.state == 0) {
             if (p.receiver == 0 && ++probeTick_ < kProbeEverySec) return;
+            if (p.receiver == 0) parseAdded();   // each round reads the list again: a bare number gets this device's /24 once it has one
             probeTick_ = 0;
             p.ticks = 0;
             p.state = p.conn.connectStart(addedReceivers_[p.receiver].ip, WledPacket::kDefaultHttpPort) ? 1 : 0;

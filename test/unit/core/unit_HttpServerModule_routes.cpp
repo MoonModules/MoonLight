@@ -196,8 +196,10 @@ TEST_CASE("the firmware URL route takes the bare URL as MoonBase does, and names
     const struct { std::string body; const char* why; } cases[] = {
         {"http://192.168.1.10/fw.bin", "url must start with https://"},   // bare, read: refused only for its scheme
         {"{}", "url required"},
-        {"https://host/my file.bin", "url unreadable"},
+        {"https://host/my file.bin", "url unreadable: JSON {url} or a bare URL"},   // the refusal names the two forms it reads
         {"{\"url\":\"https://host/\xc3\xa9.bin\"}", "url unreadable"},
+        {"{\"url\":\"https://host/fw.bin\"", "url unreadable"},   // an object never closed
+        {"{\"url\":\"https://host/\\q.bin\"}", "url unreadable"},   // an escape JSON does not have
         {"https://host/" + std::string(250, 'a') + ".bin", "url too long"},   // 1 past the 255 the MoonBase handoff takes
     };
     for (const auto& c : cases) {

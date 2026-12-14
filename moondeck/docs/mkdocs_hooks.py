@@ -59,7 +59,7 @@ def _repo_url(path: str) -> str:
     return f"{base}/{path}"
 
 # Repo top-level dirs/files a doc may link into but the site doesn't host.
-_OUT_OF_DOCS = ("src/", "moondeck/", "test/", "esp32/", "mooninstaller/", "moonwalk/", "moonlive/",
+_OUT_OF_DOCS = ("src/", "moondeck/", "test/", "esp32/", "mooninstaller/", "moonwalk/", "moonlive/", "moonmodel/",
                 ".github/", "CLAUDE.md", "README.md", "LICENSE", "library.json", "CMakeLists.txt",
                 ".clang-tidy", ".clangd")
 

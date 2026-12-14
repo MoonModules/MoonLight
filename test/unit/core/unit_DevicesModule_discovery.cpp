@@ -390,6 +390,19 @@ TEST_CASE("DevicesModule: an added address that is not a Tasmota is listed as ge
     CHECK(std::strstr(dev.status() ? dev.status() : "", "IP addresses only") != nullptr);
 }
 
+// A saved list of bare numbers is read at boot, before the device has an address; the next probe round reads it again on the joined /24.
+TEST_CASE("DevicesModule: an added bare number read before the device joins is probed on its /24 from the next round") {
+    DevicesModule dev;
+    std::snprintf(dev.addedIps, sizeof(dev.addedIps), "60");
+    dev.onControlChanged("addedIps");   // no address yet: 0.0.0.60 waits
+    const uint8_t self[4] = {10, 10, 10, 5};
+    platform::setTestEthIPv4(self);
+    dev.stepProbeForTest();   // the round's start reads the list on 10.10.10.0/24
+    dev.injectPageForTest("HTTP/1.1 200 OK\r\nServer: lighttpd/1.4\r\n\r\n<html><body>router</body></html>", 64);
+    platform::setTestEthIPv4(nullptr);
+    CHECK(std::strstr(rowFor(dev, "10.10.10.60").c_str(), "\"type\":\"generic\"") != nullptr);
+}
+
 // A typed address may never answer: the probe leaves it after its wait, closing its socket, and moves on, never holding the tick.
 TEST_CASE("DevicesModule: a silent added address is left after the probe's wait, its socket closed, and the next one asked") {
     DevicesModule dev;

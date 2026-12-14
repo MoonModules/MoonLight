@@ -5,6 +5,8 @@
 #include <cstdlib>  // std::strtol
 #include <cstring>  // std::memcpy
 
+#include "platform/platform_net.h"   // localIPv4: a leading bare number continues this device's own /24
+
 namespace mm {
 
 /// One human-typed text control turned into the receivers a service sends to: addresses, names, or both.
@@ -21,11 +23,12 @@ namespace mm {
 /// |---------|---------------|
 /// | `192.168.1.60-70` | a range over the last octet alone, giving `.60` through `.70` |
 /// | `192.168.1.60,61,62,65` | after one full dotted quad, a bare number is the next receiver on the same `/24` |
+/// | `60,61,62,65` or `60-70` | before any full quad, a bare number is a receiver on this device's own `/24` |
 /// | `192.168.1.60, 10.0.0.5` | explicit full quads, across any subnets |
 /// | `panel-01.local, panel-02.lan` | names, resolved in the background: `.local` by mDNS, anything else by DNS |
 /// | `Stage` | a device group's name: each of its members at its current address, this device left out |
 ///
-/// An entry with a letter in it is a name, and anything else must parse as numbers, so a mistyped address is refused rather than taken for a name.
+/// An entry with a letter in it is a name, and anything else must parse as numbers, so a mistyped address is refused rather than taken for a name. A bare number read before the device has an address has none either, and waits as an unresolved name does; the list is parsed again on every resolve, so it gets one once the device joins.
 ///
 /// ## Parsed, then resolved
 ///
@@ -59,8 +62,8 @@ inline void receiverName(const char* text, const Receiver& r, char* out) {
 }
 
 namespace detail {
-/// Parse one quad, or a bare last-octet shorthand continuing `prev`, advancing `p` past the token.
-inline bool parseOneIp(const char*& p, const uint8_t prev[4], bool havePrev, uint8_t out[4]) {
+/// Parse one quad, or a bare last-octet shorthand continuing `prev`'s /24, advancing `p` past the token.
+inline bool parseOneIp(const char*& p, const uint8_t prev[4], uint8_t out[4]) {
     long o[4];
     char* end = nullptr;
     o[0] = std::strtol(p, &end, 10);
@@ -77,11 +80,11 @@ inline bool parseOneIp(const char*& p, const uint8_t prev[4], bool havePrev, uin
     }
     if (n == 4) {                       // a full dotted quad
         for (uint8_t i = 0; i < 4; i++) out[i] = static_cast<uint8_t>(o[i]);
-    } else if (n == 1 && havePrev) {    // a bare receiver number → same /24 as the previous address
+    } else if (n == 1) {                // a bare receiver number → same /24 as the previous address
         std::memcpy(out, prev, 3);
         out[3] = static_cast<uint8_t>(o[0]);
     } else {
-        return false;                   // a bare number with no previous address to extend
+        return false;                   // two or three octets are malformed
     }
     p = q;
     return true;
@@ -108,8 +111,8 @@ inline const char* parseReceiverList(const char* s, Receiver* out, uint8_t maxRe
     while (*p == ' ') p++;
     if (!*p) return nullptr;            // blank → no receivers, caller idles
 
-    uint8_t prev[4] = {};
-    bool havePrev = false;
+    uint8_t prev[4];
+    platform::localIPv4(prev);          // the /24 a leading bare number is on, the syntaxes above
 
     while (true) {
         if (detail::entryIsName(p)) {
@@ -125,7 +128,7 @@ inline const char* parseReceiverList(const char* s, Receiver* out, uint8_t maxRe
             nOut++;
         } else {
             uint8_t ip[4];
-            if (!detail::parseOneIp(p, prev, havePrev, ip)) return "invalid receiver list";
+            if (!detail::parseOneIp(p, prev, ip)) return "invalid receiver list";
             while (*p == ' ') p++;
             uint8_t last = ip[3];
             if (*p == '-') {                // a RANGE: expand low..high over the last octet
@@ -141,12 +144,13 @@ inline const char* parseReceiverList(const char* s, Receiver* out, uint8_t maxRe
             for (int o = ip[3]; o <= last; o++) {
                 if (nOut >= maxReceivers) return "too many receivers";
                 out[nOut] = Receiver{};
-                std::memcpy(out[nOut].ip, ip, 3);
-                out[nOut].ip[3] = static_cast<uint8_t>(o);
+                if (ip[0] | ip[1] | ip[2]) {   // a bare number before the device has an address keeps 0.0.0.0, waiting
+                    std::memcpy(out[nOut].ip, ip, 3);
+                    out[nOut].ip[3] = static_cast<uint8_t>(o);
+                }
                 nOut++;
             }
             std::memcpy(prev, ip, 4);
-            havePrev = true;
         }
 
         while (*p == ' ') p++;

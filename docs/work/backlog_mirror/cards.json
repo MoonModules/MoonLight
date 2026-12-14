@@ -260,6 +260,16 @@
   "number": null
  },
  {
+  "title": "Free-heap regression at 128x128 on the classic without PSRAM",
+  "area": "Core",
+  "module": "",
+  "kind": "Bug",
+  "status": "Backlog",
+  "process": "",
+  "card": "https://github.com/users/MoonModules/projects/5?pane=issue&itemId=341000829",
+  "number": null
+ },
+ {
   "title": "Generic control and state topics over MQTT: the automation escape hatch",
   "area": "Core",
   "module": "MqttModule",
@@ -430,6 +440,16 @@
   "number": null
  },
  {
+  "title": "Remove the old firmware-name table once no device runs an old name",
+  "area": "Core",
+  "module": "",
+  "kind": "Restructure",
+  "status": "Backlog",
+  "process": "",
+  "card": "https://github.com/users/MoonModules/projects/5?pane=issue&itemId=341000665",
+  "number": null
+ },
+ {
   "title": "Renames migrate on the first page load after an update, within a two-release window",
   "area": "Core",
   "module": "",
@@ -507,6 +527,16 @@
   "status": "Backlog",
   "process": "",
   "card": "https://github.com/users/MoonModules/projects/5?pane=issue&itemId=287076214",
+  "number": null
+ },
+ {
+  "title": "Wall time by SNTP, its server from DHCP (2026-12-13)",
+  "area": "Core",
+  "module": "",
+  "kind": "Feature",
+  "status": "Backlog",
+  "process": "",
+  "card": "https://github.com/users/MoonModules/projects/5?pane=issue&itemId=340036041",
   "number": null
  },
  {
@@ -1730,6 +1760,16 @@
   "number": null
  },
  {
+  "title": "Host device models in deviceModels.json",
+  "area": "Platform",
+  "module": "",
+  "kind": "Feature",
+  "status": "Backlog",
+  "process": "",
+  "card": "https://github.com/users/MoonModules/projects/5?pane=issue&itemId=341000781",
+  "number": null
+ },
+ {
   "title": "LED output from a Raspberry Pi's own pins (robwomp, 2026-10-11)",
   "area": "Platform",
   "module": "",
@@ -2557,6 +2597,16 @@
   "status": "Backlog",
   "process": "",
   "card": "https://github.com/users/MoonModules/projects/5?pane=issue&itemId=287131545",
+  "number": null
+ },
+ {
+  "title": "A peer on an old firmware name offered its successor in the install picker",
+  "area": "UI",
+  "module": "",
+  "kind": "Feature",
+  "status": "Backlog",
+  "process": "",
+  "card": "https://github.com/users/MoonModules/projects/5?pane=issue&itemId=341000722",
   "number": null
  },
  {

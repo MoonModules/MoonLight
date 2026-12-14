@@ -541,3 +541,11 @@ Every sync today travels over UDP/IP (discovery, the fleet clock, shared control
 **By the book.** WLED is sketching an ESP-NOW sync of its own (WLED Discord, 2026-12-11: about 15 KB of flash, devices moving in and out of WiFi range, groups by hashed name, relays). MoonLight already speaks WLED's UDP sync and audio formats; adopt its ESP-NOW format once it settles, so MoonLight boards join WLED's ESP-NOW groups.
 
 **Open.** The WiFi channel: ESP-NOW shares the station's channel, and moving between channels ("sidestepping") is the delicate part. Flash on the `-lite` firmwares. Multi-hop relays come later, as their own card.
+
+### Host device models in deviceModels.json
+
+Kind: Feature · [Card](https://github.com/users/MoonModules/projects/5?pane=issue&itemId=341000781)
+
+Raspberry Pi 5 and 4, NanoPi, and a generic macOS, Windows, Linux, Android and Docker, each with its platform's firmware, its install page and the `state` its hardware fixes (a Pi 5 with a HUB75 bonnet bringing the PIO driver's pins). The Device models page then groups by platform, the installer shows what it can flash, and a host's `deviceModel` is a catalog name, MoonWalk's `walkChoices` reading the platform from the entry instead of parsing a `macos-arm64` string.
+
+From the backlog of the finished plan "One firmware per chip and PSRAM mode" (2026-11-21), returned to the Project on 2026-12-14.

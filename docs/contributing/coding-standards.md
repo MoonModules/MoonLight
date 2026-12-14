@@ -178,6 +178,10 @@ A "default" that is one specific board's values is bespoke masquerading as stand
 
 - **All Python through `uv run`**, never bare `python3`: it is not on PATH on Windows, and the macOS launcher pops a Store prompt. uv owns the project venv ([MoonDeck.md](../moondeck/MoonDeck.md)). One exception: ESP-IDF builds use IDF's own bundled Python, which IDF manages itself.
 
+### Data files
+
+- **Who writes a data file and who reads it decide its format**: written by hand and read only by tooling, YAML, so it carries comments and paragraphs (MoonWalk, the OpenAPI spec); generated, or read by the firmware or a browser, JSON, which both parse natively (help.json, the scenarios, the installer's lists). A file a tool dictates keeps that tool's format. A file with a schema has it in JSON Schema, whichever format it is in.
+
 ### Compiler warnings
 
 All targets build warnings-as-errors: `-Wall -Wextra -Werror` on Clang and GCC (macOS, Linux, ESP32), `/W4 /WX` on clang-cl (Windows), which reads them as the same base set, gated by compiler in `CMakeLists.txt`. The five tier-zero warnings and the nonblocking check are added on Clang and GCC alone. No warning is "harmless": fix it, or silence it explicitly with a `-Wno-…` justified in code.

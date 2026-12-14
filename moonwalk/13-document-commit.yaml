@@ -230,7 +230,7 @@ processes:
         ci: true
         cores: all
         say: Run the Python tests.
-        given: [{ changed: [moondeck/**, moonlive/**, moonwalk/**, test/python/**, "docs/moonmodules/**/*.md"] }]
+        given: [{ changed: [moondeck/**, moonlive/**, moonmodel/**, moonwalk/**, test/python/**, "docs/moonmodules/**/*.md"] }]
         when: { run: { script: moondeck/test/test_tooling.py, args: "--python" } }
       - id: firmwares
         ci: true

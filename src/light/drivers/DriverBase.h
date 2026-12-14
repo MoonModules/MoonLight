@@ -27,6 +27,17 @@ namespace mm {
 /// @technical
 ///
 /// **Interface here, bodies in `DriverBase.cpp`.** About 48 drivers include this base, so its bodies with real logic live in the `.cpp` and an edit there rebuilds one object; the brightness and color-order helpers each driver calls per frame stay here (coding-standards.md, File shape).
+///
+/// ## The current limit
+///
+/// A supply sized below a strip's full white browns the board out, a USB-powered HUB75 panel at a low `minRefresh` draws more than its port gives, and an Art-Net receiver often has no limiter of its own, so the output caps itself.
+///
+/// - **Per driver**, since a budget belongs to the supply that feeds one output. Network outputs and panel cards start at 0, no budget, as their receivers and panels take their own supply; a board sold with a bigger supply sets `maxCurrent` in its device model's `state`.
+/// - **From the settings alone**: the budget, the light count, a light's current and a panel's drive. It is computed when one of them changes and holds steady through a show, and assuming full white keeps it on the safe side, at the price of dimming dim content more than it needs.
+/// - **A brightness ceiling**: up to what the budget carries, the slider acts as with no budget, then brightness holds, so an effect keeps its contrast.
+/// - **Idle current first**: an addressable LED draws about 1 mA while black, which the budget pays before any light.
+/// - **A floor, then fewer lights**: the cap stops at 10% of full white, about 25 levels in an 8-bit table, and a smaller budget lights the first lights in wire order and names the count.
+/// - **HUB75 by its scan and duty**: one row in its scan is lit, for the share of time its drive measured, so a pixel counts 24 mA times duty ÷ scan.
 class DriverBase : public MoonModule {
 public:
     /// This module's role, which is what the container filters its children by.
@@ -125,7 +136,7 @@ public:
     virtual float load() const { return 1.0f; }
     /// One light's draw while black, in mA, which the budget pays before any light: an addressable LED draws about 1 mA dark.
     virtual uint16_t idleCurrent() const { return 1; }
-    /// Recompute the current limit for `lights`, the count the driver's prepare resolved, from the budget and the light's current: settings rather than a per-frame estimate, so the brightness table carries the ceiling and every frame holds it alike.
+    /// Recompute the current limit for `lights`, the count prepare resolved, from the settings rather than a per-frame estimate, so the brightness table carries the ceiling (@xref{the-current-limit}).
     void applyCurrentLimit(nrOfLightsType lights);
     /// How many lights of the window are lit: every one unless the budget carries fewer at the floor; a driver sends black past it.
     nrOfLightsType litLights() const MM_NONBLOCKING { return litLights_; }
@@ -298,7 +309,7 @@ protected:
     /// The supply's rating less the board's own draw, in mA, per output; 0 for no limit.
     int32_t maxCurrent_ = 2000;
     /// One light at full white in mA; higher acts sooner.
-    /// @guide 42 mA for a WS2812, less for small LEDs, 24 for a panel pixel. Measure with the limit off: (white − black) × scan ÷ lights, ÷ duty on HUB75.
+    /// @guide 42 mA for a WS2812, 24 for a panel pixel, more for COB. Measure with the limit off: (white − black) × scan ÷ lights, ÷ duty on HUB75.
     uint16_t lightCurrent_ = 42;
     /// A HUB75 pixel's draw while its row is lit, measured on a 64x64 1/32-scan indoor panel: 1.04 A at full white, 33% duty.
     static constexpr uint16_t kPanelLightCurrent = 24;

@@ -959,7 +959,7 @@ void serveOne(int sock) {
             // Same 255-byte contract the app's route enforces (platform.h): refusing beats truncating into a URL that fails later as a misleading download error.
             const char* why = cut                                       ? "error: the body ended before its Content-Length"
                             : contentLen > room                         ? "error: the request does not fit, headers and body (url max 255)"
-                            : got == mm::http::BodyValue::Unreadable   ? "error: url unreadable: printable ASCII with no spaces"
+                            : got == mm::http::BodyValue::Unreadable   ? "error: url unreadable: JSON {url} or a bare URL, printable ASCII with no spaces"
                                                                         : "error: url too long (max 255)";
             sendResponse(sock, "400 Bad Request", "text/plain", why);
         } else {

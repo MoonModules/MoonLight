@@ -4,6 +4,7 @@
 
 #include "doctest.h"
 #include "core/util/ReceiverList.h"
+#include "platform/platform_net.h"   // setTestEthIPv4: this device's own address
 
 #include <string>
 
@@ -35,6 +36,18 @@ TEST_CASE("a receiver list of bare receiver numbers continues the same subnet") 
     CHECK(n == 4);
     CHECK(is(receivers[0], 192, 168, 1, 60));
     CHECK(is(receivers[3], 192, 168, 1, 65));
+}
+
+TEST_CASE("a receiver list's leading bare numbers are on this device's own subnet") {
+    mm::Receiver receivers[32];
+    uint8_t n = 0;
+    const uint8_t self[4] = {10, 10, 10, 5};
+    mm::platform::setTestEthIPv4(self);
+    REQUIRE(mm::parseReceiverList("60,61,70-72", receivers, 32, n) == nullptr);
+    CHECK(n == 5);
+    CHECK(is(receivers[0], 10, 10, 10, 60));
+    CHECK(is(receivers[4], 10, 10, 10, 72));
+    mm::platform::setTestEthIPv4(nullptr);
 }
 
 TEST_CASE("a receiver list's full quads may switch subnet, and ranges and lists mix") {
@@ -79,7 +92,7 @@ TEST_CASE("a malformed receiver list is refused, never guessed at") {
     CHECK(mm::parseReceiverList("192.168.1.60,,61", receivers, 32, n) != nullptr); // empty entry
     CHECK(mm::parseReceiverList("192.168.1.60-", receivers, 32, n) != nullptr);    // range with no end
     CHECK(mm::parseReceiverList("192.168.1.70-60", receivers, 32, n) != nullptr);  // backwards range
-    CHECK(mm::parseReceiverList("60,61", receivers, 32, n) != nullptr);            // bare number, no subnet yet
+    CHECK(mm::parseReceiverList("192.168", receivers, 32, n) != nullptr);          // two octets are malformed
     CHECK(mm::parseReceiverList("panel 01", receivers, 32, n) != nullptr);         // a space inside a name
     CHECK(mm::parseReceiverList("-panel.local", receivers, 32, n) != nullptr);     // a name cannot start with a dash
 }

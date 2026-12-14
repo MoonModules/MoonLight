@@ -15,6 +15,7 @@
 #include <chrono>
 #include <thread>
 
+// @covers rule:moonmodule#hot-path-discipline
 // prepare sizes the correction-applied buffer to source-count × out-channels. The size matches what tick() needs on its first send. Calling tick() after prepare must not reallocate, pin the data pointer + shape.
 TEST_CASE("NetworkSendDriver sizes corrected_ in prepare, not in tick") {
     mm::Buffer source;

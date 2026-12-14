@@ -103,6 +103,8 @@ Each MoonModule has two documentation surfaces under `docs/moonmodules/`. An end
 
 This is what makes the pin map truthful. A freed pin is genuinely reusable, because releasing it is one primitive in core rather than bookkeeping each module has to remember.
 
+Needs: check, test
+
 ## Controls
 
 Every MoonModule exposes **[controls](../../../src/core/module/Control.h)**: runtime-configurable parameters visible in the web UI. A grid layout exposes width, height, depth. An ArtNet driver exposes destination IP and universe. A fire effect exposes speed, cooling, sparking.
@@ -213,3 +215,5 @@ The render loop (`Scheduler::tick` and everything it calls: every effect, modifi
 **Data over objects.** The hot path is designed around plain contiguous data: flat buffers one stage writes and the next stage reads, no per-element objects, no virtual calls per light. The module tree is the one deliberate class hierarchy, because uniform polymorphism is what lets the UI render any module generically, see [Web UI](mooncore.md#web-ui). Off the hot path a proven adapter interface is fine, such as `ListSource`, the textbook data-source shape behind UITableView and Qt's `QAbstractItemModel`.
 
 **The sub-hot path is a hot path too.** `tick20ms()` and `tick1s()` run inline on the render thread between two frames, so any code on a timer is on the hot path the moment it fires. A heavy periodic step shows as a stutter at that tick's cadence, a 1 Hz hitch for `tick1s`. Periodic work is therefore *cheap per firing* (bounded, no O(tree) serialize of unchanging data), *amortized* across ticks (drain a chunk per tick, like the preview/state resumable sender), or *gated on a real change signal* so the common case is near-zero. Never re-serialize data that doesn't change: the canonical example is the WS control `optionSets`, emitted once per list and referenced by `optionsRef` rather than re-inlined every `tick1s` (which would be a ~20 KB/s serialize spike on the render thread). The KPI tick timing is the guard; a spike at a tick's cadence is the tell.
+
+Needs: check, test

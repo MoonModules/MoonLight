@@ -289,12 +289,36 @@
       "script": "report/history_report.py"
     },
     {
+      "id": "module_map",
+      "tab": "repo",
+      "group": "check",
+      "label": "Module Map",
+      "help": "module_map",
+      "script": "report/module_map.py"
+    },
+    {
+      "id": "moonmodel",
+      "tab": "repo",
+      "group": "check",
+      "label": "MoonModel",
+      "help": "moonmodel",
+      "script": "../moonmodel/moonmodel.py"
+    },
+    {
       "id": "project_mirror",
       "tab": "repo",
       "group": "check",
       "label": "Project Mirror",
       "help": "project_mirror",
       "script": "report/project_mirror.py"
+    },
+    {
+      "id": "plan_index",
+      "tab": "repo",
+      "group": "check",
+      "label": "Plan Index",
+      "help": "plan_index",
+      "script": "report/plan_index.py"
     },
     {
       "id": "install_playwright",

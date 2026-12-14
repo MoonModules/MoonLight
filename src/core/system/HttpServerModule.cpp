@@ -740,7 +740,7 @@ void HttpServerModule::sendResponse(platform::TcpConnection& conn, int status, c
 }
 
 void HttpServerModule::sendError(platform::TcpConnection& conn, int status, const char* why) {
-    char msg[96];   // the longest reason, the OTA status, is 63 characters
+    char msg[96];   // the longest reason, the unreadable URL's, is 72 characters
     std::snprintf(msg, sizeof(msg), "{\"error\":\"%s\"}", why);
     sendResponse(conn, status, "application/json", msg);
 }
@@ -2113,7 +2113,7 @@ bool HttpServerModule::readImageUrl(platform::TcpConnection& conn, const char* b
     const http::BodyValue got = http::urlFromBody(body, url, sizeof(url));
     if (got == http::BodyValue::None && coprocessorDefault) matchingCoprocessorUrl(url, sizeof(url));
     const char* why = got == http::BodyValue::TooLong      ? "url too long (max 255)"
-                      : got == http::BodyValue::Unreadable ? "url unreadable: printable ASCII with no spaces"
+                      : got == http::BodyValue::Unreadable ? "url unreadable: JSON {url} or a bare URL, printable ASCII with no spaces"
                       : url[0] == 0                        ? "url required"
                       : !http::isHttpsUrl(url)             ? "url must start with https://"
                                                            : nullptr;

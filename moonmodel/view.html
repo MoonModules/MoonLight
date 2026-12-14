@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<!-- MoonModel's view: moonmodel.py inlines the graph where GRAPH stands and writes build/moonmodel/index.html, which MoonDeck's MoonModel card
+     opens in its View pane. One page, no dependencies: a list of the items, the selected item's links drawn as a graph, and what the
+     trace found: uncovered rules, broken links and the old mechanisms the model replaces that are still present. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>MoonModel</title>
+<style>
+  :root { --bg:#fff; --fg:#1d1d1f; --muted:#6e6e73; --line:#d2d2d7; --card:#f5f5f7; --ok:#2e9e5b; --bad:#d63b3b; --rule:#7c5cff; --check:#d98e04; --test:#1f8fd6; --module:#16a5a5; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#1c1c1e; --fg:#f2f2f7; --muted:#a1a1a6; --line:#3a3a3c; --card:#2c2c2e; } }
+  * { box-sizing:border-box; }
+  body { margin:0; font:14px/1.4 -apple-system, system-ui, sans-serif; background:var(--bg); color:var(--fg); }
+  header { display:flex; gap:10px; align-items:center; flex-wrap:wrap; padding:10px 14px; border-bottom:1px solid var(--line); }
+  header h1 { font-size:16px; margin:0 8px 0 0; }
+  .chip { padding:3px 9px; border-radius:12px; background:var(--card); }
+  .chip.ok { color:var(--ok); } .chip.bad { color:var(--bad); }
+  .wrap { display:grid; grid-template-columns:300px 1fr; height:calc(100vh - 50px); }
+  aside { border-right:1px solid var(--line); overflow:auto; padding:8px; }
+  aside input { width:100%; padding:6px 8px; border:1px solid var(--line); border-radius:6px; background:var(--bg); color:var(--fg); }
+  aside h3 { font-size:12px; text-transform:uppercase; color:var(--muted); margin:12px 4px 4px; }
+  .row { display:flex; gap:6px; align-items:center; padding:4px 6px; border-radius:6px; cursor:pointer; }
+  .row:hover { background:var(--card); } .row.sel { background:var(--card); outline:1px solid var(--line); }
+  .dot { width:9px; height:9px; border-radius:50%; flex:none; }
+  main { overflow:auto; padding:12px 16px; }
+  svg { width:100%; height:300px; background:var(--card); border-radius:10px; }
+  svg text { fill:var(--fg); font-size:12px; } svg .node { cursor:pointer; } svg .node rect { stroke:var(--line); }
+  table { border-collapse:collapse; margin:8px 0 16px; } td, th { text-align:left; padding:3px 10px 3px 0; vertical-align:top; }
+  th { color:var(--muted); font-weight:normal; } h2 { font-size:15px; margin:18px 0 4px; }
+  a { color:var(--test); } .bad { color:var(--bad); } .ok { color:var(--ok); } .muted { color:var(--muted); }
+  .pill { display:inline-block; padding:1px 8px; margin:2px 4px 2px 0; border-radius:10px; background:var(--card); cursor:pointer; }
+  .pill.fn { cursor:default; font-family:ui-monospace, monospace; font-size:12px; } .pill.hot { color:var(--bad); }
+  .help { max-width:820px; } .help p { margin:4px 0 8px; } code { font-family:ui-monospace, monospace; font-size:12px; background:var(--card); padding:0 3px; border-radius:3px; }
+  details { margin:2px 0; } summary { cursor:pointer; } .cases { margin:2px 0 6px 18px; font-size:13px; }
+  aside h3 { cursor:pointer; } aside h3 .n { float:right; font-weight:normal; }
+  .bar { height:10px; background:var(--card); border-radius:5px; overflow:hidden; width:320px; } .bar > div { height:100%; background:var(--ok); }
+</style>
+</head>
+<body>
+<header id="summary"><h1>MoonModel</h1></header>
+<div class="wrap">
+  <aside><input id="filter" placeholder="Filter items"><div id="list"></div></aside>
+  <main>
+    <svg id="graph"></svg>
+    <div id="detail"></div>
+    <h2>Broken links</h2><div id="broken"></div>
+    <h2>Old mechanisms the model replaces</h2><div id="legacy"></div>
+  </main>
+</div>
+<script>
+const G = /*GRAPH*/null;
+const COLOR = { rule: "var(--rule)", module: "var(--module)", check: "var(--check)", test: "var(--test)" };
+const byId = Object.fromEntries(G.items.map(i => [i.id, i]));
+const uncovered = Object.fromEntries(G.uncovered.map(u => [u.id, u]));
+const linksInto = id => G.links.filter(l => l.to === id);
+const linksOut = id => G.links.filter(l => l.from === id);
+const into = id => linksInto(id).map(l => byId[l.from]);
+const outOf = id => linksOut(id).map(l => byId[l.to]).filter(Boolean);
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+// The help's own markdown, its inline marks only: code, bold and links, a link only to the web or this server.
+const md = s => esc(s).replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+  .replace(/\[([^\]]+)\]\(((?:https?:\/\/|\/|#)[^)\s]*)\)/g, (_, a, h) => `<a href="${h}" target="_blank">${a}</a>`);
+// A block of help text: paragraphs, and a paragraph of `|` rows as a table, its separator row dropped.
+const mdBlock = s => String(s ?? "").split("\n\n").map(p => p.trim().startsWith("|")
+  ? "<table>" + p.trim().split("\n").filter(r => !/^\|[\s:|-]+\|$/.test(r.trim())).map(r =>
+      "<tr>" + r.trim().replace(/^\||\|$/g, "").split("|").map(c => `<td>${md(c.trim())}</td>`).join("") + "</tr>").join("") + "</table>"
+  : `<p>${md(p)}</p>`).join("");
+const testsOf = id => linksInto(id).filter(l => byId[l.from] && byId[l.from].kind === "test").sort((a, b) => (b.primary === true) - (a.primary === true)).map(l => byId[l.from]);
+const status = i => i.kind === "rule" ? (uncovered[i.id] ? "var(--bad)" : "var(--ok)")
+  : i.kind === "module" ? (testsOf(i.id).length ? "var(--ok)" : "var(--bad)") : "var(--muted)";
+const vscode = (file, line) => `vscode://file/${esc(G.root)}/${esc(file)}${line ? ":" + line : ""}`;
+const where = i => i.kind === "rule"
+  ? `<a href="/api/docs/${esc(i.file.replace(/^docs\//, ""))}#${esc(i.id.split("#")[1])}">${esc(i.file)}</a>`
+  : `<a href="${vscode(i.file, i.line)}">${esc(i.file)}${i.line > 1 ? ":" + i.line : ""}</a>`;
+const pill = i => `<span class="pill" data-id="${esc(i.id)}" style="border-left:3px solid ${COLOR[i.kind]}">${esc(i.title)}</span>`;
+const byTitle = (a, b) => a.title.localeCompare(b.title);
+const closed = new Set(["test"]);   // the long groups start folded
+let selected = (G.items.filter(i => i.kind === "module").sort(byTitle)[0] || G.items[0] || {}).id;
+
+function summary() {
+  const rules = G.items.filter(i => i.kind === "rule"), mods = G.items.filter(i => i.kind === "module"), old = G.legacy.filter(l => l.present);
+  const untested = mods.filter(m => !testsOf(m.id).length).length;
+  const chips = [
+    [`${mods.length} modules, ${G.items.filter(i => i.kind === "test").length} tests, ${G.links.length} links`, ""],
+    [`${untested} modules without a test`, untested ? "bad" : "ok"],
+    [`${rules.length - G.uncovered.length} of ${rules.length} rules covered`, G.uncovered.length ? "bad" : "ok"],
+    [`${G.broken.length} broken links`, G.broken.length ? "bad" : "ok"],
+    [`${old.length} of ${G.legacy.length} old mechanisms left`, old.length ? "bad" : "ok"],
+  ];
+  document.getElementById("summary").innerHTML = "<h1>MoonModel</h1>" + chips.map(([t, c]) => `<span class="chip ${c}">${esc(t)}</span>`).join("");
+}
+
+function list() {
+  const f = document.getElementById("filter").value.toLowerCase();
+  let html = "";
+  for (const [kind, title] of Object.entries(G.kinds)) {
+    const rows = G.items.filter(i => i.kind === kind && (i.title + i.id).toLowerCase().includes(f)).sort(byTitle);
+    if (!rows.length) continue;
+    const open = f || !closed.has(kind) || rows.some(i => i.id === selected);
+    html += `<h3 data-kind="${kind}">${open ? "▾" : "▸"} ${esc(title)}s<span class="n">${rows.length}</span></h3>` + (open ? rows.map(i =>
+      `<div class="row${i.id === selected ? " sel" : ""}" data-id="${esc(i.id)}"><span class="dot" style="background:${status(i)}"></span>${esc(i.title)}</div>`).join("") : "");
+  }
+  const el = document.getElementById("list");
+  el.innerHTML = html;
+  el.querySelectorAll(".row").forEach(r => r.onclick = () => select(r.dataset.id));
+  el.querySelectorAll("h3").forEach(h => h.onclick = () => { closed.has(h.dataset.kind) ? closed.delete(h.dataset.kind) : closed.add(h.dataset.kind); list(); });
+}
+
+function node(i, x, y, w) {
+  const label = i.title.length > 36 ? i.title.slice(0, 34) + "…" : i.title;
+  return `<g class="node" data-id="${esc(i.id)}" transform="translate(${x - w / 2},${y - 14})">
+    <rect width="${w}" height="28" rx="7" fill="var(--bg)" stroke-width="1.5" style="stroke:${COLOR[i.kind] || "var(--line)"}"></rect>
+    <circle cx="12" cy="14" r="4.5" style="fill:${status(i)}"></circle>
+    <text x="22" y="18">${esc(label)}</text><title>${esc(i.id)}</title></g>`;
+}
+
+function graph() {
+  const svg = document.getElementById("graph"), W = svg.clientWidth || 900, w = Math.min(260, W / 3.4);
+  const me = byId[selected]; if (!me) { svg.innerHTML = ""; return; }
+  const left = into(selected).sort((a, b) => a.kind.localeCompare(b.kind) || byTitle(a, b)), right = outOf(selected).sort(byTitle);
+  const H = Math.max(260, 34 * Math.max(left.length, right.length) + 50);
+  svg.style.height = H + "px";
+  const ys = n => Array.from({ length: n }, (_, k) => 40 + ((H - 50) / Math.max(n, 1)) * (k + 0.5));
+  const lx = w / 2 + 10, cx = W / 2, rx = W - w / 2 - 10, cy = H / 2;
+  let edges = "", nodes = node(me, cx, cy, w);
+  ys(left.length).forEach((y, k) => { edges += `<path d="M${lx + w / 2},${y} C${cx - w},${y} ${cx - w},${cy} ${cx - w / 2},${cy}" fill="none" stroke="var(--line)" stroke-width="1.5"/>`; nodes += node(left[k], lx, y, w); });
+  ys(right.length).forEach((y, k) => { edges += `<path d="M${cx + w / 2},${cy} C${cx + w},${cy} ${cx + w},${y} ${rx - w / 2},${y}" fill="none" stroke="var(--line)" stroke-width="1.5"/>`; nodes += node(right[k], rx, y, w); });
+  const leftCaption = me.kind === "module" ? "← tested by, named by" : "← covered by";
+  const rightCaption = me.kind === "module" ? "names →" : "covers →";
+  const caption = `<text x="12" y="22">${left.length ? leftCaption : ""}</text><text x="${W - 12}" y="22" text-anchor="end">${right.length ? rightCaption : ""}</text>`;
+  svg.innerHTML = caption + edges + nodes;
+  svg.querySelectorAll(".node").forEach(n => n.onclick = () => select(n.dataset.id));
+}
+
+function testList(tests) {
+  return tests.map(t => `<details><summary>${pill(t)} <span class="muted">${t.cases.length} ${t.file.startsWith("test/scenarios") ? "steps" : "cases"}</span></summary><div class="cases">` +
+    t.cases.map(c => `<div>${c.line ? `<a href="${vscode(t.file, c.line)}">${esc(c.name)}</a>` : esc(c.name)}${c.desc ? ` <span class="muted">${esc(c.desc)}</span>` : ""}</div>`).join("") +
+    "</div></details>").join("") || `<p class="bad">No test exercises this module.</p>`;
+}
+
+function moduleDetail(i) {
+  const h = i.help || {}, tests = testsOf(i.id);
+  const namedBy = linksInto(i.id).filter(l => l.rel === "names").map(l => byId[l.from]);
+  let html = `<h2>${esc(i.title)} <span class="muted">${esc(i.role)}</span></h2><div class="help">`;
+  if (h.line) html += `<p><strong>${md(h.line)}</strong></p>`;
+  if (h.summary) html += mdBlock(h.summary);
+  for (const g of h.guide || []) html += `<h3>${md(g.title)}</h3>${mdBlock(g.text)}`;
+  const controls = Object.entries(h.controls || {});
+  if (controls.length) html += `<h2>Controls</h2><table>` + controls.map(([n, c]) =>
+    `<tr><td><code>${esc(n)}</code></td><td>${md(c.line || "")}${c.more ? `<br><span class="muted">${md(c.more)}</span>` : ""}</td></tr>`).join("") + "</table>";
+  html += `</div><h2>Functions</h2><table>
+    <tr><th>Standard</th><td>${(i.overrides || []).map(n => `<span class="pill fn">${esc(n)}</span>`).join("") || "none"}</td></tr>
+    <tr><th>Its own</th><td>${(i.additions || []).map(a => `<span class="pill fn${a.complexity > 10 ? " hot" : ""}" title="complexity ${a.complexity}">${esc(a.name)}</span>`).join("") || "none"}</td></tr>
+    <tr><th>Size</th><td>${i.size} code lines; most complex: <code>${esc(i.most_complex || "-")}</code> <span class="${i.complexity > 10 ? "bad" : ""}">${i.complexity}</span></td></tr>
+    <tr><th>Names</th><td>${outOf(i.id).map(pill).join("") || "none"}</td></tr>
+    <tr><th>Named by</th><td>${namedBy.map(pill).join("") || "none"}</td></tr>
+    <tr><th>Files</th><td>${(i.files || []).map(f => `<a href="${vscode(f)}">${esc(f)}</a>`).join("<br>")}</td></tr>
+    <tr><th>Docs</th><td>${h.doc ? `<a href="/api/docs/moonmodules/${esc(h.doc)}">${esc(h.doc)}</a>` : "none"}${h.source ? ` · <a href="${esc(h.source)}" target="_blank">source on GitHub</a>` : ""}</td></tr></table>
+    <h2>Tests (${tests.length})</h2>${testList(tests)}`;
+  return html;
+}
+
+function testDetail(i) {
+  return `<h2>${esc(i.title)}</h2><p>${md(i.about)}</p><table><tr><th>Where</th><td>${where(i)}</td></tr>
+    <tr><th>Covers</th><td>${outOf(i.id).map(pill).join("") || "none"}</td></tr>
+    ${(i.subjects || []).length ? `<tr><th>Also about</th><td>${i.subjects.map(s => `<code>${esc(s)}</code>`).join(" ")} <span class="muted">(no registered module type)</span></td></tr>` : ""}</table>
+    <h2>${i.file.startsWith("test/scenarios") ? "Steps" : "Cases"}</h2>${testList([i]).replace(/<details>/, "<details open>")}`;
+}
+
+function detail() {
+  const i = byId[selected]; if (!i) return;
+  let html;
+  if (i.kind === "module") html = moduleDetail(i);
+  else if (i.kind === "test" && i.cases) html = testDetail(i);
+  else {
+    const u = uncovered[i.id];
+    let rows = `<tr><th>Id</th><td>${esc(i.id)}</td></tr><tr><th>Kind</th><td>${esc(G.kinds[i.kind] || i.kind)}</td></tr><tr><th>Where</th><td>${where(i)}</td></tr>`;
+    if (i.needs) rows += `<tr><th>Needs</th><td>${i.needs.map(k => `<span class="${u && u.missing.includes(k) ? "bad" : "ok"}">${esc(k)}</span>`).join(", ")}</td></tr>`;
+    if (u) rows += `<tr><th>Missing</th><td class="bad">${esc(u.missing.join(", "))}${u.unknown.length ? ` (no such kind: ${esc(u.unknown.join(", "))})` : ""}</td></tr>`;
+    html = `<h2>${esc(i.title)}</h2><table>${rows}</table>`;
+  }
+  const el = document.getElementById("detail");
+  el.innerHTML = html;
+  el.querySelectorAll(".pill[data-id]").forEach(p => p.onclick = ev => { ev.preventDefault(); select(p.dataset.id); });
+}
+
+function findings() {
+  document.getElementById("broken").innerHTML = G.broken.length
+    ? "<table>" + G.broken.map(b => `<tr><td>${where(byId[b.from])}</td><td class="bad">→ ${esc(b.to)}</td></tr>`).join("") + "</table>"
+    : `<p class="ok">Every link resolves.</p>`;
+  const total = G.legacy.reduce((s, l) => s + (l.present ? l.lines : 0), 0);
+  const done = G.legacy.filter(l => !l.present).length;
+  document.getElementById("legacy").innerHTML =
+    `<div class="bar"><div style="width:${G.legacy.length ? (100 * done / G.legacy.length) : 100}%"></div></div>
+     <p>${done} of ${G.legacy.length} moved onto the model; ${total} old lines left.</p><table><tr><th>File</th><th>What</th><th>Stage</th><th>Lines</th></tr>` +
+    G.legacy.map(l => `<tr><td>${esc(l.file)}</td><td>${esc(l.functions ? l.functions.join(", ") : "the whole file")}</td><td>${esc(l.stage || "")}</td>
+      <td class="${l.present ? "bad" : "ok"}">${l.present ? l.lines : "gone"}</td></tr>`).join("") + "</table>";
+}
+
+function select(id) { selected = id; list(); graph(); detail(); document.querySelector("main").scrollTop = 0; }
+document.getElementById("filter").oninput = list;
+window.onresize = graph;
+summary(); findings(); select(selected);
+</script>
+</body>
+</html>

@@ -71,7 +71,7 @@ import _findings  # noqa: E402
 
 # What the whole-tree count covers. The gate itself reads every suffix in SUFFIXES; these are the
 # trees whose prose is OURS, which is the same question EXEMPT answers for the diff.
-REPORT_ROOTS = ("src/", "moondeck/", "mooninstaller/", "test/", "docs/", "moonwalk/", "CLAUDE.md", "README.md")
+REPORT_ROOTS = ("src/", "moondeck/", "moonmodel/", "mooninstaller/", "test/", "docs/", "moonwalk/", "CLAUDE.md", "README.md")
 
 
 # A section's length in words of prose, which only cutting shortens: a sentence cap rewarded splitting one thought in two. A split

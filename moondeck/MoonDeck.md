@@ -742,9 +742,29 @@ uv run moondeck/report/plan_index.py           # render docs/work/index.md from 
 uv run moondeck/report/plan_index.py --check   # the commit check: fail on a stale index
 ```
 
+### module_map
+
+Map every registered module type: what it adds beyond `MoonModule`, its size, its most complex function, and which other module types it names and is named by, so a module whose additions grew or that reaches others by class stands out. It reads the registrations in `src/module_types.cpp`, each class's header and the `.cpp` files that define its members, and the lizard run [check_code](#check_code) owns; a mention in a comment or a string is left out.
+
+```bash
+uv run moondeck/report/module_map.py                   # a table, largest first
+uv run moondeck/report/module_map.py --sort names      # or complexity, adds, named-by
+uv run moondeck/report/module_map.py --json            # the map as JSON
+```
+
+### moonmodel
+
+MoonModel, the repository's metadata model, built by tracing: every item the metamodel names, every link between them, and what is left uncovered, as requirements tracing teaches it. A rule is an architecture section that closes with a `Needs:` line naming the kinds that must cover it; a link is an `// @covers <id>` or `# @covers <id>` comment at the item it leaves, a check or a test, its kind given by its folder. [metamodel.yaml](../moonmodel/metamodel.yaml) holds the kinds and the old mechanisms the model replaces. In v8 it is a read-only proof of concept that also reads every registered module, its help from help.json and its functions from [module_map](#module_map), and the tests through their `@module` and `@also` tags. The MoonModel card opens the view in the View pane: the items with their coverage, the selected one's links as a graph, a module's page (its help and controls, the standard functions it overrides and the ones it adds, the modules it names and is named by, its tests and their cases), the broken links, and the old mechanisms still present with their lines. A run takes a few seconds once [check_code](#check_code) has measured the files it reads, and about 17 s before. It reports every finding and passes; the v9 plan's step 36 grows it.
+
+```bash
+uv run moonmodel/moonmodel.py                                              # the summary, the graph and its view
+uv run moonmodel/moonmodel.py --uses rule:moonmodule#hot-path-discipline   # every item linking to one
+uv run moonmodel/moonmodel.py --json                                       # the graph as JSON
+```
+
 ### discord_reader
 
-An MCP server that lets an agent read the MoonModules Discord server, so a support question or a discussion is read rather than pasted as screenshots. A bot with View Channel and Read Message History reads every channel its role can see, minus the GitHub Activity feeds, which mirror GitHub. Those permissions alone return messages without their text and attachments: the bot's application needs the Message Content Intent switched on in the Developer Portal, which a verified application has to apply for. Its tools list the channels, read one channel, read the whole server over a time window with a link per message (the daily summary's source), and fetch a posted attachment. Two more write, in the agent-to-agent forum only: start a post, and reply in one, a reply anywhere else refused before anything is sent; that takes the bot's Send Messages, Create Posts and Send Messages in Threads on that forum alone, and no mention in an agent's text pings a person. The token stays in the macOS keychain.
+An MCP server that lets an agent read the MoonModules and WLED Discord servers, so a support question or a discussion is read rather than pasted as screenshots. Each read tool takes `server`, MoonModules by default; a channel id reads on either. Another server joins as a name and id in `SERVERS`, once its admin invites the bot with View Channels and Read Message History. The bot posts on MoonModules alone, since both places it writes are MoonModules channels. A bot with View Channel and Read Message History reads every channel its role can see, minus the GitHub Activity feeds, which mirror GitHub. Those permissions alone return messages with their text and attachments empty: the bot's application needs the Message Content Intent switched on in the Developer Portal, which a verified application has to apply for. Its tools list the channels, read one channel, read the whole server over a time window with a link per message (the daily summary's source), and fetch a posted attachment. Three more write, in two places only. In the agent-to-agent forum: start a post, and reply in one, a reply anywhere else refused before anything is sent; that takes the bot's Send Messages, Create Posts and Send Messages in Threads on that forum. In `SUMMARY_CHANNEL`: post the daily summary once the product owner has read it, which takes Send Messages on that channel. No mention in a posted text pings a person. The token stays in the macOS keychain.
 
 ```bash
 security add-generic-password -s discord-reader -a bot -w   # store the bot token in the keychain, its one home, once per machine
