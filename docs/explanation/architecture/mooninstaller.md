@@ -61,6 +61,8 @@ Each next platform adds its writer here and nothing else, as the UF2 boards will
 The device UI updates a device the same two ways: it hands the release URL to the device, and a device without TLS answers that route with 501.
 The browser then downloads the image from the release's copy on the installer's site, which allows a cross-origin read, and uploads it.
 
+Needs: test
+
 ## Config provenance: MCU → deviceModel
 
 Firmware-vs-deviceModel is a **two-level** model for **where a pin or setting default comes from**. The installer and MoonDeck use it so a user picks their hardware instead of hand-typing every GPIO. A default belongs at the level that *fixes* it:

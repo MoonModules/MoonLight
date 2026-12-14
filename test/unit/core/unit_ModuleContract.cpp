@@ -217,6 +217,7 @@ void enforce(const std::vector<Known>& list, const char* what, Pass pass) {
 }  // namespace
 
 // Every registered type is placed and run, or named in the not-placed list with its reason.
+// @covers rule:mooncore#the-host-platform
 TEST_CASE("every registered module type is placed or listed as not placeable") {
     // The survey registers the types the first time it runs, so it runs before the count is read: a compiler may evaluate either side of the comparison first.
     const std::vector<Row>& rows = survey();
@@ -247,22 +248,26 @@ TEST_CASE("the cards of hardware a build previews need developer mode, the ones 
 }
 
 // A disabled module holds no allocation beyond its own objects, however it was taken.
+// @covers rule:coding-standards#growing-the-codebase
 TEST_CASE("a disabled module holds nothing beyond its objects") {
     enforce(kHoldsAllocation, "holds an allocation beyond its objects after a disable", [](const Row& r) { return !r.respects || r.heldAfterDisable <= 0; });
 }
 
 // A removed module leaves nothing behind, a global taken on first use included.
+// @covers rule:moonlight#pay-for-what-you-use
 TEST_CASE("a removed module leaves nothing behind") {
     enforce(kLeavesBehind, "leaves an allocation behind after removal", [](const Row& r) { return r.leftAfterRemove <= 0; });
 }
 
 // A disabled module holds no runtime memory, itself or in any child.
+// @covers rule:moonmodule#disabling-a-module-releases-its-resources rule:moonlight#pay-for-what-you-use
 TEST_CASE("a disabled module holds no dynamic memory") {
     // A module that ignores the flag cannot be disabled, so this check does not apply to it.
     enforce(kKeepsMemory, "holds dynamic memory after a disable", [](const Row& r) { return !r.respects || r.dynamicAfter == 0; });
 }
 
 // The enabled flag gates every module, so the lifecycle can switch it off.
+// @covers rule:moonmodule#disabling-a-module-releases-its-resources
 TEST_CASE("every module honors the enabled flag") {
     enforce(kIgnoresEnabled, "ignores the enabled flag", [](const Row& r) { return r.respects; });
 }

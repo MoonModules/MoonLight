@@ -1,7 +1,7 @@
 /// @module SystemModule
 /// @also NetworkModule
 
-/// Pins mm::sanitizeHostname (core/Control.h), the RFC-1123 coercion that keeps the device name a valid DNS/mDNS hostname. deviceName is the single network identity, the mDNS <name>.local, the SoftAP SSID, and the DHCP hostname all derive from it, so an invalid name (spaces, punctuation) would break mDNS registration and the installer's clickable .local link. These tests lock the rule: keep [A-Za-z0-9-], collapse any run of other chars to a single '-', trim leading/trailing '-', idempotent on an already-valid name, empty stays empty (caller supplies the MAC fallback).
+/// Pins mm::sanitizeHostname (core/Control.h), the RFC 1123 coercion that keeps deviceName a valid hostname, since the mDNS name, the SoftAP SSID and the DHCP hostname derive from it. It keeps [A-Za-z0-9-], collapses other runs to one '-', trims '-' at both ends, leaves a valid name as it is, and an empty one empty.
 
 #include "doctest.h"
 #include "core/module/Control.h"
@@ -20,6 +20,7 @@ std::string sane(const char* in) {
 }
 } // namespace
 
+// @covers rule:mooncore#device-name-one-identity-every-network-name-derives-from-it
 TEST_CASE("sanitizeHostname leaves a valid hostname unchanged (idempotent)") {
     CHECK(sane("MM-A1B2") == "MM-A1B2");
     CHECK(sane("living-room-1") == "living-room-1");

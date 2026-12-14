@@ -33,6 +33,8 @@ Every action the console offers is a thin wrapper around a script, so `uv run mo
 
 **The script is the contract.** It picks the right per-host build directory, applies the flags the gate expects, and tees its output where the report reads it. Reaching past it to `cmake` or `idf.py` produces a number measured differently, or a stale binary the script would have rebuilt.
 
+Needs: check
+
 ## Two menus, one kitchen
 
 MoonDeck is the à la carte menu: every script on its page, in any order, for a reader who knows what they want. [MoonWalk](../../moonwalk.md), behind MoonDeck's 🗺️ button, is the set menu: the courses in order for one occasion, a first build or a commit. In MoonDeck it ticks off what was served, read from MoonDeck's run records. One kitchen cooks both, since a step names a script and MoonDeck runs it. So a script has one way to run, one log and one result, whichever menu ordered it.

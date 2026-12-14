@@ -1,19 +1,20 @@
 <!DOCTYPE html>
 <!-- MoonModel's view: moonmodel.py inlines the graph where GRAPH stands and writes build/moonmodel/index.html, which MoonDeck's MoonModel card
-     opens in its View pane. One page, no dependencies: a list of the items, the selected item's links drawn as a graph, and what the
-     trace found: uncovered rules, broken links and the old mechanisms the model replaces that are still present. -->
+     opens in its View pane. One page, no dependencies, master and detail: the left pane lists the Overview and the items as trees, the right pane
+     shows what is selected. The Overview is the metamodel drawn as a diagram, then what the trace found across the model: uncovered rules, untested modules, broken links and the old
+     mechanisms the model replaces that are still present; an item's page shows its links drawn as a graph and its own facts. -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <title>MoonModel</title>
 <style>
-  :root { --bg:#fff; --fg:#1d1d1f; --muted:#6e6e73; --line:#d2d2d7; --card:#f5f5f7; --ok:#2e9e5b; --bad:#d63b3b; --rule:#7c5cff; --check:#d98e04; --test:#1f8fd6; --module:#16a5a5; }
+  :root { --bg:#fff; --fg:#1d1d1f; --muted:#6e6e73; --line:#d2d2d7; --card:#f5f5f7; --ok:#2e9e5b; --bad:#d63b3b; --rule:#7c5cff; --check:#d98e04; --test:#1f8fd6; --module:#16a5a5; --base:#a0703c; --component:#5b7fa6; --process:#c2418f; --step:#d77ab3; --script:#6b8e23; }
   @media (prefers-color-scheme: dark) { :root { --bg:#1c1c1e; --fg:#f2f2f7; --muted:#a1a1a6; --line:#3a3a3c; --card:#2c2c2e; } }
   * { box-sizing:border-box; }
   body { margin:0; font:14px/1.4 -apple-system, system-ui, sans-serif; background:var(--bg); color:var(--fg); }
   header { display:flex; gap:10px; align-items:center; flex-wrap:wrap; padding:10px 14px; border-bottom:1px solid var(--line); }
   header h1 { font-size:16px; margin:0 8px 0 0; }
-  .chip { padding:3px 9px; border-radius:12px; background:var(--card); }
+  .chip { padding:3px 9px; border-radius:12px; background:var(--card); color:inherit; text-decoration:none; } a.chip:hover { outline:1px solid var(--line); }
   .chip.ok { color:var(--ok); } .chip.bad { color:var(--bad); }
   .wrap { display:grid; grid-template-columns:300px 1fr; height:calc(100vh - 50px); }
   aside { border-right:1px solid var(--line); overflow:auto; padding:8px; }
@@ -32,7 +33,12 @@
   .pill.fn { cursor:default; font-family:ui-monospace, monospace; font-size:12px; } .pill.hot { color:var(--bad); }
   .help { max-width:820px; } .help p { margin:4px 0 8px; } code { font-family:ui-monospace, monospace; font-size:12px; background:var(--card); padding:0 3px; border-radius:3px; }
   details { margin:2px 0; } summary { cursor:pointer; } .cases { margin:2px 0 6px 18px; font-size:13px; }
-  aside h3 { cursor:pointer; } aside h3 .n { float:right; font-weight:normal; }
+  aside h3 { cursor:pointer; } aside h3.sel { color:var(--fg); } aside h3 .n { float:right; font-weight:normal; }
+  .row .tog { width:12px; flex:none; color:var(--muted); } .row.grp { font-weight:600; }
+  .switch button { font-size:11px; margin-left:4px; padding:0 6px; border:1px solid var(--line); border-radius:8px; background:var(--bg); color:var(--muted); cursor:pointer; }
+  .switch button.on { color:var(--fg); border-color:var(--fg); }
+  :focus-visible { outline:2px solid var(--test); outline-offset:1px; } .row .n { margin-left:auto; color:var(--muted); font-size:12px; }
+  .shot { float:right; max-width:420px; max-height:260px; margin:0 0 8px 16px; border-radius:8px; }
   .bar { height:10px; background:var(--card); border-radius:5px; overflow:hidden; width:320px; } .bar > div { height:100%; background:var(--ok); }
 </style>
 </head>
@@ -43,13 +49,12 @@
   <main>
     <svg id="graph"></svg>
     <div id="detail"></div>
-    <h2>Broken links</h2><div id="broken"></div>
-    <h2>Old mechanisms the model replaces</h2><div id="legacy"></div>
   </main>
 </div>
 <script>
 const G = /*GRAPH*/null;
-const COLOR = { rule: "var(--rule)", module: "var(--module)", check: "var(--check)", test: "var(--test)" };
+const COLOR = { rule: "var(--rule)", module: "var(--module)", base: "var(--base)", component: "var(--component)", check: "var(--check)", test: "var(--test)",
+  process: "var(--process)", step: "var(--step)", script: "var(--script)" };
 const byId = Object.fromEntries(G.items.map(i => [i.id, i]));
 const uncovered = Object.fromEntries(G.uncovered.map(u => [u.id, u]));
 const linksInto = id => G.links.filter(l => l.to === id);
@@ -67,43 +72,170 @@ const mdBlock = s => String(s ?? "").split("\n\n").map(p => p.trim().startsWith(
   : `<p>${md(p)}</p>`).join("");
 const testsOf = id => linksInto(id).filter(l => byId[l.from] && byId[l.from].kind === "test").sort((a, b) => (b.primary === true) - (a.primary === true)).map(l => byId[l.from]);
 const status = i => i.kind === "rule" ? (uncovered[i.id] ? "var(--bad)" : "var(--ok)")
-  : i.kind === "module" ? (testsOf(i.id).length ? "var(--ok)" : "var(--bad)") : "var(--muted)";
+  : ["module", "base", "component"].includes(i.kind) ? (testsOf(i.id).length ? "var(--ok)" : "var(--bad)")
+  : i.kind === "check" && linksOut(i.id).length ? "var(--ok)" : "var(--muted)";   // a check rule linked to the rule it enforces
+// The class tree: a class's direct subclasses, base classes first, and how many modules sit below it.
+const children = id => linksInto(id).filter(l => l.rel === "extends").map(l => byId[l.from]).filter(Boolean)
+  .sort((a, b) => (b.kind === "base") - (a.kind === "base") || byTitle(a, b));
+const below = id => children(id).reduce((n, c) => n + (c.kind === "module") + below(c.id), 0);
+const parentOf = i => linksOut(i.id).filter(l => l.rel === "extends").map(l => byId[l.to])[0];
+// A module's image from the docs' assets, served by MoonDeck, or the published copy when the view opens from disk.
+const imageSrc = url => location.protocol === "file:" ? url : url.replace(/^https:\/\/moonmodules\.org\/MoonLight\//, "/");
 const vscode = (file, line) => `vscode://file/${esc(G.root)}/${esc(file)}${line ? ":" + line : ""}`;
 const where = i => i.kind === "rule"
   ? `<a href="/api/docs/${esc(i.file.replace(/^docs\//, ""))}#${esc(i.id.split("#")[1])}">${esc(i.file)}</a>`
   : `<a href="${vscode(i.file, i.line)}">${esc(i.file)}${i.line > 1 ? ":" + i.line : ""}</a>`;
 const pill = i => `<span class="pill" data-id="${esc(i.id)}" style="border-left:3px solid ${COLOR[i.kind]}">${esc(i.title)}</span>`;
 const byTitle = (a, b) => a.title.localeCompare(b.title);
-const closed = new Set(["test"]);   // the long groups start folded
-let selected = (G.items.filter(i => i.kind === "module").sort(byTitle)[0] || G.items[0] || {}).id;
+const kindTitle = k => (G.kinds[k] || {}).title || k;
+const plural = title => title + (title.endsWith("s") ? "es" : "s");
+const UNDER = { base: "module", step: "process" };   // a kind listed inside another's tree
+const closed = new Set();   // a group whose heading was clicked shut
+const OVERVIEW = "overview";   // the model as a whole, overview first, the details on demand
+let selected = OVERVIEW;
 
+const count = kind => G.items.filter(i => i.kind === kind).length;
 function summary() {
   const rules = G.items.filter(i => i.kind === "rule"), mods = G.items.filter(i => i.kind === "module"), old = G.legacy.filter(l => l.present);
   const untested = mods.filter(m => !testsOf(m.id).length).length;
   const chips = [
-    [`${mods.length} modules, ${G.items.filter(i => i.kind === "test").length} tests, ${G.links.length} links`, ""],
-    [`${untested} modules without a test`, untested ? "bad" : "ok"],
-    [`${rules.length - G.uncovered.length} of ${rules.length} rules covered`, G.uncovered.length ? "bad" : "ok"],
-    [`${G.broken.length} broken links`, G.broken.length ? "bad" : "ok"],
-    [`${old.length} of ${G.legacy.length} old mechanisms left`, old.length ? "bad" : "ok"],
+    [`${mods.length} modules, ${count("base")} base classes, ${count("component")} components, ${count("check")} check rules, ${count("test")} tests, ${count("process")} processes, ${count("script")} scripts, ${G.links.length} links`,
+      (G.undeclared || []).length ? "bad" : "", "ov-model"],
+    [`${rules.length - G.uncovered.length} of ${rules.length} rules covered`, G.uncovered.length ? "bad" : "ok", "ov-uncovered"],
+    [`${untested} modules without a test`, untested ? "bad" : "ok", "ov-untested"],
+    [`${G.broken.length} broken links`, G.broken.length ? "bad" : "ok", "ov-broken"],
+    [`${old.length} of ${G.legacy.length} old mechanisms left`, old.length ? "bad" : "ok", "ov-legacy"],
   ];
-  document.getElementById("summary").innerHTML = "<h1>MoonModel</h1>" + chips.map(([t, c]) => `<span class="chip ${c}">${esc(t)}</span>`).join("");
+  const el = document.getElementById("summary");
+  el.innerHTML = "<h1>MoonModel</h1>" + chips.map(([t, c, to]) => to
+    ? `<a class="chip ${c}" href="#${to}" data-to="${to}">${esc(t)}</a>` : `<span class="chip ${c}">${esc(t)}</span>`).join("");
+  el.querySelectorAll("a[data-to]").forEach(a => a.onclick = ev => { ev.preventDefault(); select(OVERVIEW); document.getElementById(a.dataset.to).scrollIntoView(); });
+}
+
+// The left pane: each group a tree of nodes, an item or a heading over items, folded until opened, so it starts at the top level.
+const opened = new Set();
+let reveal = true;   // the next render opens the branches holding the selection
+let moduleTree = "contains";   // the device's tree, or "extends", the class tree
+const contained = id => G.links.filter(l => l.rel === "contains" && l.from === id).map(l => byId[l.to]).filter(Boolean).sort(byTitle);
+const itemNode = (i, kidsOf) => ({ key: i.id, item: i, label: i.title, kids: () => kidsOf(i.id).map(k => itemNode(k, kidsOf)) });
+const groupNode = (key, label) => { const list = []; return { key, label, list, kids: () => list }; };
+const countBelow = n => n.kids().reduce((a, k) => a + (k.item ? 1 : 0) + countBelow(k), 0);
+
+function moduleRoots() {
+  if (moduleTree === "extends") return G.items.filter(i => i.kind === "base" && !parentOf(i)).sort(byTitle).map(i => itemNode(i, children));
+  return G.items.filter(i => i.kind === "module" && i.top != null).sort((a, b) => a.top - b.top).map(i => itemNode(i, contained));
+}
+
+// The rules by the page that states them, in the site's order, a subsection's rules under its section: the section's own rule when it
+// states one, which then holds them, or else a heading over them.
+function ruleRoots() {
+  const pages = new Map(), sections = new Map();
+  for (const r of G.items.filter(i => i.kind === "rule").sort((a, b) => a.page_order - b.page_order || a.line - b.line)) {
+    if (!pages.has(r.page)) pages.set(r.page, groupNode("page:" + r.page, r.page_title || r.page));
+    const node = { ...groupNode(r.id, r.title), item: r };
+    if (!r.section) { sections.set(`section:${r.page}#${r.title}`, node); pages.get(r.page).list.push(node); continue; }
+    const key = `section:${r.page}#${r.section}`;
+    if (!sections.has(key)) { sections.set(key, groupNode(key, r.section)); pages.get(r.page).list.push(sections.get(key)); }
+    sections.get(key).list.push(node);
+  }
+  return [...pages.values()];
+}
+
+// Files by their folders: the components under src/, the tests under test/ (unit, scenarios, and their domains), the scripts under
+// moondeck/ and moonmodel/.
+function folderRoots(kind, drop) {
+  const root = groupNode(`dir:${kind}:`, ""), dirs = new Map([["", root]]);
+  for (const t of G.items.filter(i => i.kind === kind).sort(byTitle)) {
+    let path = "", parent = root;
+    for (const d of t.file.split("/").slice(drop, -1)) {
+      path += "/" + d;
+      if (!dirs.has(path)) { dirs.set(path, groupNode(`dir:${kind}:${path}`, d)); parent.list.push(dirs.get(path)); }
+      parent = dirs.get(path);
+    }
+    parent.list.push(itemNode(t, () => []));
+  }
+  return root.list;
+}
+
+// The processes by their MoonWalk stage, in the stages' order, each holding its steps in theirs.
+function processRoots() {
+  const stages = new Map(), steps = id => contained(id).sort((a, b) => a.line - b.line);
+  for (const p of G.items.filter(i => i.kind === "process").sort((a, b) => a.stage_order - b.stage_order || a.line - b.line)) {
+    if (!stages.has(p.stage)) stages.set(p.stage, groupNode("stage:" + p.stage, p.stage));
+    stages.get(p.stage).list.push(itemNode(p, steps));
+  }
+  return [...stages.values()];
+}
+
+// The check rules by the check that holds them; a tag's item, which no rules() declares, by its file.
+function checkRoots() {
+  const checks = new Map(), owner = r => r.check || r.file.split("/").pop().replace(/\.py$/, "");
+  for (const r of G.items.filter(i => i.kind === "check").sort((a, b) => owner(a).localeCompare(owner(b)) || a.line - b.line)) {
+    if (!checks.has(owner(r))) checks.set(owner(r), groupNode("check:" + owner(r), owner(r)));
+    checks.get(owner(r)).list.push(itemNode(r, () => []));
+  }
+  return [...checks.values()];
+}
+
+const flatRoots = kind => G.items.filter(i => i.kind === kind).sort(byTitle).map(i => itemNode(i, () => []));
+const ROOTS = { module: moduleRoots, rule: ruleRoots, check: checkRoots, component: () => folderRoots("component", 1), test: () => folderRoots("test", 1), process: processRoots, script: () => folderRoots("script", 0) };
+
+// One node and, when open, its children; with a filter, only the branches holding a match, opened.
+function nodeRows(n, depth, f) {
+  const kids = n.kids(), sub = kids.map(k => nodeRows(k, depth + 1, f));
+  const sel = n.key === selected || sub.some(s => s.sel);
+  const hit = (n.label + (n.item ? n.item.id : "")).toLowerCase().includes(f);
+  if (f && !hit && !sub.some(s => s.html)) return { html: "", sel };
+  if (reveal && sel && n.key !== selected) opened.add(n.key);
+  const open = f || opened.has(n.key);
+  const toggle = `<span class="tog">${kids.length ? (open ? "▾" : "▸") : ""}</span>`;
+  const count = kids.length ? `<span class="n">${countBelow(n)}</span>` : "";
+  const pad = depth ? ` style="padding-left:${6 + depth * 14}px"` : "";
+  const head = n.item
+    ? `<div class="row${n.key === selected ? " sel" : ""}" data-id="${esc(n.key)}" data-key="${esc(n.key)}"${pad}>${toggle}<span class="dot" style="background:${status(n.item)}"></span>${esc(n.label)}${count}</div>`
+    : `<div class="row grp" data-key="${esc(n.key)}"${pad}>${toggle}${esc(n.label)}${count}</div>`;
+  return { html: head + (open ? sub.map(s => s.html).join("") : ""), sel };
 }
 
 function list() {
   const f = document.getElementById("filter").value.toLowerCase();
   let html = "";
-  for (const [kind, title] of Object.entries(G.kinds)) {
-    const rows = G.items.filter(i => i.kind === kind && (i.title + i.id).toLowerCase().includes(f)).sort(byTitle);
-    if (!rows.length) continue;
-    const open = f || !closed.has(kind) || rows.some(i => i.id === selected);
-    html += `<h3 data-kind="${kind}">${open ? "▾" : "▸"} ${esc(title)}s<span class="n">${rows.length}</span></h3>` + (open ? rows.map(i =>
-      `<div class="row${i.id === selected ? " sel" : ""}" data-id="${esc(i.id)}"><span class="dot" style="background:${status(i)}"></span>${esc(i.title)}</div>`).join("") : "");
+  for (const [kind, { title }] of Object.entries(G.kinds)) {
+    if (kind === "base" || kind === "step") continue;   // the base classes are the class tree's branches, the steps their process's
+    const body = (ROOTS[kind] || (() => flatRoots(kind)))().map(n => nodeRows(n, 0, f).html).join("");
+    if (!body) continue;
+    const n = G.items.filter(i => i.kind === kind).length;
+    const open = f || !closed.has(kind) || G.items.some(i => i.id === selected && (UNDER[i.kind] || i.kind) === kind);
+    const switcher = kind === "module" ? ` <span class="switch">${[["contains", "by container"], ["extends", "by class"]].map(([t, l]) =>
+      `<button data-tree="${t}"${t === moduleTree ? ' class="on"' : ""}>${l}</button>`).join("")}</span>` : "";
+    const sel = selected === "kind:" + kind || Object.entries(UNDER).some(([k, top]) => top === kind && selected === "kind:" + k);
+    html += `<h3 data-kind="${kind}"${sel ? ' class="sel"' : ""}>${open ? "▾" : "▸"} ${esc(plural(title))}${switcher}<span class="n">${n}</span></h3>` + (open ? body : "");
   }
-  const el = document.getElementById("list");
+  if (!f || "overview".includes(f)) html = `<div class="row grp${selected === OVERVIEW ? " sel" : ""}" data-id="${OVERVIEW}" data-key="${OVERVIEW}">Overview</div>` + html;
+  reveal = false;
+  const el = document.getElementById("list"), had = document.activeElement;   // the row or heading the keyboard is on keeps it after the redraw
+  const focusKey = el.contains(had) ? (had.dataset.key ? `[data-key="${CSS.escape(had.dataset.key)}"]` : had.dataset.kind ? `h3[data-kind="${had.dataset.kind}"]` : "") : "";
   el.innerHTML = html;
-  el.querySelectorAll(".row").forEach(r => r.onclick = () => select(r.dataset.id));
+  const fold = key => { opened.has(key) ? opened.delete(key) : opened.add(key); list(); };
+  el.querySelectorAll(".row").forEach(r => {
+    r.onclick = ev => (r.dataset.id && !ev.target.classList.contains("tog")) ? select(r.dataset.id) : fold(r.dataset.key);
+    r.onkeydown = ev => {   // Enter or Space acts as a click, the arrows open and close a branch
+      if (ev.key === "ArrowRight" || ev.key === "ArrowLeft") { ev.preventDefault(); if (opened.has(r.dataset.key) !== (ev.key === "ArrowRight")) fold(r.dataset.key); }
+    };
+  });
   el.querySelectorAll("h3").forEach(h => h.onclick = () => { closed.has(h.dataset.kind) ? closed.delete(h.dataset.kind) : closed.add(h.dataset.kind); list(); });
+  el.querySelectorAll("button[data-tree]").forEach(b => b.onclick = ev => { ev.stopPropagation(); moduleTree = b.dataset.tree; reveal = true; list(); });
+  keyboard(el, ".row, h3");
+  if (focusKey) el.querySelector(focusKey)?.focus();
+}
+
+// A clickable that is no button or link takes the keyboard too: Tab reaches it, Enter or Space clicks it.
+function keyboard(root, selector) {
+  root.querySelectorAll(selector).forEach(e => {
+    e.tabIndex = 0;
+    e.setAttribute("role", "button");
+    e.addEventListener("keydown", ev => { if (ev.target === e && (ev.key === "Enter" || ev.key === " ")) {   // a button inside keeps its own keys ev.preventDefault(); e.dispatchEvent(new MouseEvent("click", { bubbles: true })); } });
+  });
 }
 
 function node(i, x, y, w) {
@@ -116,32 +248,43 @@ function node(i, x, y, w) {
 
 function graph() {
   const svg = document.getElementById("graph"), W = svg.clientWidth || 900, w = Math.min(260, W / 3.4);
-  const me = byId[selected]; if (!me) { svg.innerHTML = ""; return; }
-  const left = into(selected).sort((a, b) => a.kind.localeCompare(b.kind) || byTitle(a, b)), right = outOf(selected).sort(byTitle);
-  const H = Math.max(260, 34 * Math.max(left.length, right.length) + 50);
+  const me = byId[selected]; svg.style.display = me ? "" : "none"; if (!me) return;
+  const MAX = 24;   // a base class has dozens of subclasses: the rest are counted, and listed in the tree
+  const first = i => i.kind === "test" ? 0 : 1;   // a class's tests before its subclasses, which the tree lists anyway
+  const allLeft = into(selected).sort((a, b) => first(a) - first(b) || a.kind.localeCompare(b.kind) || byTitle(a, b)), allRight = outOf(selected).sort(byTitle);
+  const left = allLeft.slice(0, MAX), right = allRight.slice(0, MAX);
+  const foot = Math.max(allLeft.length, allRight.length) > MAX ? 24 : 0;   // room for the "+N more" line
+  const H = Math.max(260, 34 * Math.max(left.length, right.length) + 50 + foot);
   svg.style.height = H + "px";
-  const ys = n => Array.from({ length: n }, (_, k) => 40 + ((H - 50) / Math.max(n, 1)) * (k + 0.5));
+  const ys = n => Array.from({ length: n }, (_, k) => 40 + ((H - 50 - foot) / Math.max(n, 1)) * (k + 0.5));
   const lx = w / 2 + 10, cx = W / 2, rx = W - w / 2 - 10, cy = H / 2;
   let edges = "", nodes = node(me, cx, cy, w);
   ys(left.length).forEach((y, k) => { edges += `<path d="M${lx + w / 2},${y} C${cx - w},${y} ${cx - w},${cy} ${cx - w / 2},${cy}" fill="none" stroke="var(--line)" stroke-width="1.5"/>`; nodes += node(left[k], lx, y, w); });
   ys(right.length).forEach((y, k) => { edges += `<path d="M${cx + w / 2},${cy} C${cx + w},${cy} ${cx + w},${y} ${rx - w / 2},${y}" fill="none" stroke="var(--line)" stroke-width="1.5"/>`; nodes += node(right[k], rx, y, w); });
-  const leftCaption = me.kind === "module" ? "← tested by, named by" : "← covered by";
-  const rightCaption = me.kind === "module" ? "names →" : "covers →";
-  const caption = `<text x="12" y="22">${left.length ? leftCaption : ""}</text><text x="${W - 12}" y="22" text-anchor="end">${right.length ? rightCaption : ""}</text>`;
+  const IN = { covers: me.kind === "rule" ? "covered by" : "tested by", names: "named by", extends: "derived by", contains: "contained by", runs: "run by", includes: "included by" };
+  const OUT = { covers: "covers", names: "names", extends: "extends", contains: "contains", runs: "runs", includes: "includes" };
+  const rels = (links, words) => [...new Set(links.map(l => words[l.rel] || l.rel))].join(", ");
+  const more = (n, x, anchor) => n > MAX ? `<text x="${x}" y="${H - 8}" text-anchor="${anchor}" class="muted">+${n - MAX} more</text>` : "";
+  const caption = `<text x="12" y="22">${left.length ? "← " + rels(linksInto(selected), IN) : ""}</text>` +
+    `<text x="${W - 12}" y="22" text-anchor="end">${right.length ? rels(linksOut(selected), OUT) + " →" : ""}</text>` +
+    more(allLeft.length, 12, "start") + more(allRight.length, W - 12, "end");
   svg.innerHTML = caption + edges + nodes;
   svg.querySelectorAll(".node").forEach(n => n.onclick = () => select(n.dataset.id));
+  keyboard(svg, ".node");
 }
 
 function testList(tests) {
-  return tests.map(t => `<details><summary>${pill(t)} <span class="muted">${t.cases.length} ${t.file.startsWith("test/scenarios") ? "steps" : "cases"}</span></summary><div class="cases">` +
-    t.cases.map(c => `<div>${c.line ? `<a href="${vscode(t.file, c.line)}">${esc(c.name)}</a>` : esc(c.name)}${c.desc ? ` <span class="muted">${esc(c.desc)}</span>` : ""}</div>`).join("") +
+  return tests.map(t => `<details><summary>${pill(t)} <span class="muted">${(t.cases || []).length} ${t.file.startsWith("test/scenarios") ? "steps" : "cases"}</span></summary><div class="cases">` +
+    (t.cases || []).map(c => `<div>${c.line ? `<a href="${vscode(t.file, c.line)}">${esc(c.name)}</a>` : esc(c.name)}${c.desc ? ` <span class="muted">${esc(c.desc)}</span>` : ""}</div>`).join("") +
     "</div></details>").join("") || `<p class="bad">No test exercises this module.</p>`;
 }
 
 function moduleDetail(i) {
   const h = i.help || {}, tests = testsOf(i.id);
   const namedBy = linksInto(i.id).filter(l => l.rel === "names").map(l => byId[l.from]);
-  let html = `<h2>${esc(i.title)} <span class="muted">${esc(i.role)}</span></h2><div class="help">`;
+  const chainItems = (i.chain || []).map(c => byId["base:" + c] || byId["module:" + c]).filter(Boolean), kids = children(i.id);
+  let html = `<h2>${esc(i.title)} <span class="muted">${esc(i.kind === "base" ? "base class" : i.role)}</span></h2><div class="help">`;
+  if (h.image) html += `<img class="shot" src="${esc(imageSrc(h.image))}" alt="${esc(i.title)}">`;
   if (h.line) html += `<p><strong>${md(h.line)}</strong></p>`;
   if (h.summary) html += mdBlock(h.summary);
   for (const g of h.guide || []) html += `<h3>${md(g.title)}</h3>${mdBlock(g.text)}`;
@@ -152,7 +295,9 @@ function moduleDetail(i) {
     <tr><th>Standard</th><td>${(i.overrides || []).map(n => `<span class="pill fn">${esc(n)}</span>`).join("") || "none"}</td></tr>
     <tr><th>Its own</th><td>${(i.additions || []).map(a => `<span class="pill fn${a.complexity > 10 ? " hot" : ""}" title="complexity ${a.complexity}">${esc(a.name)}</span>`).join("") || "none"}</td></tr>
     <tr><th>Size</th><td>${i.size} code lines; most complex: <code>${esc(i.most_complex || "-")}</code> <span class="${i.complexity > 10 ? "bad" : ""}">${i.complexity}</span></td></tr>
-    <tr><th>Names</th><td>${outOf(i.id).map(pill).join("") || "none"}</td></tr>
+    <tr><th>Derives from</th><td>${chainItems.map(pill).join(" → ") || "none"}</td></tr>
+    ${kids.length ? `<tr><th>Derived by</th><td>${kids.map(pill).join("")} <span class="muted">${below(i.id)} modules below</span></td></tr>` : ""}
+    <tr><th>Names</th><td>${linksOut(i.id).filter(l => l.rel === "names").map(l => byId[l.to]).filter(Boolean).map(pill).join("") || "none"}</td></tr>
     <tr><th>Named by</th><td>${namedBy.map(pill).join("") || "none"}</td></tr>
     <tr><th>Files</th><td>${(i.files || []).map(f => `<a href="${vscode(f)}">${esc(f)}</a>`).join("<br>")}</td></tr>
     <tr><th>Docs</th><td>${h.doc ? `<a href="/api/docs/moonmodules/${esc(h.doc)}">${esc(h.doc)}</a>` : "none"}${h.source ? ` · <a href="${esc(h.source)}" target="_blank">source on GitHub</a>` : ""}</td></tr></table>
@@ -168,39 +313,170 @@ function testDetail(i) {
 }
 
 function detail() {
-  const i = byId[selected]; if (!i) return;
+  const i = byId[selected];
   let html;
-  if (i.kind === "module") html = moduleDetail(i);
+  if (selected.startsWith("kind:")) html = kindDetail(selected.slice(5));
+  else if (!i) html = overview();
+  else if (i.kind === "module" || i.kind === "base") html = moduleDetail(i);
   else if (i.kind === "test" && i.cases) html = testDetail(i);
   else {
     const u = uncovered[i.id];
-    let rows = `<tr><th>Id</th><td>${esc(i.id)}</td></tr><tr><th>Kind</th><td>${esc(G.kinds[i.kind] || i.kind)}</td></tr><tr><th>Where</th><td>${where(i)}</td></tr>`;
+    let rows = `<tr><th>Id</th><td>${esc(i.id)}</td></tr><tr><th>Kind</th><td>${esc(kindTitle(i.kind))}</td></tr><tr><th>Where</th><td>${where(i)}</td></tr>`;
+    if (i.fix) rows += `<tr><th>Fix</th><td>${md(i.fix)}</td></tr>`;
+    if (i.standard) rows += `<tr><th>Standard</th><td><a href="/api/docs/${esc(i.standard.replace(/^docs\//, ""))}">${esc(i.standard)}</a></td></tr>`;
+    if (i.kind === "check") rows += `<tr><th>Enforces</th><td>${outOf(i.id).map(pill).join("") || `<span class="muted">no architecture rule yet</span>`}</td></tr>`;
+    if ((i.files || []).length > 1) rows += `<tr><th>Files</th><td>${i.files.map(f => `<a href="${vscode(f)}">${esc(f)}</a>`).join("<br>")}</td></tr>`;
+    if (i.kind === "component") {
+      const tests = testsOf(i.id), users = linksInto(i.id).filter(l => l.rel === "includes").map(l => byId[l.from]).filter(Boolean).sort(byTitle);
+      rows += `<tr><th>Includes</th><td>${outOf(i.id).sort(byTitle).map(pill).join("") || "none"}</td></tr>
+        <tr><th>Included by</th><td>${users.map(pill).join("") || "none"}</td></tr>
+        <tr><th>Tested by</th><td>${tests.map(pill).join("") || `<span class="bad">no test</span>`}</td></tr>`;
+    }
     if (i.needs) rows += `<tr><th>Needs</th><td>${i.needs.map(k => `<span class="${u && u.missing.includes(k) ? "bad" : "ok"}">${esc(k)}</span>`).join(", ")}</td></tr>`;
     if (u) rows += `<tr><th>Missing</th><td class="bad">${esc(u.missing.join(", "))}${u.unknown.length ? ` (no such kind: ${esc(u.unknown.join(", "))})` : ""}</td></tr>`;
-    html = `<h2>${esc(i.title)}</h2><table>${rows}</table>`;
+    html = `<h2>${esc(i.title)}</h2>${i.about ? `<div class="help">${mdBlock(i.about)}</div>` : ""}<table>${rows}</table>`;
   }
   const el = document.getElementById("detail");
   el.innerHTML = html;
+  if (selected === OVERVIEW) metamodel();
   el.querySelectorAll(".pill[data-id]").forEach(p => p.onclick = ev => { ev.preventDefault(); select(p.dataset.id); });
+  el.querySelectorAll(".pill[data-kind]").forEach(p => p.onclick = () => showKind(p.dataset.kind));
+  keyboard(el, ".pill[data-id], .pill[data-kind]");
 }
 
-function findings() {
-  document.getElementById("broken").innerHTML = G.broken.length
-    ? "<table>" + G.broken.map(b => `<tr><td>${where(byId[b.from])}</td><td class="bad">→ ${esc(b.to)}</td></tr>`).join("") + "</table>"
-    : `<p class="ok">Every link resolves.</p>`;
+// The metamodel as a diagram, UML's class-diagram level: a box per kind with its items, an arrow per relation with its links, a dashed
+// one for a relation no link uses yet and a red one for links no relation declares. The layout is Sugiyama's: each kind's layer is its
+// longest path to a kind no relation leaves, the arrows pointing right; within a layer a kind sits at the mean height of the kinds it
+// reaches; an arrow that skips a layer runs through the gap between that layer's boxes, as the textbook's dummy node does.
+function metamodel() {
+  const svg = document.getElementById("metamodel"), kinds = Object.keys(G.kinds), W = svg.clientWidth || 900, w = 150, h = 46, gap = 92;
+  const edges = [...(G.relations || []).map(r => ({ ...r, bad: false })), ...Object.values((G.undeclared || []).reduce((acc, l) => {
+    const [from, to] = [byId[l.from].kind, byId[l.to].kind], key = `${from} ${l.rel} ${to}`;
+    (acc[key] ||= { from, rel: l.rel, to, links: 0, bad: true }).links++;
+    return acc;
+  }, {}))].filter(e => kinds.includes(e.from) && kinds.includes(e.to));
+  const layer = {};
+  const depth = k => {   // a cycle stops at the kind it started from
+    if (k in layer) return layer[k];
+    layer[k] = 0;
+    return layer[k] = Math.max(0, ...edges.filter(e => e.from === k && e.to !== k).map(e => depth(e.to) + 1));
+  };
+  kinds.forEach(depth);
+  const top = Math.max(0, ...Object.values(layer)), cols = [], y = {};
+  for (let L = 0; L <= top; L++) {
+    const mean = k => { const t = edges.filter(e => e.from === k && e.to !== k && layer[e.to] < L).map(e => y[e.to]); return t.length ? t.reduce((a, b) => a + b) / t.length : 0; };
+    cols[L] = kinds.filter(k => layer[k] === L).sort((a, b) => mean(a) - mean(b) || kinds.indexOf(a) - kinds.indexOf(b));
+    cols[L].forEach((k, n) => y[k] = n);   // provisional, the order the next layer reads
+  }
+  const rows = Math.max(...cols.map(c => c.length)), H = rows * gap + 30;
+  const colX = L => 16 + (top - L) * (top ? (W - 32 - w) / top : 0);
+  cols.forEach(c => c.forEach((k, n) => y[k] = 20 + (n + (rows - c.length) / 2) * gap + gap / 2 - 10));
+  const curve = (a, b) => { const m = (a[0] + b[0]) / 2; return `C${m},${a[1]} ${m},${b[1]} ${b[0]},${b[1]}`; };
+  const halo = `style="paint-order:stroke; stroke:var(--card); stroke-width:4px"`;
+  const placed = [];   // the labels drawn so far: a label that would overlap one steps down a line, then up, until it is clear
+  const label = (list, x, y0, anchor) => {
+    const wide = list.reduce((s, e) => s + `${e.rel} ${e.links}`.length + 3, 0) * 6.2, hit = yy => placed.some(p => Math.abs(p.x - x) < (p.w + wide) / 2 && Math.abs(p.y - yy) < 13);
+    let yy = y0;
+    for (let k = 1; hit(yy) && k < 12; k++) yy = y0 + 13 * Math.ceil(k / 2) * (k % 2 ? 1 : -1);
+    placed.push({ x, y: yy, w: wide });
+    return labelAt(list, x, yy, anchor);
+  };
+  const labelAt = (list, x, yy, anchor) => `<text x="${x}" y="${yy}" text-anchor="${anchor}" font-size="11" ${halo}>` + list.map((e, n) =>
+    `<tspan${e.bad ? ' class="bad"' : e.links ? "" : ' class="muted"'}>${n ? " · " : ""}${esc(e.rel)} ${e.links}</tspan>`).join("") + "</text>";
+  const pairs = {};
+  edges.forEach(e => (pairs[`${e.from} ${e.to}`] ||= []).push(e));
+  let lines = "", labels = "";
+  for (const list of Object.values(pairs)) {
+    const { from, to } = list[0], bad = list.some(e => e.bad), dash = list.every(e => !e.links) ? ' stroke-dasharray="5 4"' : "";
+    const stroke = `fill="none" stroke="${bad ? "var(--bad)" : "var(--muted)"}" stroke-width="1.4" marker-end="url(#mm-${bad ? "bad" : "ok"})"${dash}`;
+    if (from === to) {   // a kind linking to its own kind: a loop under its box, clear of the gap above that skipping arrows take
+      const x = colX(layer[from]), b = y[from] + h / 2;
+      lines += `<path d="M${x + w * 0.3},${b} C${x + w * 0.3},${b + 34} ${x + w * 0.7},${b + 34} ${x + w * 0.7},${b}" ${stroke}/>`;
+      labels += label(list, x + w / 2, b + 40, "middle");
+      continue;
+    }
+    const pts = [[colX(layer[from]) + w, y[from]]];
+    for (let L = layer[from] - 1; L > layer[to]; L--) {   // through the gap nearest the straight line in each layer it skips
+      const want = y[from] + (y[to] - y[from]) * (layer[from] - L) / (layer[from] - layer[to]);
+      const gaps = cols[L].flatMap(k => [y[k] - gap / 2, y[k] + gap / 2]);
+      const g = gaps.sort((a, b) => Math.abs(a - want) - Math.abs(b - want))[0];
+      pts.push([colX(L), g], [colX(L) + w, g]);
+    }
+    pts.push([colX(layer[to]), y[to]]);
+    lines += `<path d="M${pts[0][0]},${pts[0][1]} ${pts.slice(1).map((p, n) => curve(pts[n], p)).join(" ")}" ${stroke}/>`;
+    const [a, b] = pts.slice(-2);
+    labels += label(list, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2 - 4, "middle");
+  }
+  const tested = k => G.items.filter(i => i.kind === k && testsOf(i.id).length).length;
+  const boxes = kinds.map(k => {
+    const n = count(k), x = colX(layer[k]), t = y[k] - h / 2;
+    const sub = k === "rule" ? `${n - G.uncovered.length} of ${n} covered` : ["module", "base", "component"].includes(k) ? `${tested(k)} of ${n} tested` : `${n}`;
+    return `<g class="node" data-kind="${esc(k)}" transform="translate(${x},${t})"><rect width="${w}" height="${h}" rx="7" fill="var(--bg)" stroke-width="2" style="stroke:${COLOR[k] || "var(--line)"}"></rect>
+      <text x="${w / 2}" y="19" text-anchor="middle" font-weight="600">${esc(plural(kindTitle(k)))}</text><text x="${w / 2}" y="36" text-anchor="middle" class="muted">${esc(sub)}</text>
+      <title>${esc(k)}: open its list</title></g>`;
+  }).join("");
+  const arrow = (id, color) => `<marker id="mm-${id}" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="${color}"/></marker>`;
+  svg.style.height = H + "px";
+  svg.innerHTML = `<defs>${arrow("ok", "var(--muted)")}${arrow("bad", "var(--bad)")}</defs>` + lines + boxes + labels;
+  svg.querySelectorAll(".node").forEach(b => b.onclick = () => showKind(b.dataset.kind));
+  keyboard(svg, ".node");
+}
+
+// A kind selected, the zoom from the metamodel: its list the one open in the left pane, the others folded (an accordion), and its page
+// on the right. A base class opens the class tree, a step its process's tree.
+function showKind(k) {
+  const top = UNDER[k] || k;
+  if (k === "base") moduleTree = "extends";
+  Object.keys(G.kinds).forEach(o => o === top ? closed.delete(o) : closed.add(o));
+  select("kind:" + k);
+  const h = document.querySelector(`#list h3[data-kind="${top}"]`);
+  if (h) h.scrollIntoView({ block: "nearest" });
+}
+
+// A kind's page: what it is, its items and their coverage, and the relations it takes part in with their links.
+function kindDetail(k) {
+  const n = count(k), tested = G.items.filter(i => i.kind === k && testsOf(i.id).length).length;
+  const kindPill = o => `<span class="pill" data-kind="${esc(o)}" style="border-left:3px solid ${COLOR[o] || "var(--line)"}">${esc(plural(kindTitle(o)))}</span>`;
+  const rels = (G.relations || []).filter(r => r.from === k || r.to === k);
+  const undeclared = (G.undeclared || []).filter(l => byId[l.from].kind === k || byId[l.to].kind === k);
+  const cover = k === "rule" ? `<tr><th>Covered</th><td class="${G.uncovered.length ? "bad" : "ok"}">${n - G.uncovered.length} of ${n}</td></tr>`
+    : ["module", "base", "component"].includes(k) ? `<tr><th>Tested</th><td class="${tested < n ? "bad" : "ok"}">${tested} of ${n}</td></tr>` : "";
+  return `<h2>${esc(plural(kindTitle(k)))}</h2><div class="help">${mdBlock(G.kinds[k].about)}</div>
+    <table><tr><th>Items</th><td>${n}</td></tr>${cover}</table>
+    <h2>Relations</h2>` + (rels.length ? `<table><tr><th>From</th><th>Relation</th><th>To</th><th>Links</th></tr>` + rels.map(r =>
+      `<tr><td>${kindPill(r.from)}</td><td>${esc(r.rel)}</td><td>${kindPill(r.to)}</td><td class="${r.links ? "" : "muted"}">${r.links}</td></tr>`).join("") + "</table>"
+      : `<p class="muted">No relation names this kind.</p>`) +
+    (undeclared.length ? `<p class="bad">${undeclared.length} links no relation declares:</p><table>` +
+      undeclared.map(l => `<tr><td>${where(byId[l.from])}</td><td class="bad">${esc(l.rel)} → ${esc(l.to)}</td></tr>`).join("") + "</table>" : "");
+}
+
+// The Overview: the metamodel, then what the trace found across the model, each finding a section the header's chip links to.
+function overview() {
+  const pills = items => items.length ? `<p>${items.map(pill).join("")}</p>` : "";
+  const missing = G.uncovered.map(u => byId[u.id]).filter(Boolean);
+  const untested = G.items.filter(i => i.kind === "module" && !testsOf(i.id).length).sort(byTitle);
   const total = G.legacy.reduce((s, l) => s + (l.present ? l.lines : 0), 0);
   const done = G.legacy.filter(l => !l.present).length;
-  document.getElementById("legacy").innerHTML =
-    `<div class="bar"><div style="width:${G.legacy.length ? (100 * done / G.legacy.length) : 100}%"></div></div>
+  const undeclared = G.undeclared || [];
+  return `<h2 id="ov-model">The metamodel</h2><p class="muted">Each kind with its items, each relation with its links. Click a kind for its page and its list.</p>
+    <svg id="metamodel"></svg>` + (undeclared.length ? `<p class="bad">${undeclared.length} links no relation in metamodel.yaml declares:</p><table>` +
+      undeclared.map(l => `<tr><td>${where(byId[l.from])}</td><td class="bad">${esc(l.rel)} → ${esc(l.to)}</td></tr>`).join("") + "</table>" : "") +
+    `<h2 id="ov-uncovered">Rules not covered (${missing.length})</h2>${pills(missing) || `<p class="ok">Every rule is covered.</p>`}
+    <h2 id="ov-untested">Modules without a test (${untested.length})</h2>${pills(untested) || `<p class="ok">Every module has a test.</p>`}
+    <h2 id="ov-broken">Broken links (${G.broken.length})</h2>` + (G.broken.length
+      ? "<table>" + G.broken.map(b => `<tr><td>${where(byId[b.from])}</td><td class="bad">→ ${esc(b.to)}</td></tr>`).join("") + "</table>"
+      : `<p class="ok">Every link resolves.</p>`) +
+    `<h2 id="ov-legacy">Old mechanisms the model replaces</h2>
+     <div class="bar"><div style="width:${G.legacy.length ? (100 * done / G.legacy.length) : 100}%"></div></div>
      <p>${done} of ${G.legacy.length} moved onto the model; ${total} old lines left.</p><table><tr><th>File</th><th>What</th><th>Stage</th><th>Lines</th></tr>` +
     G.legacy.map(l => `<tr><td>${esc(l.file)}</td><td>${esc(l.functions ? l.functions.join(", ") : "the whole file")}</td><td>${esc(l.stage || "")}</td>
       <td class="${l.present ? "bad" : "ok"}">${l.present ? l.lines : "gone"}</td></tr>`).join("") + "</table>";
 }
 
-function select(id) { selected = id; list(); graph(); detail(); document.querySelector("main").scrollTop = 0; }
+function select(id) { selected = id; reveal = true; list(); graph(); detail(); document.querySelector("main").scrollTop = 0; }
 document.getElementById("filter").oninput = list;
-window.onresize = graph;
-summary(); findings(); select(selected);
+window.onresize = () => { graph(); if (selected === OVERVIEW) metamodel(); };
+summary(); select(selected);
 </script>
 </body>
 </html>

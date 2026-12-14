@@ -1,6 +1,6 @@
 /// Layer buffer persistence + the collected per-frame fade (fadeToBlackBy).
 ///
-/// The Layer does NOT clear its buffer each frame (FastLED/WLED/MoonLight model): the buffer holds the previous frame so effects can fade it for trails or read prior pixels. Trail effects call layer->fadeToBlackBy(amt); the Layer collects the amount (MIN across effects) and applies ONE fade pass at the start of the next frame. These cases pin: (1) persistence, a pixel written one frame is still there the next; (2) fadeToBlackBy decays the persisted buffer once per frame; (3) MIN combine when several effects request a fade; (4) the collected amount resets after it is consumed.
+/// The Layer keeps its buffer from frame to frame, as FastLED and WLED do, so an effect fades it for trails. A fade request is collected (the MIN across effects) and applied in one pass at the next frame. Pinned: a pixel persists, a fade decays it once per frame, several requests take the MIN, and the amount resets once used.
 
 #include "doctest.h"
 #include "light/layers/Effects.h"
@@ -53,6 +53,7 @@ struct Scene {
 
 }  // namespace
 
+// @covers rule:moonlight#buffer-persistence-the-layer-keeps-what-it-drew
 TEST_CASE("Layer: buffer persists across frames (no per-frame clear)") {
     Scene s(4, 4);
     WriteOnceEffect once;
@@ -68,7 +69,7 @@ TEST_CASE("Layer: buffer persists across frames (no per-frame clear)") {
     CHECK(s.layer.buffer().data()[0] == 255);
 }
 
-// A trail decays with TIME, not with frames. Ticking repeatedly inside the same millisecond therefore fades almost nothing: the frames are real (a fast device draws the motion more smoothly) but no time has passed for the decay to spend. This is the property that makes a tail the same length on a 470 fps board and a 140,000 fps host, and it is the whole reason the Layer scales the requested rate rather than applying it once per frame.
+// A trail decays with time: frames inside one millisecond barely fade it, so a tail has the same length on a 470 fps board and a 140,000 fps host, which is why the Layer scales the requested rate.
 TEST_CASE("a trail decays with elapsed time, not with the frame count") {
     Scene s(4, 4);
     WriteOnceEffect once;
@@ -142,7 +143,8 @@ TEST_CASE("Layer: prepare clears the buffer (a rebuild wipes stale pixels)") {
 
 
 #if MM_MOONLIVE_HAS_HOST_JIT
-// A SCRIPT asking for the same fade a compiled effect asks for. This is the end-to-end seam: fade(amt) in the script text reaches the layer's collected fade through the binding, so a scripted effect gets trails on exactly the terms a C++ effect does. Needs a JIT backend, since nothing runs without one.
+// A script's fade(amt) reaches the layer's collected fade through the binding, so a scripted effect gets trails on a C++ effect's terms; it needs a JIT backend.
+// @covers rule:moonlive#a-scripted-module-is-still-a-module
 TEST_CASE("a scripted effect fades its layer the way a compiled one does") {
     Scene s(4, 4);
     WriteOnceEffect once;
@@ -167,7 +169,7 @@ TEST_CASE("a scripted effect fades its layer the way a compiled one does") {
     CHECK(after > 0);                            // and asked for a half fade, not a wipe
 }
 
-// What a trail actually IS, and the trap behind it: the buffer persists, so a fade applied EVERY frame decays a pixel by the frame rate, not by the motion. A host renders thousands of frames while a slow dot sits in one pixel, so a per-frame fade erases the tail long before the dot moves and the effect reads as "no trail" though every part works. A script that fades only when its subject MOVES gets the same trail on any renderer.
+// A fade every frame decays by the frame rate: a fast host erases a slow dot's tail before it moves. A script that fades when its subject moves gets the same trail on any renderer.
 TEST_CASE("a trail survives many frames when the script fades only as it moves") {
     Scene s(4, 4);
     WriteOnceEffect once;

@@ -42,6 +42,8 @@ flowchart TB
 
 Each level says what a thing is and links down for the rest. A fact stated above its home is a second copy that drifts.
 
+Needs: step
+
 ### Zooming in on the green boxes
 
 The green levels above are one domain, one summary page, one group of headers. A reader drills down: pick the domain, pick the page whose subject matches the question, follow a card's Source link into the header. A writer walks the same path in reverse, and a documentation sweep follows it page by page, which is how progress is tracked.
@@ -136,6 +138,8 @@ Two scales below a page. **A module** has one reference card and one header (see
 
 **A plan's name is its date and topic**, `Plan-<date> - <topic>.md`, and stays so while it is built. Its progress is its step markers, ⏳ not started, 🚧 in progress, 🧪 built with its test open, ✅ done, a dropped step (❌, ⏸) leaving the total; [plan_index](../../moondeck/MoonDeck.md#plan_index) counts them into `docs/work/index.md`. A plan is temporary, so only pages inside `docs/work/` link one.
 
+Needs: step
+
 ## Writing
 
 - **A page is read start to finish by one reader**, a **user** or a **developer**. A user brings no coding and no hardware knowledge beyond plugging in a board; a developer brings C++, embedded and this codebase's shape. Where a page serves both, lead with the user and put the depth lower down.
@@ -168,6 +172,8 @@ Two scales below a page. **A module** has one reference card and one header (see
 - **No hard line wraps in markdown.** Let the editor soft-wrap, so a one-word edit is a one-word diff.
 - **Convert as you touch.** Spelling and em-dash fixes ride the change that opens the file; a repo-wide sweep is a change of its own, reviewed as one. `check_prose.py` checks added lines only, for the same reason.
 
+Needs: check, step
+
 ### The words for hardware
 
 One word per thing, so a reader never wonders whether two words mean two things.
@@ -188,6 +194,8 @@ A standard keeps its own word: `hostname` (RFC 1123), the HTTP `Host:` header, `
 
 A unit is a device even when it is one bare board: "the bridge device", "the device the desk drives".
 
+Needs: step
+
 ## Module pages
 
 ### Two surfaces per module
@@ -201,6 +209,8 @@ A unit is a device even when it is one bare board: "the bridge device", "the dev
 
 **No per-module detail page.** Cross-file rationale that no single `.h` owns goes in a prose section under its group's summary page. Rationale shared by sibling modules lives once on their base class.
 
+Needs: check
+
 ### The card
 
 A catalog page is generated from `docs/help/help.json` under its name. Its intro is the class comment of the base `gen_help`'s `CATALOGS` names, or the page's own markdown where it keeps one. A deck with a card per module follows, then each module's `@guide` as its details section. Under the deck the build writes each module as plain markdown, which search indexes and a reader without JavaScript reads, and the deck script replaces it. The header is the one place a module is described.
@@ -212,6 +222,8 @@ The card rules are enforced by [`check_docgen.py`](../moondeck/check/check_docge
 **Prose is Vale's**, wherever it sits: a page, a `///` block, a comment. One checker for what text says, so a rule has one home and one vocabulary.
 
 A header reaches Vale through a **View**, `.vale/styles/config/views/CComments.yml`, which runs a tree-sitter query over the file's syntax tree and hands back the comment nodes alone. Vale has no native parser for C, so without the View it skips a header and reports nothing, which reads exactly like a clean file.
+
+Needs: check, test
 
 ## Comments
 
@@ -225,6 +237,8 @@ These rules cover every comment the project writes, in whatever language: a `///
 - **Say each fact once.** A restatement for emphasis reads as new information and costs the reader a second pass to learn it is not.
 - **A heading inside a comment means it is not a comment.** Needing signposts is the signal to cut. The one exception is `@technical`, whose `##` sections become the help's own headings; inside a lead comment a heading wants to be a page, or wants to not exist.
 - **MoonLive scripts get three comments, one line each**: what the script is, what each `addControl` knob does, what each function it defines does. Lifecycle functions need none. A script is read in the device's own editor, where prose buries the effect.
+
+Needs: check, step
 
 ### The comment budget
 
@@ -274,6 +288,8 @@ The first five cut and the last adds, deliberately: the result is a short line o
 
 Enforced by [`check_docgen.py`](../moondeck/check/check_docgen.py) over every header and implementation file under `src/`, `test/`, `esp32/main/`, `moonbase/main/`, `moondeck/moonlive/` and `teensy/`, the vendored ones excepted.
 
+Needs: check, step
+
 
 ### Writing a `///` the help reads
 
@@ -304,3 +320,5 @@ Enforced by [`check_docgen.py`](../moondeck/check/check_docgen.py) over every he
 - **Wrap any `<tag>` in backticks**, or the help renders it as a live element and swallows the text.
 - **A weasel that CONTRASTS is information.** "bytes actually allocated" against requested, "the factor actually in use" against configured: the word carries the distinction the comment exists to draw. Vale flags the word rather than the use, which is why its Weasel rule is a suggestion.
 - **A `"\u2014"` string literal is not prose.** The dash a control shows for an unset value is UI text: converting it changes what the device displays. Vale flags it, and it stays.
+
+Needs: check

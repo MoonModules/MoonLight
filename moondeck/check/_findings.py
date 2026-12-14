@@ -3,7 +3,8 @@
 A check keeps its own ratchet; this is the record each of them writes, so the test page can show a check with its rules and
 what it last found, whatever the check is: the page is the report. A rule carries its reason and the standards page that
 holds it, in the shape of SARIF's `reportingDescriptor`; a finding is a SARIF `result`: a rule id, a level, a message, a
-file and a line. The record lives under the build folder with the other run records and is never committed.
+file and a line. Each check lists its rules in that shape with `rules()`, at import, and its run passes them here; MoonModel
+reads the same function. The record lives under the build folder with the other run records and is never committed.
 """
 
 from __future__ import annotations

@@ -1,6 +1,7 @@
-# The metamodel of MoonLight's metadata: the kinds of item the repository holds, where each is declared, and what each needs before it
-# counts as covered. moonmodel/moonmodel.py reads it and builds the graph; the textbook is requirements tracing (OpenFastTrace):
-# an item is declared where it lives, a link is declared at the item it leaves, and one tracer reads both.
+# The metamodel of MoonLight's metadata: the kinds of item the repository holds, each with its `about` that MoonModel's view shows, where
+# each is declared, and what each needs before it counts as covered. moonmodel/moonmodel.py reads it and builds the graph; the textbook
+# is requirements tracing (OpenFastTrace): an item is declared where it lives, a link is declared at the item it leaves, and one tracer
+# reads both.
 #
 # A link is one tag in a comment, the same in every language: `// @covers <id>` in C++ and JavaScript, `# @covers <id>` in Python
 # and YAML. The item it leaves is the comment's place: its file, line, and the kind its path below gives.
@@ -8,19 +9,70 @@
 kinds:
   rule:
     title: Rule
-    # A section of an architecture page that closes with a `Needs:` line, naming the kinds that must cover it. Its id is
-    # rule:<page>#<heading anchor>, the anchor the docs build gives the heading.
-    pages: docs/explanation/architecture/*.md
+    about: >-
+      A section of an architecture page or of the coding and documentation standards that closes with a `Needs:` line, naming the
+      kinds that must cover it: a check, a test, or a step, the MoonWalk step whose text links the rule, which is where a rule only a
+      reviewer can judge is applied and reviewed. Its id is rule:<page>#<heading anchor>, the anchor the docs build gives the heading.
+    pages: [docs/explanation/architecture/*.md, docs/contributing/coding-standards.md, docs/contributing/documentation-standards.md]
   module:
     title: Module
-    # A registered type (src/module_types.cpp), its help from help.json and its functions from the module map. Read-only in v8, a proof
-    # of concept: its tests come from their `@module` and `@also` tags until v9 moves them onto `@covers`.
+    about: >-
+      A registered type (src/module_types.cpp), its help from help.json and its functions from the module map. Read-only in v8, a proof
+      of concept: its tests come from their `@module` and `@also` tags until v9 moves them onto `@covers`.
+  base:
+    title: Base class
+    about: >-
+      A class a module derives from, up to MoonModule, the line the module map's chain reads: the class tree, UML's generalization.
+      A module links to its nearest base and a base to its own, both `extends`. Read-only in v8 with the modules.
+  component:
+    title: Component
+    about: >-
+      A header under src/ with the .cpp of the same name beside it, Lakos' physical unit of C++ and C4's zoom below the module: the
+      core's utilities, the light domain's kernels, the platform. Each one a module's files do not hold is a component, its id
+      component:<header>. A module, base class or component links to each component it includes, the physical dependency graph, and a
+      test's subject names one by its header's name or a class it defines. Read-only in v8 with the modules.
+  process:
+    title: Process
+    about: A MoonWalk process (moonwalk/*.yaml), its id process:<id>, containing its steps. Read-only in v8 with the modules.
+  step:
+    title: Step
+    about: >-
+      A process's step, step:<process>/<step>: it runs the script its action runs and names the scripts its text mentions, so a step that
+      points at a script that is gone is a broken link. Read-only in v8: gen_moonwalk's own run and link checks stay until v9.
+  script:
+    title: Script
+    about: "A MoonDeck script, script:<path>, every Python file under moondeck/ and moonmodel/: what a step runs."
   check:
-    title: Check
+    title: Check rule
+    about: >-
+      A rule a MoonDeck check holds, check:<check>/<rule>, read from the check's `rules()`: SARIF's reportingDescriptor, its reason,
+      fix and standard. A standard on an architecture page links it to that page's rule; a `# @covers` tag above the line that holds
+      its label links it as well. Read-only in v8 with the modules.
     paths: [moondeck/check/]
   test:
     title: Test
+    about: A unit test file or a scenario under test/; a `@covers` tag links it to the rule or the module it pins.
     paths: [test/]
+
+# The links the metamodel allows, UML's associations: the kind a link leaves, its name, the kind it reaches. The trace counts the links
+# each one carries and reports a link outside this list, so a new kind of link is declared here before the code writes it.
+relations:
+  - {from: test, rel: covers, to: rule}
+  - {from: check, rel: covers, to: rule}
+  - {from: step, rel: covers, to: rule}
+  - {from: test, rel: covers, to: module}
+  - {from: test, rel: covers, to: base}
+  - {from: module, rel: contains, to: module}
+  - {from: module, rel: names, to: module}
+  - {from: module, rel: extends, to: base}
+  - {from: base, rel: extends, to: base}
+  - {from: test, rel: covers, to: component}
+  - {from: module, rel: includes, to: component}
+  - {from: base, rel: includes, to: component}
+  - {from: component, rel: includes, to: component}
+  - {from: process, rel: contains, to: step}
+  - {from: step, rel: runs, to: script}
+  - {from: step, rel: names, to: script}
 
 # The mechanisms the model replaces, each deleted in the commit that moves its links onto the model (Strangler Fig, Fowler).
 # The trace lists the ones still present with their lines, so a half-done move shows; the model is finished when this list is empty.

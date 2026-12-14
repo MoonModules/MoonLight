@@ -58,6 +58,7 @@ def test_a_step_is_triggered_only_when_the_change_touches_its_paths(tmp_path):
     assert "stage" not in steps   # only steps that run a script have a status
 
 
+# @covers rule:moonwalk#done-is-observed
 def test_a_pass_holds_until_a_file_it_covers_changes(tmp_path):
     repo = repo_with(tmp_path)
     (repo / "src/a.cpp").write_text("a2")

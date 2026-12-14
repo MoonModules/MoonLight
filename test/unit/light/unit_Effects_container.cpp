@@ -219,6 +219,7 @@ TEST_CASE("Drivers composition drops to single layer when one is disabled") {
 }
 
 // The output buffer exists only to composite, to map through a LUT, or for the multicore split (the frame core 1 reads); a lone identity layer hands its own buffer to the drivers. dynamicBytes() is 0 exactly when there is none.
+// @covers rule:moonlight#adaptive-allocation
 TEST_CASE("Drivers allocates the output buffer only when compositing or mapping is needed") {
     // --- Case 1: a single identity (dense-grid, no-LUT) layer, multicore OFF → no output buffer ---
     {

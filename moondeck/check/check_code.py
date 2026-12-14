@@ -57,7 +57,6 @@ LIZARD_ARGS = ["-l", "cpp", "-x", "src/ui/*", "-x", "src/platform/host/vendor/*"
 FILE_GLOBS = ("src/**/*.h", "src/**/*.cpp", "src/**/*.js", "moondeck/**/*.py", "moonmodel/*.py", "mooninstaller/*.js", "test/**/*.cpp", "test/**/*.py", "test/**/*.mjs")
 FILE_EXCLUDE = ("src/platform/host/vendor/", "src/ui/vendor/", "test/doctest.h", "src/platform/rpi/hub75.pio.h")   # the last is pioasm output
 
-# @covers rule:moonmodule#hot-path-discipline
 HOT_PATH = "blocking call on the render path"
 PLATFORM = "platform code outside src/platform"
 UI_TYPE = "module type in the UI"
@@ -70,6 +69,7 @@ HEADER_USING = "using namespace in a header"
 FIRMWARE_DOUBLE = "double in firmware code"
 DEFINE_CONSTANT = "#define used as a constant"
 RTTI = "dynamic_cast or typeid in firmware"
+# @covers rule:mooncore#the-platform-boundary
 RELATIVE_INCLUDE = "relative include path"
 # The rules a file alone cannot show: a type's spread and a clone span files, and the hot path and the stack read the whole build.
 WHOLE_TREE = {SPREAD, "duplicated block", HOT_PATH, STACK}
@@ -100,11 +100,18 @@ LIMITS = {"complex function": MAX_CCN, "long function": MAX_NLOC, "deeply nested
           PLATFORM: 1, UI_TYPE: 1, SPREAD: MAX_SPREAD, STACK: MAX_FRAME, RAW_ALLOC: 1, MUTABLE_STATIC: 1,
           NO_PRAGMA: 1, HEADER_USING: 1, FIRMWARE_DOUBLE: 1, DEFINE_CONSTANT: 1, RTTI: 1, RELATIVE_INCLUDE: 1}
 
-# Where each rule lives in the coding standards, for a rule whose home is not the static checks' own section.
 STANDARDS = "docs/contributing/coding-standards.md"
+ARCHITECTURE = "docs/explanation/architecture/"
+# Each rule's home: a coding standard, or the architecture rule it guards. The size and shape limits are the smells "From a finding to a fix" names.
 STANDARD = {NO_PRAGMA: STANDARDS + "#language-mechanics", HEADER_USING: STANDARDS + "#language-mechanics", DEFINE_CONSTANT: STANDARDS + "#language-mechanics",
             RELATIVE_INCLUDE: STANDARDS + "#language-mechanics",
-            RTTI: STANDARDS + "#casts", FIRMWARE_DOUBLE: STANDARDS + "#values-and-types"}
+            RTTI: STANDARDS + "#casts", FIRMWARE_DOUBLE: STANDARDS + "#values-and-types",
+            "complex function": STANDARDS + "#from-a-finding-to-a-fix", "long function": STANDARDS + "#from-a-finding-to-a-fix",
+            "deeply nested": STANDARDS + "#from-a-finding-to-a-fix", "long parameter list": STANDARDS + "#from-a-finding-to-a-fix",
+            "duplicated block": STANDARDS + "#from-a-finding-to-a-fix", SPREAD: STANDARDS + "#from-a-finding-to-a-fix",
+            "large file": STANDARDS + "#growing-the-codebase", MUTABLE_STATIC: STANDARDS + "#growing-the-codebase", STACK: STANDARDS + "#storage",
+            HOT_PATH: ARCHITECTURE + "moonmodule.md#hot-path-discipline", PLATFORM: ARCHITECTURE + "mooncore.md#the-platform-boundary",
+            UI_TYPE: ARCHITECTURE + "mooncore.md#web-ui", RAW_ALLOC: ARCHITECTURE + "moonlight.md#invariants"}
 
 # The catalog move for each smell (Fowler, Refactoring), so a finding says how it is solved; the test page shows it beside the rule.
 FIXES = {"complex function": "a chain on one value becomes a table; a switch on a state becomes one method per state",
@@ -126,6 +133,12 @@ FIXES = {"complex function": "a chain on one value becomes a table; a switch on 
          DEFINE_CONSTANT: "constexpr: it has a type and a scope, and the preprocessor keeps #define for the flags it tests",
          RTTI: "a virtual method or a role check answers a base-to-derived question; the build has no runtime type information",
          RELATIVE_INCLUDE: "name the header from src/, as core/... or light/..., so each target's include root holds the boundaries"}
+
+
+def rules() -> dict:
+    """The rules this check holds, each a SARIF reportingDescriptor (its reason, fix and standard), listed at import: what its run
+    records and MoonModel reads."""
+    return {r: {"reason": RULES[r], "fix": FIXES[r], "standard": STANDARD[r]} for r in RULES}
 
 
 def errors_in(rows) -> list:
@@ -749,7 +762,7 @@ def main() -> int:
     # The findings in the one shape every check keeps, which the test page shows; a rule this host cannot measure is left out rather than recorded as zero.
     if _findings.is_real(COUNTS):
         measured = [r for r in RULES if hot is not None or r not in (HOT_PATH, STACK)]
-        _findings.write("check_code", {r: {"reason": RULES[r], "fix": FIXES[r], "standard": STANDARD.get(r, STANDARDS + "#static-checks")} for r in measured},
+        _findings.write("check_code", {r: d for r, d in rules().items() if r in measured},
                         [{"rule": rule, "message": name, "file": file, "value": value, "level": "error" if rule in ERROR_RULES else "warning"}
                          for file, rule, name, value in rows])
     base = {k: v for k, v in (committed_counts() or {}).items() if k != DUPLICATED} or None

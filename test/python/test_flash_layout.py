@@ -28,5 +28,6 @@ def test_a_board_smaller_than_every_layout_is_refused_and_told_to_take_a_lite_fi
     assert "-lite" in note
 
 
+# @covers rule:mooninstaller#one-manifest-a-writer-per-chip-family
 def test_unread_flash_takes_the_smallest_layout_which_boots_on_any_board_the_firmware_serves():
     assert layout_for([8, 16], None)[0] == 8

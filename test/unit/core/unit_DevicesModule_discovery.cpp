@@ -392,14 +392,19 @@ TEST_CASE("DevicesModule: an added address that is not a Tasmota is listed as ge
 
 // A saved list of bare numbers is read at boot, before the device has an address; the next probe round reads it again on the joined /24.
 TEST_CASE("DevicesModule: an added bare number read before the device joins is probed on its /24 from the next round") {
+    struct Offline {   // the test machine's own address stays out, so the device starts with none; restored however the test ends
+        Offline() { platform::setTestDeviceNetwork(false); }
+        ~Offline() { platform::setTestEthIPv4(nullptr); platform::setTestDeviceNetwork(true); }
+    } offline;
     DevicesModule dev;
     std::snprintf(dev.addedIps, sizeof(dev.addedIps), "60");
-    dev.onControlChanged("addedIps");   // no address yet: 0.0.0.60 waits
+    dev.onControlChanged("addedIps");
+    const uint8_t* ip = dev.addedIpForTest(0);
+    CHECK((ip[0] | ip[1] | ip[2]) == 0);   // no /24 yet: the receiver waits unresolved
     const uint8_t self[4] = {10, 10, 10, 5};
     platform::setTestEthIPv4(self);
     dev.stepProbeForTest();   // the round's start reads the list on 10.10.10.0/24
     dev.injectPageForTest("HTTP/1.1 200 OK\r\nServer: lighttpd/1.4\r\n\r\n<html><body>router</body></html>", 64);
-    platform::setTestEthIPv4(nullptr);
     CHECK(std::strstr(rowFor(dev, "10.10.10.60").c_str(), "\"type\":\"generic\"") != nullptr);
 }
 

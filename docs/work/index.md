@@ -23,4 +23,4 @@ The plans being built, each counted from its own step markers by `moondeck/repor
 | [Passwords encrypted at rest](Plan-20261203%20-%20Passwords%20encrypted%20at%20rest.md) | 20261203 | 0 | 0 | 0 | 0 | 0 |
 | [Release v8.0.0](Plan-20261207%20-%20Release%20v8.0.0.md) | 20261207 | 6 | 0 | 0 | 2 | 8 |
 | [ESP-IDF v6.2](Plan-20261209%20-%20ESP-IDF%20v6.2.md) | 20261209 | 7 | 0 | 0 | 0 | 7 |
-| [v9, one architecture from the top down](Plan-20261214%20-%20v9%2C%20one%20architecture%20from%20the%20top%20down.md) | 20261214 | 32 | 3 | 0 | 1 | 36 |
+| [v9, one architecture from the top down](Plan-20261214%20-%20v9%2C%20one%20architecture%20from%20the%20top%20down.md) | 20261214 | 29 | 6 | 0 | 1 | 36 |

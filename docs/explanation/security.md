@@ -62,7 +62,7 @@ A [backup](../reference/backup-and-restore.md) holds every file, `/.config` incl
 
 Firmware images are unsigned, and secure boot and flash encryption are off. Each image is vetted before it is written: an ESP32 image must carry the right magic byte, chip id and project name, and its checksum must match. A Teensy image must carry a valid boot header and the mark of the variant the board runs. These checks stop a wrong or damaged image, which is what they are for; anyone on the network can still install any MoonLight build.
 
-[MoonBase](architecture/moonbase.md), the recovery image in the factory slot, serves its own unauthenticated update page on port 80, under the same `Origin` rule, and installs only from an https URL. A URL install, by the app or by MoonBase, fetches over HTTPS with the certificate checked, and a computer also checks the image's SHA-256 named in the request before it runs the new program. Its page and the Devices map load the web installer's picker from moonmodules.org, MoonLight's own site, as code running with the page's rights.
+[MoonBase](architecture/moonbase.md), the recovery image in the factory slot, serves its own unauthenticated update page on port 80, under the same `Origin` rule, and installs only from an https URL. A URL install, by the app or by MoonBase, fetches over HTTPS with the certificate checked, and a computer checks the image's SHA-256 before it runs the new program when the request names one. Its page and the Devices map load the web installer's picker from moonmodules.org, MoonLight's own site, as code running with the page's rights.
 
 ## Files and scripts
 

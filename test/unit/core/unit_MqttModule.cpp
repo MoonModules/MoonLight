@@ -323,6 +323,7 @@ TEST_CASE("MqttModule: a PUBLISH split across feeds still routes (fragment reass
 }
 
 // Regression: the topic identity is the MAC rather than the device name, so a rename cannot move the topics: @xref{the-mac-is-derived-never-written-out}.
+// @covers rule:mooncore#device-name-one-identity-every-network-name-derives-from-it
 TEST_CASE("MqttModule: topic identity is MAC-stable, not affected by a device rename") {
     Rig r;
     r.drivers->on = true;

@@ -160,6 +160,7 @@ TEST_CASE("A HUB75 frame takes the deepest bit depth whose planes fit the budget
     CHECK(depth(1023) == 0);
 }
 
+// @covers rule:mooncore#internal-ram
 TEST_CASE("Hub75Driver runs its panel shallower when the asked depth's frame leaves internal RAM below the floor, and says so") {
     mm::PortGuard guard;
     struct FreeInternal { explicit FreeInternal(size_t b) { mm::platform::setTestFreeInternalHeap(b); } ~FreeInternal() { mm::platform::setTestFreeInternalHeap(0); } };

@@ -32,6 +32,7 @@ const clean = new Function(
   `${cleanSource}; return clean;`
 )(ALLOWED, 64, 64, 2147483647);
 
+// @covers rule:mooncloud#the-decisions-that-shape-it
 test("a report cannot smuggle a field the firmware never sends", () => {
   const row = clean(
     {
@@ -69,6 +70,7 @@ test("the event is one of the three words the card can show", () => {
   assert.ok(accepted.includes("202"), "an unknown event is accepted and discarded");
 });
 
+// @covers rule:mooncloud#the-decisions-that-shape-it
 test("the country comes from the edge, never from the report", () => {
   // A caller claiming a different country must not be believed: the value is the one Cloudflare
   // resolved, and the whole reason it is trustworthy is that no address was stored to derive it.

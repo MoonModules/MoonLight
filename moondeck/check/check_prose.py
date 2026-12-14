@@ -83,6 +83,17 @@ SECTION_EXEMPT = ("docs/work/", "docs/friend-repos/", "docs/reference/metrics/",
 _HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*#*\s*$")
 
 
+def rules() -> dict:
+    """The rules this check holds, each a SARIF reportingDescriptor (its reason, fix and standard), listed at import: what its run
+    records and MoonModel reads."""
+    held = {SECTION_RULE: {"reason": f"A section past {MAX_SECTION_WORDS} words of prose: cut it, since a split adds a heading and leaves the words", "standard": "docs/contributing/documentation-standards.md#writing"}}
+    for style in sorted((ROOT / ".vale" / "styles" / "MoonLight").glob("*.yml")):
+        said = re.search(r"(?m)^message:\s*['\"]?(.+?)['\"]?\s*$", style.read_text(encoding="utf-8"))
+        held[f"MoonLight.{style.stem}"] = {"reason": said.group(1).replace("%s", "\u2026") if said else style.stem, "standard": "docs/contributing/documentation-standards.md#writing"}
+    held["other"] = {"reason": "A rule of Vale's own, outside .vale/styles/MoonLight", "standard": "docs/contributing/documentation-standards.md#writing"}
+    return held
+
+
 def long_sections(text: str) -> list:
     """((ancestry, title, k), line, words) for each leaf section of one page, the text from a heading to the next, past MAX_SECTION_WORDS;
     the key is the section's headings from the top, k counting earlier sections of the same title under the same ones, so two
@@ -177,13 +188,9 @@ def count_tree():
         found.append({"rule": rule, "message": msg, "file": rel, "line": n})
 
     _ratchet.record(COUNTS, dict(by_rule, **{"(total)": total}))
-    rules = {SECTION_RULE: {"reason": f"A section past {MAX_SECTION_WORDS} words of prose: cut it, since a split adds a heading and leaves the words", "standard": "docs/contributing/documentation-standards.md"}}
-    for style in sorted((ROOT / ".vale" / "styles" / "MoonLight").glob("*.yml")):
-        said = re.search(r"(?m)^message:\s*['\"]?(.+?)['\"]?\s*$", style.read_text(encoding="utf-8"))
-        rules[f"MoonLight.{style.stem}"] = {"reason": said.group(1).replace("%s", "\u2026") if said else style.stem, "standard": "docs/contributing/documentation-standards.md"}
-    rules["other"] = {"reason": "A rule of Vale's own, outside .vale/styles/MoonLight", "standard": "docs/contributing/documentation-standards.md"}
     if _findings.is_real(COUNTS):
-        _findings.write("check_prose", rules, [f for f in found if f["rule"] in rules] + [dict(f, rule="other") for f in found if f["rule"] not in rules])
+        held = rules()
+        _findings.write("check_prose", held, [f for f in found if f["rule"] in held] + [dict(f, rule="other") for f in found if f["rule"] not in held])
     return by_rule, total
 
 

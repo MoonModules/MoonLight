@@ -141,6 +141,12 @@ RULES = {
 CATALOG_REL = "mooninstaller/deviceModels.json"
 
 
+def rules() -> dict:
+    """The rules this check holds, each a SARIF reportingDescriptor (its reason, fix and standard), listed at import: what its run
+    records and MoonModel reads."""
+    return RULES
+
+
 def main():
     errors = []
     found = []
@@ -177,7 +183,7 @@ def main():
         who = f'"{entry["name"]}"' if isinstance(entry, dict) and isinstance(entry.get("name"), str) else f"entry {path[0]}" if path else "the catalog"
         fail("schema violation", f"{who}: {'/'.join(map(str, path[1:])) or 'entry'}: {err.message}")
     if not isinstance(catalog, list):
-        _findings.write("check_devices", RULES, found)
+        _findings.write("check_devices", rules(), found)
         print("\n".join(errors))
         sys.exit(1)
 
@@ -360,7 +366,7 @@ def main():
         if not board_control_seen:
             fail("device identity", f"{where}: state sets no System.deviceModel identity")
 
-    _findings.write("check_devices", RULES, found)
+    _findings.write("check_devices", rules(), found)
     # Report (mirrors check_specs.py's shape).
     print(f"Device check: {len(catalog)} devices, {len(errors)} issue(s)")
     if errors:

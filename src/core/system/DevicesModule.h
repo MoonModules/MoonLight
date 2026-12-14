@@ -316,6 +316,7 @@ public:
     void stepProbeForTest() { probeAdded(); }
     uint8_t probeReceiverForTest() const { return probe_.receiver; }
     bool probeOpenForTest() const { return probe_.conn.valid(); }
+    const uint8_t* addedIpForTest(uint8_t i) const { return addedReceivers_[i].ip; }
     /// Test-only: the first added address's page arriving in pieces of `piece` bytes, as the probe's reads take it.
     void injectPageForTest(const char* page, size_t piece) {
         probe_ = PageProbe{};

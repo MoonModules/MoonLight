@@ -41,6 +41,8 @@ The device talks to one origin and nothing else.
 
 **The sender id is never published.** A message shows the shared device name when consent said to share it, otherwise the first eight characters of the id, which groups a device's messages without naming it.
 
+Needs: test
+
 ## What it costs a device
 
 12,832 bytes of flash, 0.77%, and about 800 bytes of static RAM on a classic ESP32, measured by building the same tree with and without it. The TLS stack was already linked for firmware updates, so the HTTPS call adds call-site code rather than a library.

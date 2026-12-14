@@ -60,6 +60,8 @@ On a lossy stream, drop at the source and let TCP pace the rest. Write only what
 
 Treating a slow socket as a fault is the trap: it converts ordinary congestion into disconnects, disconnects into re-primed state, and re-primed state into more congestion. Every give-up budget must bound *lack of progress* rather than elapsed total, or a slow-but-healthy transfer is truncated.
 
+Needs: test
+
 ## Multi-device runtime
 
 Four domain-neutral services let several controllers act as one installation. They're core because they hold no light-specific part; any domain spanning multiple devices uses the same four.
@@ -90,6 +92,8 @@ Each kind of message rides the protocol the textbook gives it, and only the rule
 
 What the synced clock is *for* is a domain question; the light domain's use of it (synced animation across a wall) is in [Multi-device sync](moonlight.md#multi-device-sync).
 
+Needs: test
+
 ## Device name: one identity, every network name derives from it
 
 A device has **one** network name, `deviceName`, and every name it presents on the network is that exact string. That covers the mDNS hostname (`<deviceName>.local`), the SoftAP SSID shown as the captive portal when unprovisioned, and the DHCP hostname the router's client list shows. They are not three settings that happen to match, there is a single source and the others *read* it, so a device shows one identity everywhere and the three can never drift apart.
@@ -99,6 +103,8 @@ A device has **one** network name, `deviceName`, and every name it presents on t
 - **Follows a live rename.** Renaming the device re-advertises immediately, no reboot, the [live-reconfiguration](moonmodule.md#live-reconfiguration-every-change-applies-on-the-next-frame) rule applied to identity. `NetworkModule::syncMdns()` (called each `tick1s()`) compares the current name to the last-registered one and re-registers mDNS when it changed, so `<new-name>.local` resolves within a tick.
 
 **A machine-facing identity that an external system binds to is never the editable name.** An MQTT topic prefix, a Home Assistant discovery `unique_id`, an API key path: anything a foreign system keys off must derive from an immutable hardware id such as the MAC or chip-id, as in `MoonLight/<last6-of-MAC>`. A live `deviceName` rename would otherwise repoint every topic silently and orphan the peer's config. The human-readable name rides a *separate*, published-but-non-identifying field (WLED, Tasmota, ESPHome, and HA discovery all anchor identity this way). `deviceName` above is the network-presentation identity (mDNS / AP / DHCP, where the name *is* the address); an external-integration identity is the opposite case and stays decoupled from it.
+
+Needs: test
 
 ## Web UI
 
@@ -115,6 +121,8 @@ The UI is **MoonModule-driven**. It contains no hard-coded knowledge of specific
 Adding a new MoonModule with controls needs **zero changes** to the UI files. This extends to the tree-mutation affordances: which modules accept children (and of what role) comes from each type's `acceptsChildRoles()`, and whether a module can be deleted/replaced comes from its `userEditable()`: both declared on the C++ side and reported in `/api/types` + `/api/state`. The UI hardcodes no list of "which types are containers" or "which roles are editable"; a new container type or a fixed child is a one-line C++ override.
 
 The light domain plugs into the UI at three points. **A fixed top-level tree**: Layouts, Effects and Drivers are pinned in `main.cpp`, so root reorder is disabled while child reorder works by drag-and-drop. **A binary WebSocket preview channel**, [PreviewDriver](../../moonmodules/light/drivers.md#preview), sending the lights' positions in `0x03` chunks the browser asks one at a time, plus per-frame `0x02` RGB point lists, so sparse layouts preview at their real positions. **Per-role emoji for the chip filter**, where the `ROLE_EMOJI` map in `app.js` is the single source of truth. Full UI spec: [docs/moonmodules/core/ui.md](../../moonmodules/core/ui.md).
+
+Needs: check
 
 ## Platform abstraction
 
@@ -143,11 +151,15 @@ Everything else asks for PSRAM first: a module through `MoonModule`'s `operator 
 
 **A board whose RAM is all internal** runs the same calls, which fall back to internal RAM. Its network buffers then share that RAM, so it holds the 100 KB floor against what would take the rest, a HUB75 frame or an update's TLS, and the send back-pressure keeps an open UI on a weak link from exhausting it. The measurements are in [performance.md](../../reference/performance.md#internal-ram).
 
+Needs: test
+
 ### The platform boundary
 
 **Platform boundary (hard rule).** All `#ifdef`, `#if defined`, platform-specific `#include`s, and hardware API calls live exclusively in `src/platform/`. Everything outside `src/platform/` compiles on every target without modification. Compile-time platform branching uses `if constexpr` on `platform_config.h` flags, never a preprocessor `#ifdef`. **Domain boundary.** A file in `src/core` includes nothing from `src/light`: core declares an interface, and the light domain implements and registers it.
 
 The platform boundary is a rule of [the code check](../../reference/tests.md#check_code), at zero, and a crossing raises the count the ratchet refuses. The domain boundary is the build's: core compiles through an include root that holds no `light/`, every core header on its own. A crossing fails the test build on macOS, Linux and CI. The platform library compiles through the same root, so a platform file that includes light fails the host build too. An include path names its header from `src/` rather than through `..`, a rule of the code check, so that root is the only way in. `LightOutput` is the domain boundary's shape: the light domain's `Drivers` implements it, and the WLED shim, MQTT and MoonStats read the device shape and the palettes through it.
+
+Needs: check
 
 ### The host platform
 
@@ -159,3 +171,5 @@ The platform boundary is a rule of [the code check](../../reference/tests.md#che
 links and runs on the host, the platform layer has no silicon behind the call. Where a peripheral is absent the host *emulates* it rather than declaring itself incapable: the parallel WS2812 buses are backed by heap buffers, `lcdLanes` / `parlioLanes` / `rmtTxChannels` report a real chip's counts, and `hasLcdCam` is true. Code excluded from the host binary is code that cannot be unit-tested and cannot be seen by any AST-based check. It only ever runs where it is hardest to debug, which is what the LED drivers were until they were linked here.
 
 A capability flag therefore answers *"can this build exercise the path?"*, not *"is this real hardware?"*. Where a flag must mean the latter (`hasLcdCam` gating the pin expander), that is a deliberate, commented exception. Timing, wire protocol and pin state are NOT emulated: they need silicon, and faking them would let a self-test report on hardware it never touched.
+
+Needs: test

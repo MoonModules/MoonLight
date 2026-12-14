@@ -198,9 +198,9 @@ TEST_CASE("the firmware URL route takes the bare URL as MoonBase does, and names
         {"{}", "url required"},
         {"https://host/my file.bin", "url unreadable: JSON {url} or a bare URL"},   // the refusal names the two forms it reads
         {"{\"url\":\"https://host/\xc3\xa9.bin\"}", "url unreadable"},
-        {"{\"url\":\"https://host/fw.bin\"", "url unreadable"},   // an object never closed
+        {"{\"url\":\"https://host/fw.bin\"", "url unreadable"},   // an object cut short before its closing brace
         {"{\"url\":\"https://host/\\q.bin\"}", "url unreadable"},   // an escape JSON does not have
-        {"https://host/" + std::string(250, 'a') + ".bin", "url too long"},   // 1 past the 255 the MoonBase handoff takes
+        {"https://host/" + std::string(239, 'a') + ".bin", "url too long"},   // 256 characters, 1 past the 255 the MoonBase handoff takes
     };
     for (const auto& c : cases) {
         mm::platform::TcpConnection client;

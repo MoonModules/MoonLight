@@ -83,6 +83,8 @@ processes:
           An effect draws into a pixel buffer, a layout reports where each light sits, a modifier bends or masks coordinates, and a driver pushes the image to hardware.
 
           A light-domain module is one header under `src/light/`, which includes only its base header. A second include is a helper outside the domain's standard surface and carries a one-line comment. A core service is a `.h` and a `.cpp`: [File shape](contributing/coding-standards.md#file-shape-header-only-vs-h-cpp).
+
+          A function that interprets, serializes or validates a type's data lives beside that type, so a new variant changes one file: [Per-type behavior](contributing/coding-standards.md#per-type-behavior-lives-with-the-type).
       - id: hooks
         say: Override the hooks the module needs.
         when: { manual: "defineControls() declares controls, prepare() builds state, tick() runs every render tick, release() frees non-buffer resources." }
@@ -94,7 +96,7 @@ processes:
         say: Declare the controls.
         when: { manual: "In defineControls(), call controls_.addControl, addSelect or the matching helper for each member variable." }
         detail: |
-          A control is an ordinary member variable the framework keeps in sync with the UI. Register a conditional control below the one it depends on. Assign a default only where the hardware fixes the value; a user-soldered pin stays unset, with an idle status until set: [Defaults](contributing/coding-standards.md#defaults).
+          A control is an ordinary member variable the framework keeps in sync with the UI. Register a conditional control below the one it depends on: [Control order](contributing/coding-standards.md#control-order). Assign a default only where the hardware fixes the value; a user-soldered pin stays unset, with an idle status until set: [Defaults](contributing/coding-standards.md#defaults).
 
           A cheap reaction to one edit goes in `onControlChanged(name)`. A change that resizes memory or reshapes the grid makes `affectsPrepare(name)` return true, so the rebuild lands in `prepare()`.
       - id: memory
@@ -127,7 +129,7 @@ processes:
         say: Describe the module in its header.
         when: { manual: "Put a /// comment above the class and above each control's member." }
         detail: |
-          The header is the one place a module is described: its `///` comments feed the app's help and the catalog card. A plain `//` stays a note for whoever reads the code: [Comments](contributing/documentation-standards.md#comments).
+          The header is the one place a module is described: its `///` comments feed the app's help and the catalog card. A plain `//` stays a note for whoever reads the code: [Comments](contributing/documentation-standards.md#comments). A name says what a thing is, so a comment says why: [Naming](contributing/coding-standards.md#naming).
       - id: check
         say: Run the static checks on the module.
         when: { run: { script: moondeck/check/check_module.py, args: "--module <Module>" } }

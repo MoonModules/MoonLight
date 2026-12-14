@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+# /// script
+# requires-python = ">=3.10"
+# dependencies = ["markdown>=3"]   # the site's heading slug, so an anchor written for the site lands here too
+# ///
 """MoonDeck — browser-based developer console for MoonLight."""
 
 import http.server
@@ -16,6 +20,8 @@ import urllib.parse
 from contextlib import suppress
 from datetime import datetime
 from pathlib import Path
+
+from markdown.extensions.toc import slugify
 
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS_DIR = Path(__file__).resolve().parent
@@ -1597,7 +1603,7 @@ code {{ background: transparent; color: #c0c0c0; padding: 0; }}
             m_id = _explicit_id_re.search(text)
             if m_id:
                 return m_id.group(1), text[:m_id.start()].strip()
-            return text.lower().replace(" ", "_"), text
+            return slugify(re.sub(r"[`*]|\[([^\]]*)\]\([^)]*\)", r"\1", text), "-"), text   # the site's id: Python-Markdown's toc slugify
 
         for raw_line in text.splitlines():
             # Fenced code block toggle. Strip the optional language tag.
@@ -1838,6 +1844,7 @@ document.addEventListener("click", function(e) {{
             ".js": "application/javascript",
             ".json": "application/json",
             ".png": "image/png",
+            ".gif": "image/gif",
             ".svg": "image/svg+xml",
         }
         ext = file_path.suffix.lower()

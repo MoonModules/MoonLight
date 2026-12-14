@@ -194,6 +194,7 @@ TEST_CASE("a table request outranks frames, is retried while refused, and frames
 }
 
 // Regression: deleting the active Layer once left PreviewDriver holding a freed layer_, and the next prepare crashed the device; passBufferToDrivers now clears the drivers' layer to a safe idle state.
+// @covers rule:moonmodule#robustness
 TEST_CASE("PreviewDriver tolerates the active Layer being deleted") {
     mm::GridLayout g; g.width = 16; g.height = 16; g.depth = 1;
     mm::Layouts group; group.addChild(&g);
@@ -532,6 +533,7 @@ TEST_CASE("PreviewDriver cancels an in-flight buffered send on rebuild (resize s
     CHECK(rig.cap.bufferedCanceled == cancelsBefore + 1);   // the stale send was canceled
 }
 
+// @covers rule:mooncore#a-lossy-channel-drops-at-the-source
 TEST_CASE("a wedged link never blocks a tick, never closes a client, and resumes when it drains") {
     // The producer only arms messages and every socket byte moves on the transport tick, so a link that stops draining holds one frame, costs the render nothing, and the producer cannot disconnect anyone.
     mm::GridLayout g; g.width = 16; g.height = 16; g.depth = 1;

@@ -129,7 +129,7 @@ void setTestEthSendFails(bool fail);
 void setTestEthLinkSpeed(uint16_t mbps);
 /// Fake a cabled interface holding `ip`, null removing it, so a host test can drive the Ethernet cascade.
 void setTestEthIPv4(const uint8_t* ip);
-/// Whether the host's own network counts as the wired link, as it does when MoonLight runs on a host; off in a host test that drives the cascade on the fakes alone.
+/// Whether the host's own network counts as the wired link and its address, as it does when MoonLight runs on a host; off in a host test that drives the cascade on the fakes alone, where ethGetIPv4 reports only a faked address.
 void setTestDeviceNetwork(bool counts);
 /// Fake one address table entry, `ip` answering with `mac`, null `ip` removing it, so a host test can drive arpLookup.
 void setTestArpEntry(const uint8_t* ip, const uint8_t* mac);

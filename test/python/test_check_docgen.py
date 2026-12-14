@@ -1110,6 +1110,7 @@ def _catalog(page: str, **module) -> dict:
     return {"catalogs": {page: {}}, "modules": {"DemoEffect": entry}}
 
 
+# @covers rule:documentation-standards#the-card
 def test_a_catalog_card_leads_with_its_picture_and_a_moving_one_is_a_gif():
     """Effects, modifiers and layouts show motion as a gif, the other catalogs a png, and a card without a picture is reported."""
     import check_docgen

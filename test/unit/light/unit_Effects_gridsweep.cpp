@@ -48,6 +48,7 @@ TEST_CASE("every effect renders at any channel count") {
     MESSAGE("swept " << swept << " effect x channel-count combinations");
 }
 
+// @covers rule:moonlight#robustness-rules
 TEST_CASE("every effect survives degenerate grid sizes") {
     int swept = 0;
 

@@ -53,6 +53,7 @@ TEST_CASE("switching a module off clears its status, and its children's") {
 }
 
 // A parent's default tick() fans out to every enabled child, no per-container boilerplate needed.
+// @covers rule:moonmodule#lifecycle-propagation-to-children
 TEST_CASE("tick default propagates to enabled children") {
     Counting parent;
     Counting a, b;
@@ -67,6 +68,7 @@ TEST_CASE("tick default propagates to enabled children") {
 }
 
 // Disabled children are skipped during propagation (the universal enable-gate).
+// @covers rule:moonmodule#lifecycle-propagation-to-children
 TEST_CASE("tick default skips disabled children") {
     Counting parent;
     Counting a, b;

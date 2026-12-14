@@ -222,6 +222,7 @@ TEST_CASE("a member applies a parameter by name though no slot of its own drives
     }
 }
 
+// @covers rule:mooncore#messages-between-devices
 TEST_CASE("a newer stamp wins and an older one loses, so a crossing repeat keeps the newer value and asks for a repeat") {
     Member m;
     {
@@ -252,6 +253,7 @@ TEST_CASE("two writers' equal readings converge on the higher writer's value") {
     }
 }
 
+// @covers rule:mooncore#messages-between-devices
 TEST_CASE("a member back from a restart takes the group's newer value, and a change the group made is not sent on") {
     Member m;
     {

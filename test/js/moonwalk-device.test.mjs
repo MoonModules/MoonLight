@@ -16,6 +16,7 @@ const model = {
 };
 const device = (width, extra = []) => ({ modules: [{ name: "Layouts", type: "Layouts", children: [{ name: "Grid", type: "GridLayout", controls: [{ name: "width", value: width }] }] }, ...extra] });
 
+// @covers rule:moonwalk#done-is-observed
 test("a process is done when every expectation the device's state answers holds", () => {
     assert.deepEqual([...doneOnDevice(model, device(16))], ["grid"]);
 });

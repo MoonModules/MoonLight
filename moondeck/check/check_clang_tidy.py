@@ -46,6 +46,12 @@ _DIAG = re.compile(r"^(?P<file>\S+?):(?P<line>\d+):(?P<col>\d+): "
                    r"(?P<sev>warning|error): (?P<msg>.*?) \[(?P<check>[^\]]+)\]$")
 
 
+def rules() -> dict:
+    """The rules this check holds, listed at import: one, clang-tidy as .clang-tidy configures it (every check but the ones it
+    disables), since the tool holds its checks. A run records each check that fired under its own name, the id clang-tidy gives it."""
+    return {"clang-tidy": {"reason": "Every clang-tidy check but the ones .clang-tidy disables", "standard": "docs/contributing/coding-standards.md#static-checks"}}
+
+
 def _host_build_dir():
     """The build dir holding the compile_commands.json to analyze against.
 

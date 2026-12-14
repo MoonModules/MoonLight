@@ -19,12 +19,12 @@ def utc(s):
 
 
 def serve(monkeypatch, routes):
-    """Answer _get from a table of path to result; a result that is an exception is raised."""
+    """Answer _get from a table of path to result, or of (path, server) for one server's bot alone; a result that is an exception is raised."""
     calls = []
 
-    def fake(path, **params):
+    def fake(path, guild=dr.GUILD, **params):
         calls.append((path, params))
-        r = routes[path]
+        r = routes[(path, guild)] if (path, guild) in routes else routes[path]
         r = r(params) if callable(r) else r
         if isinstance(r, Exception):
             raise r
@@ -142,7 +142,7 @@ def test_downloads_keep_only_the_newest_few_so_repeated_reads_never_fill_the_dis
 def test_a_limited_read_stops_paging_once_it_holds_enough(monkeypatch):
     pages = []
 
-    def fake_get(path, **params):
+    def fake_get(path, guild=dr.GUILD, **params):
         pages.append(params.get("before"))
         start = len(pages) * 100
         return [msg(str(10_000 - start - i), "2026-10-29T13:00:00+00:00", "hi") for i in range(100)]
@@ -162,7 +162,7 @@ def test_a_rate_limited_answer_waits_as_told_then_asks_again(monkeypatch):
         if isinstance(a, Exception):
             raise a
         return a
-    monkeypatch.setattr(dr, "_token", lambda: "t")
+    monkeypatch.setattr(dr, "_token", lambda guild: "t")
     monkeypatch.setattr(dr.urllib.request, "urlopen", fake_urlopen)
     monkeypatch.setattr(dr.time, "sleep", waits.append)
     assert dr._get("/x") == {"ok": True}
@@ -202,6 +202,33 @@ def test_a_channel_id_on_a_server_the_bot_does_not_read_is_refused(monkeypatch):
     serve(monkeypatch, {"/channels/5": {"id": "5", "guild_id": "1"}})
     with pytest.raises(ValueError):
         dr._resolve("5")
+
+
+def test_each_server_is_read_by_its_own_bot_from_the_keychain_account_named_after_it(monkeypatch):
+    asked = []
+
+    def fake_run(cmd, **kw):
+        asked.append(cmd[cmd.index("-a") + 1])
+        return type("R", (), {"stdout": "tok\n"})()
+    monkeypatch.setattr(dr.subprocess, "run", fake_run)
+    sent = []
+    monkeypatch.setattr(dr.urllib.request, "urlopen", lambda req, timeout: sent.append(req.get_header("Authorization")) or io.BytesIO(b"[]"))
+    dr._get("/x", dr.SERVERS["WLED"])
+    dr._get("/x")
+    assert asked == ["WLED", "MoonModules"] and sent == ["Bot tok", "Bot tok"]
+
+
+def test_a_channel_id_is_found_by_the_bot_of_the_server_that_holds_it(monkeypatch):
+    wled = dr.SERVERS["WLED"]
+    serve(monkeypatch, {("/channels/5", dr.GUILD): forbidden(), ("/channels/5", wled): {"id": "5", "guild_id": wled}})
+    assert dr._resolve("5") == ("5", wled)
+
+
+def test_a_reply_in_a_thread_the_posting_bot_cannot_see_is_refused_before_anything_is_sent(monkeypatch):
+    serve(monkeypatch, {"/channels/5": forbidden()})
+    monkeypatch.setattr(dr, "_post", lambda path, body: pytest.fail("posted where the bot cannot see"))
+    with pytest.raises(PermissionError):
+        dr.reply_agent("5", "hi")
 
 
 def test_a_reply_in_a_thread_of_another_server_is_refused_before_anything_is_sent(monkeypatch):

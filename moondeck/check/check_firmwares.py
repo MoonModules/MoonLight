@@ -30,6 +30,12 @@ RULES = {
 }
 
 
+def rules() -> dict:
+    """The rules this check holds, each a SARIF reportingDescriptor (its reason, fix and standard), listed at import: what its run
+    records and MoonModel reads."""
+    return RULES
+
+
 def main():
     expected = build_doc()
     n = len(expected["firmwares"])
@@ -37,14 +43,14 @@ def main():
     try:
         actual = json.loads(COMMITTED.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as e:
-        _findings.write("check_firmwares", RULES, [{"rule": "unreadable list", "message": str(e), "file": REL, "level": "error"}])
+        _findings.write("check_firmwares", rules(), [{"rule": "unreadable list", "message": str(e), "file": REL, "level": "error"}])
         print(f"Firmware check: cannot read {COMMITTED.relative_to(ROOT)}: {e}")
         sys.exit(1)
 
     # Compare parsed dicts, not bytes — formatting (ensure_ascii, trailing
     # newline) can't cause spurious drift; only the data matters.
     if actual != expected:
-        _findings.write("check_firmwares", RULES, [{"rule": "firmware list drift", "message": f"{REL} differs from the {n} variants of FIRMWARES", "file": REL, "level": "error"}])
+        _findings.write("check_firmwares", rules(), [{"rule": "firmware list drift", "message": f"{REL} differs from the {n} variants of FIRMWARES", "file": REL, "level": "error"}])
         print(f"Firmware check: {n} variants, DRIFT")
         print("  mooninstaller/firmwares.json is stale — regenerate with:")
         print("  uv run moondeck/build/generate_firmwares.py --out mooninstaller/firmwares.json")
@@ -52,12 +58,12 @@ def main():
 
     picker = PICKER.read_text(encoding="utf-8")
     if picker != picker_source(picker, expected):
-        _findings.write("check_firmwares", RULES, [{"rule": "firmware list drift", "message": "install-picker.js HOST_BUILDS differs from the host rows of FIRMWARES", "file": PICKER.relative_to(ROOT).as_posix(), "level": "error"}])
+        _findings.write("check_firmwares", rules(), [{"rule": "firmware list drift", "message": "install-picker.js HOST_BUILDS differs from the host rows of FIRMWARES", "file": PICKER.relative_to(ROOT).as_posix(), "level": "error"}])
         print(f"Firmware check: {n} variants, DRIFT in install-picker.js")
         print("  regenerate with: uv run moondeck/build/generate_firmwares.py --out mooninstaller/firmwares.json")
         sys.exit(1)
 
-    _findings.write("check_firmwares", RULES, [])
+    _findings.write("check_firmwares", rules(), [])
     print(f"Firmware check: {n} variants, 0 issue(s)")
     print("Firmware list valid.")
 

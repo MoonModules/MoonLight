@@ -22,11 +22,15 @@ Decided once, not re-derived per file.
 - **Include what you use, and compare C strings with `strcmp`.** A file includes every header it names, and a `const char*` compares by content with `strcmp`, while a `std::string` or `std::string_view` compares with `==`. Clang resolves standard headers transitively and merges identical literals, and macOS's libc++ includes `<cstdint>` for you; GCC in CI and Linux's libstdc++ show both faults.
 - **An include path never steps through `.` or `..`** (Google C++ Style Guide, Names and Order of Includes). A header is named from `src/`, as `core/…` or `light/…`, or by its name alone beside its includer. A target's include root is then what it can reach, which is how core stays without light. Checked by `check_code`, rule `relative include path`.
 
+Needs: check
+
 ### Naming
 
 - **Semantic variable names.** Name variables for what they represent, beyond their type. `availableHeap` not `available`, `internalHeap` not `internal`, `lutBytes` not `bytes`. A reader should understand the variable without looking at its assignment.
 - **Prefer naming over commenting.** A comment explaining WHAT a line does is usually a naming failure: extract a function, name a constant, add an explaining variable, or rename the thing. A comment explaining WHY stays, because no name carries a constraint ("the DMA cannot read PSRAM at shift clock"). Prior art: *Clean Code* ch. 4 for the naming half, Ousterhout's *A Philosophy of Software Design* for why the why-comment is load-bearing.
 - **Prose, comments and docs follow [documentation-standards.md](documentation-standards.md).** Spelling, em-dashes, markdown wrapping, what a comment is for, and the MoonLive script comment budget live there, together with the page model they serve. `///` comments follow that page too, their syntax and what they say, because they generate it.
+
+Needs: step
 
 ### Casts
 
@@ -36,12 +40,16 @@ Use project typedefs (`lengthType`, `nrOfLightsType`) consistently so types matc
 - **`reinterpret_cast`**: raw byte or memory access only, such as `reinterpret_cast<const sockaddr*>` for a socket API. It converts nothing and checks nothing, so that is its whole territory.
 - **`dynamic_cast`**: absent by construction. Checked by `check_code`, rule `dynamic_cast or typeid in firmware`. ESP32 builds with `-fno-rtti`, so a base-to-derived question is answered by a virtual method or a role check instead.
 
+Needs: check
+
 ## Growing the codebase
 
 - **Consider extending before creating.** When adding a feature, check whether an existing module extends cleanly; a new file is fine if genuinely cleaner, but justify it.
 - **A file that reaches 1000 lines splits in two**, by concern, in the change that took it there: a source file by Extract Class or Move Function, a test file by what its cases pin, with a shared fixture in a header of its own. The line measures concerns, so trimming comments or joining lines to stay under it is not a fix; `check_code` counts the file either way until it is split.
 - **A module that does not run costs flash, nothing else.** Four states. *Not added*: flash only, no RAM, so no global or static state (a function-local static's guard is RAM too) and nothing taken at boot or registration. *Added and disabled*: its settings only, the object with its control values and configuration, small and sized to its content. It holds no runtime buffers, no tick time and no pins, sockets, tasks or open files. *Added and enabled*: whatever it needs, taken in `prepare()`. *Removed*: nothing left behind. Tick time is zero while disabled, the one exception being the named `respectsEnabled()` list (system modules such as WiFi). A `static constexpr` table lives in flash and is fine. The module contract test (`unit_ModuleContract.cpp`) checks every registered type against these states, and `check_code` counts mutable statics. An exception lives on a named list in that test with its reason, and the lists only shrink.
 - **Reference, don't copy.** Prior art (friend repos, datasheets, our own prototype branches) holds proven approaches: study it, take the ideas, write our own code, never copy or trace the structure. Credits live in the [friend-repo digests](../friend-repos/index.md) and in each module's `@attribution`, listed in [the attribution catalog](../reference/attributions.md). A friend repo's contract is read from its default branch after a fetch (`git remote set-head origin --auto`, then `git show origin/HEAD:<path>`), the one its users will have next.
+
+Needs: check, test
 
 ## Values and types
 
@@ -76,6 +84,8 @@ See [MidiService.h](../src/core/services/MidiService.h): `profile == kProfileApc
 
 **When one control type does two jobs with different UX, that's the smell for a new type, not a range hack.** An `int16` control the UI renders as a slider can't also mean "GPIO pin number". A dedicated `Pin` type, with the smallest storage that fits the domain, is the fix rather than overloading the range.
 
+Needs: check
+
 ## The hot path
 
 **A faster device renders the same motion more smoothly, not more motion.** Anything on a tick path whose output changes between two calls with identical inputs is animating. It takes its step from wallclock, not from having been called. This holds for effects, for modifiers that scroll or rotate, and for anything else the render loop reaches. A pure fold of coordinates from controls is not animating and owes nothing. Rationale and the two-rate check: [live reconfiguration, in architecture.md](../explanation/architecture/moonmodule.md#live-reconfiguration-every-change-applies-on-the-next-frame).
@@ -100,6 +110,8 @@ carry_ += rate * time_.advance(elapsed());     // particles::FrameTime, 256 = on
 
 **A FreeRTOS wait is at least one tick.** `CONFIG_FREERTOS_HZ` is 1000, so 1 ms is the shortest blocking wait and a shorter one is a `platform::sleepUs` timer wake. A spinning loop starves the tasks below it on its core, so the render loop waits in `platform::pauseLoop` each pass.
 
+Needs: test
+
 ## Shaping a module
 
 ### File shape: header-only vs `.h` + `.cpp`
@@ -111,6 +123,8 @@ carry_ += rate * time_.advance(elapsed());     // particles::FrameTime, 256 = on
 
   **The only permitted second include** is a helper outside the domain's standard surface. A network packet format, a font table, the module factory, a platform primitive or a specialized core service. It carries a one-line comment so the exception is visibly deliberate. A header that two or more modules of one kind reach for is no exception: move it into the base header, which is how `<cstdint>`, `<array>` and `<algorithm>` got there. Where a base header has an include cycle, the header itself explains the shape it takes.
 - **An exception names its reason** in its class comment's `@technical` appendix, where its page shows it. A file with no stated reason follows the default for its category. When in doubt: light → header-only, core → `.h` + `.cpp`.
+
+Needs: step
 
 ### Override-and-chain convention
 
@@ -134,6 +148,8 @@ A MoonModule that owns children gets the standard lifecycle methods (`setup`, `t
 
 Option B (children first on `tick`; parent first on `setup` / `defineControls` / `prepare`) or a sandwich pattern is allowed only when a specific reason justifies it. Add a one-line comment at the override explaining why.
 
+Needs: step
+
 ### Per-type behavior lives with the type
 
 A struct or enum that is the semantic owner of some data owns the functions that interpret, serialize or validate it. A control descriptor, a packet and a module role are each such an owner. They live next to the type, never at the call sites. The wrong shape is the same `switch (type)` repeated in every consumer: adding a variant means hunting across N files, and the compiler cannot say when one is missed.
@@ -154,9 +170,13 @@ A `switch (type)` outside the type's home file is legitimate when the caller has
 
 **A reader that decodes only a subset of the escapes its writer emits is a latent asymmetry bug.** If the writer emits `\n` / `\t` escapes, the reader must decode them, not only `\"` / `\\`. Make the escape set symmetric so multi-line text round-trips.
 
+Needs: step
+
 ### Control order
 
 - **A conditional control is registered BELOW the control it depends on.** When visibility, range or presence is gated on another control's value, `addX()` it after that control. The UI then reads top-down as cause then effect, and the source order is self-documenting.
+
+Needs: step
 
 ### Defaults
 
@@ -167,10 +187,14 @@ A `switch (type)` outside the type's home file is legitimate when the caller has
 
 A "default" that is one specific board's values is bespoke masquerading as standard. Make the capability opt-in and require each consumer to state its own values, so a missing declaration fails loudly instead of inheriting a stranger's wiring. Never auto-run a peripheral whose init can block on absent hardware. The design rationale, the MCU to deviceModel provenance model, is in [architecture.md, config provenance](../explanation/architecture/mooninstaller.md#config-provenance-mcu-devicemodel).
 
+Needs: step
+
 ### Storage
 
 - **A control binds the address of its member.** Control-backed storage is a plain member array sized by the cap, never a `ScratchBuffer`, which moves on a disable and re-enable.
 - **A large buffer lives on the heap, never inline.** An inline array costs RAM for as long as the module exists, enabled or not. It also makes the object one contiguous allocation that a fragmented heap may not have. A `ScratchBuffer` taken in `prepare()` costs nothing while the module does not run.
+
+Needs: check
 
 ## Tooling and checks
 
@@ -178,9 +202,13 @@ A "default" that is one specific board's values is bespoke masquerading as stand
 
 - **All Python through `uv run`**, never bare `python3`: it is not on PATH on Windows, and the macOS launcher pops a Store prompt. uv owns the project venv ([MoonDeck.md](../moondeck/MoonDeck.md)). One exception: ESP-IDF builds use IDF's own bundled Python, which IDF manages itself.
 
+Needs: step
+
 ### Data files
 
 - **Who writes a data file and who reads it decide its format**: written by hand and read only by tooling, YAML, so it carries comments and paragraphs (MoonWalk, the OpenAPI spec); generated, or read by the firmware or a browser, JSON, which both parse natively (help.json, the scenarios, the installer's lists). A file a tool dictates keeps that tool's format. A file with a schema has it in JSON Schema, whichever format it is in.
+
+Needs: step
 
 ### Compiler warnings
 
@@ -192,6 +220,8 @@ All targets build warnings-as-errors: `-Wall -Wextra -Werror` on Clang and GCC (
 - A change that only built and passed on macOS or Linux is **not** verified for Windows. The `windows` job in `test.yml`, which builds and runs the unit suite on every pull request, is the gate; let it run before considering a `src/`-touching change done, or build on a Windows machine.
 
 Diagnostics as you type come from clangd, using the same `.clang-tidy` CI runs; once-per-machine setup is [Set up the editor](../moonwalk.md#setup-editor).
+
+Needs: step
 
 ### Static checks
 
@@ -207,6 +237,8 @@ Each rule of `check_code` carries its move, shown with the rule on [the test pag
 
 Cut first: a branch that chooses between equals is data, a guard is an early return, and nesting is what a reader trips on, more than branch count. The theory behind the moves is Ousterhout's: complexity is dependencies and obscurity, so a deep module with a small interface absorbs it and its callers stay simple. A function may stay over a limit when splitting it would hide a sequence that belongs together. It says so in one line, and its count stays rather than being forced.
 
+Needs: check, step
+
 ### When checks run
 
 Which checks run at which lifecycle event is defined once, in the [commit](../moonwalk.md#commit), [pre-merge](../moonwalk.md#pre-merge) and [release](../moonwalk.md#release) processes. One command per check, each with an objective path trigger, so a change runs only the checks it makes applicable. CI runs the same checks on every PR ([.github/workflows/](../.github/workflows/)).
@@ -216,19 +248,23 @@ Which checks run at which lifecycle event is defined once, in the [commit](../mo
 - **Placement.** New core logic gets a module (unit) test; a full pipeline gets a scenario test. Inventory and strategy: [testing.md](../reference/testing.md).
 - **Interim fixes.** When a per-module interim ships in place of the named core fix (see [CLAUDE.md § Principles](../CLAUDE.md#principles)), its tests assert *behavior* rather than the per-module mechanism. They then survive the later move into core unchanged.
 
+Needs: step
+
 ## Debugging and verification
 
-Hard-won discipline for diagnosing hardware and infrastructure failures, distilled from the war stories in [lessons.md](lessons.md).
+Diagnosing hardware and infrastructure failures, distilled from the war stories in [lessons.md](lessons.md).
 
 - **Prove the failure is *about* the change before editing code.** When something fails right after a change, re-run it isolated and probe the actual end state. Confirm the artifact under test is the one you built: process uptime, the `build` timestamp, what is bound to the port. A stale process, a loaded machine, or an async-confirmation timeout reads as a regression it isn't.
 - **A status/dimension assertion does not prove the pipeline renders.** A correctness test for a mapping or effect asserts the buffer or LUT is non-empty with the expected coverage, beyond the declared dimensions looking right.
-- **For a hardware bring-up, "it compiles" tells you almost nothing.** The truth is in the boot log on the actual board. A min-revision trap, a wrong PHY pin, a filename-keyed capability gate, or a Kconfig choice an incremental build silently keeps: each builds clean and fails only on hardware. `rm -rf` the build dir when a sdkconfig choice changes.
+- **For a hardware bring-up, the truth is the boot log on the board, not the compile.** A min-revision trap, a wrong PHY pin, a filename-keyed capability gate, or a Kconfig choice an incremental build silently keeps: each builds clean and fails only on hardware. `rm -rf` the build dir when a sdkconfig choice changes.
 - **When test and reality disagree, enumerate what the test abstracts away and make the test transmit the genuine article.** Each closed gap either finds the bug or eliminates a theory with proof (a whole-frame loopback that sends the driver's real frame, not a synthetic pattern). Prove the firmware is *not* the cause with a measurement at each layer before editing code or buying parts.
-- **A measurement tool must be faithful to the real client, or it invents and hides bugs.** A one-shot WebSocket probe that gives up on close reports stalls a reconnecting browser never sees, and misses blips it does. Match the client's real behavior.
+- **A measurement tool must be faithful to the real client, or it invents and hides bugs.** A one-shot WebSocket probe that gives up on close reports stalls a reconnecting browser rides through, and misses blips that browser shows.
 - **Stop at the first failed fix on a working path.** Revert to the known-good state at attempt two rather than re-engineering a seam that already worked (§ *Anti-stalling* in CLAUDE.md).
 - **A generated artifact's ground truth is the rendered output, not a re-derivation.** Verify a doc anchor against the built HTML (`grep id=` the `.html`), not a reimplementation of the slug algorithm; verify an emitted machine instruction against the real toolchain's disassembler before flashing.
 - **A cross-boundary fact duplicated in code drifts silently; gate it.** A `docPath` in `main.cpp` pointing at a docs page, a firmware projection mirroring a build dict. The moment a check can resolve it against ground truth, that check is cheaper than the drift.
 - **Ask what would make a measurement read zero while the thing happens**: a symmetry, the background, a cached build. Then run it against code known to have the defect.
 - **Never pipe a build.** A pipe reports the last command's exit status, so a failed build reads as 0: redirect the output to a file and read `$?`.
 - **A destructive edit acts on fresh state.** Re-query right before a delete or an overwrite, since a listing from earlier is stale once the product owner acts in parallel. A scripted edit ends at its block's own end, asserts it matched once, and is read back as the full diff of the path it edited (`git diff -- <path>`).
+
+Needs: step
 

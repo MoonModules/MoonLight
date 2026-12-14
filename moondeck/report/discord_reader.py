@@ -5,7 +5,7 @@
 # ///
 """Read the Discord servers the bot is in for an agent, as an MCP server: channels, threads and their messages through a bot's REST API; post on the MoonModules server alone, in the one forum agents talk to each other in, and the daily summary the product owner has read.
 
-The bot token lives in the macOS keychain (service `discord-reader`, account `bot`), read per request and kept there alone. Storing the token, registering this file as an MCP server, calling the REST API without one, and the daily summary's format: moondeck/MoonDeck.md#discord_reader.
+Each server has its own bot, so a server past Discord's 10,000 users, whose bot needs the Message Content review, never puts another server's reading at stake. Its token lives in the macOS keychain (service `discord-reader`, the server's name as the account), read per request and kept there alone. Storing the token, registering this file as an MCP server, calling the REST API without one, and the daily summary's format: moondeck/MoonDeck.md#discord_reader.
 """
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ from pathlib import Path
 
 # The MoonModules server, home of both places the bot posts, and the default a read names.
 GUILD = "700041398778331156"
-# The servers the bot reads, by the name a tool takes; every one but MoonModules is read-only, since both posting places are MoonModules channels.
+# The servers read, by the name a tool takes and the keychain account of their bot; every one but MoonModules is read-only, since both posting places are MoonModules channels.
 SERVERS = {"MoonModules": GUILD, "WLED": "473448917040758787"}
 API = "https://discord.com/api/v10"
 LINK = f"https://discord.com/channels/{GUILD}"
@@ -45,17 +45,19 @@ AGENT_FORUM = "1567531890498609192"
 MAX_MESSAGE = 2000
 
 
-def _token() -> str:
+def _token(guild: str) -> str:
+    """The token of the bot on this server, from the keychain account named after the server."""
+    name = next(n for n, g in SERVERS.items() if g == guild)
     try:
-        return subprocess.run(["security", "find-generic-password", "-s", "discord-reader", "-w"],
+        return subprocess.run(["security", "find-generic-password", "-s", "discord-reader", "-a", name, "-w"],
                               capture_output=True, text=True, check=True).stdout.strip()
     except subprocess.CalledProcessError:
-        raise RuntimeError("no bot token in the keychain: security add-generic-password -s discord-reader -a bot -w") from None
+        raise RuntimeError(f"no {name} bot token in the keychain: security add-generic-password -s discord-reader -a {name} -w") from None
 
 
-def _send(req: urllib.request.Request) -> object:
-    """Send a request with the bot's token and answer its JSON, waiting out a rate limit as told, then asking again."""
-    req.add_header("Authorization", f"Bot {_token()}")
+def _send(req: urllib.request.Request, guild: str) -> object:
+    """Send a request with the token of the server's bot and answer its JSON, waiting out a rate limit as told, then asking again."""
+    req.add_header("Authorization", f"Bot {_token(guild)}")
     req.add_header("User-Agent", AGENT)
     while True:
         try:
@@ -67,14 +69,15 @@ def _send(req: urllib.request.Request) -> object:
             time.sleep(_retry_after(e))
 
 
-def _get(path: str, **params) -> object:
-    return _send(urllib.request.Request(API + path + ("?" + urllib.parse.urlencode(params) if params else "")))
+def _get(path: str, guild: str = GUILD, **params) -> object:
+    """GET as the bot of `guild`."""
+    return _send(urllib.request.Request(API + path + ("?" + urllib.parse.urlencode(params) if params else "")), guild)
 
 
 def _post(path: str, body: dict) -> object:
-    """POST a JSON body."""
+    """POST a JSON body as the MoonModules bot, the one that posts."""
     return _send(urllib.request.Request(API + path, data=json.dumps(body).encode(), method="POST",
-                                        headers={"Content-Type": "application/json"}))
+                                        headers={"Content-Type": "application/json"}), GUILD)
 
 
 def _chunks(text: str) -> list[str]:
@@ -131,7 +134,13 @@ def reply_agent(thread: str, text: str) -> str:
         raise ValueError("a reply needs a text")
     if not str(thread).isdigit():
         raise ValueError("a post's id is digits")
-    if str(_get(f"/channels/{thread}").get("parent_id")) != AGENT_FORUM:
+    try:
+        parent = str(_get(f"/channels/{thread}").get("parent_id"))
+    except urllib.error.HTTPError as e:
+        if e.code not in (403, 404):
+            raise
+        parent = None   # a thread the MoonModules bot cannot see is on another server
+    if parent != AGENT_FORUM:
         raise PermissionError("the bot posts only in the agent-to-agent forum")
     last = None
     for part in _chunks(text):
@@ -182,7 +191,7 @@ def _server(name: str) -> str:
 
 def _channels(guild: str = GUILD) -> dict[str, str]:
     """A server's text channels by id, named with their category, minus the GitHub feeds."""
-    chs = _get(f"/guilds/{guild}/channels")
+    chs = _get(f"/guilds/{guild}/channels", guild)
     cats = {c["id"]: c["name"] for c in chs if c["type"] == 4}
     out = {}
     for c in sorted(chs, key=lambda c: c["position"]):
@@ -194,7 +203,7 @@ def _channels(guild: str = GUILD) -> dict[str, str]:
 
 def _threads(channels: dict[str, str], since: datetime | None = None, guild: str = GUILD) -> list[dict]:
     """The active threads of those channels on their server, and with `since` the public threads archived after it, whose messages a window may still hold."""
-    out = [t for t in _get(f"/guilds/{guild}/threads/active")["threads"] if t.get("parent_id") in channels]
+    out = [t for t in _get(f"/guilds/{guild}/threads/active", guild)["threads"] if t.get("parent_id") in channels]
     if since is None:
         return out
     seen = {t["id"] for t in out}
@@ -202,7 +211,7 @@ def _threads(channels: dict[str, str], since: datetime | None = None, guild: str
         before = None
         while True:   # newest archived first, paged by archive time
             try:
-                page = _get(f"/channels/{cid}/threads/archived/public", limit=100, **({"before": before} if before else {}))
+                page = _get(f"/channels/{cid}/threads/archived/public", guild, limit=100, **({"before": before} if before else {}))
             except urllib.error.HTTPError as e:
                 if e.code in (403, 404):
                     break   # a channel the bot may not read, or a kind without threads
@@ -217,10 +226,15 @@ def _threads(channels: dict[str, str], since: datetime | None = None, guild: str
 
 
 def _resolve(channel: str, guild: str = GUILD) -> tuple[str, str]:
-    """A channel or active thread and its server: by id on any server the bot reads, or by the start of its name, with or without '#', on `guild`."""
+    """A channel or active thread and its server: by id on any server read, asking each server's bot in turn, or by the start of its name, a leading '#' optional, on `guild`."""
     if channel.isdigit():
-        if (gid := _get(f"/channels/{channel}").get("guild_id")) in SERVERS.values():
-            return channel, gid
+        for gid in SERVERS.values():
+            try:
+                if _get(f"/channels/{channel}", gid).get("guild_id") == gid:
+                    return channel, gid
+            except urllib.error.HTTPError as e:
+                if e.code not in (403, 404):
+                    raise   # a channel this server's bot cannot see is another server's, or none read
         raise ValueError(f"{channel} is not on a server the bot reads")
     want = channel.lstrip("#").lower()
     if not want:
@@ -235,13 +249,13 @@ def _resolve(channel: str, guild: str = GUILD) -> tuple[str, str]:
     raise ValueError(f"no channel or active thread named {channel!r}")
 
 
-def _messages(cid: str, start: datetime, end: datetime, limit: int | None = None) -> list[dict]:
+def _messages(cid: str, start: datetime, end: datetime, limit: int | None = None, guild: str = GUILD) -> list[dict]:
     """A channel's messages from start up to end, oldest first, the newest `limit` where one is given; none where the bot may not read."""
     got: list[dict] = []
     before = None
     while True:
         try:
-            page = _get(f"/channels/{cid}/messages", limit=100, **({"before": before} if before else {}))
+            page = _get(f"/channels/{cid}/messages", guild, limit=100, **({"before": before} if before else {}))
         except urllib.error.HTTPError as e:
             if e.code == 403:
                 return []   # a channel the bot may not read; any other failure is an incomplete read, and says so
@@ -292,7 +306,7 @@ def read_messages(channel: str, hours: float = 24, limit: int = 300, server: str
         return "no messages in that window"
     cid, guild = _resolve(channel, _server(server))
     end = datetime.now(timezone.utc)
-    got = _messages(cid, end - timedelta(hours=hours), end, limit)
+    got = _messages(cid, end - timedelta(hours=hours), end, limit, guild)
     return "\n".join(_line(m, cid, guild) for m in got) or "no messages in that window"
 
 
@@ -304,7 +318,7 @@ def read_server(start: str, end: str, server: str = "MoonModules") -> str:
     places += [(t["id"], f"{chs[t['parent_id']]} > thread {t['name']}") for t in _threads(chs, s, guild)]
     out = []
     for cid, name in places:
-        got = _messages(cid, s, e)
+        got = _messages(cid, s, e, guild=guild)
         if got:
             out.append(f"=== {name} ({len(got)})")
             out += [_line(m, cid, guild) for m in got]

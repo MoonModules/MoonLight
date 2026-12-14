@@ -170,6 +170,7 @@ def test_every_firmware_names_its_own_bootloader_and_table_per_flash_size_with_t
         assert default_loader == loaders[0], f"{fw}: default bootloader {default_loader} is not the smallest layout's"
 
 
+# @covers rule:mooninstaller#one-manifest-a-writer-per-chip-family
 def test_a_teensy_manifest_is_its_flat_image_at_offset_zero(tmp_path):
     """The installer's Teensy writer takes one image starting at the flash base, so the manifest names the release's `.bin` at 0 under the Teensy family."""
     teensy = [f for f in _shipping_firmwares() if _platform(f) == "teensy"]
