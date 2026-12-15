@@ -243,6 +243,7 @@
      "text": "The bars on top split each memory type and each thread's frame into the modules' share, waits, unaccounted and free or idle. A node's chips show what it holds per memory type and its time per thread; the selector switches bytes and microseconds to percentages. The magenta node sets the frame rate. A ▸ count opens a group."
     }
    ],
+   "image": "https://moonmodules.org/MoonLight/assets/core/MoonShineModule.png",
    "controls": {
     "pipeline": {
      "line": "The device as bars, then nodes.",
