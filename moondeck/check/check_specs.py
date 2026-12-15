@@ -21,10 +21,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _findings  # noqa: E402
 
 RULES = {
-    "undocumented module": {"reason": "A MoonModule header is not read into help.json, so the module has no documentation.", "fix": "Register the module, or give its class a `///` line.", "standard": "docs/contributing/documentation-standards.md"},
-    "source link": {"reason": "A page under docs/moonmodules/ has no resolvable source link.", "fix": "Link the page to an existing source file under its Source section.", "standard": "docs/contributing/documentation-standards.md"},
-    "doc path": {"reason": "A registerType docPath does not reach its page or anchor, so the in-UI help link breaks.", "fix": "Point the docPath at an existing page and anchor.", "standard": "docs/contributing/documentation-standards.md"},
+    "undocumented module": {"reason": "A MoonModule header is not read into help.json, so the module has no documentation.", "fix": "Register the module, or give its class a `///` line.", "standard": "docs/contributing/documentation-standards.md#two-surfaces-per-module"},
+    "source link": {"reason": "A page under docs/moonmodules/ has no resolvable source link.", "fix": "Link the page to an existing source file under its Source section.", "standard": "docs/contributing/documentation-standards.md#two-surfaces-per-module"},
+    "doc path": {"reason": "A registerType docPath does not reach its page or anchor, so the in-UI help link breaks.", "fix": "Point the docPath at an existing page and anchor.", "standard": "docs/contributing/documentation-standards.md#two-surfaces-per-module"},
 }
+
+def rules() -> dict:
+    """The rules this check holds, each a SARIF reportingDescriptor (its reason, fix and standard), listed at import: what its run
+    records and MoonModel reads."""
+    return RULES
+
 
 def spec_md_files():
     """Every written page under docs/moonmodules/."""
@@ -201,7 +207,7 @@ def main():
     source_link_issues = check_source_links()
     docpath_issues = check_registertype_docpaths()
 
-    _findings.write("check_specs", RULES,
+    _findings.write("check_specs", rules(),
                     [{"rule": "undocumented module", "message": "help.json does not read its header", "file": f"src/{m.as_posix()}", "level": "error"} for m in missing]
                     + [{"rule": "source link", "message": issue, "file": spec.as_posix(), "level": "error"} for spec, issue in source_link_issues]
                     + [{"rule": "doc path", "message": issue, "level": "error"} for issue in docpath_issues])

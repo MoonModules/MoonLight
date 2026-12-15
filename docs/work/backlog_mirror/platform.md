@@ -2,6 +2,17 @@
 
 Generated from [the Project](https://github.com/users/MoonModules/projects/5) by `moondeck/report/project_mirror.py`: edit the cards, not this file.
 
+## Hub75Driver
+
+### HUB75 from a Rockchip header: NanoPC-T4, RK3399 (2026-12-14)
+
+Kind: Feature · Platform: Pi · [Card](https://github.com/users/MoonModules/projects/5?pane=issue&itemId=341904346)
+
+A GPIO backend behind `GpioBackend` for RK3399: its GPIO banks through /dev/mem, a pin map onto the 3 V half of the 40-pin header (pins 3 to 26: 17 signals, one chain), and OE timing in place of the Pi's PWM block. The engine, repack and dither above the seam carry over. Machine detection reads `rockchip,rk3399` from the device tree.
+A Pi HAT does not fit: its pins 27 to 40 are 1.8 V on the NanoPC-T4, so the panel is wired by hand, through a 74HCT245-style shifter for the 3 V levels ([the header table](https://wiki.friendlyelec.com/wiki/index.php/NanoPC-T4)).
+Out of scope: NanoPi R3S (4 GPIOs on its DSI ribbon) and R28S (no header), which drive panels over the network or HDMI.
+Tester: a NanoPC-T4 owner on Discord ([2026-12-14](https://discord.com/channels/700041398778331156/1203994211301728296/1582173467304923248)).
+
 ## Across modules
 
 ### SIMD inner loops for noise and the bilinear lerp on the S3
@@ -541,3 +552,11 @@ Every sync today travels over UDP/IP (discovery, the fleet clock, shared control
 **By the book.** WLED is sketching an ESP-NOW sync of its own (WLED Discord, 2026-12-11: about 15 KB of flash, devices moving in and out of WiFi range, groups by hashed name, relays). MoonLight already speaks WLED's UDP sync and audio formats; adopt its ESP-NOW format once it settles, so MoonLight boards join WLED's ESP-NOW groups.
 
 **Open.** The WiFi channel: ESP-NOW shares the station's channel, and moving between channels ("sidestepping") is the delicate part. Flash on the `-lite` firmwares. Multi-hop relays come later, as their own card.
+
+### Host device models in deviceModels.json
+
+Kind: Feature · [Card](https://github.com/users/MoonModules/projects/5?pane=issue&itemId=341000781)
+
+Raspberry Pi 5 and 4, NanoPi, and a generic macOS, Windows, Linux, Android and Docker, each with its platform's firmware, its install page and the `state` its hardware fixes (a Pi 5 with a HUB75 bonnet bringing the PIO driver's pins). The Device models page then groups by platform, the installer shows what it can flash, and a host's `deviceModel` is a catalog name, MoonWalk's `walkChoices` reading the platform from the entry instead of parsing a `macos-arm64` string.
+
+From the backlog of the finished plan "One firmware per chip and PSRAM mode" (2026-11-21), returned to the Project on 2026-12-14.

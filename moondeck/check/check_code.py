@@ -13,6 +13,7 @@ Usage:
 
 import argparse
 import csv
+import hashlib
 import io
 import os
 import re
@@ -50,9 +51,10 @@ UI_CONTRACT = {"Layouts", "Effects", "Drivers", "Services"}
 
 # Firmware C++ only: src/ui is JavaScript served to the browser, and the vendor header is upstream's. -ENS adds the nesting depth column.
 LIZARD_ROOT = ["src/"]   # what lizard walks, unless `--files` names the few to read
+LIZARD = "lizard==1.26.1"   # pinned, so a measurement is reproducible and the cache keys on the tool that made it
 LIZARD_ARGS = ["-l", "cpp", "-x", "src/ui/*", "-x", "src/platform/host/vendor/*", "-ENS"]
 # Every code file we own, which the file-length and duplication rules both read; vendored and generated files are not ours to shrink.
-FILE_GLOBS = ("src/**/*.h", "src/**/*.cpp", "src/**/*.js", "moondeck/**/*.py", "mooninstaller/*.js", "test/**/*.cpp", "test/**/*.py", "test/**/*.mjs")
+FILE_GLOBS = ("src/**/*.h", "src/**/*.cpp", "src/**/*.js", "moondeck/**/*.py", "moonmodel/*.py", "mooninstaller/*.js", "test/**/*.cpp", "test/**/*.py", "test/**/*.mjs")
 FILE_EXCLUDE = ("src/platform/host/vendor/", "src/ui/vendor/", "test/doctest.h", "src/platform/rpi/hub75.pio.h")   # the last is pioasm output
 
 HOT_PATH = "blocking call on the render path"
@@ -67,6 +69,7 @@ HEADER_USING = "using namespace in a header"
 FIRMWARE_DOUBLE = "double in firmware code"
 DEFINE_CONSTANT = "#define used as a constant"
 RTTI = "dynamic_cast or typeid in firmware"
+# @covers rule:mooncore#the-platform-boundary
 RELATIVE_INCLUDE = "relative include path"
 # The rules a file alone cannot show: a type's spread and a clone span files, and the hot path and the stack read the whole build.
 WHOLE_TREE = {SPREAD, "duplicated block", HOT_PATH, STACK}
@@ -97,11 +100,18 @@ LIMITS = {"complex function": MAX_CCN, "long function": MAX_NLOC, "deeply nested
           PLATFORM: 1, UI_TYPE: 1, SPREAD: MAX_SPREAD, STACK: MAX_FRAME, RAW_ALLOC: 1, MUTABLE_STATIC: 1,
           NO_PRAGMA: 1, HEADER_USING: 1, FIRMWARE_DOUBLE: 1, DEFINE_CONSTANT: 1, RTTI: 1, RELATIVE_INCLUDE: 1}
 
-# Where each rule lives in the coding standards, for a rule whose home is not the static checks' own section.
 STANDARDS = "docs/contributing/coding-standards.md"
+ARCHITECTURE = "docs/explanation/architecture/"
+# Each rule's home: a coding standard, or the architecture rule it guards. The size and shape limits are the smells "From a finding to a fix" names.
 STANDARD = {NO_PRAGMA: STANDARDS + "#language-mechanics", HEADER_USING: STANDARDS + "#language-mechanics", DEFINE_CONSTANT: STANDARDS + "#language-mechanics",
             RELATIVE_INCLUDE: STANDARDS + "#language-mechanics",
-            RTTI: STANDARDS + "#casts", FIRMWARE_DOUBLE: STANDARDS + "#values-and-types"}
+            RTTI: STANDARDS + "#casts", FIRMWARE_DOUBLE: STANDARDS + "#values-and-types",
+            "complex function": STANDARDS + "#from-a-finding-to-a-fix", "long function": STANDARDS + "#from-a-finding-to-a-fix",
+            "deeply nested": STANDARDS + "#from-a-finding-to-a-fix", "long parameter list": STANDARDS + "#from-a-finding-to-a-fix",
+            "duplicated block": STANDARDS + "#from-a-finding-to-a-fix", SPREAD: STANDARDS + "#from-a-finding-to-a-fix",
+            "large file": STANDARDS + "#growing-the-codebase", MUTABLE_STATIC: STANDARDS + "#growing-the-codebase", STACK: STANDARDS + "#storage",
+            HOT_PATH: ARCHITECTURE + "moonmodule.md#hot-path-discipline", PLATFORM: ARCHITECTURE + "mooncore.md#the-platform-boundary",
+            UI_TYPE: ARCHITECTURE + "mooncore.md#web-ui", RAW_ALLOC: ARCHITECTURE + "moonlight.md#invariants"}
 
 # The catalog move for each smell (Fowler, Refactoring), so a finding says how it is solved; the test page shows it beside the rule.
 FIXES = {"complex function": "a chain on one value becomes a table; a switch on a state becomes one method per state",
@@ -125,18 +135,68 @@ FIXES = {"complex function": "a chain on one value becomes a table; a switch on 
          RELATIVE_INCLUDE: "name the header from src/, as core/... or light/..., so each target's include root holds the boundaries"}
 
 
+def rules() -> dict:
+    """The rules this check holds, each a SARIF reportingDescriptor (its reason, fix and standard), listed at import: what its run
+    records and MoonModel reads."""
+    return {r: {"reason": RULES[r], "fix": FIXES[r], "standard": STANDARD[r]} for r in RULES}
+
+
 def errors_in(rows) -> list:
     """The rows of a rule in ERROR_RULES, each of which fails the check whatever the committed counts say."""
     return [row for row in rows if row[1] in ERROR_RULES]
 
 
+# Lizard's measurement of a file, kept by the file's content: a file is measured once per content (ccache's rule).
+LIZARD_CACHE = ROOT / "build" / "cache" / "lizard.json"
+
+
 def measure(extra=None, targets=None):
     """Every function lizard measured, as dicts; None when lizard produced nothing, which is a broken run, never a clean one.
     `targets` are the files to read instead of the whole of src/; file names come back with forward slashes, as every rule keys them.
+    Named files inside the repository come from the cache by their content, so lizard reads only the ones that changed.
+    """
+    if targets and not extra:
+        return measure_cached(targets)
+    return _lizard(targets, extra)
+
+
+def measure_cached(targets, run=None, cache_file=None) -> list | None:
+    """`measure` over named files, each file's functions kept in the cache under its content's hash; a file outside the repository
+    is measured every time, its path being a temporary copy."""
+    run, cache_file = run or _lizard, cache_file or LIZARD_CACHE
+    key = " ".join([LIZARD, *LIZARD_ARGS])   # ccache's rule: the tool and its arguments in the key
+    try:
+        cache = json.loads(cache_file.read_text(encoding="utf-8"))
+        cache = cache if cache.get("args") == key else {}
+    except (OSError, ValueError):
+        cache = {}
+    files = cache.get("files", {})
+    digest = {t: hashlib.sha1((ROOT / t).read_bytes()).hexdigest() for t in targets if not Path(t).is_absolute() and (ROOT / t).is_file()}
+    stale = [t for t in targets if t not in digest or files.get(t, {}).get("hash") != digest[t]]
+    fresh = run(stale, None) if stale else []
+    if fresh is None:
+        return None
+    by_file = defaultdict(list)
+    for f in fresh:
+        by_file[f["file"]].append(f)
+    by_target = lambda t: by_file.get(Path(t).as_posix(), [])   # lizard's names come back with forward slashes
+    for t in stale:   # a file edited while lizard read it is measured again next run, so the cache holds what its hash names
+        if t in digest and (ROOT / t).is_file() and hashlib.sha1((ROOT / t).read_bytes()).hexdigest() == digest[t]:
+            files[t] = {"hash": digest[t], "funcs": by_target(t)}
+    cache_file.parent.mkdir(parents=True, exist_ok=True)
+    tmp = cache_file.with_suffix(f".{os.getpid()}.tmp")   # a write another run cannot read half of
+    tmp.write_text(json.dumps({"args": key, "files": {k: v for k, v in files.items() if (ROOT / k).is_file()}}), encoding="utf-8")
+    os.replace(tmp, cache_file)
+    stale = set(stale)
+    return [f for t in targets for f in (by_target(t) if t in stale else files[t]["funcs"])]
+
+
+def _lizard(targets=None, extra=None):
+    """One lizard run over the named files, or all of src/.
 
     `--csv` for a real format rather than a column-aligned table, and `-W /dev/null` so no whitelist lizard finds on its own filters the measurement.
     """
-    cmd = ["uv", "run", "--with", "lizard", "python3", "-m", "lizard",
+    cmd = ["uv", "run", "--with", LIZARD, "python3", "-m", "lizard",
            *(targets or LIZARD_ROOT), *LIZARD_ARGS, "--csv", "-W", os.devnull, *(extra or [])]
     proc = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, timeout=300)
     out = []
@@ -149,7 +209,7 @@ def measure(extra=None, targets=None):
         except ValueError:
             continue
     if not out and (not targets or proc.returncode != 0):   # named files may hold no function; a whole-tree walk finding none, or lizard failing, is a broken run
-        print("lizard produced no parseable output (uv run --with lizard)", file=sys.stderr)
+        print(f"lizard produced no parseable output (uv run --with {LIZARD})", file=sys.stderr)
         print(proc.stderr.strip()[:500], file=sys.stderr)
         return None
     return out
@@ -225,7 +285,8 @@ def clones(root=ROOT, files=None):
 def clones_at_head():
     """The committed tree's clones, as `clones` reports the working tree's: HEAD's copy of the directories we own files in, unpacked on its own and scanned the same way. None when it cannot be read."""
     owned = owned_files()
-    tops = sorted({rel.split("/", 1)[0] for rel in owned if "/" in rel})
+    at_head = set(subprocess.run(["git", "ls-tree", "--name-only", "HEAD"], cwd=ROOT, capture_output=True, text=True).stdout.split())
+    tops = sorted({rel.split("/", 1)[0] for rel in owned if "/" in rel} & at_head)   # a folder new since HEAD has no copy there to read
     with tempfile.TemporaryDirectory() as td:
         archive = subprocess.run(["git", "archive", "HEAD", "--", *tops], cwd=ROOT, capture_output=True, timeout=120)
         if archive.returncode != 0:
@@ -702,7 +763,7 @@ def main() -> int:
     # The findings in the one shape every check keeps, which the test page shows; a rule this host cannot measure is left out rather than recorded as zero.
     if _findings.is_real(COUNTS):
         measured = [r for r in RULES if hot is not None or r not in (HOT_PATH, STACK)]
-        _findings.write("check_code", {r: {"reason": RULES[r], "fix": FIXES[r], "standard": STANDARD.get(r, STANDARDS + "#static-checks")} for r in measured},
+        _findings.write("check_code", {r: d for r, d in rules().items() if r in measured},
                         [{"rule": rule, "message": name, "file": file, "value": value, "level": "error" if rule in ERROR_RULES else "warning"}
                          for file, rule, name, value in rows])
     base = {k: v for k, v in (committed_counts() or {}).items() if k != DUPLICATED} or None

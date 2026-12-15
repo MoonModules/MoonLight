@@ -32,7 +32,7 @@ v9.0.0 drops the firmware's two temporary migrations and the migrate.js entries 
 
 ---
 
-## v7.1.0
+## v8.0.0
 
 ### A 4 MB ESP32-S3 on v7.0.0 updates MoonBase before the app
 

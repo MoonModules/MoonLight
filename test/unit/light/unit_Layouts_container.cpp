@@ -54,6 +54,7 @@ TEST_CASE("Layer::cellCount clamps oversized boxes and returns zero on non-posit
     CHECK(mm::Layer::cellCount({2000, 2000, 2000}) == std::numeric_limits<mm::nrOfLightsType>::max());
 }
 
+// @covers rule:moonlight#invariants
 TEST_CASE("Layer shrinks an oversized sparse box so its dimensions never exceed the allocated buffer") {
     struct ResetAlloc {
         ~ResetAlloc() { mm::platform::setTestAllocRefusedFrom(0); }

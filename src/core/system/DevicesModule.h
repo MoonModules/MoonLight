@@ -316,6 +316,7 @@ public:
     void stepProbeForTest() { probeAdded(); }
     uint8_t probeReceiverForTest() const { return probe_.receiver; }
     bool probeOpenForTest() const { return probe_.conn.valid(); }
+    const uint8_t* addedIpForTest(uint8_t i) const { return addedReceivers_[i].ip; }
     /// Test-only: the first added address's page arriving in pieces of `piece` bytes, as the probe's reads take it.
     void injectPageForTest(const char* page, size_t piece) {
         probe_ = PageProbe{};
@@ -657,6 +658,7 @@ private:
         PageProbe& p = probe_;
         if (p.state == 0) {
             if (p.receiver == 0 && ++probeTick_ < kProbeEverySec) return;
+            if (p.receiver == 0) parseAdded();   // each round reads the list again: a bare number gets this device's /24 once it has one
             probeTick_ = 0;
             p.ticks = 0;
             p.state = p.conn.connectStart(addedReceivers_[p.receiver].ip, WledPacket::kDefaultHttpPort) ? 1 : 0;

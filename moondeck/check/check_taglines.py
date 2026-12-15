@@ -35,6 +35,12 @@ TAGLINE = "One source tree drives ESP32, Teensy, Raspberry Pi, macOS, Windows, L
 FILES = ("README.md", "CLAUDE.md")
 
 
+def rules() -> dict:
+    """The rules this check holds, each a SARIF reportingDescriptor (its reason, fix and standard), listed at import: what its run
+    records and MoonModel reads."""
+    return RULES
+
+
 def main():
     missing = []
     for rel in FILES:
@@ -45,7 +51,7 @@ def main():
         if TAGLINE not in path.read_text(encoding="utf-8"):
             missing.append((rel, "does not carry the canonical platform sentence"))
 
-    _findings.write("check_taglines", RULES, [{"rule": "tagline out of step", "message": why, "file": rel, "level": "error"} for rel, why in missing])
+    _findings.write("check_taglines", rules(), [{"rule": "tagline out of step", "message": why, "file": rel, "level": "error"} for rel, why in missing])
 
     if missing:
         print(f"Tagline check: {len(missing)} file(s) out of step.\n")

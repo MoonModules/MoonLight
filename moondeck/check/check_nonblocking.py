@@ -507,12 +507,18 @@ def float_conversions_on_the_hot_path():
     return bad
 
 
+def rules() -> dict:
+    """The rules this check holds, each a SARIF reportingDescriptor (its reason, fix and standard), listed at import: what its run
+    records and MoonModel reads."""
+    hot = "docs/explanation/architecture/moonmodule.md#hot-path-discipline"
+    return {"float conversion in formatTo": {"reason": "A `%f` at a formatTo site allocates on newlib, which breaks the promise of the annotation.", "standard": hot},
+            "blocking call on the render path": {"reason": "A call from the render path that can block or allocate (-Wfunction-effects).", "standard": hot}}
+
+
 def record(floats, rows):
     """Keep this run's findings: a float conversion at a formatTo site fails the check, a blocking call from the render path is reported. `rows` is None where the transitive check cannot run, and its rule is then left out rather than recorded as zero."""
-    rules = {"float conversion in formatTo": {"reason": "A `%f` at a formatTo site allocates on newlib, which breaks the promise of the annotation."}}
-    if rows is not None:
-        rules["blocking call on the render path"] = {"reason": "A call from the render path that can block or allocate (-Wfunction-effects)."}
-    _findings.write("check_nonblocking", rules,
+    held = {r: d for r, d in rules().items() if rows is not None or r != "blocking call on the render path"}
+    _findings.write("check_nonblocking", held,
         [{"rule": "float conversion in formatTo", "level": "error", "message": "float conversion in a formatTo call", "file": f.rsplit(":", 1)[0], "line": int(f.rsplit(":", 1)[1])} for f in floats]
         + [{"rule": "blocking call on the render path", "message": f"{r['fn'] or '?'} calls {r['callee']}" + (f" ({r['why']})" if r["why"] else ""), "file": r["file"], "line": r["line"]} for r in rows or []])
 

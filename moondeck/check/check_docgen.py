@@ -257,7 +257,7 @@ _RULE_LABELS = {
     "@xref": "unresolved @xref",
     "no image": "cards with no image",
     "image is": "wrong image format",
-    "one control": "cards listing one control",
+    "one control": "over-wide control lines",
     _RESTATES_RULE: "controls restating a default or range",
     _GUIDE_REPEATS_RULE: "control guides repeating their line",
     _HELP_SIZE_RULE: "app help over its word caps",
@@ -268,6 +268,27 @@ _RULE_LABELS = {
     _PROCESS_SIZE_RULE: "processes over their caps",
     _PROCESS_REPEAT_RULE: "steps repeated across processes",
 }
+
+
+# Each rule's home: the documentation standard it enforces, or the MoonWalk rule for the process rules.
+_DOCS = "docs/contributing/documentation-standards.md"
+_RULE_STANDARD = {
+    **dict.fromkeys(("public function has no", "public variable has no", "file opens with //", "file lead missing", "@technical on a member",
+                     "comment line", "doc line", "lead", "unreferenced appendix section", "appendix section", "class comment",
+                     "member comment", "hard wrap", "split paragraph", _NOTE_ON_DECL_RULE), _DOCS + "#the-comment-budget"),
+    "code comment": _DOCS + "#comments",   # one line, above the code it explains
+    **dict.fromkeys(("@xref", _GUIDE_REPEATS_RULE, _GUIDE_NAMES_CONTROL_RULE, _HELP_LINE_RULE), _DOCS + "#writing-a-the-help-reads"),
+    **dict.fromkeys(("no image", "image is", "one control", _STALE_HELP_RULE, _RESTATES_RULE, _HELP_SIZE_RULE, _TAG_GROUP_RULE), _DOCS + "#the-card"),
+    **dict.fromkeys((_PROCESS_SIZE_RULE, _PROCESS_REPEAT_RULE), "docs/explanation/architecture/moonwalk.md#a-step-names-an-intent"),
+    _MOONWALK_BUILD_RULE: "docs/explanation/architecture/moonwalk.md#one-yaml-file-per-stage",
+    _STALE_STAGE_TABLE_RULE: _DOCS,
+}
+
+
+def rules() -> dict:
+    """The rules this check holds, each a SARIF reportingDescriptor (its reason, fix and standard), listed at import: what its run
+    records and MoonModel reads."""
+    return {_rule_label(n): {"standard": _RULE_STANDARD[n]} for n in _RULE_NAMES}
 
 
 def _rule_label(key: str) -> str:
@@ -1021,7 +1042,11 @@ def _md_hard_wraps(rel: str, text: str):
     out = []
     lines = text.split("\n")
     fenced = False
+    # A page's YAML front matter is its metadata, one key a line, so the reading starts below its closing `---`.
+    front = next((k + 1 for k in range(1, len(lines)) if lines[k].strip() == "---"), 0) if lines[0].strip() == "---" else 0
     for i, line in enumerate(lines[:-1]):
+        if i < front:
+            continue
         stripped = line.strip()
         if stripped.startswith("```"):
             fenced = not fenced
@@ -1336,7 +1361,7 @@ def main() -> int:
     # The findings in the one shape every check keeps, which the test page shows.
     if _findings.is_real(COUNTS):
         # Each rule by its label, the name the counts carry too; the freshness of help.json is left out where it could not be measured, rather than recorded as zero.
-        _findings.write("check_docgen", {_rule_label(n): {"standard": "docs/contributing/documentation-standards.md"} for n in _RULE_NAMES if measured or n != _STALE_HELP_RULE},
+        _findings.write("check_docgen", {r: d for r, d in rules().items() if measured or r != _rule_label(_STALE_HELP_RULE)},
                         [{"rule": _rule_label(_rule_name(why)), "message": why, "file": key.split("::")[0], "level": "error" if _blocks(key, why) else "warning",
                           **({"line": int(m.group(1))} if (m := re.search(r"line (\d+)", key)) else {})} for key, why in found])
 

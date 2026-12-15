@@ -598,3 +598,32 @@ NameResolver looks names up two ways: a low-priority task on the ESP32 and on co
 **Verified by** bench checks the release rows lack: MQTT on `homeassistant.local` and a Network Send receiver by `.local` name on an S3, a DNS name such as `homeassistant.lan` on a classic ESP32, the same on a C3; each also with the name gone, the status reading stale and then not found.
 
 Raised by an asynchronous-mDNS discussion on the WLED Discord (2026-12-11).
+
+### Wall time by SNTP, its server from DHCP (2026-12-13)
+
+Kind: Feature · [Card](https://github.com/users/MoonModules/projects/5?pane=issue&itemId=340036041)
+
+The device keeps the time of day by SNTP, taking its server from DHCP option 42 where the network offers one, with a pool name as the fallback. The fleet clock stays as it is: it keeps devices in step and holds no time of day.
+
+- **ESP32:** `CONFIG_LWIP_DHCP_GET_NTP_SRV=y` and `esp_netif_sntp`'s `server_from_dhcp = true`, set before DHCP starts; both are off by default in IDF v6.1.1.
+- **Computers:** the operating system's clock.
+
+Unlocks the File Manager's last-modified dates and anything scheduled.
+
+Raised on the WLED Discord (2026-12-13).
+
+### Remove the old firmware-name table once no device runs an old name
+
+Kind: Restructure · [Card](https://github.com/users/MoonModules/projects/5?pane=issue&itemId=341000665)
+
+The firmware renames (16 to 12 firmwares) keep an old-name table so a board on `esp32-16mb`, `esp32s3-n16r8` and the rest finds its successor. Remove it once MoonCloud stats show no device on an old name.
+
+From the backlog of the finished plan "One firmware per chip and PSRAM mode" (2026-11-21), returned to the Project on 2026-12-14.
+
+### Free-heap regression at 128x128 on the classic without PSRAM
+
+Kind: Bug · Platform: classic · [Card](https://github.com/users/MoonModules/projects/5?pane=issue&itemId=341000829)
+
+Find and fix the free-heap regression at `scenario_GridLayout_resize`'s 128x128 step (mirror and LUT, 16,384 lights) on the classic without PSRAM; the floors stay. June's `esp32-eth-wifi` kept 95,528 free there, September's `esp32` 30,684 to 85,252, and `esp32-lite` on the Olimex on 2026-11-22 21,256 to 23,868, while the idle heap rose to 126 KB. Multicore off returns only about 5 KB. Bisect June to now with this step on the Olimex, about an hour.
+
+From the backlog of the finished plan "One firmware per chip and PSRAM mode" (2026-11-21), returned to the Project on 2026-12-14.

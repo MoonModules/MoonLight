@@ -84,7 +84,7 @@ def prose(paths: list[Path]) -> list[str]:
     the index alone: the index is the product owner's, and this hook runs beside them."""
     r = _run(["uv", "run", str(HERE / "check_prose.py"), "--files", *map(str, paths)], cwd=REPO)
     lines = [ln for ln in r.stdout.splitlines() if ln.strip()] if r else []
-    return ["Prose rule (coding standards): American spelling, no em-dashes, say what a thing is.", *lines] if lines else []
+    return ["Prose rule (documentation standards): American spelling, no em-dashes, say what a thing is.", *lines] if lines else []
 
 
 def cpp(path: Path) -> list[str]:

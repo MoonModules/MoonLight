@@ -4155,7 +4155,7 @@
     },
     "lightCurrent": {
      "line": "One light at full white in mA; higher acts sooner.",
-     "more": "42 mA for a WS2812, less for small LEDs, 24 for a panel pixel. Measure with the limit off: (white − black) × scan ÷ lights, ÷ duty on HUB75."
+     "more": "42 mA for WS2812, 24 for a panel pixel, more for COB. Measure, limit off: (white − black) × scan ÷ lights, ÷ duty on HUB75 (0.33 for 33%)."
     },
     "whiteMode": {
      "line": "How the white channel is derived, shown when the profile carries one."
@@ -4198,7 +4198,7 @@
     },
     "receivers": {
      "line": "Receiver addresses, names or a device group's name, in fan-out order; blank idles.",
-     "more": "A name resolves by mDNS for `.local`, else by DNS, keeping its last address while silent. A group's name is its members, a slice each."
+     "more": "A row of controllers writes short: `192.168.1.10,11,12`, a range `192.168.1.10-23`, or bare numbers `10,11,12` and `10-23` on this device's own network, each replacing only the last number. A name resolves by mDNS for `.local`, else by DNS, keeping its last address while silent. A group's name is its members, a slice each."
     },
     "lightsPerReceiver": {
      "line": "Lights per receiver; blank splits evenly, one number to all, a list each."
@@ -4622,7 +4622,7 @@
     },
     "lightCurrent": {
      "line": "One light at full white in mA; higher acts sooner.",
-     "more": "42 mA for a WS2812, less for small LEDs, 24 for a panel pixel. Measure with the limit off: (white − black) × scan ÷ lights, ÷ duty on HUB75."
+     "more": "42 mA for WS2812, 24 for a panel pixel, more for COB. Measure, limit off: (white − black) × scan ÷ lights, ÷ duty on HUB75 (0.33 for 33%)."
     },
     "whiteMode": {
      "line": "How the white channel is derived, shown when the profile carries one."
@@ -4686,7 +4686,7 @@
     },
     "lightCurrent": {
      "line": "One light at full white in mA; higher acts sooner.",
-     "more": "42 mA for a WS2812, less for small LEDs, 24 for a panel pixel. Measure with the limit off: (white − black) × scan ÷ lights, ÷ duty on HUB75."
+     "more": "42 mA for WS2812, 24 for a panel pixel, more for COB. Measure, limit off: (white − black) × scan ÷ lights, ÷ duty on HUB75 (0.33 for 33%)."
     },
     "whiteMode": {
      "line": "How the white channel is derived, shown when the profile carries one."
@@ -4774,7 +4774,7 @@
     },
     "lightCurrent": {
      "line": "One light at full white in mA; higher acts sooner.",
-     "more": "42 mA for a WS2812, less for small LEDs, 24 for a panel pixel. Measure with the limit off: (white − black) × scan ÷ lights, ÷ duty on HUB75."
+     "more": "42 mA for WS2812, 24 for a panel pixel, more for COB. Measure, limit off: (white − black) × scan ÷ lights, ÷ duty on HUB75 (0.33 for 33%)."
     },
     "whiteMode": {
      "line": "How the white channel is derived, shown when the profile carries one."
@@ -4894,7 +4894,7 @@
     },
     "lightCurrent": {
      "line": "One light at full white in mA; higher acts sooner.",
-     "more": "42 mA for a WS2812, less for small LEDs, 24 for a panel pixel. Measure with the limit off: (white − black) × scan ÷ lights, ÷ duty on HUB75."
+     "more": "42 mA for WS2812, 24 for a panel pixel, more for COB. Measure, limit off: (white − black) × scan ÷ lights, ÷ duty on HUB75 (0.33 for 33%)."
     },
     "whiteMode": {
      "line": "How the white channel is derived, shown when the profile carries one."

@@ -1110,6 +1110,7 @@ def _catalog(page: str, **module) -> dict:
     return {"catalogs": {page: {}}, "modules": {"DemoEffect": entry}}
 
 
+# @covers rule:documentation-standards#the-card
 def test_a_catalog_card_leads_with_its_picture_and_a_moving_one_is_a_gif():
     """Effects, modifiers and layouts show motion as a gif, the other catalogs a png, and a card without a picture is reported."""
     import check_docgen
@@ -1277,3 +1278,10 @@ def test_a_git_failure_is_an_incomplete_check_and_not_a_file_that_is_not_ignored
     import pytest
     with pytest.raises(RuntimeError, match="check-ignore failed"):
         check_docgen._covered("src/core/Thing.h")
+
+
+def test_a_pages_front_matter_is_metadata_and_never_a_hard_wrap():
+    import check_docgen as cd
+    page = "---\ntitle: Home\nhide:\n  - toc\n---\n\nA paragraph on one line.\n"
+    assert cd._md_hard_wraps("docs/index.md", page) == []
+    assert cd._md_hard_wraps("docs/x.md", "A sentence that\ncontinues.\n") != []

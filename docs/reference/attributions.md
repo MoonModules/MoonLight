@@ -1,3 +1,8 @@
+---
+hide:
+  - toc
+---
+
 # Attributions
 
 The people, projects and published algorithms whose work shaped MoonLight. Almost none of this was invented here, and every borrowed idea is credited in the source file that carries it.

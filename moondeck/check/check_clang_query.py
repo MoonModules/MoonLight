@@ -310,6 +310,13 @@ RULES = {
 }
 
 
+def rules() -> dict:
+    """The rules this check holds, each a SARIF reportingDescriptor (its reason, fix and standard), listed at import: what its run
+    records and MoonModel reads."""
+    storage = {"arrays": "docs/contributing/coding-standards.md#storage"}   # the other queries are inventories, measuring rather than enforcing
+    return {n: {"reason": RULES[n]["title"], **({"standard": storage[n]} if n in storage else {})} for n in RULES}
+
+
 def module_files(module):
     """The source files that ARE a module: src/**/<Module>.h and .cpp.
 
@@ -1061,7 +1068,7 @@ def main():
 
     # Only the full view is the record: a module, one rule or a size threshold shows part of it.
     if not (args.module or args.rule or args.min_bytes != DEFAULT_MIN_BYTES):
-        _findings.write("check_clang_query", {n: {"reason": RULES[n]["title"]} for n in RULES}, found)
+        _findings.write("check_clang_query", rules(), found)
     return 0
 
 

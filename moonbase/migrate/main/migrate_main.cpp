@@ -118,7 +118,7 @@ Region moonbaseTarget() {
     return factory.size ? factory : entry(ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_APP_OTA_1);
 }
 
-// The app's filesystem, labeled `littlefs` or, on tables from before 7.1.0, `spiffs`.
+// The app's filesystem, labeled `littlefs` or, on older tables, `spiffs`.
 Region filesystem() {
     const Region fs = entry(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_LITTLEFS);
     return fs.size ? fs : entry(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_SPIFFS);

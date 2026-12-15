@@ -55,6 +55,8 @@ The engine is a **domain-neutral core** with one narrow seam, structured as thre
 
 **The core knows expressions plus a generic call mechanism; the host registers its functions.** Every argument parses as an expression, so a literal and a nested call are the same shape. The LED names and RGB meaning live only in the light-domain registration. The core sees a neutral [`BuiltinTable`](../../../src/core/moonlive/MoonLiveBuiltins.h) of `{name -> Call(fn ptr) | Inline(opcode tag)}`: a buffer writer is `Inline` (the hot-path fast path), a pure helper is `Call`. Adding a domain function is a table entry, never a change to the language.
 
+Needs: check
+
 ## A script reaches the device like any other control change
 
 A recompile is the normal cold-path rebuild. Editing the `script` control routes through the same `prepare()` sweep every control change uses, so a new script swaps in live with no reboot. A rebuild reads the script's file again only after the file API announces a change in or above its folders, or under a new name. A read under load costs tens of milliseconds on a board. A parse error surfaces in the module status while the layer renders dark, which is the robustness rule applied to text a user typed. The module contract is the [scripted effect card](../../moonmodules/light/effects.md#moonlive).
@@ -82,3 +84,5 @@ The host-binding surface follows the [MoonLight effects tutorial](https://ewowi.
 **The vocabulary follows the compiled modules, never leads them.** Every call a script makes is a call into a function compiled modules use too: `addRGB` is `draw::addPixel`, `mulRGB` is `draw::scalePixel`, and a builtin handler only converts the script's arguments. So anything a script can do, a compiled effect or modifier can do through the same function, and the two cannot drift. A capability starts in the compiled vocabulary, in the light domain's power functions, and reaches scripts when a script needs it.
 
 The one place this is not yet clean: `applyState()` prepares parent-before-child, so a container asks its children for their extent before those children have prepared. A compiled layout computes its count from its members and does not notice. A scripted one has nothing to answer with until it compiles, so it compiles on demand from a `const` method. The `const_cast` and `mutable` members in `MoonLiveLayout` exist for that and nothing else. Removing them means giving core a way for children to prepare before a container aggregates them, which is a lifecycle change for every module.
+
+Needs: test

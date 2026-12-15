@@ -2289,6 +2289,7 @@ void ethGetIPv4(uint8_t out[4]) MM_NONBLOCKING {
     // No real interface state, but the discovery module needs this host's address to scan from, so the outbound-route answer is reported as the wired one it reads first.
     if (testEthFaked()) { for (int i = 0; i < 4; i++) out[i] = testEthIp_[i]; return; }
     out[0] = out[1] = out[2] = out[3] = 0;
+    if (!testHostNetwork_) return;   // a test that keeps the machine's own network out sees no address until it fakes one
     const char* ip = deviceIp();
     if (ip && ip[0]) {
         // Parse the address with the system call already used here, since this layer does not include the core's parser.

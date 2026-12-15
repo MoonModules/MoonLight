@@ -45,6 +45,12 @@ RULE_OF = {"address": "address sanitizer", "thread": "thread sanitizer"}
 BREW_LLVM = Path("/opt/homebrew/opt/llvm/bin")
 
 
+def rules() -> dict:
+    """The rules this check holds, each a SARIF reportingDescriptor (its reason, fix and standard), listed at import: what its run
+    records and MoonModel reads."""
+    return RULES
+
+
 def compiler() -> tuple[str, str]:
     """(cc, cxx): Homebrew LLVM on macOS, CC and CXX or the system compiler elsewhere."""
     if sys.platform == "darwin":
@@ -150,7 +156,7 @@ def main() -> int:
     results = [run_one(k, args.filter or None, args.junit) for k in kinds]
     ok = all(results)
     if not args.filter:   # a filtered run is part of the suite, so only the whole one is the record
-        _findings.write("check_sanitizers", RULES,
+        _findings.write("check_sanitizers", rules(),
                         [{"rule": RULE_OF[k], "message": f"mm_tests fails under the {k} sanitizer", "level": "error"}
                          for k, passed in zip(kinds, results) if not passed and k in RULE_OF])
     print("\nSanitizers:", "PASS" if ok else "FAIL")

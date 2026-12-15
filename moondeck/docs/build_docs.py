@@ -106,6 +106,11 @@ def main() -> int:
 
     print(f"$ {' '.join(cmd)}")
     rc = subprocess.run(cmd, cwd=ROOT, env=env).returncode
+    if rc == 0 and not args.serve:   # MoonModel's view, generated from the source like the catalogs, published beside the pages
+        site_dir = Path(args.site_dir or ROOT / "site")
+        model = ["uv", "run", str(ROOT / "moonmodel" / "moonmodel.py"), "--site", str(site_dir / "moonmodel")]
+        print(f"$ {' '.join(model)}")
+        rc = subprocess.run(model, cwd=ROOT).returncode
 
     # Closing summary so the URL / next step is the last thing in the log,
     # not scrolled off. `serve` runs until interrupted, so this only prints

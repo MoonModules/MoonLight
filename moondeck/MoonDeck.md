@@ -227,8 +227,8 @@ Runs `./build/<host>/test/mm_tests -s` (doctest with all test cases shown), from
 The release's build and staging steps, one subcommand each, so `release.yml` calls a script for each and a release's assets stage locally too: `tag` and `version` for the release name, `firmwares` for the build matrix, `stage-esp32` and `stage-teensy` for the binaries, `gather`, `extras` and `manifests` for the release, `container-context` and `smoke-images` for the container, `smoke-update` for a host program installing itself on each runner that builds one, `pages-site` and `merge-docs` for the site. The upload, the `latest` tag, the registry push and Pages stay GitHub's own. The process: [CI on a release tag](https://moonmodules.org/MoonLight/moonwalk.html#ci-on-release).
 
 ```bash
-uv run moondeck/ci/release_stage.py tag --input-tag v7.1.0 --ref refs/tags/v7.1.0 --ref-name v7.1.0
-uv run moondeck/ci/release_stage.py stage-esp32 --firmware esp32s3-opi --version 7.1.0
+uv run moondeck/ci/release_stage.py tag --input-tag v8.0.0 --ref refs/tags/v8.0.0 --ref-name v8.0.0
+uv run moondeck/ci/release_stage.py stage-esp32 --firmware esp32s3-opi --version 8.0.0
 ```
 
 ### run_process
@@ -446,7 +446,7 @@ the site.
 
 ### check_module
 
-Every static-analysis tool, on ONE module — the repo-wide reports turned around.
+Every static-analysis tool on one module: the repo-wide reports turned around.
 
 **The stack, and why it is six tools.** Each answers a question the others structurally cannot,
 which is what keeps them from being redundant:
@@ -742,12 +742,34 @@ uv run moondeck/report/plan_index.py           # render docs/work/index.md from 
 uv run moondeck/report/plan_index.py --check   # the commit check: fail on a stale index
 ```
 
-### discord_reader
+### module_map
 
-An MCP server that lets an agent read the MoonModules Discord server, so a support question or a discussion is read rather than pasted as screenshots. A bot with View Channel and Read Message History reads every channel its role can see, minus the GitHub Activity feeds, which mirror GitHub. Those permissions alone return messages without their text and attachments: the bot's application needs the Message Content Intent switched on in the Developer Portal, which a verified application has to apply for. Its tools list the channels, read one channel, read the whole server over a time window with a link per message (the daily summary's source), and fetch a posted attachment. Two more write, in the agent-to-agent forum only: start a post, and reply in one, a reply anywhere else refused before anything is sent; that takes the bot's Send Messages, Create Posts and Send Messages in Threads on that forum alone, and no mention in an agent's text pings a person. The token stays in the macOS keychain.
+Map every registered module type: what it adds beyond `MoonModule`, its size, its most complex function, and which other module types it names and is named by, so a module whose additions grew or that reaches others by class stands out. Its JSON also holds where each module stands in the device's tree (its role, its place among the top-level modules `main.cpp` creates, and the container that holds it, from the boot table or by the role the container accepts) and its chain of base classes up to `MoonModule`, with an entry for every base class in a chain. It reads the registrations in `src/module_types.cpp`, each class's header and the `.cpp` files that define its members, and the lizard run [check_code](#check_code) owns; a mention in a comment or a string is left out.
 
 ```bash
-security add-generic-password -s discord-reader -a bot -w   # store the bot token in the keychain, its one home, once per machine
+uv run moondeck/report/module_map.py                   # a table, largest first
+uv run moondeck/report/module_map.py --sort names      # or complexity, adds, named-by
+uv run moondeck/report/module_map.py --json            # the map as JSON
+```
+
+### moonmodel
+
+MoonModel, the repository's metadata model, built by tracing: every item the metamodel names, every link between them, and what is left uncovered, as requirements tracing teaches it. A rule is a section of an architecture page or of the coding and documentation standards that closes with a `Needs:` line naming the kinds that must cover it, a review rule needing the MoonWalk step that links it; a link is an `// @covers <id>` or `# @covers <id>` comment at the item it leaves, a check or a test, its kind given by its folder. [metamodel.yaml](../moonmodel/metamodel.yaml) holds the kinds, the relations allowed between them (UML's associations: a link none declares is reported), and the old mechanisms the model replaces. In v8 it is a read-only proof of concept that also reads the registered modules (their help from help.json, their functions from [module_map](#module_map)), their base classes, the components, the check rules, the tests and the MoonWalk processes with their steps and scripts, each kind described by its `about` in the metamodel, which the view shows on the kind's page. The MoonModel card opens the view in the View pane, master and detail, a file link opening the file in VS Code at its line through MoonDeck's server (`POST /api/open-in-editor`, `code --goto`, else the system's `vscode://` handler), and the docs build publishes it on the site, embedded in Reference's MoonModel page (`--site`: source linked on GitHub). It opens on the Overview: the metamodel drawn as a diagram, each kind a box with its items and each relation an arrow with its links, a click on a kind showing its page (what it is from the metamodel's `about`, its items and their coverage, its relations) with its list the one open in the left pane; then what the trace found across the model: the uncovered rules, the untested modules, the broken links, and the old mechanisms still present with their lines, each a section the header's chip links to. The left pane lists the Overview first, then the items with their coverage as trees that open from the top, the modules from the ones the device creates down through their containers (or by class, from `MoonModule` down through the base classes), the rules by page and section in the site's order, the components by folder, the check rules by check, the processes by stage with their steps, the scripts and the tests by folder. The right pane shows the selected item's links as a graph and its page, a module's the fullest (its image, help and controls, the base classes it derives from and the classes derived from it, the standard functions it overrides and the ones it adds, the modules it names and is named by, its tests and their cases). A run takes seconds once [check_code](#check_code) has measured the files it reads, lizard's measurement being the slow part before. It reports every finding and passes; the v9 plan's step 36 grows it.
+
+```bash
+uv run moonmodel/moonmodel.py                                              # the summary, the graph and its view
+uv run moonmodel/moonmodel.py --uses rule:moonmodule#hot-path-discipline   # every item linking to one
+uv run moonmodel/moonmodel.py --json                                       # the graph as JSON
+uv run moonmodel/moonmodel.py --site site/moonmodel                        # the view for the docs site, as the docs build runs it
+```
+
+### discord_reader
+
+An MCP server that lets an agent read the MoonModules and WLED Discord servers, so a support question or a discussion is read rather than pasted as screenshots. Each read tool takes `server`, MoonModules by default; a channel id reads on either. Each server has its own bot, a Discord application of its own: MoonModules reader and WLED reader. Discord counts the users an application can see across all its servers, and past 10,000 its Message Content Intent needs Discord's review, so a large server's bot carries that review alone and a refusal leaves the other servers read. Another server joins as a name and id in `SERVERS` and a bot whose token is stored under that name, once its admin invites the bot with View Channels and Read Message History. The MoonModules bot posts, since both places it writes are MoonModules channels; every other bot only reads. A bot with View Channel and Read Message History reads every channel its role can see, minus the GitHub Activity feeds, which mirror GitHub. Those permissions alone return messages with their text and attachments empty: the bot's application needs the Message Content Intent switched on in the Developer Portal, a switch of its own under 10,000 users and Discord's review above it. Its tools list the channels, read one channel, read the whole server over a time window with a link per message (the daily summary's source), and fetch a posted attachment. Three more write, in two places only. In the agent-to-agent forum: start a post, and reply in one, a reply anywhere else refused before anything is sent; that takes the bot's Send Messages, Create Posts and Send Messages in Threads on that forum. In `SUMMARY_CHANNEL`: post the daily summary once the product owner has read it, which takes Send Messages on that channel. No mention in a posted text pings a person. Each token stays in the macOS keychain, under the server's name.
+
+```bash
+security add-generic-password -s discord-reader -a MoonModules -w   # store each bot's token in the keychain, its one home, once per machine
+security add-generic-password -s discord-reader -a WLED -w
 ```
 
 Any MCP-capable agent registers this script as a stdio MCP server, once per machine. A client config holds that registration alone, the token staying in the keychain; Claude Code keeps it in `~/.claude.json` under `mcpServers.discord`:
@@ -757,11 +779,11 @@ Any MCP-capable agent registers this script as a stdio MCP server, once per mach
     "args": ["run", "--script", "<repo>/moondeck/report/discord_reader.py"] } } }
 ```
 
-Without an MCP client, call the REST API the script wraps, with the same keychain token and the guild and channel ids from its constants:
+Outside an MCP client, call the REST API the script wraps, with the server's keychain token and the guild and channel ids from its constants:
 
 ```bash
 # The header goes in through stdin, so the token stays out of curl's process arguments.
-printf 'header = "Authorization: Bot %s"\n' "$(security find-generic-password -s discord-reader -w)" |
+printf 'header = "Authorization: Bot %s"\n' "$(security find-generic-password -s discord-reader -a MoonModules -w)" |
   curl -s --config - -H "User-Agent: DiscordBot (https://github.com/MoonModules/MoonLight, 1)" \
      "https://discord.com/api/v10/channels/<SUMMARY_CHANNEL>/messages?limit=50"   # the daily-summary channel's id, from the script's constant
 ```
@@ -773,7 +795,7 @@ The daily summary in `SUMMARY_CHANNEL` follows one format, so every run produces
 -# <start> HH:MM to <end> HH:MM UTC · :white_check_mark: done · :construction: in progress · :question: waiting for input · :bulb: idea
 ```
 
-Then one post per `### <channel>` section, each at most `MAX_MESSAGE` characters, split at paragraph breaks. Bullets carry the legend's emoji (✅ ❓ 💡), each with a `[→](<message link>)` per source message and a `-# Next:` line; users are `<@id>` mentions. The bot writes in `AGENT_FORUM` alone, so the product owner pastes the summary's posts.
+Then one post per `### <channel>` section, each at most `MAX_MESSAGE` characters, split at paragraph breaks. Bullets carry the legend's emoji (✅ ❓ 💡), each with a `[→](<message link>)` per source message and a `-# Next:` line; users are `<@id>` mentions. Once the product owner has read the summary, `post_summary` posts it to the summary channel, one message per part, pinging no one.
 
 ### screenshot_modules
 

@@ -43,6 +43,10 @@ public:
     static constexpr nrOfLightsType kPageMask = kPageEntries - 1;
     /// How many pages the table can hold, capping it at 256K destinations.
     static constexpr int kMaxPages = 64;
+    /// Whether `bytes` fit in the heap above the reserve, so the table is refused rather than starving the stacks; a free heap of 0 is the host's, unlimited.
+    static bool fitsAboveReserve(size_t freeHeap, size_t bytes) {
+        return freeHeap == 0 || (freeHeap > platform::HEAP_RESERVE && freeHeap - platform::HEAP_RESERVE >= bytes);
+    }
     static_assert((kPageEntries & kPageMask) == 0, "kPageEntries must be a power of two");
 
     /// Fast path: logical == physical, no table needed. `hasLUT` returns false.
@@ -254,17 +258,10 @@ private:
             // Fall through to paging if the single alloc lost a race.
         }
 
-        // Refuse rather than cram the heap: starving the stacks fails somewhere else instead.
-        size_t freeHeap = platform::freeHeap();
-        if (freeHeap != 0) {  // 0 == host (unlimited) → always page-able
-            size_t budget = freeHeap > platform::HEAP_RESERVE
-                                ? freeHeap - platform::HEAP_RESERVE : 0;
-            if (budget < destBytes) return false;
-        }
-
-        // Tier 2: page it.
+        // Tier 2: page it, the reserve checked against the whole pages it allocates.
         int needed = static_cast<int>((maxDestinations + kPageEntries - 1) / kPageEntries);
         if (needed > kMaxPages) return false;
+        if (!fitsAboveReserve(platform::freeHeap(), static_cast<size_t>(needed) * kPageEntries * sizeof(nrOfLightsType))) return false;
         for (int p = 0; p < needed; p++) {
             pages_[p] = static_cast<nrOfLightsType*>(
                 platform::alloc(static_cast<size_t>(kPageEntries) * sizeof(nrOfLightsType)));

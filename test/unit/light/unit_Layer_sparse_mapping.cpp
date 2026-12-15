@@ -44,6 +44,7 @@ TEST_CASE("Layer: dense grid stays on the identity path (no LUT)") {
 }
 
 // A serpentine grid is dense, so the count alone would pick the identity fast path, but shuffled, driver index i at another cell; isNaturalOrder() reads that from the coordinates and routes it through the LUT.
+// @covers rule:moonlight#adaptive-allocation
 TEST_CASE("Layer: serpentine grid leaves the identity path and builds a LUT") {
     mm::GridLayout g;
     g.width = 4; g.height = 4; g.depth = 1;   // 16 lights, dense

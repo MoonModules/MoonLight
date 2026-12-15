@@ -43,6 +43,7 @@ on:
       # the site config (nav/theme) — a nav change with no doc change must still redeploy.
       - 'docs/**'
       - 'mooninstaller/**'
+      - 'moonmodel/**'   # the docs build publishes MoonModel's view
       - 'mkdocs.yml'
   # A pull request builds the host programs and uploads them as workflow artifacts, to install through a device's Firmware card before the
   # merge; the release, container and Pages jobs run on main and tags only, so a pull request publishes nothing. The ESP32 matrix is built

@@ -151,6 +151,7 @@ TEST_CASE("the storage mounts when persistence attaches, before any module binds
 }
 
 // Persistence round-trip: set deviceName, save with flush(), recreate Scheduler and modules on the same fsSetRoot path, load, assert; isolated from any real /.config/.
+// @covers rule:moonmodule#persistence
 TEST_CASE("FilesystemModule round-trip") {
     TempRoot temp("persist_test");
     const char* tmpRoot = temp.path.c_str();

@@ -550,6 +550,7 @@ struct Unstall { ~Unstall() { mm::platform::setTestTcpWriteStalled(false); mm::p
 }  // namespace
 
 // A peer reading slower than a busy page writes keeps the client: a dozen patches wait behind the send, and all arrive once it moves.
+// @covers rule:mooncore#a-lossy-channel-drops-at-the-source
 TEST_CASE("patches that pile up behind a slow socket keep the client, and all arrive once it moves") {
     Unstall unstall;
     SubscribedToB b;

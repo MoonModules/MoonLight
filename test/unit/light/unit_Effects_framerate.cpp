@@ -69,6 +69,8 @@ double meanLit(Make make, int fps, int seconds, bool withAudio = false) {
 
 }  // namespace
 
+// @covers rule:moonlight#robustness-rules
+// @covers rule:coding-standards#the-hot-path
 TEST_CASE("every effect behaves the same at any framerate") {
     // Two pieces of process-wide state go back, or this sweep corrupts every later test: found when they moved all 23 golden hashes at once, which reads like a rendering regression.
     //   - the test clock, restored per measurement below;

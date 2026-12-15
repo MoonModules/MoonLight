@@ -117,6 +117,7 @@ TEST_CASE("every built image identifies as what it is") {
     MESSAGE("checked ", images.size(), " built image(s)");
 }
 
+// @covers rule:moonbase#updating-moonbase-itself
 TEST_CASE("an HTML error page is refused before anything is erased") {
     // What a wrong URL actually delivers: a 404 body or a login page, with a 200 status.
     const char* html = "<!DOCTYPE html><html><head><title>404 Not Found</title></head>";
@@ -125,6 +126,7 @@ TEST_CASE("an HTML error page is refused before anything is erased") {
     CHECK(moonBaseRejection(info, ChipId::Esp32S3) == std::string("not a firmware image"));
 }
 
+// @covers rule:moonbase#updating-moonbase-itself
 TEST_CASE("an image for the wrong chip is refused") {
     // There is one MoonBase per chip and they are one paste apart. A checksum does NOT catch this: the image is perfectly valid, it just cannot execute on this silicon.
     const auto classic = makeImage(kImageMagic, 0x0000, "MoonLight-moonbase");

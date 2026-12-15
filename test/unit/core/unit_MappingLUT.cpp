@@ -90,7 +90,7 @@ TEST_CASE("MappingLUT 1:N mapping") {
     CHECK(dests[2] == 9);
 }
 
-// When no single contiguous block fits (forced via the test cap) but total heap allows it, build() pages the destinations array. The mapping must read back identically to a single-alloc build, paging is an allocation detail, not a behavior change. isPaged() confirms the fallback actually engaged.
+// Where no single block fits (the test cap forces it), build() pages the destinations, and the mapping reads back as a single block's does; isPaged() confirms the paging engaged.
 TEST_CASE("MappingLUT paged destinations read back identically") {
     BlockCapGuard guard;
     // Cap the largest block well below a 5000-destination array (5000 × sizeof(nrOfLightsType)) so tier-1 fails and tier-2 pages.
@@ -182,7 +182,7 @@ TEST_CASE("MappingLUT rebuild at the same size keeps its blocks") {
     CHECK(mm::platform::allocatedBytes() > bytes);
 }
 
-// A layer's fold meets its lights in wire order, not logical order, so the table is built in place: counted, turned into runs, then each light placed in its cell's run, with no copy of the table. It maps as one filled in logical order does, single block or paged.
+// A layer's fold meets its lights in wire order, so the table is built in place (counted, turned into runs, each light placed in its cell's run) and maps as one filled in logical order does.
 TEST_CASE("MappingLUT built in place maps as one filled in logical order") {
     BlockCapGuard guard;
     for (const size_t cap : {size_t{1} << 20, size_t{16}}) {   // a single block, then pages: 20 bytes of destinations above a 16-byte block
@@ -206,4 +206,14 @@ TEST_CASE("MappingLUT built in place maps as one filled in logical order") {
             CHECK(got == want[li]);
         }
     }
+}
+
+// The reserve is checked against the whole pages a paged table allocates: 4,097 destinations take two pages, not 4,097 entries.
+TEST_CASE("MappingLUT refuses pages that would reach into the heap reserve") {
+    const size_t page = static_cast<size_t>(mm::MappingLUT::kPageEntries) * sizeof(mm::nrOfLightsType);
+    const size_t free = mm::platform::HEAP_RESERVE + page + 1;   // room for one page above the reserve, not two
+    CHECK(mm::MappingLUT::fitsAboveReserve(free, page));
+    CHECK_FALSE(mm::MappingLUT::fitsAboveReserve(free, 2 * page));
+    CHECK_FALSE(mm::MappingLUT::fitsAboveReserve(mm::platform::HEAP_RESERVE, 1));   // a heap that is all reserve
+    CHECK(mm::MappingLUT::fitsAboveReserve(0, 2 * page));   // the host: unlimited
 }

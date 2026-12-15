@@ -425,3 +425,49 @@ def test_a_test_object_is_recognized_whether_the_database_records_its_file_absol
     assert check_code._is_test_object({"directory": str(build), "file": "../../test/unit/a.cpp"})
     assert not check_code._is_test_object({"directory": str(build), "file": "../../src/core/a.cpp"})
     assert not check_code._is_test_object({"directory": str(build), "file": str(root / "src" / "core" / "a.cpp")})
+
+
+def test_a_file_whose_content_is_unchanged_is_measured_once_and_an_edit_measures_it_again(tmp_path, monkeypatch):
+    """Lizard's result per file is kept by the file's content, so a rerun over an unchanged tree reads no file and an edited file alone is read again."""
+    monkeypatch.setattr(check_code, "ROOT", tmp_path)
+    (tmp_path / "a.h").write_text("int a() { return 1; }\n", encoding="utf-8")
+    (tmp_path / "b.h").write_text("int b() { return 2; }\n", encoding="utf-8")
+    read = []
+
+    def run(files, extra):
+        read.append(list(files))
+        return [{"file": f, "name": f[0], "ccn": 1} for f in files]
+
+    cache = tmp_path / "cache.json"
+    first = check_code.measure_cached(["a.h", "b.h"], run, cache)
+    again = check_code.measure_cached(["a.h", "b.h"], run, cache)
+    (tmp_path / "b.h").write_text("int b() { return 3; }\n", encoding="utf-8")
+    edited = check_code.measure_cached(["a.h", "b.h"], run, cache)
+    assert read == [["a.h", "b.h"], ["b.h"]]
+    assert [f["name"] for f in first] == [f["name"] for f in again] == [f["name"] for f in edited] == ["a", "b"]
+
+
+def test_a_file_edited_while_lizard_reads_it_returns_that_measurement_and_is_read_again(tmp_path, monkeypatch):
+    """The run returns what lizard read, and the cache keeps a file only once its content held still while lizard read it, so the next run reads a moved one again."""
+    monkeypatch.setattr(check_code, "ROOT", tmp_path)
+    (tmp_path / "a.h").write_text("int a() { return 1; }\n", encoding="utf-8")
+    read = []
+
+    def run(files, extra):
+        read.append(list(files))
+        (tmp_path / "a.h").write_text(f"int a() {{ return {len(read) + 1}; }}\n", encoding="utf-8")   # saved while lizard reads it
+        return [{"file": f, "name": f"a{len(read)}", "ccn": 1} for f in files]
+
+    cache = tmp_path / "cache.json"
+    assert [f["name"] for f in check_code.measure_cached(["a.h"], run, cache)] == ["a1"]
+    assert [f["name"] for f in check_code.measure_cached(["a.h"], run, cache)] == ["a2"]
+    assert read == [["a.h"], ["a.h"]]
+
+
+def test_a_failed_lizard_run_is_no_measurement_and_caches_nothing(tmp_path, monkeypatch):
+    """A broken run must fail loudly rather than leave an empty result in the cache for the next run to trust."""
+    monkeypatch.setattr(check_code, "ROOT", tmp_path)
+    (tmp_path / "a.h").write_text("int a();\n", encoding="utf-8")
+    cache = tmp_path / "cache.json"
+    assert check_code.measure_cached(["a.h"], lambda files, extra: None, cache) is None
+    assert not cache.exists()

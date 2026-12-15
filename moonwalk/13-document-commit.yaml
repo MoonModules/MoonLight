@@ -19,7 +19,7 @@ processes:
         say: Write intent, cost and sequence on a page.
         when: { manual: "A task goes in a MoonWalk process under moonwalk/; a why under docs/explanation/, a fact under docs/reference/." }
         detail: |
-          A fact about intent, cost or sequence has no member to sit on. The folder is the type, and a page serves one kind only: [What we document](contributing/documentation-standards.md#what-we-document).
+          A fact about intent, cost or sequence has no member to sit on. A fact sits at the shallowest level that fully owns it: [The hierarchy](contributing/documentation-standards.md#the-hierarchy). The folder is the type, and a page serves one kind only: [What we document](contributing/documentation-standards.md#what-we-document). A page is written for one reader in one voice: [Writing](contributing/documentation-standards.md#writing), with one word per piece of hardware: [The words for hardware](contributing/documentation-standards.md#the-words-for-hardware).
       - id: migrating
         say: Add a MIGRATING entry for a breaking change.
         when: { read: { page: reference/MIGRATING.md } }
@@ -162,7 +162,7 @@ processes:
         given: [{ changed: [src/**, test/**, "!test/js/**", "!test/python/**"] }]
         when: { run: { script: moondeck/build/build_host.py } }
         detail: |
-          Warning-free beyond the two kinds the code check counts, a stack frame over 512 bytes and a blocking call on the render path: [why they stay warnings](../moondeck/MoonDeck.md#check_code).
+          Warning-free beyond the two kinds the code check counts, a stack frame over 512 bytes and a blocking call on the render path: [why they stay warnings](../moondeck/MoonDeck.md#check_code). Code under a Windows guard compiles on Windows alone: the Windows job builds the test binaries, and code only the app holds, such as `main_host.cpp`, needs a Windows build: [Compiler warnings](contributing/coding-standards.md#compiler-warnings).
       - id: code
         ci: true
         needs: [build-host]
@@ -170,7 +170,7 @@ processes:
         given: [{ changed: [src/**, test/**, "!test/js/**", "!test/python/**"] }]
         when: { run: { script: moondeck/check/check_code.py } }
         detail: |
-          It runs after build-host and reads the warnings that build saved beside each object, so the tree compiles once per run. CI's findings job runs check_code without that build, so the stack-frame and blocking-call rules, which only compiler warnings show, ratchet in this local run alone, and a pre-merge run, which leaves out `ci: true` gates, does not repeat them. A counter that rose is brought back in the change that raised it, the move per rule in the check's own output. A file it finds at 1000 lines is split in two by concern, as [the coding standards](contributing/coding-standards.md#growing-the-codebase) say, rather than trimmed under the line.
+          It runs after build-host and reads the warnings that build saved beside each object, so the tree compiles once per run. CI's findings job runs check_code without that build, so the stack-frame and blocking-call rules, which only compiler warnings show, ratchet in this local run alone, and a pre-merge run, which leaves out `ci: true` gates, does not repeat them. A counter that rose is brought back in the change that raised it, by the refactoring move the check's output names for the rule, and the commit names that move: [From a finding to a fix](contributing/coding-standards.md#from-a-finding-to-a-fix). A file it finds at 1000 lines is split in two by concern, as [the coding standards](contributing/coding-standards.md#growing-the-codebase) say, rather than trimmed under the line.
       - id: tests
         say: Test the change on the host.
         given: [{ changed: [src/**, test/**, "!test/js/**", "!test/python/**"] }]
@@ -230,8 +230,10 @@ processes:
         ci: true
         cores: all
         say: Run the Python tests.
-        given: [{ changed: [moondeck/**, moonlive/**, moonwalk/**, test/python/**, "docs/moonmodules/**/*.md"] }]
+        given: [{ changed: [moondeck/**, moonlive/**, moonmodel/**, moonwalk/**, test/python/**, "docs/moonmodules/**/*.md"] }]
         when: { run: { script: moondeck/test/test_tooling.py, args: "--python" } }
+        detail: |
+          Every script runs through `uv run`: [Running Python](contributing/coding-standards.md#running-python). A file written by hand and read by tooling is YAML; a generated one, or one the firmware or a browser reads, is JSON: [Data files](contributing/coding-standards.md#data-files).
       - id: firmwares
         ci: true
         say: Check the firmware list.

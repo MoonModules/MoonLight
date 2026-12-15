@@ -46,6 +46,12 @@ _ORDER = {"critical": 0, "high": 1, "error": 2, "medium": 3,
 MAX_ROWS = 60
 
 
+def rules() -> dict:
+    """The rules this check holds, listed at import: one, CodeQL's security-extended queries as the CI workflow runs them, since the
+    tool holds its queries. A run records each query that raised an alert under its own id."""
+    return {"codeql": {"reason": "CodeQL's security-extended queries, run in CI (.github/workflows/codeql.yml)", "standard": "docs/contributing/coding-standards.md#static-checks"}}
+
+
 def _repo():
     """`owner/name` for the current checkout, or None when it cannot be determined."""
     # `check=False` does not cover the binary being ABSENT — that raises FileNotFoundError before

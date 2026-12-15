@@ -1,6 +1,6 @@
-"""The docs hooks build anchors by hand, a module's card from its name, and each must land on the heading id MkDocs renders. Because `validation.links.anchors` is `warn` (not `fail`), a slug that diverges from the real heading id produces a SILENT dead link, not a build failure, so this test pins `_slug()` to the anchor Python-Markdown generates.
+"""The docs hooks build anchors by hand, a module's card from its name, and each must land on the heading id MkDocs renders. Because `validation.links.anchors` is `warn` (not `fail`), a slug that diverges from the real heading id produces a SILENT dead link, not a build failure, so this test pins `_anchor.heading_id()` (here `_slug`) to the anchor Python-Markdown generates.
 
-`_slug()` delegates to `markdown.extensions.toc.slugify` (the exact function MkDocs' toc uses), so this both guards that delegation and documents the contract. If `_slug` is ever re-hand-rolled, the unicode and consecutive-separator cases below catch the drift.
+It delegates to `markdown.extensions.toc.slugify` (the exact function MkDocs' toc uses), so this both guards that delegation and documents the contract. If it is ever re-hand-rolled, the unicode and consecutive-separator cases below catch the drift.
 """
 
 from pathlib import Path
@@ -13,7 +13,7 @@ from markdown.extensions.toc import slugify  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 
-from mkdocs_hooks import _slug  # noqa: E402
+from _anchor import heading_id as _slug  # noqa: E402   the one heading id the hooks, MoonDeck and MoonModel use
 
 
 def test_slug_matches_markdown_toc_slugify():

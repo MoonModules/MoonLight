@@ -10,4 +10,4 @@ Report it privately through GitHub: [Report a vulnerability](https://github.com/
 
 ## The security model
 
-What a device trusts, what guards it, and how to secure an installation: [Security](https://moonmodules.org/MoonLight/explanation/security/).
+What a device trusts, what guards it, and how to secure an installation: [Security](https://moonmodules.org/MoonLight/explanation/security.html).

@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+# /// script
+# requires-python = ">=3.10"
+# dependencies = ["markdown>=3"]   # the site's heading slug (_anchor)
+# ///
 """MoonDeck — browser-based developer console for MoonLight."""
 
 import http.server
@@ -6,6 +10,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import signal
 import subprocess
 import sys
@@ -16,6 +21,7 @@ import urllib.parse
 from contextlib import suppress
 from datetime import datetime
 from pathlib import Path
+
 
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS_DIR = Path(__file__).resolve().parent
@@ -64,14 +70,38 @@ BUILD_PAGES = {
     "/api/history-report": ("build/history.md", "run the History Report button first."),
     "/api/tempo-view": ("build/tempo/view.md", "a run of bench_tempo.py makes it."),
     "/api/notes-view": ("build/notes/view.md", "a run of bench_notes.py makes it."),
+    "/api/moonmodel": ("build/moonmodel/index.html", "run the MoonModel button first."),
 }
 ASSETS_DIR = ROOT / "docs" / "assets"
 STATE_FILE = SCRIPTS_DIR / "moondeck.json"
+
+
+def open_in_editor(file: str, line: int = 0, run=subprocess.Popen, which=shutil.which) -> str | None:
+    """Open a repository file in VS Code at a line, the dev server's open-in-editor endpoint as Vite's and create-react-app's: the
+    server starts the editor, since a page in the View pane's sandbox cannot follow a vscode: link. The error, or None once started."""
+    try:
+        path = (ROOT / file).resolve()
+        if not path.is_relative_to(ROOT.resolve()) or not path.is_file():
+            return f"{file} is no file in the repository"
+        code, at = which("code"), f"{path.as_posix()}:{max(line, 1)}"
+        # Where the PATH lacks the code command, the system hands VS Code's own URL to it, as a browser outside a sandbox does.
+        opener = {"darwin": "open", "win32": "explorer"}.get(sys.platform, "xdg-open")
+        run([code, "--goto", at] if code else [opener, "vscode://file/" + urllib.parse.quote(at.lstrip("/"), safe="/:")])
+    except (OSError, ValueError) as e:   # a name the filesystem refuses (a NUL), or no opener installed
+        return f"{file}: {e}"
+    return None
+
+
+def same_origin(origin: str | None, host: str) -> bool:
+    """Whether a request comes from MoonDeck's own pages: a browser names the page's origin on a POST, so a page of another site, which may
+    send one to localhost blind to the answer (cross-site request forgery), is told apart; a client that names none is no page."""
+    return origin is None or urllib.parse.urlsplit(origin).netloc == host
 
 # Shared test-metadata parsers live next to the test registry. Both this server and
 # moondeck/docs/gen_tests.py read the test files through them, so the two views cannot drift.
 sys.path.insert(0, str(SCRIPTS_DIR / "docs"))
 import _test_metadata as test_meta  # noqa: E402
+from _anchor import heading_id  # noqa: E402  a heading's id on the site, so an anchor written for the site lands here too
 # The perf table of a scenario step, one home for its shape.
 import perf_table  # noqa: E402
 # The name ESP-IDF gives a build's app image has one home, beside the firmware list.
@@ -815,6 +845,9 @@ class MoonDeckHandler(http.server.BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_POST(self):
+        if not same_origin(self.headers.get("Origin"), self.headers.get("Host", "")):
+            self.send_error(403, "a page of another origin")
+            return
         if self.path.startswith("/api/run/"):
             script_id = self.path.split("/")[-1]
             body = self._read_body()
@@ -845,6 +878,13 @@ class MoonDeckHandler(http.server.BaseHTTPRequestHandler):
                 return
             state = mutate_state(lambda s: select_live_test(s, mac, bool(req.get("selected"))))
             self._send_json({"liveTests": state.get("liveTests", [])})
+
+        elif self.path.startswith("/api/open-in-editor?"):
+            # A file link of the MoonModel view: ?file=<repository path>&line=<n>.
+            query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+            line = (query.get("line") or ["0"])[0]
+            error = open_in_editor((query.get("file") or [""])[0], int(line) if line.isascii() and line.isdigit() and len(line) < 7 else 0)
+            self._send_json({"error": error} if error else {"status": "opened"}, 400 if error else 200)
 
         elif self.path == "/api/identify-ports":
             # Identify, from the ESP32 tab or a node's popup: {ports: [...]}. esptool resets each board to read its chip and MAC, so only
@@ -1298,11 +1338,12 @@ code {{ background: transparent; color: #8aa6ba; padding: 0; }}
                     )
                 kv_html = '<div class="step-kv">' + "".join(parts) + "</div>"
             desc_html = f'<div class="step-desc">{step_desc}</div>' if step_desc else ""
+            name_html = f' <span class="step-name">{step_name}</span>' if step_name else ""
             rows.append(
                 f'<div class="step"><div class="step-head">'
                 f'<span class="step-num">{i + 1}.</span> '
                 f'<span class="step-op">{op}</span>'
-                f'{f" <span class=\"step-name\">{step_name}</span>" if step_name else ""}'
+                f'{name_html}'
                 f'</div>{desc_html}{kv_html}{perf_html}</div>'
             )
         body_html = "\n".join(rows) if rows else "<p><em>(no steps)</em></p>"
@@ -1392,6 +1433,9 @@ code {{ background: transparent; color: #c0c0c0; padding: 0; }}
         md_path = ROOT / relpath
         if not md_path.exists():
             self.send_error(404, f"{relpath} not found: {missing}")
+            return
+        if md_path.suffix == ".html":   # a page the script renders itself, as MoonModel's view is
+            self._send_file(md_path, "text/html; charset=utf-8")
             return
         self._serve_markdown_as_html(md_path, "")
 
@@ -1593,7 +1637,7 @@ code {{ background: transparent; color: #c0c0c0; padding: 0; }}
             m_id = _explicit_id_re.search(text)
             if m_id:
                 return m_id.group(1), text[:m_id.start()].strip()
-            return text.lower().replace(" ", "_"), text
+            return heading_id(text), text   # the site's id
 
         for raw_line in text.splitlines():
             # Fenced code block toggle. Strip the optional language tag.
@@ -1834,6 +1878,7 @@ document.addEventListener("click", function(e) {{
             ".js": "application/javascript",
             ".json": "application/json",
             ".png": "image/png",
+            ".gif": "image/gif",
             ".svg": "image/svg+xml",
         }
         ext = file_path.suffix.lower()

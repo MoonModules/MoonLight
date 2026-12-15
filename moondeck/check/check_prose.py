@@ -71,7 +71,7 @@ import _findings  # noqa: E402
 
 # What the whole-tree count covers. The gate itself reads every suffix in SUFFIXES; these are the
 # trees whose prose is OURS, which is the same question EXEMPT answers for the diff.
-REPORT_ROOTS = ("src/", "moondeck/", "mooninstaller/", "test/", "docs/", "moonwalk/", "CLAUDE.md", "README.md")
+REPORT_ROOTS = ("src/", "moondeck/", "moonmodel/", "mooninstaller/", "test/", "docs/", "moonwalk/", "CLAUDE.md", "README.md")
 
 
 # A section's length in words of prose, which only cutting shortens: a sentence cap rewarded splitting one thought in two. A split
@@ -81,6 +81,17 @@ SECTION_RULE = "MoonLight.SectionLength"
 MAX_SECTION_WORDS = 500
 SECTION_EXEMPT = ("docs/work/", "docs/friend-repos/", "docs/reference/metrics/", "docs/reference/tests/", "docs/moonmodules/")
 _HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*#*\s*$")
+
+
+def rules() -> dict:
+    """The rules this check holds, each a SARIF reportingDescriptor (its reason, fix and standard), listed at import: what its run
+    records and MoonModel reads."""
+    held = {SECTION_RULE: {"reason": f"A section past {MAX_SECTION_WORDS} words of prose: cut it, since a split adds a heading and leaves the words", "standard": "docs/contributing/documentation-standards.md#writing"}}
+    for style in sorted((ROOT / ".vale" / "styles" / "MoonLight").glob("*.yml")):
+        said = re.search(r"(?m)^message:\s*['\"]?(.+?)['\"]?\s*$", style.read_text(encoding="utf-8"))
+        held[f"MoonLight.{style.stem}"] = {"reason": said.group(1).replace("%s", "\u2026") if said else style.stem, "standard": "docs/contributing/documentation-standards.md#writing"}
+    held["other"] = {"reason": "A rule of Vale's own, outside .vale/styles/MoonLight", "standard": "docs/contributing/documentation-standards.md#writing"}
+    return held
 
 
 def long_sections(text: str) -> list:
@@ -177,13 +188,9 @@ def count_tree():
         found.append({"rule": rule, "message": msg, "file": rel, "line": n})
 
     _ratchet.record(COUNTS, dict(by_rule, **{"(total)": total}))
-    rules = {SECTION_RULE: {"reason": f"A section past {MAX_SECTION_WORDS} words of prose: cut it, since a split adds a heading and leaves the words", "standard": "docs/contributing/documentation-standards.md"}}
-    for style in sorted((ROOT / ".vale" / "styles" / "MoonLight").glob("*.yml")):
-        said = re.search(r"(?m)^message:\s*['\"]?(.+?)['\"]?\s*$", style.read_text(encoding="utf-8"))
-        rules[f"MoonLight.{style.stem}"] = {"reason": said.group(1).replace("%s", "\u2026") if said else style.stem, "standard": "docs/contributing/documentation-standards.md"}
-    rules["other"] = {"reason": "A rule of Vale's own, outside .vale/styles/MoonLight", "standard": "docs/contributing/documentation-standards.md"}
     if _findings.is_real(COUNTS):
-        _findings.write("check_prose", rules, [f for f in found if f["rule"] in rules] + [dict(f, rule="other") for f in found if f["rule"] not in rules])
+        held = rules()
+        _findings.write("check_prose", held, [f for f in found if f["rule"] in held] + [dict(f, rule="other") for f in found if f["rule"] not in held])
     return by_rule, total
 
 

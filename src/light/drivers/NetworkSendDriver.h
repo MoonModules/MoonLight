@@ -90,7 +90,7 @@ public:
 
 
     /// Receiver addresses, names or a device group's name, in fan-out order; blank idles.
-    /// @guide A name resolves by mDNS for `.local`, else by DNS, keeping its last address while silent. A group's name is its members, a slice each.
+    /// @guide A row of controllers writes short: `192.168.1.10,11,12`, a range `192.168.1.10-23`, or bare numbers `10,11,12` and `10-23` on this device's own network, each replacing only the last number. A name resolves by mDNS for `.local`, else by DNS, keeping its last address while silent. A group's name is its members, a slice each.
     char receivers[64] = {};
     /// Lights per receiver; blank splits evenly, one number to all, a list each.
     char lightsPerReceiver[64] = {};

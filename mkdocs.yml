@@ -47,10 +47,10 @@ theme:
     - navigation.instant   # SPA-style nav, no full reload
     # The address keeps the anchor a link opened, since MoonWalk reads it as the process to show; scroll tracking would rewrite it.
     - navigation.top       # back-to-top button
-    # The ten top-level groups ride in a bar UNDER THE HEADER rather than stacking down the left
+    # The top-level groups ride in a bar UNDER THE HEADER rather than stacking down the left
     # edge. Expanded in the sidebar they ran past a screen height, so the reader scrolled a menu to
     # find out what the site holds: the shape of the documentation was the thing hardest to see.
-    # As tabs the ten are visible at once, and the sidebar narrows to the section being read.
+    # As tabs they are all visible at once, and the sidebar narrows to the section being read.
     - navigation.tabs
     # Only the ACTIVE tab's pages in the sidebar, so its length follows one section rather than
     # the whole site. Needs navigation.tabs above to mean anything.
@@ -195,14 +195,12 @@ nav:
   # A top-level tab. Installers already shipped link gettingstarted.html for help, a contract the redirect above keeps.
   - Getting started:
       - Getting started: getting-started.md
+      # The web installer, a separate app deployed at /install/ (staged by the release workflow, not built by MkDocs), as a full URL so MkDocs treats it as the external resource it is. "Installer" here: the reader is already in a browser.
+      - Installer: https://moonmodules.org/MoonLight/install/
       # What a new user reads after the first install: the cards, the pipeline, live changes.
       - How MoonLight works: explanation/how-moonlight-works.md
       # Every clip of the series in watching order, each linking the page it plays on.
       - Videos: videos.md
-      # The web installer is a separate app deployed at /install/ (staged verbatim by the
-      # release workflow, not built by MkDocs). A full URL (not a site-relative path) so
-      # MkDocs treats it as the external resource it is.
-      - Web installer: https://moonmodules.org/MoonLight/install/
       # Answers to what people hit on a first run, each from someone's bench: the first hour's reader asks.
       - FAQ: reference/faq.md
       - Troubleshooting: reference/troubleshooting.md
@@ -213,18 +211,18 @@ nav:
       - Build your own MoonModules: tutorials/build-your-own-moonmodules.md
       - Security: explanation/security.md
       - Privacy policy: legal/privacy-policy.md
-  # The pages drawn from the code and the tests rather than written, each a tab of its own and so page-wide (mkdocs_hooks.on_page_markdown): the catalogs, the processes, the tests and the credits.
-  - Effects: moonmodules/light/effects.md
-  - Modifiers: moonmodules/light/modifiers.md
-  - Layouts: moonmodules/light/layouts.md
-  - Drivers: moonmodules/light/drivers.md
-  - Services: moonmodules/core/services.md
-  - System: moonmodules/core/system.md
-  - Devices: moonmodules/core/devices.md
-  - Device models: reference/device-models.md
+      - Attributions: reference/attributions.md
+  # The how-tos, drawn from moonwalk/: a tab of its own, its map page-wide (its front matter).
   - MoonWalk: moonwalk.md
-  - Tests: reference/tests.md
-  - Attributions: reference/attributions.md
+  # The module catalogs, drawn from help.json, one tab with a page each; a catalog hides its table of contents for the deck's width.
+  - Modules:
+      - Effects: moonmodules/light/effects.md
+      - Modifiers: moonmodules/light/modifiers.md
+      - Layouts: moonmodules/light/layouts.md
+      - Drivers: moonmodules/light/drivers.md
+      - Services: moonmodules/core/services.md
+      - System: moonmodules/core/system.md
+      - Devices: moonmodules/core/devices.md
   # The FOLDER under docs/ is the Diataxis type: tutorials/, explanation/ and reference/, with the how-tos as MoonWalk's processes. The nav labels stay reader-facing, so the path tells a writer where a page belongs while a reader never meets the word "explanation". The rules (contributing/) and legal/ sit outside the grid on purpose: contributing/documentation-standards.md.
   # Users and integrators: running it, connecting it, the hardware it runs on.
   - Reference:
@@ -251,11 +249,14 @@ nav:
           - REST API: reference/api.md
           - Audio sync format: reference/audio-sync.md
       - Light pipeline modules: moonmodules/light/supporting.md
+      # The view moondeck/docs/build_docs.py generates beside the pages, embedded.
+      - MoonModel: reference/moonmodel.md
       - Examples:
           - Playing an effect while a button is held: reference/examples/hold-to-play.md
           - The StadBeest, a multi-device installation: reference/examples/multi-board-installation.md
           - A BDF font as a Text face: reference/examples/bdf-to-wbf.md
       - Hardware:
+          - Device models: reference/device-models.md
           - Firmware variants and memory: reference/hardware/firmware-variants.md
           - GPIO usage per MCU: reference/hardware/gpio-usage.md
           - ESP32-S31 coreboard: reference/hardware/esp32-s31-coreboard.md
@@ -311,6 +312,7 @@ nav:
       - Power functions: moonmodules/light/power-functions.md
       - Picture and channel-data sources: reference/adding-a-stream-source.md
       - Testing strategy: reference/testing.md
+      - Tests: reference/tests.md
       - Performance: reference/performance.md
       # The CMake layout: a tree to look up, not a step to follow.
       - Build system: reference/build-system.md

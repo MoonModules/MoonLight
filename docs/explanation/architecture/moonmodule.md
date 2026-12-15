@@ -87,13 +87,15 @@ This means a container module gets correct lifecycle handling for its children w
 ModuleFactory::registerType<NoiseEffect>("NoiseEffect");
 ```
 
-ModuleFactory is core infrastructure ([`src/core/util/ModuleFactory.h`](../../src/core/util/ModuleFactory.h)), not itself a MoonModule.
+ModuleFactory is core infrastructure ([`src/core/util/ModuleFactory.h`](../../../src/core/util/ModuleFactory.h)), not itself a MoonModule.
 
 **Dynamic over fixed-size: allocate on a change, never per frame.** Children, module lists, control sets, discovered devices, anything structural, grow from the heap when the structure changes: at setup, at prepare, at an edit, at a new member. Fixed-size arrays impose arbitrary limits, waste memory on instances that don't use the full capacity, and cost memory on instances that need none (such as leaf modules with zero children). Growth doubles one contiguous block (`ScratchBuffer::ensure`), so N items cost about log₂ N allocations and fragmentation stays bounded. Every growth checks the heap's reserve first (`platform::fitsWithReserve`) and degrades visibly when it does not fit, never crashing and never taking the memory the lights, WiFi and HTTP need. The frame only reads and writes what is allocated: the hot path iterates these arrays with the same pointer arithmetic as a fixed array, no performance difference.
 
 **Self-reporting.** Every MoonModule reports its own footprint and cost: `classSize()` (the `sizeof` of the class instance, captured at registration), `dynamicBytes()` (heap allocated during `prepare`), and `tickTimeUs()` (average time its `tick` took, accumulated per tick). These surface in `/api/system`, console output, and scenario tests: the same numbers for an effect, a driver, or a system service, because they're a base-class feature, not a light-domain one. A module on the network also reports its use of it, `reportNetworkUse()`: the services it offers and the traffic it exchanges with each peer, from the counters it keeps for its status line, which Discovery draws as the map's edges.
 
 Each MoonModule has two documentation surfaces under `docs/moonmodules/`. An end-user **summary page** gives it one table row in its group's page, and the **header** carries the technical reference in its `///` comments. See [documentation-standards § Module pages](../../contributing/documentation-standards.md#module-pages) for the full model.
+
+Needs: test
 
 ## Disabling a module releases its resources
 
@@ -102,6 +104,8 @@ Each MoonModule has two documentation surfaces under `docs/moonmodules/`. An end
 `effectivelyEnabled()` walks the parent chain, so a disabled parent releases its whole subtree: a disabled Layer frees its effects' heap. An ancestor that does not respect enabling, such as Network or HttpServer, stays neutral and never forces a child on.
 
 This is what makes the pin map truthful. A freed pin is genuinely reusable, because releasing it is one primitive in core rather than bookkeeping each module has to remember.
+
+Needs: check, test
 
 ## Controls
 
@@ -126,6 +130,8 @@ Control values and each module's `enabled` flag are persisted to flash so settin
 - **Code-wired children survive a stale file**: some children aren't created by the user; `main.cpp`'s boot wiring attaches them (`ImprovProvisioningModule` under `NetworkModule`; `NetworkSendDriver`, `PreviewDriver` under their parents). Each such child calls `markWiredByCode()` after `addChild()`, a one-bit flag meaning *"the code put me here, not a file or a user."* The problem it solves is a trim on load. A stored document says its children are exactly the ones it lists, so a child that exists in code but is absent from an older file, written before that child was added, would be dropped. The flag tells the apply step to keep it, and to keep its type where the file names another. Children added through the HTTP API or recreated from a file stay unmarked; those follow the file's tree shape exactly, so UI deletes still take effect.
 
 Persistence reaches the Scheduler through a **function-pointer hook**, `setLoadAllHook`, which the load phase calls when set. FilesystemModule registers its load routine there at startup, so the Scheduler never names FilesystemModule: no circular dependency, persistence stays optional, and a null hook means defaults only.
+
+Needs: test
 
 ## Parallelism
 
@@ -185,6 +191,8 @@ A pin, leds-per-pin, protocol or mic-rate edit flows control-write to `onControl
 
 A module that must notify one specific other module of an event, rather than publish data for polling or change its own controls, makes a direct method call to a known consumer. `ImprovProvisioningModule::tick1s` calls `networkModule_->setWifiCredentials(...)` when credentials arrive over UART. No event bus; the producer holds a pointer to the consumer set at wiring time (`main.cpp`). Pub/sub becomes the right pattern only when there are multiple unknown subscribers per event; MoonLight has none today.
 
+Needs: test
+
 ## Robustness
 
 A running device must tolerate **any sequence of UI actions or API calls** (add, delete, replace, move, or reconfigure any module in any order, at any grid size) and keep running. Degraded or idle is an acceptable outcome; a crash, a hang, or a boot loop is not. This is a defining strongpoint: the device is something an end user can poke at freely without bricking it.
@@ -197,6 +205,8 @@ Why this needs stating as its own guarantee: the mutation-driven rebuild above (
 - **Tolerate null at the point of use.** Every consumer of a resolved link null-checks it and falls back to an idle state (no buffer, zero lights, nothing sent) rather than dereferencing. A driver with no Layer sends nothing; a Layer with no Layouts reports zero lights. Idle, not crashed.
 
 The enforcement is the test framework, not discipline alone (see the [Robustness principle](../../CLAUDE.md#principles)). When a sequence is found that crashes or wedges the device, the fix is **incomplete until a test reproduces that sequence**, so the same break can't return. Worked example: deleting the last Layer once left `Drivers` holding a dangling pointer to the freed Layer; `PreviewDriver` then read it and panicked (`LoadProhibited`), and because the tree persists, the device boot-looped. The fix made `Drivers` clear its drivers' Layer pointers to null when no Layer is active, and a regression test (`unit_PreviewDriver`, "tolerates the active Layer being deleted") drives a Layer delete + rebuild and asserts the driver ends up null, not dangling. The scenario layer adds the same coverage end-to-end: `clear_children` lets a scenario clear a container and rebuild its own pipeline from any starting tree, so the delete/rebuild path is exercised on real hardware, more than in unit tests.
+
+Needs: test
 
 ## Hot path discipline
 
@@ -213,3 +223,5 @@ The render loop (`Scheduler::tick` and everything it calls: every effect, modifi
 **Data over objects.** The hot path is designed around plain contiguous data: flat buffers one stage writes and the next stage reads, no per-element objects, no virtual calls per light. The module tree is the one deliberate class hierarchy, because uniform polymorphism is what lets the UI render any module generically, see [Web UI](mooncore.md#web-ui). Off the hot path a proven adapter interface is fine, such as `ListSource`, the textbook data-source shape behind UITableView and Qt's `QAbstractItemModel`.
 
 **The sub-hot path is a hot path too.** `tick20ms()` and `tick1s()` run inline on the render thread between two frames, so any code on a timer is on the hot path the moment it fires. A heavy periodic step shows as a stutter at that tick's cadence, a 1 Hz hitch for `tick1s`. Periodic work is therefore *cheap per firing* (bounded, no O(tree) serialize of unchanging data), *amortized* across ticks (drain a chunk per tick, like the preview/state resumable sender), or *gated on a real change signal* so the common case is near-zero. Never re-serialize data that doesn't change: the canonical example is the WS control `optionSets`, emitted once per list and referenced by `optionsRef` rather than re-inlined every `tick1s` (which would be a ~20 KB/s serialize spike on the render thread). The KPI tick timing is the guard; a spike at a tick's cadence is the tell.
+
+Needs: check, test

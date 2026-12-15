@@ -12,11 +12,10 @@
 #include "light/effects/FireEffect.h"
 #include "light/effects/ParticlesEffect.h"
 
-// Layer::extrude lets a low-dimensional effect "just work" on a higher-dimensional grid: the effect writes only its own slice (D2 → z=0 plane; D1 → column at x=0,z=0) and Layer copies that slice across the unused axes. These tests pin the behavior so a D2 effect on a 3D grid produces identical z-slices, and a hypothetical D1 effect (1D runs along Y) produces identical columns and slices.
-//
-// A separate group of tests covers the other direction: a D3 effect run on a 2D or 1D layer. EffectBase's contract says the effect must honour the layer's actual dimensions (width/height/depth) at frame time, regardless of the D it declared. We pin that here for the two production D3 effects (Noise, Plasma), if a future D3 effect hardcodes z bounds and overruns the buffer, the same test pattern applied to it will catch it (size check + no-zero-pixels).
+// Layer::extrude spreads a D2 effect's z=0 slice and a D1 effect's x=0 column across the axes they leave; the other way, a D3 effect on a 2D or 1D layer fills exactly that layer.
 
 // A D2 effect (Rainbow) on a 3D layer writes z=0 once; Layer::extrude copies that slice across every z>0, slices are byte-identical.
+// @covers rule:moonlight#dimensionality
 TEST_CASE("D2 effect on 3D grid: z-slices are identical (Layer::extrude)") {
     mm::Layouts layouts;
     mm::GridLayout grid;
@@ -50,7 +49,7 @@ TEST_CASE("D2 effect on 3D grid: z-slices are identical (Layer::extrude)") {
     }
 }
 
-// A D1 stub: 1D runs along Y, so it writes a gradient down the (x=0) column and nothing else. The effect doesn't iterate x/z, extrude is expected to spread the column across x (then across z). Keeps the test independent of any specific D1 production effect (none exist today; this pins the framework contract).
+// A D1 stub writing a gradient down the x=0 column alone, which extrude spreads across x and then z: the framework's contract, pinned apart from any production D1 effect.
 class D1StubEffect : public mm::EffectBase {
 public:
     mm::Dim dimensions() const override { return mm::Dim::D1; }
@@ -69,6 +68,7 @@ public:
 };
 
 // A D1 effect writes the x=0 column; extrude duplicates it across every x and every z-slice.
+// @covers rule:moonlight#dimensionality
 TEST_CASE("D1 effect on 3D grid: columns and z-slices are identical (Layer::extrude)") {
     mm::Layouts layouts;
     mm::GridLayout grid;
@@ -112,7 +112,7 @@ TEST_CASE("D1 effect on 3D grid: columns and z-slices are identical (Layer::extr
 }
 
 // --- D3 effects on lower-dimensional layers ---------------------------------
-// Contract pinned in EffectBase.h: a D3-declared effect must honour the layer's runtime dimensions (depth=1 means iterate only z=0; height=1 means iterate only y=0). Tests below verify the two shipped D3 effects (Noise, Plasma) produce a fully-written buffer of the expected size on 2D and 1D layers, catches a future D3 effect that hardcodes a fixed-depth loop.
+// EffectBase.h's contract: a D3 effect iterates the layer's runtime dimensions (depth 1 means z=0 alone), so Noise and Plasma fill a buffer of the expected size on 2D and 1D layers.
 
 template<typename EffectT>
 static void check_d3_on_2d(const char* tag) {
@@ -196,7 +196,7 @@ TEST_CASE("D3 effect on 1D layer: PlasmaEffect produces a valid 1D strip") {
 }
 
 // --- D2 effects on 3D layers: extrude must fill z ---------------------------
-// Pins the contract that a D2-declared effect's z>0 slices come from extrude, not from the effect itself. Catches a regression where a D2 effect either fails to write z=0 (everything black) or where extrude no longer fills z (z>0 stays black). Covers one stateless (Checkerboard) and two stateful (Fire, Particles) effects so changes to prepare don't silently break the contract.
+// A D2 effect's z>0 slices come from extrude: z=0 written and every slice filled, on one stateless effect (Checkerboard) and two stateful ones (Fire, Particles).
 
 template<typename EffectT>
 static void check_d2_on_3d(const char* tag) {

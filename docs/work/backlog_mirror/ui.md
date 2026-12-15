@@ -48,7 +48,7 @@ Deferred capabilities of the [File Manager](../../moonmodules/core/system.md#fil
 
 - **Upload, recursive folder tier.** Multi-file / recursive folder drops: client-side `mkdir` + walk via `dataTransfer.items` `webkitGetAsEntry()`.
 - **Download, folder as `.zip`.** Per-file download streams (`<a download>` on `/api/file`). A folder download needs the browser to walk `/api/dir` recursively, fetch each file, and build a `.zip` client-side — which means bundling a zip library into `app.js`. That's a permanent app.js size bump, and app.js is embedded in firmware, so it weighs on the flash budget. Gate on real demand; symmetric with the folder-upload tier.
-- **Last-modified dates.** Needs a time source (NTP) + LittleFS mtime storage; the tree is name + size until both land. Backlogged with the NTP work.
+- **Last-modified dates.** Needs a time source (NTP) + LittleFS mtime storage; the tree is name + size until both land. Its time source is [Wall time by SNTP, its server from DHCP](https://github.com/users/MoonModules/projects/5?pane=issue&itemId=340036041).
 - **`.ml` syntax highlighting in the editor.** MoonLive source wants *highlighting* (a color layer over the textarea), not the JSON-style reformat — a bigger editor change (a highlight overlay or a small tokenizer), added when MoonLive `.ml` files land on disk. The editor already has an extension seam (`fmPrettify`) for the reformat case; highlighting is the separate, larger tier.
 - **Keyboard + screen-reader access for the tree.** The `fm-row` tree entries are mouse-only today (click to select/expand/open). Making them keyboard-operable (focusable, Enter/Space activation) with ARIA tree semantics (`role="treeitem"`, `aria-expanded` from `isOpen`, `aria-level`) is a real accessibility win but adds JS that lands in the firmware-embedded `app.js` (flash cost). Do it when a11y is a stated goal, together across the whole generic UI, not just this panel.
 
@@ -114,3 +114,11 @@ The light `Buffer` already holds `channelsPerLight = 4` (RGBW), and the device o
 Kind: Feature · Trigger: moving heads land · [Card](https://github.com/users/MoonModules/projects/5?pane=issue&itemId=287131696)
 
 - **Moving-head preview = peer interpreter.** When moving heads land, the previewer must interpret channel semantics (pan/tilt/RGBW-at-arbitrary-indices) to render a moving fixture: the same fixture-profile model physical drivers use, interpreted to screen. This is *why* the increments named the abstraction "interpret the profile" rather than "apply correction / opt out": so Preview becomes a full peer here without a rename. Its own design plan when moving-head support starts.
+
+### A peer on an old firmware name offered its successor in the install picker
+
+Kind: Feature · [Card](https://github.com/users/MoonModules/projects/5?pane=issue&itemId=341000722)
+
+A peer on an old firmware name updates through the `firmware-<old name>` copy the release publishes (`channelUpdate`). Offering it its successor by name in the map popup's install picker needs `OLD_NAMES` in the registry the UI reads (`mooninstaller/firmwares.json`), one home with `release_stage.py` (CodeRabbit on #263).
+
+From the backlog of the finished plan "One firmware per chip and PSRAM mode" (2026-11-21), returned to the Project on 2026-12-14.

@@ -41,6 +41,12 @@ RULES = {
 }
 
 
+def rules() -> dict:
+    """The rules this check holds, each a SARIF reportingDescriptor (its reason, fix and standard), listed at import: what its run
+    records and MoonModel reads."""
+    return RULES
+
+
 def record(firmware, found):
     """Keep this run's verdict on the one firmware it looked at, beside the others' last verdicts: a run checks one firmware, the record holds every firmware's."""
     import json
@@ -48,7 +54,7 @@ def record(firmware, found):
         kept = json.loads((_findings.DIR / "check_esp32_built.json").read_text(encoding="utf-8"))["findings"]
     except (OSError, ValueError, KeyError):
         kept = []
-    _findings.write("check_esp32_built", RULES, [f for f in kept if f.get("firmware") != firmware] + [dict(f, firmware=firmware) for f in found])
+    _findings.write("check_esp32_built", rules(), [f for f in kept if f.get("firmware") != firmware] + [dict(f, firmware=firmware) for f in found])
 
 # What feeds an ESP32 image. Kept in step with this check's trigger in
 # CLAUDE.md § Commit: both answer "could this change alter the firmware?".

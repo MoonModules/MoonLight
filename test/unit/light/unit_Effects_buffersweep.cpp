@@ -33,6 +33,7 @@ TEST_CASE("every effect holds its memory again after a release and a re-prepare"
 }
 
 // The Layer keeps the buffer between frames (trails and scrolls read prior pixels), so every effect owns its background; a golden-frame test starts zeroed and misses unwritten pixels, so this starts from a dirty buffer as a real device does.
+// @covers rule:moonlight#buffer-persistence-the-layer-keeps-what-it-drew
 TEST_CASE("every effect owns its background rather than inheriting the last frame") {
     int audited = 0;
     mm::forEachEffect([&](const char* name, auto make) {

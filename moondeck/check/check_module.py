@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Every static-analysis tool, on ONE module — the repo-wide reports turned around.
+"""Every static-analysis tool on one module: the repo-wide reports turned around.
 
 The other check scripts each run one tool over the whole repo: good for a sweep, wrong shape
 when you are working on a single file and want to know what the tools say about *it*. This runs

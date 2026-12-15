@@ -17,6 +17,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "moondeck" / "build"))
 import compute_version as cv  # noqa: E402
+from build_android import version_code  # noqa: E402
 
 
 def _lib(tmp_path, version):
@@ -46,7 +47,6 @@ def test_latest_is_core_dev_n_when_library_json_is_ahead(monkeypatch, tmp_path):
     assert cv.compute("local") == "2.1.0-dev.6"    # a local build of the commit latest was built from is that build
 
 
-# library.json still names the release it tagged, so a build after it takes the next minor: 6.0.0-dev.N would rank below 6.0.0 and a board on latest would be offered the older release.
 def test_a_tree_without_git_carries_the_channel_without_its_count(monkeypatch, tmp_path):
     monkeypatch.setattr(cv, "LIBRARY_JSON", _lib(tmp_path, "2.1.0-dev"))
 
@@ -57,6 +57,7 @@ def test_a_tree_without_git_carries_the_channel_without_its_count(monkeypatch, t
     assert cv.compute("local") == "2.1.0-dev"
 
 
+# library.json still names the release it tagged, so a build after it takes the next minor: 6.0.0-dev.N would rank below 6.0.0 and a board on latest would be offered the older release.
 def test_a_build_after_a_release_carries_the_next_minor(monkeypatch, tmp_path):
     monkeypatch.setattr(cv, "LIBRARY_JSON", _lib(tmp_path, "6.0.0"))
     monkeypatch.setattr(cv, "last_release_core", lambda: "6.0.0")
@@ -111,3 +112,14 @@ def test_the_installer_shows_the_exact_version_this_checkout_builds_as(tmp_path)
     out = tmp_path / "library.json"
     cv.write_stamped_library(out)
     assert json.loads(out.read_text())["version"] == cv.for_head()
+
+
+def test_the_v8_line_follows_v7_and_every_v7_build(monkeypatch, tmp_path):
+    """With library.json on the 8.0.0 line, a build after v7.0.0 is 8.0.0-dev.N, and Android's version code ranks it above every 7.1.0 dev build a phone holds."""
+    monkeypatch.setattr(cv, "LIBRARY_JSON", _lib(tmp_path, "8.0.0-dev"))
+    monkeypatch.setattr(cv, "last_release_core", lambda: "7.0.0")
+    monkeypatch.setattr(cv, "commits_since_last_stable", lambda: 340)
+    assert cv.compute("latest") == "8.0.0-dev.340"
+    assert cv.compute("stable", "v8.0.0") == "8.0.0"
+    assert version_code("8.0.0-dev.1") > version_code("7.1.0-dev.999") > version_code("7.0.0")
+    assert version_code("8.0.0") > version_code("8.0.0-dev.340")   # the release above its own dev builds
