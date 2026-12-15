@@ -447,6 +447,23 @@ def test_a_file_whose_content_is_unchanged_is_measured_once_and_an_edit_measures
     assert [f["name"] for f in first] == [f["name"] for f in again] == [f["name"] for f in edited] == ["a", "b"]
 
 
+def test_a_file_edited_while_lizard_reads_it_returns_that_measurement_and_is_read_again(tmp_path, monkeypatch):
+    """The run returns what lizard read, and the cache keeps a file only once its content held still while lizard read it, so the next run reads a moved one again."""
+    monkeypatch.setattr(check_code, "ROOT", tmp_path)
+    (tmp_path / "a.h").write_text("int a() { return 1; }\n", encoding="utf-8")
+    read = []
+
+    def run(files, extra):
+        read.append(list(files))
+        (tmp_path / "a.h").write_text(f"int a() {{ return {len(read) + 1}; }}\n", encoding="utf-8")   # saved while lizard reads it
+        return [{"file": f, "name": f"a{len(read)}", "ccn": 1} for f in files]
+
+    cache = tmp_path / "cache.json"
+    assert [f["name"] for f in check_code.measure_cached(["a.h"], run, cache)] == ["a1"]
+    assert [f["name"] for f in check_code.measure_cached(["a.h"], run, cache)] == ["a2"]
+    assert read == [["a.h"], ["a.h"]]
+
+
 def test_a_failed_lizard_run_is_no_measurement_and_caches_nothing(tmp_path, monkeypatch):
     """A broken run must fail loudly rather than leave an empty result in the cache for the next run to trust."""
     monkeypatch.setattr(check_code, "ROOT", tmp_path)

@@ -1305,11 +1305,12 @@ code {{ background: transparent; color: #8aa6ba; padding: 0; }}
                     )
                 kv_html = '<div class="step-kv">' + "".join(parts) + "</div>"
             desc_html = f'<div class="step-desc">{step_desc}</div>' if step_desc else ""
+            name_html = f' <span class="step-name">{step_name}</span>' if step_name else ""
             rows.append(
                 f'<div class="step"><div class="step-head">'
                 f'<span class="step-num">{i + 1}.</span> '
                 f'<span class="step-op">{op}</span>'
-                f'{f" <span class=\"step-name\">{step_name}</span>" if step_name else ""}'
+                f'{name_html}'
                 f'</div>{desc_html}{kv_html}{perf_html}</div>'
             )
         body_html = "\n".join(rows) if rows else "<p><em>(no steps)</em></p>"

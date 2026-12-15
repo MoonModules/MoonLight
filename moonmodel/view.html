@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <!-- MoonModel's view: moonmodel.py inlines the graph where GRAPH stands and writes build/moonmodel/index.html, which MoonDeck's MoonModel card
-     opens in its View pane. One page, no dependencies, master and detail: the left pane lists the Overview and the items as trees, the right pane
+     opens in its View pane, and with --site the docs site's copy, which Reference's MoonModel page embeds. One page, no dependencies, master and detail: the left pane lists the Overview and the items as trees, the right pane
      shows what is selected. The Overview is the metamodel drawn as a diagram, then what the trace found across the model: uncovered rules, untested modules, broken links and the old
      mechanisms the model replaces that are still present; an item's page shows its links drawn as a graph and its own facts. -->
 <html lang="en">
@@ -79,11 +79,18 @@ const children = id => linksInto(id).filter(l => l.rel === "extends").map(l => b
   .sort((a, b) => (b.kind === "base") - (a.kind === "base") || byTitle(a, b));
 const below = id => children(id).reduce((n, c) => n + (c.kind === "module") + below(c.id), 0);
 const parentOf = i => linksOut(i.id).filter(l => l.rel === "extends").map(l => byId[l.to])[0];
-// A module's image from the docs' assets, served by MoonDeck, or the published copy when the view opens from disk.
-const imageSrc = url => location.protocol === "file:" ? url : url.replace(/^https:\/\/moonmodules\.org\/MoonLight\//, "/");
-const vscode = (file, line) => `vscode://file/${esc(G.root)}/${esc(file)}${line ? ":" + line : ""}`;
+// Three places the view opens: on the docs site (G.site, a folder below the site's root), served by MoonDeck, or from disk.
+const SITE = G.site, SITE_URL = "https://moonmodules.org/MoonLight/";
+if (SITE && window.top !== window) document.head.insertAdjacentHTML("beforeend", '<base target="_top">');   // embedded in a docs page: a link opens in the page, not the frame
+// A docs page (its path under docs/, an anchor optional): the site's own page beside the view, MoonDeck's copy, or the published one.
+const docHref = path => { const [page, anchor] = path.split("#"), html = page.replace(/\.md$/, ".html");
+  return (SITE ? "../" + html : location.protocol === "file:" ? SITE_URL + html : "/api/docs/" + page) + (anchor ? "#" + anchor : ""); };
+// A module's image from the docs' assets: the site's copy, MoonDeck's, or the published one from disk.
+const imageSrc = url => location.protocol === "file:" && !SITE ? url : url.replace(/^https:\/\/moonmodules\.org\/MoonLight\//, SITE ? "../" : "/");
+// A source file: on GitHub from the site, else in the editor on this machine.
+const vscode = (file, line) => SITE ? `${esc(SITE.blob)}/${esc(file)}${line > 1 ? "#L" + line : ""}` : `vscode://file/${esc(G.root)}/${esc(file)}${line ? ":" + line : ""}`;
 const where = i => i.kind === "rule"
-  ? `<a href="/api/docs/${esc(i.file.replace(/^docs\//, ""))}#${esc(i.id.split("#")[1])}">${esc(i.file)}</a>`
+  ? `<a href="${esc(docHref(i.file.replace(/^docs\//, "") + "#" + i.id.split("#")[1]))}">${esc(i.file)}</a>`
   : `<a href="${vscode(i.file, i.line)}">${esc(i.file)}${i.line > 1 ? ":" + i.line : ""}</a>`;
 const pill = i => `<span class="pill" data-id="${esc(i.id)}" style="border-left:3px solid ${COLOR[i.kind]}">${esc(i.title)}</span>`;
 const byTitle = (a, b) => a.title.localeCompare(b.title);
@@ -234,7 +241,8 @@ function keyboard(root, selector) {
   root.querySelectorAll(selector).forEach(e => {
     e.tabIndex = 0;
     e.setAttribute("role", "button");
-    e.addEventListener("keydown", ev => { if (ev.target === e && (ev.key === "Enter" || ev.key === " ")) {   // a button inside keeps its own keys ev.preventDefault(); e.dispatchEvent(new MouseEvent("click", { bubbles: true })); } });
+    // a button inside keeps its own keys
+    e.addEventListener("keydown", ev => { if (ev.target === e && (ev.key === "Enter" || ev.key === " ")) { ev.preventDefault(); e.dispatchEvent(new MouseEvent("click", { bubbles: true })); } });
   });
 }
 
@@ -300,7 +308,7 @@ function moduleDetail(i) {
     <tr><th>Names</th><td>${linksOut(i.id).filter(l => l.rel === "names").map(l => byId[l.to]).filter(Boolean).map(pill).join("") || "none"}</td></tr>
     <tr><th>Named by</th><td>${namedBy.map(pill).join("") || "none"}</td></tr>
     <tr><th>Files</th><td>${(i.files || []).map(f => `<a href="${vscode(f)}">${esc(f)}</a>`).join("<br>")}</td></tr>
-    <tr><th>Docs</th><td>${h.doc ? `<a href="/api/docs/moonmodules/${esc(h.doc)}">${esc(h.doc)}</a>` : "none"}${h.source ? ` · <a href="${esc(h.source)}" target="_blank">source on GitHub</a>` : ""}</td></tr></table>
+    <tr><th>Docs</th><td>${h.doc ? `<a href="${esc(docHref("moonmodules/" + h.doc))}">${esc(h.doc)}</a>` : "none"}${h.source ? ` · <a href="${esc(h.source)}" target="_blank">source on GitHub</a>` : ""}</td></tr></table>
     <h2>Tests (${tests.length})</h2>${testList(tests)}`;
   return html;
 }
@@ -323,7 +331,7 @@ function detail() {
     const u = uncovered[i.id];
     let rows = `<tr><th>Id</th><td>${esc(i.id)}</td></tr><tr><th>Kind</th><td>${esc(kindTitle(i.kind))}</td></tr><tr><th>Where</th><td>${where(i)}</td></tr>`;
     if (i.fix) rows += `<tr><th>Fix</th><td>${md(i.fix)}</td></tr>`;
-    if (i.standard) rows += `<tr><th>Standard</th><td><a href="/api/docs/${esc(i.standard.replace(/^docs\//, ""))}">${esc(i.standard)}</a></td></tr>`;
+    if (i.standard) rows += `<tr><th>Standard</th><td><a href="${esc(docHref(i.standard.replace(/^docs\//, "")))}">${esc(i.standard)}</a></td></tr>`;
     if (i.kind === "check") rows += `<tr><th>Enforces</th><td>${outOf(i.id).map(pill).join("") || `<span class="muted">no architecture rule yet</span>`}</td></tr>`;
     if ((i.files || []).length > 1) rows += `<tr><th>Files</th><td>${i.files.map(f => `<a href="${vscode(f)}">${esc(f)}</a>`).join("<br>")}</td></tr>`;
     if (i.kind === "component") {

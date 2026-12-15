@@ -9,12 +9,13 @@ Requirements tracing as OpenFastTrace teaches it. An item is declared where it l
 with a `Needs:` line. A link is declared at the item it leaves, as an `@covers <id>` comment, so it has one home. This script reads
 both, builds the graph, and reports four things: a link to an item that does not exist, a link the metamodel's relations do not
 declare, a rule a needed kind does not cover, and the old mechanisms the model replaces that are still present ([metamodel.yaml](metamodel.yaml)). It writes the graph and its view,
-`build/moonmodel/graph.json` and `build/moonmodel/index.html`, which MoonDeck's MoonModel card opens. It fails on nothing; v9 plan step 36 decides which findings fail a commit.
+`build/moonmodel/graph.json` and `build/moonmodel/index.html`, which MoonDeck's MoonModel card opens, and with `--site` the view the docs build publishes. It fails on nothing; v9 plan step 36 decides which findings fail a commit.
 
 Usage:
   uv run moonmodel/moonmodel.py                                          # the summary, the graph and its view
   uv run moonmodel/moonmodel.py --uses rule:moonmodule#hot-path-discipline   # every item linking to one item
   uv run moonmodel/moonmodel.py --json                                   # the graph as JSON
+  uv run moonmodel/moonmodel.py --site site/moonmodel                    # the view for the docs site, source linked on GitHub
 """
 import argparse
 import ast
@@ -117,6 +118,10 @@ def build(declared: list[dict], tagged: dict[str, str], kinds: dict, declared_li
     Given the metamodel's relations, each carries its count of links, and a link none of them declares is undeclared."""
     items = {d["id"]: d for d in declared}
     named = {(d["kind"], d["file"], d["title"]): d["id"] for d in declared if d.get("file")}   # a tag on a declared item leaves that item
+    per_file = {}   # a file declared as one item of its kind, a test file, takes every tag written in it
+    for d in declared:
+        if d.get("file"):
+            per_file.setdefault((d["kind"], d["file"]), []).append(d["id"])
     tags, outside = list(declared_links or []), []
     for path, text in sorted(tagged.items()):
         kind = kind_of(path, kinds)
@@ -125,7 +130,8 @@ def build(declared: list[dict], tagged: dict[str, str], kinds: dict, declared_li
                 outside.append({"file": path, "line": line, "to": target})
                 continue
             # the declared item the tag's next line names in its file, a check rule by its label; else an item named by its place
-            source = named.get((kind, path, title)) or f"{kind}:{path}:{line}"
+            only = per_file.get((kind, path), [])
+            source = named.get((kind, path, title)) or (only[0] if len(only) == 1 else f"{kind}:{path}:{line}")
             items.setdefault(source, {"id": source, "kind": kind, "title": title or path, "file": path, "line": line})
             tags.append({"from": source, "to": target, "rel": "covers"})
     tags = list({(t["from"], t["rel"], t["to"]): t for t in tags}.values())   # a link two places declare counts once
@@ -234,7 +240,7 @@ def components(sources: dict[str, str], owner: dict[str, str]) -> tuple[list, li
 
 def described(text: str, stem: str) -> str:
     """A header's description, the first paragraph of its doc comment: the comment on the class the header is named for, else the one
-    that opens the file, before its first declaration. Neither, and the header has none."""
+    that opens the file, before its first declaration; with both missing, the description is empty."""
     first = DECLARATION.search(text)
     blocks = [b for b in DOC_BLOCK.finditer(text) if not b.group().lstrip("/ ").startswith("@")]
     named = next((b for b in blocks if re.match(rf"\s*(?:class|struct)\s+{re.escape(stem)}\b", text[b.end():], re.I)), None)
@@ -254,7 +260,7 @@ def check_rules(checks: dict[str, str], rule_pages: list[str], anchors: dict[str
     """The rules the checks hold, each check's `rules()` (SARIF's reportingDescriptor), an item check:<check>/<rule> with its reason, fix
     and standard, at the line its label first stands on. `checks` maps a check's path to its text, `anchors` each heading of a rule page
     (<page>#<anchor>) to whether it states a rule. A standard naming a rule links the check rule to it, and one naming no heading is a
-    broken link; a standard naming a section that states no rule, or a page alone, stays on the item and links nothing."""
+    broken link; a standard naming a section that states no rule, or a page alone, stays on the item as its text."""
     sys.path.insert(0, str(ROOT / "moondeck" / "check"))
     items, links = [], []
     for path, text in sorted(checks.items()):
@@ -368,20 +374,29 @@ def uses(graph: dict, target: str) -> list[dict]:
     return [by_id[l["from"]] for l in graph["links"] if l["to"] == target]
 
 
-def write_view(graph: dict, out: Path = OUT) -> Path:
-    """The graph and its view: the view's page with the graph inlined, so it opens from MoonDeck or straight from disk."""
+def write_view(graph: dict, out: Path = OUT, with_json: bool = True) -> Path:
+    """The graph and its view: the view's page with the graph inlined, so it opens from MoonDeck or straight from disk; `graph.json` beside it for a script."""
     out.mkdir(parents=True, exist_ok=True)
     data = json.dumps(graph, ensure_ascii=False, indent=1)
-    (out / "graph.json").write_text(data, encoding="utf-8")
+    if with_json:
+        (out / "graph.json").write_text(data, encoding="utf-8")
     page = VIEW.read_text(encoding="utf-8").replace("/*GRAPH*/null", data.replace("<", "\\u003c"))
     (out / "index.html").write_text(page, encoding="utf-8")
     return out / "index.html"
+
+
+def for_site(graph: dict, out: Path) -> Path:
+    """The view as the docs site publishes it: source files linked on GitHub at the branch being documented, the docs build's own
+    rule, and no path of the machine that built it."""
+    import mkdocs_hooks   # moondeck/docs: the blob URL the site's other source links use
+    return write_view({**graph, "root": "", "site": {"blob": mkdocs_hooks.BLOB_BASE}}, out, with_json=False)   # the page carries the graph
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--uses", metavar="ID", help="list every item that links to this one")
     ap.add_argument("--json", action="store_true", help="print the graph as JSON")
+    ap.add_argument("--site", metavar="DIR", type=Path, help="write the view for the docs site into DIR, its files linked on GitHub")
     args = ap.parse_args()
     try:
         graph = collect(yaml.safe_load(METAMODEL.read_text(encoding="utf-8")))
@@ -390,6 +405,9 @@ def main() -> int:
         return 1
     if args.json:
         print(json.dumps(graph, indent=1))
+        return 0
+    if args.site:
+        print(f"View: {for_site(graph, args.site)}")
         return 0
     if args.uses:
         for i in uses(graph, args.uses):

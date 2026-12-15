@@ -180,14 +180,15 @@ def measure_cached(targets, run=None, cache_file=None) -> list | None:
     for f in fresh:
         by_file[f["file"]].append(f)
     by_target = lambda t: by_file.get(Path(t).as_posix(), [])   # lizard's names come back with forward slashes
-    for t in stale:
-        if t in digest:
+    for t in stale:   # a file edited while lizard read it is measured again next run, so the cache holds what its hash names
+        if t in digest and (ROOT / t).is_file() and hashlib.sha1((ROOT / t).read_bytes()).hexdigest() == digest[t]:
             files[t] = {"hash": digest[t], "funcs": by_target(t)}
     cache_file.parent.mkdir(parents=True, exist_ok=True)
     tmp = cache_file.with_suffix(f".{os.getpid()}.tmp")   # a write another run cannot read half of
     tmp.write_text(json.dumps({"args": key, "files": {k: v for k, v in files.items() if (ROOT / k).is_file()}}), encoding="utf-8")
     os.replace(tmp, cache_file)
-    return [f for t in targets for f in (files[t]["funcs"] if t in digest else by_target(t))]
+    stale = set(stale)
+    return [f for t in targets for f in (by_target(t) if t in stale else files[t]["funcs"])]
 
 
 def _lizard(targets=None, extra=None):

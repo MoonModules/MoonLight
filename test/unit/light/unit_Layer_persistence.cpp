@@ -169,7 +169,7 @@ TEST_CASE("a scripted effect fades its layer the way a compiled one does") {
     CHECK(after > 0);                            // and asked for a half fade, not a wipe
 }
 
-// A fade every frame decays by the frame rate: a fast host erases a slow dot's tail before it moves. A script that fades when its subject moves gets the same trail on any renderer.
+// A frame with no fade request leaves the buffer as it was, so a script that fades on one frame in four holds its trail through the three between.
 TEST_CASE("a trail survives many frames when the script fades only as it moves") {
     Scene s(4, 4);
     WriteOnceEffect once;
@@ -186,6 +186,6 @@ TEST_CASE("a trail survives many frames when the script fades only as it moves")
     REQUIRE(s.layer.buffer().data()[0] == 255);
     for (int i = 0; i < 3; i++) s.layer.tick();  // three frames with no fade requested
     const uint8_t held = s.layer.buffer().data()[0];
-    CHECK(held == 255);                          // the tail is NOT eaten by the frame rate
+    CHECK(held == 255);                          // held through the frames between requests
 }
 #endif

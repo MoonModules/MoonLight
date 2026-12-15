@@ -1042,7 +1042,11 @@ def _md_hard_wraps(rel: str, text: str):
     out = []
     lines = text.split("\n")
     fenced = False
+    # A page's YAML front matter is its metadata, one key a line, so the reading starts below its closing `---`.
+    front = next((k + 1 for k in range(1, len(lines)) if lines[k].strip() == "---"), 0) if lines[0].strip() == "---" else 0
     for i, line in enumerate(lines[:-1]):
+        if i < front:
+            continue
         stripped = line.strip()
         if stripped.startswith("```"):
             fenced = not fenced

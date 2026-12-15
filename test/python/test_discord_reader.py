@@ -342,3 +342,10 @@ def test_a_reply_id_that_is_not_digits_is_refused_before_any_request(monkeypatch
     monkeypatch.setattr(dr, "_get", lambda *a, **k: pytest.fail("asked Discord about a malformed id"))
     with pytest.raises(ValueError):
         dr.reply_agent("9/messages", "hi")
+
+
+def test_a_channel_id_asks_the_selected_servers_bot_first_so_another_bots_failure_cannot_stop_it(monkeypatch):
+    wled = dr.SERVERS["WLED"]
+    down = urllib.error.HTTPError("u", 500, "Server Error", {}, io.BytesIO(b"{}"))
+    serve(monkeypatch, {("/channels/5", dr.GUILD): down, ("/channels/5", wled): {"id": "5", "guild_id": wled}})
+    assert dr._resolve("5", wled) == ("5", wled)

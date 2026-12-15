@@ -1,3 +1,8 @@
+---
+hide:
+  - toc
+---
+
 # Device models
 
 The devices MoonLight installs on, with what each one supports and the settings it brings: the supported hardware. Pick yours in the [web installer](https://moonmodules.org/MoonLight/install/), and MoonLight arrives with the pins, drivers and services of that device filled in. The [Devices](../moonmodules/core/devices.md) page lists the devices on your network.

@@ -162,7 +162,7 @@ processes:
         given: [{ changed: [src/**, test/**, "!test/js/**", "!test/python/**"] }]
         when: { run: { script: moondeck/build/build_host.py } }
         detail: |
-          Warning-free beyond the two kinds the code check counts, a stack frame over 512 bytes and a blocking call on the render path: [why they stay warnings](../moondeck/MoonDeck.md#check_code). Code under a Windows guard compiles on Windows alone, so the Windows job is its gate: [Compiler warnings](contributing/coding-standards.md#compiler-warnings).
+          Warning-free beyond the two kinds the code check counts, a stack frame over 512 bytes and a blocking call on the render path: [why they stay warnings](../moondeck/MoonDeck.md#check_code). Code under a Windows guard compiles on Windows alone: the Windows job builds the test binaries, and code only the app holds, such as `main_host.cpp`, needs a Windows build: [Compiler warnings](contributing/coding-standards.md#compiler-warnings).
       - id: code
         ci: true
         needs: [build-host]

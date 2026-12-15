@@ -1,5 +1,5 @@
 {
-  "commit": "0e38c8cb5",
+  "commit": "d7aa40d0a",
   "flash": {
     "esp32": 2573824,
     "esp32s31": 2887824,
@@ -758,8 +758,8 @@
       }
     },
     "host-macos": {
-      "tick_us": 12,
-      "fps": 83333,
+      "tick_us": 11,
+      "fps": 90909,
       "scenario_p50": {
         "Effects_pipeline_builds_and_renders": {
           "p50": 7,
@@ -803,7 +803,7 @@
     "light": 42694,
     "platform": 37062,
     "ui": 16427,
-    "test": 115042,
+    "test": 115096,
     "moondeck": 37594
   },
   "comments": {
@@ -828,7 +828,7 @@
       "ratio": 0.091
     },
     "moondeck": {
-      "lines": 4214,
+      "lines": 4215,
       "ratio": 0.13
     }
   },
@@ -837,10 +837,10 @@
     "scenarios": 37
   },
   "docs": {
-    "md_files": 138,
-    "md_lines": 22071,
+    "md_files": 139,
+    "md_lines": 22122,
     "plans_files": 20,
-    "backlog_lines": 3294,
+    "backlog_lines": 3305,
     "lessons_lines": 452,
     "claude_md_lines": 139,
     "moonwalk_kb": 51

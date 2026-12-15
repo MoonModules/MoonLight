@@ -6,7 +6,7 @@
 ///
 /// ## Two partition labels, tried in order
 ///
-/// The volume holds LittleFS, and every table MoonLight ships says so: the label and subtype both name it. A table from before 7.1.0 calls the same volume `spiffs`, a misnomer, and an update over the air keeps a device's table, so both are tried and the device keeps its config.
+/// The volume holds LittleFS, and every table MoonLight ships says so: the label and subtype both name it. An older table calls the same volume `spiffs`, a misnomer, and an update over the air keeps a device's table, so both are tried and the device keeps its config.
 ///
 /// ## Formatting is gated on the LAST EXISTING label
 ///

@@ -1,14 +1,12 @@
-"""MkDocs build hooks. Wired via `hooks:` in mkdocs.yml. Five jobs:
+"""MkDocs build hooks. Wired via `hooks:` in mkdocs.yml. Four jobs:
 
 1. on_files: publish the test registry (`tests/index.json` and a shard per subject, from `gen_tests.py`), the help the deck reads and the catalog pages drawn from help.json, and MoonWalk's map.
 
-2. on_nav: note the pages that are a tab of their own, which on_page_markdown makes page-wide.
+2. on_page_markdown: repoint links that escape docs/ into repo files (`../src/*.h`, `../CLAUDE.md`, `../moondeck/*`) to absolute GitHub blob URLs, since the site can't host `src/` (pre-Doxide) and a relative link would 404.
 
-3. on_page_markdown: repoint links that escape docs/ into repo files (`../src/*.h`, `../CLAUDE.md`, `../moondeck/*`) to absolute GitHub blob URLs, since the site can't host `src/` (pre-Doxide) and a relative link would 404.
+3. on_page_content: give every clip its poster, and fix up a page that embeds a repo-root file.
 
-4. on_page_content: give every clip its poster, and fix up a page that embeds a repo-root file.
-
-5. on_post_build (serve-only): stage the web installer into the built site under /install/ so the local preview mirrors production's single-origin layout."""
+4. on_post_build (serve-only): stage the web installer into the built site under /install/ so the local preview mirrors production's single-origin layout."""
 
 import json
 import logging
@@ -50,12 +48,12 @@ def _blob_base() -> str:
     return f"https://github.com/MoonModules/MoonLight/blob/{branch}"
 
 
-_BLOB_BASE = _blob_base()
+BLOB_BASE = _blob_base()
 
 
 def _repo_url(path: str) -> str:
     """A repo path on GitHub: a folder under /tree/, as GitHub names it, a file under /blob/."""
-    base = _BLOB_BASE.replace("/blob/", "/tree/", 1) if (ROOT / path.split("#", 1)[0]).is_dir() else _BLOB_BASE
+    base = BLOB_BASE.replace("/blob/", "/tree/", 1) if (ROOT / path.split("#", 1)[0]).is_dir() else BLOB_BASE
     return f"{base}/{path}"
 
 # Repo top-level dirs/files a doc may link into but the site doesn't host.
@@ -225,6 +223,10 @@ def on_pre_build(config):
     _help_cache.clear()
 
 
+# A catalog drawn from help.json carries the front matter a written page would: its table of contents hidden, so the deck takes the width.
+_CATALOG_FRONT = "---\nhide:\n  - toc\n---\n"
+
+
 def on_files(files, config):
     """Inject the build-time pages into the virtual tree: the test registry, the help the deck reads, and the catalog pages drawn from help.json."""
     from mkdocs.structure.files import File
@@ -241,12 +243,12 @@ def on_files(files, config):
     # A catalog page whose markdown is gone is generated from help.json, under the same name, so every link and anchor into it holds.
     for page in _help_file().get("catalogs", {}):
         if not (ROOT / "docs" / "moonmodules" / page).exists():
-            _add(f"moonmodules/{page}", generated_catalog(f"moonmodules/{page}"))
+            _add(f"moonmodules/{page}", _CATALOG_FRONT + generated_catalog(f"moonmodules/{page}"))
     # The test registry, sharded by subject: tests.js reads the index and fetches the shard of the subject a reader opens.
     tests, findings = gen_tests.registry(), _findings.read_all()   # each read once per build
     index, by_subject = gen_tests.shards(tests)
     index["files"] = {s: gen_tests.file_name(s) for s in by_subject}
-    index["blob"] = _BLOB_BASE + "/"   # the branch being built, so the page's file links reach files main may not have
+    index["blob"] = BLOB_BASE + "/"   # the branch being built, so the page's file links reach files main may not have
     runs = test_runs.published(known=set(tests))
     gen_tests.annotate(index, by_subject, runs, findings)
     _add("tests/index.json", json.dumps(index, ensure_ascii=False, separators=(",", ":")))
@@ -301,7 +303,7 @@ def _rebase_repo_root_doc_links(html, src_uri):
     html = _DOCS_PREFIXED_HREF_RE.sub(_fix, html)
     html = _SITE_HREF_RE.sub(lambda m: f'href="{root}{m.group(1) or "index.html"}"', html)
     return _OUT_OF_DOCS_HREF_RE.sub(
-        lambda m: f'href="{_BLOB_BASE}/{m.group(1)}{m.group(2)}{m.group(3) or ""}"', html)
+        lambda m: f'href="{BLOB_BASE}/{m.group(1)}{m.group(2)}{m.group(3) or ""}"', html)
 
 
 class _MuteRebasedLinkWarnings(logging.Filter):
@@ -367,7 +369,7 @@ def _source_attributions(modules: dict) -> list[tuple[str, str]]:
         rel, _, text = hit.partition(":")
         m = _SOURCE_ATTRIBUTION_RE.match(text.partition(":")[2])
         if m and rel not in module_sources:
-            out.append((f"[{Path(rel).name}]({_BLOB_BASE}/{rel})", m.group(1)))
+            out.append((f"[{Path(rel).name}]({BLOB_BASE}/{rel})", m.group(1)))
     return sorted(out)
 
 
@@ -442,20 +444,8 @@ def device_models_markdown(markdown: str) -> str:
     return "\n".join(out)
 
 
-_TAB_PAGES: set[str] = set()
-
-
-def on_nav(nav, config, files):
-    """Note the pages that are a tab of their own. A page outside the nav has no parent either, so the nav, not the parent, names a tab."""
-    _TAB_PAGES.clear()
-    _TAB_PAGES.update(item.file.src_uri for item in nav.items if item.is_page)
-
-
 def on_page_markdown(markdown, page, config, files):
-    """Repoint out-of-docs source links to GitHub blob URLs, follow a written catalog page with its deck, and give the attribution catalog its pictures and the modules naming each entry. A page that is a tab of its own is page-wide."""
-    # A tab with no pages beside it has nothing for the side navigation to list, so its page takes the width, as a deck of cards or a map wants.
-    if page.file.src_uri in _TAB_PAGES:
-        page.meta.setdefault("hide", ["navigation", "toc"])
+    """Repoint out-of-docs source links to GitHub blob URLs, follow a written catalog page with its deck, and give the attribution catalog its pictures and the modules naming each entry. A page's width is its own front matter's `hide`, Material's per-page setting."""
     # The MoonWalk page carries every process's prose as plain text, which search indexes and a reader without JavaScript reads; moonwalk.js hides it once the live view draws. Appended first, so its links leaving docs/ are rewritten like the page's own.
     # The test page carries every test's name as plain text, which search indexes and a reader without JavaScript reads; tests.js removes it once it draws.
     if page.file.src_uri == "reference/tests.md":

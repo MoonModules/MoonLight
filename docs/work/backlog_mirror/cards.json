@@ -1770,6 +1770,16 @@
   "number": null
  },
  {
+  "title": "HUB75 from a Rockchip header: NanoPC-T4, RK3399 (2026-12-14)",
+  "area": "Platform",
+  "module": "Hub75Driver",
+  "kind": "Feature",
+  "status": "Backlog",
+  "process": "",
+  "card": "https://github.com/users/MoonModules/projects/5?pane=issue&itemId=341904346",
+  "number": null
+ },
+ {
   "title": "LED output from a Raspberry Pi's own pins (robwomp, 2026-10-11)",
   "area": "Platform",
   "module": "",

@@ -228,7 +228,7 @@ def _threads(channels: dict[str, str], since: datetime | None = None, guild: str
 def _resolve(channel: str, guild: str = GUILD) -> tuple[str, str]:
     """A channel or active thread and its server: by id on any server read, asking each server's bot in turn, or by the start of its name, a leading '#' optional, on `guild`."""
     if channel.isdigit():
-        for gid in SERVERS.values():
+        for gid in dict.fromkeys([guild, *SERVERS.values()]):   # the selected server's bot first, then the others
             try:
                 if _get(f"/channels/{channel}", gid).get("guild_id") == gid:
                     return channel, gid

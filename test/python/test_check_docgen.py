@@ -1278,3 +1278,10 @@ def test_a_git_failure_is_an_incomplete_check_and_not_a_file_that_is_not_ignored
     import pytest
     with pytest.raises(RuntimeError, match="check-ignore failed"):
         check_docgen._covered("src/core/Thing.h")
+
+
+def test_a_pages_front_matter_is_metadata_and_never_a_hard_wrap():
+    import check_docgen as cd
+    page = "---\ntitle: Home\nhide:\n  - toc\n---\n\nA paragraph on one line.\n"
+    assert cd._md_hard_wraps("docs/index.md", page) == []
+    assert cd._md_hard_wraps("docs/x.md", "A sentence that\ncontinues.\n") != []

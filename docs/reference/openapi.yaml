@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: MoonLight device API
-  version: 7.1.0-dev
+  version: 8.0.0-dev
   summary: The HTTP routes a MoonLight device serves, on port 80 on a board and 8080 on a host.
   description: |
     Every route answers a client sending no `Origin` and a page from this network, which a private, shared or loopback address, `localhost`, a `.local`, `.home.arpa` or `.internal` name or one label names, or the device itself under the name it was opened by; a page from beyond it gets 403 on every route, WebSockets included.
@@ -729,7 +729,7 @@ components:
               url: { type: string, pattern: "^https://[!-~]+$", maxLength: 255, description: "The image to fetch, over https only: nothing authenticates an image fetched over plain http. Printable ASCII with no whitespace, escaped or not." }
               sha256: { type: string, pattern: "^[0-9a-fA-F]{64}$", description: "The image's SHA-256, which a host checks before it installs its new program; a board's image carries its own." }
         text/plain:
-          schema: { type: string, pattern: "^[ \\t\\r\\n]*https://[!-~]{1,247}[ \\t\\r\\n]*$", description: "The bare URL, as MoonBase's install field sends it: printable ASCII with no whitespace inside, at most 255 characters with its scheme, with JSON whitespace allowed before and after it." }
+          schema: { type: string, pattern: "^[ \\t\\r\\n]*https://[!-~]{1,247}[ \\t\\r\\n]*$", description: "The bare URL, as MoonBase's install field sends it: printable ASCII with no whitespace inside, at most 255 characters with its scheme, with JSON whitespace allowed before and after it. The whole request, headers included, fits in 2,047 bytes; a larger one is 413." }
     Image:
       required: true
       description: The binary image, sent with a Content-Length.

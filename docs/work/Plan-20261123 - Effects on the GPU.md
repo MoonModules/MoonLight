@@ -14,6 +14,7 @@ Plan of 2026-11-23, a Feature, for discussion. **Goal: a 1080p screen at full fr
   | Pi 5 | VideoCore VII | v3d | OpenGL ES 3.1, Vulkan |
   | NanoPi R3S (RK3566), R5S (RK3568) | Mali-G52 | Panfrost | OpenGL ES 3.1 or newer, Vulkan in newer Mesa |
   | NanoPi R28S (RK3528) | Mali-450 | Lima | OpenGL ES 2.0 |
+  | NanoPC-T4 (RK3399) | Mali-T860 MP4 | Panfrost | OpenGL ES 3.1 |
 
   Intel and AMD mini PCs and every Mac and Windows PC carry one too, which ANGLE reaches as OpenGL ES over Metal on macOS and Direct3D on Windows (step 2), so one shader source runs on all of them. Their CPUs already render on every core, through the render workers ([Parallelism](../explanation/architecture/moonmodule.md#parallelism)). projectM, which belrik's milk-ddp streams into MoonLight over DDP, renders Milkdrop presets on them at 60 fps, 128×128 on 40% of one NanoPi core.
 - **An ESP32 has no shader GPU**; the P4's PPA is a 2D blitter. This plan is for the host platform alone.

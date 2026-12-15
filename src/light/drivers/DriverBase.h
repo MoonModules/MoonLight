@@ -37,7 +37,7 @@ namespace mm {
 /// - **A brightness ceiling**: up to what the budget carries, the slider acts as with no budget, then brightness holds, so an effect keeps its contrast.
 /// - **Idle current first**: an addressable LED draws about 1 mA while black, which the budget pays before any light.
 /// - **A floor, then fewer lights**: the cap stops at 10% of full white, about 25 levels in an 8-bit table, and a smaller budget lights the first lights in wire order and names the count.
-/// - **HUB75 by its scan and duty**: one row in its scan is lit, for the share of time its drive measured, so a pixel counts 24 mA times duty ÷ scan, the scan as the N of a 1/N panel and the duty as a fraction (0.33 for 33%).
+/// - **HUB75 by its scan and duty**: one row in its scan is lit, for the share of time its drive measured, so a pixel counts `lightCurrent` (24 mA by default) times duty ÷ scan, the scan as the N of a 1/N panel and the duty as a fraction (0.33 for 33%).
 class DriverBase : public MoonModule {
 public:
     /// This module's role, which is what the container filters its children by.

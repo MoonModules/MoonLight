@@ -246,3 +246,63 @@ def test_a_components_description_is_its_first_paragraph_up_to_a_tag_with_a_cros
 
 def test_a_tag_above_a_python_test_takes_the_functions_name():
     assert tr.title_after(["# tag", "def test_it_works(tmp_path):"], 0) == "test_it_works"
+
+
+def _node_and_view():
+    """node, or a skip where it is not installed, and the committed view's page."""
+    import shutil
+    import pytest
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node is not installed")
+    return node, (Path(__file__).resolve().parents[2] / "moonmodel" / "view.html").read_text(encoding="utf-8")
+
+
+def test_the_views_script_parses_so_the_page_starts(tmp_path):
+    import re
+    import subprocess
+    node, page = _node_and_view()
+    script = tmp_path / "view.js"
+    script.write_text("\n".join(re.findall(r"<script>(.*?)</script>", page, re.S)), encoding="utf-8")
+    run = subprocess.run([node, "--check", str(script)], capture_output=True, text=True)
+    assert run.returncode == 0, run.stderr
+
+
+def _view_links(tmp_path, graph, protocol):
+    """docHref, imageSrc and vscode from the committed view, run in node with the graph and the page's address given."""
+    import json
+    import re
+    import subprocess
+    node, page = _node_and_view()
+    helpers = re.search(r"^const SITE = .*?^const vscode = .*?$", page, re.S | re.M).group(0)
+    script = tmp_path / "links.js"
+    script.write_text(f"""const G = {json.dumps(graph)}, location = {{ protocol: "{protocol}" }}, window = {{ top: null }};
+const document = {{ head: {{ insertAdjacentHTML() {{}} }} }}, esc = s => String(s);
+{helpers}
+console.log(JSON.stringify([docHref("reference/tests.md#a"), imageSrc("https://moonmodules.org/MoonLight/assets/a.png"), vscode("src/a.h", 12)]));
+""", encoding="utf-8")
+    return json.loads(subprocess.run([node, str(script)], capture_output=True, text=True, check=True).stdout)
+
+
+def test_on_the_docs_site_the_view_links_the_sites_pages_and_source_on_github(tmp_path):
+    assert _view_links(tmp_path, {"root": "", "site": {"blob": "https://github.com/o/r/blob/b"}}, "https:") == [
+        "../reference/tests.html#a", "../assets/a.png", "https://github.com/o/r/blob/b/src/a.h#L12"]
+
+
+def test_opened_from_disk_the_view_links_the_published_pages_and_the_editor(tmp_path):
+    assert _view_links(tmp_path, {"root": "/repo"}, "file:") == [
+        "https://moonmodules.org/MoonLight/reference/tests.html#a", "https://moonmodules.org/MoonLight/assets/a.png", "vscode://file//repo/src/a.h:12"]
+
+
+def test_a_tag_in_a_file_declared_as_one_item_leaves_that_item():
+    test = {"id": "test:test/unit/a.cpp", "kind": "test", "title": "A", "file": "test/unit/a.cpp", "line": 1}
+    tagged = {"test/unit/a.cpp": f'{TAG} rule:moonmodule#hot-path-discipline\nTEST_CASE("one") {{\n{TAG} rule:moonmodule#hot-path-discipline\nTEST_CASE("two") {{'}
+    g = tr.build(tr.rules_in(PAGE, "moonmodule") + [test], tagged, KINDS)
+    assert [i["id"] for i in g["items"] if i["kind"] == "test"] == ["test:test/unit/a.cpp"]
+    assert g["links"] == [{"from": "test:test/unit/a.cpp", "to": "rule:moonmodule#hot-path-discipline", "rel": "covers"}]
+
+
+def test_the_sites_view_links_source_on_github_and_carries_no_path_of_the_machine_that_built_it(tmp_path):
+    g = tr.build(tr.rules_in(PAGE, "moonmodule"), {}, KINDS)
+    page = tr.for_site({**g, "legacy": [], "root": "/Users/someone/MoonLight"}, tmp_path).read_text(encoding="utf-8")
+    assert "/Users/someone" not in page and '"blob": "https://github.com/MoonModules/MoonLight/blob/' in page

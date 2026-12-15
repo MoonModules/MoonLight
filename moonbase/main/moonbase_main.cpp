@@ -72,7 +72,7 @@ __attribute__((section(".rodata_custom_desc"))) const mm::firmware::HandoffRecor
 
 namespace {
 
-// The app's config volume, labeled `littlefs` or, on tables from before 7.1.0, `spiffs`; only ever read, so a failed install cannot corrupt user config.
+// The app's config volume, labeled `littlefs` or, on older tables, `spiffs`; only ever read, so a failed install cannot corrupt user config.
 struct FsCandidate { esp_partition_subtype_t subtype; const char* label; };
 constexpr FsCandidate kFsCandidates[] = {
     {ESP_PARTITION_SUBTYPE_DATA_LITTLEFS, "littlefs"},
