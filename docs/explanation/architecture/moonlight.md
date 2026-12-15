@@ -348,7 +348,7 @@ Network input (ArtNet receive, WebSocket) is processed synchronously at a define
 
 The system checks available heap before each allocation and degrades gracefully when memory is insufficient (allocate on demand with a cascade, rather than fixed buffers). A minimum reserve (`HEAP_RESERVE = 32 KB`) is kept for stack, HTTP, WiFi, and overhead.
 
-- **Mapping LUT** is created unless the layer can copy straight through: no static modifier (a live one moves lights per frame), a dense layout in wire order (a grid whose rows all run one way) and no gap to keep dark. It takes one block where the heap has one that size; otherwise it is paged, and when the heap after the reserve cannot hold the pages, the layer falls back to identity.
+- **Mapping LUT** is created unless the layer can copy straight through: no static modifier (a live one moves lights per frame), a dense layout in wire order (a grid whose rows all run one way) and no gap to keep dark. It takes one block where the heap has one that size; otherwise it is paged, and when the heap after the reserve cannot hold its whole pages, the layer falls back to identity.
 - **Driver output buffer**, described under [Drivers](#drivers), exists only when the pipeline must write into physical space rather than hand a driver a layer's logical buffer directly. Two conditions trigger it: **two or more layers are enabled**, so they must be composited into one buffer, **or** a layer has a **mapping LUT** allocated, meaning logical and physical differ. Both also need the heap to be available. A single enabled layer with no LUT needs no output buffer: drivers read its buffer directly (the zero-copy fast path).
 
 Needs: test

@@ -729,7 +729,7 @@ components:
               url: { type: string, pattern: "^https://[!-~]+$", maxLength: 255, description: "The image to fetch, over https only: nothing authenticates an image fetched over plain http. Printable ASCII with no whitespace, escaped or not." }
               sha256: { type: string, pattern: "^[0-9a-fA-F]{64}$", description: "The image's SHA-256, which a host checks before it installs its new program; a board's image carries its own." }
         text/plain:
-          schema: { type: string, pattern: "^[ \\t\\r\\n]*https://[!-~]{1,247}[ \\t\\r\\n]*$", description: "The bare URL, as MoonBase's install field sends it: printable ASCII with no whitespace inside, at most 255 characters with its scheme, with JSON whitespace allowed before and after it. The whole request, headers included, fits in 2,047 bytes on the app, a larger one 413, and in 1,023 bytes on MoonBase, a larger one 400." }
+          schema: { type: string, pattern: "^[ \\t\\r\\n]*https://[!-~]{1,247}[ \\t\\r\\n]*$", description: "The bare URL, which the app and MoonBase both take (MoonBase's install field sends the JSON form): printable ASCII with no whitespace inside, at most 255 characters with its scheme, with JSON whitespace allowed before and after it. The whole request, headers included, fits in 2,047 bytes on the app, a declared body past that 413, and in 1,023 bytes on MoonBase, a body past that 400; headers past either limit are 404." }
     Image:
       required: true
       description: The binary image, sent with a Content-Length.

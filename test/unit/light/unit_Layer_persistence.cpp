@@ -188,8 +188,9 @@ TEST_CASE("a trail survives many frames when the script fades only as it moves")
         mm::platform::setTestNowMs(0);
         return f.s.layer.buffer().data()[0];
     };
-    const uint8_t sparse = trailAfterEightFrames("if (mod(tick, 4) == 0) { fade(120); }");
+    const uint8_t sparse = trailAfterEightFrames("int n = 0;\nif (mod(n, 4) == 0) { fade(120); }\nn = n + 1;");   // n counts the frames, a member that persists
     const uint8_t every = trailAfterEightFrames("fade(120);");
+    CHECK(sparse < 255);                         // the sparse script did fade
     CHECK(sparse > 0);                           // the trail is still there
     CHECK(sparse > every);                       // fading only as it moves keeps more of it
 }

@@ -6,6 +6,7 @@
 
 import sys
 from pathlib import Path
+from urllib.parse import quote
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "moondeck"))
@@ -20,12 +21,12 @@ def opened(file, line=0, code="/usr/local/bin/code"):
 
 
 def test_a_repository_file_opens_in_vs_code_at_its_line():
-    assert opened("moondeck/moondeck.py", 12) == (None, [["/usr/local/bin/code", "--goto", f"{ROOT / 'moondeck/moondeck.py'}:12"]])
+    assert opened("moondeck/moondeck.py", 12) == (None, [["/usr/local/bin/code", "--goto", f"{(ROOT / 'moondeck/moondeck.py').as_posix()}:12"]])
 
 
 def test_where_the_path_lacks_code_the_system_opens_vs_codes_url_at_the_line(monkeypatch):
     monkeypatch.setattr(moondeck.sys, "platform", "darwin")
-    path = (ROOT / "moondeck/moondeck.py").as_posix().lstrip("/")
+    path = quote((ROOT / "moondeck/moondeck.py").as_posix().lstrip("/"), safe="/:")   # a space in the checkout's path is %20 in the URL
     assert opened("moondeck/moondeck.py", 12, code=None) == (None, [["open", f"vscode://file/{path}:12"]])
 
 
