@@ -44,7 +44,7 @@ The map stays on the network. A feature that carries it beyond, such as a group 
 
 ## Transport
 
-The device serves plain HTTP. Its own connections out use HTTPS wherever the platform has TLS, checked against the ESP-IDF root certificate bundle with no option to skip the check. A board that lacks TLS, such as the Teensy, hands those requests to the browser showing its page. MoonCloud goes through the [browser relay](mooncloud.md), and a firmware URL becomes a browser download.
+The device serves plain HTTP. Its own connections out use HTTPS wherever the platform has TLS, checked against ESP-IDF's common root certificate bundle, the roots behind about 99% of sites, with no option to skip the check. A board that lacks TLS, such as the Teensy, hands those requests to the browser showing its page. MoonCloud goes through the [browser relay](mooncloud.md), and a firmware URL becomes a browser download.
 
 ## Secrets
 

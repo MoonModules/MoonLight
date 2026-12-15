@@ -1,7 +1,7 @@
 dependencies:
-  # mdns from 1.15.1, the first 1.15 that compiles under GCC 15 with -Werror (1.15.0's mdns_receive.c fails stringop-truncation).
+  # mdns from 1.16.0, the version every build resolves (the lock is not committed), so a local build matches CI's.
   espressif/mdns:
-    version: "^1.15.1"
+    version: "^1.16.0"
   joltwallet/littlefs:
     version: "^1.16.0"
   improv/improv:
