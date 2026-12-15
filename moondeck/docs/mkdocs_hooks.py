@@ -23,6 +23,7 @@ if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
 
 from _test_metadata import ROOT  # noqa: E402
+from _anchor import heading_id  # noqa: E402
 import gen_tests  # noqa: E402
 import test_runs  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "check"))
@@ -190,7 +191,7 @@ def catalog_markdown(src_uri: str) -> str | None:
 def _module_markdown(type_name: str, m: dict, src_uri: str) -> list[str]:
     """One module as plain markdown: its anchor and name, picture, line and summary, controls, attribution and links. The name is bold rather than a heading, so the page's table of contents lists no entry the deck replaces."""
     name = display_name(type_name)
-    anchor = m["doc"].partition("#")[2] or _slug(name)
+    anchor = m["doc"].partition("#")[2] or heading_id(name)
     suffix = m.get("kind") or (f"{m['dim']}D" if m.get("dim") else "")
     out = [f'<a id="{anchor}"></a>', "", f"**{name}** {m.get('tags', '')}".rstrip() + (f" · {suffix}" if suffix else ""), ""]
     if m.get("image"):
@@ -203,12 +204,6 @@ def _module_markdown(type_name: str, m: dict, src_uri: str) -> list[str]:
         out += [f"Attribution: {_site_relative(m['attribution'], src_uri)}", ""]
     links = ([f"[Source]({m['source']})"] if m.get("source") else []) + ([_site_relative(f"[Tests]({m['tests']})", src_uri)] if m.get("tests") else [])
     return out + ([" · ".join(links), ""] if links else [])
-
-
-def _slug(text: str) -> str:
-    """The heading id MkDocs generates for a `## Heading`, so a hand-built `#anchor` resolves: Python-Markdown's own toc slugify, which a hand-rolled mimic drifts from on accents and repeated separators. `markdown` is a MkDocs dependency, so the build env has it."""
-    from markdown.extensions.toc import slugify
-    return slugify(text, "-")
 
 
 def _walk() -> dict:

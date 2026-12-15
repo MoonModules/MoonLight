@@ -31,7 +31,8 @@ def test_every_site_link_in_a_readme_names_a_page_and_an_anchor_the_site_has():
     """A README links the website by address, so a reader on GitHub lands on the site; the build cannot see those links, so this reads each one back."""
     import re
     from pathlib import Path
-    from mkdocs_hooks import _slug, generated_catalog
+    from _anchor import heading_id
+    from mkdocs_hooks import generated_catalog
     root = Path(__file__).resolve().parents[2]
     processes = {m.group(1) for f in (root / "moonwalk").glob("*.yaml")
                  for m in re.finditer(r"^  - id: ([\w-]+)", f.read_text(encoding="utf-8"), re.M)}
@@ -53,7 +54,7 @@ def test_every_site_link_in_a_readme_names_a_page_and_an_anchor_the_site_has():
         if uri == "moonwalk.md":
             ok = anchor in processes
         else:   # a heading's id, or an id a catalog writes for each module
-            ok = anchor in {_slug(h) for h in re.findall(r"^#+ (.+)$", text, re.M)} | set(re.findall(r'id="([^"]+)"', text))
+            ok = anchor in {heading_id(h) for h in re.findall(r"^#+ (.+)$", text, re.M)} | set(re.findall(r'id="([^"]+)"', text))
         if not ok:
             missing.append(f"{path}#{anchor}")
     assert missing == []

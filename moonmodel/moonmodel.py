@@ -29,10 +29,10 @@ import sys
 from pathlib import Path
 
 import yaml
-from markdown.extensions.toc import slugify
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "moondeck" / "docs"))   # _test_metadata, the one parser of the test files
+sys.path.insert(0, str(ROOT / "moondeck" / "docs"))   # _test_metadata, the one parser of the test files, and _anchor, a heading's id
+from _anchor import heading_id  # noqa: E402
 sys.path.insert(0, str(ROOT / "moondeck" / "report"))   # module_map, the modules' functions and dependencies
 METAMODEL = Path(__file__).with_name("metamodel.yaml")
 VIEW = Path(__file__).with_name("view.html")
@@ -51,11 +51,6 @@ RULE_LINK = re.compile(r"([\w./-]+\.md)#([\w-]+)")   # a link to a page's sectio
 SCRIPT = re.compile(r"(?<![\w/])((?:moondeck|moonmodel)/[\w./-]+\.py)\b")   # a MoonDeck script, by its path from the repository root
 
 
-def anchor(heading: str) -> str:
-    """The anchor the docs build gives a heading: Python-Markdown's toc slugify over its text, inline markup removed."""
-    return slugify(re.sub(r"[`*]|\[([^\]]*)\]\([^)]*\)", r"\1", heading), "-")
-
-
 def rules_in(text: str, page: str) -> list[dict]:
     """The rules one architecture page declares: each section that closes with a `Needs:` line, with the page's title and, for a
     subsection, the section it stands in."""
@@ -66,7 +61,7 @@ def rules_in(text: str, page: str) -> list[dict]:
             level, heading, line_of = len(m.group(1)), m.group(2), n
             outer = heading if level == 2 else outer
         elif (m := NEEDS.match(line)) and heading:
-            rules.append({"id": f"rule:{page}#{anchor(heading)}", "kind": "rule", "title": heading, "line": line_of,
+            rules.append({"id": f"rule:{page}#{heading_id(heading)}", "kind": "rule", "title": heading, "line": line_of,
                           "page": page, "page_title": title, "section": outer if level > 2 else None,
                           "needs": [k.strip() for k in m.group(1).split(",") if k.strip()]})
     return rules
@@ -329,7 +324,7 @@ def collect(model: dict) -> dict:
     for path in tracked(rule_pages):
         if any(fnmatch.fnmatch(path, g) for g in rule_pages):
             text, order = (ROOT / path).read_text(encoding="utf-8"), nav.find(path.removeprefix("docs/"))
-            anchors.update({f"{Path(path).stem}#{anchor(m.group(2))}": False for line in text.splitlines() if (m := HEADING.match(line))})
+            anchors.update({f"{Path(path).stem}#{heading_id(m.group(2))}": False for line in text.splitlines() if (m := HEADING.match(line))})
             for r in rules_in(text, Path(path).stem):
                 rules.append({**r, "file": path, "page_order": order if order >= 0 else len(nav)})
                 anchors[r["id"].removeprefix("rule:")] = True

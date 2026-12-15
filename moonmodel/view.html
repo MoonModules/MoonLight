@@ -8,8 +8,9 @@
 <meta charset="utf-8">
 <title>MoonModel</title>
 <style>
-  :root { --bg:#fff; --fg:#1d1d1f; --muted:#6e6e73; --line:#d2d2d7; --card:#f5f5f7; --ok:#2e9e5b; --bad:#d63b3b; --rule:#7c5cff; --check:#d98e04; --test:#1f8fd6; --module:#16a5a5; --base:#a0703c; --component:#5b7fa6; --process:#c2418f; --step:#d77ab3; --script:#6b8e23; }
-  @media (prefers-color-scheme: dark) { :root { --bg:#1c1c1e; --fg:#f2f2f7; --muted:#a1a1a6; --line:#3a3a3c; --card:#2c2c2e; } }
+  /* light-dark(): each color's light and dark value in one place; the computer's setting picks, and the docs site's dark theme holds the view dark */
+  :root { color-scheme: light dark; --bg:light-dark(#fff, #1c1c1e); --fg:light-dark(#1d1d1f, #f2f2f7); --muted:light-dark(#6e6e73, #a1a1a6); --line:light-dark(#d2d2d7, #3a3a3c); --card:light-dark(#f5f5f7, #2c2c2e); --ok:#2e9e5b; --bad:#d63b3b; --rule:#7c5cff; --check:#d98e04; --test:#1f8fd6; --module:#16a5a5; --base:#a0703c; --component:#5b7fa6; --process:#c2418f; --step:#d77ab3; --script:#6b8e23; }
+  :root.site { color-scheme: dark; }
   * { box-sizing:border-box; }
   body { margin:0; font:14px/1.4 -apple-system, system-ui, sans-serif; background:var(--bg); color:var(--fg); }
   header { display:flex; gap:10px; align-items:center; flex-wrap:wrap; padding:10px 14px; border-bottom:1px solid var(--line); }
@@ -81,14 +82,19 @@ const below = id => children(id).reduce((n, c) => n + (c.kind === "module") + be
 const parentOf = i => linksOut(i.id).filter(l => l.rel === "extends").map(l => byId[l.to])[0];
 // Three places the view opens: on the docs site (G.site, a folder below the site's root), served by MoonDeck, or from disk.
 const SITE = G.site, SITE_URL = "https://moonmodules.org/MoonLight/";
+if (SITE) document.documentElement.classList.add("site");   // the docs site is dark whatever the computer's setting
 if (SITE && window.top !== window) document.head.insertAdjacentHTML("beforeend", '<base target="_top">');   // embedded in a docs page: a link opens in the page, not the frame
 // A docs page (its path under docs/, an anchor optional): the site's own page beside the view, MoonDeck's copy, or the published one.
 const docHref = path => { const [page, anchor] = path.split("#"), html = page.replace(/\.md$/, ".html");
   return (SITE ? "../" + html : location.protocol === "file:" ? SITE_URL + html : "/api/docs/" + page) + (anchor ? "#" + anchor : ""); };
 // A module's image from the docs' assets: the site's copy, MoonDeck's, or the published one from disk.
 const imageSrc = url => location.protocol === "file:" && !SITE ? url : url.replace(/^https:\/\/moonmodules\.org\/MoonLight\//, SITE ? "../" : "/");
-// A source file: on GitHub from the site, else in the editor on this machine.
-const vscode = (file, line) => SITE ? `${esc(SITE.blob)}/${esc(file)}${line > 1 ? "#L" + line : ""}` : `vscode://file/${esc(G.root)}/${esc(file)}${line ? ":" + line : ""}`;
+// A source file: on GitHub from the site, in the editor from disk, and through MoonDeck's server in its View pane, whose sandbox blocks a vscode: link.
+const vscode = (file, line) => SITE ? `${esc(SITE.blob)}/${esc(file)}${line > 1 ? "#L" + line : ""}`
+  : location.protocol === "file:" ? `vscode://file/${esc(G.root)}/${esc(file)}${line ? ":" + line : ""}`
+  : `/api/open-in-editor?file=${encodeURIComponent(file)}${line ? "&line=" + line : ""}`;
+document.addEventListener("click", ev => { const a = ev.target.closest?.('a[href^="/api/open-in-editor?"]');
+  if (a) { ev.preventDefault(); fetch(a.getAttribute("href"), { method: "POST" }).then(r => r.ok || r.json().then(j => alert(j.error)), e => alert(`MoonDeck: ${e}`)); } });
 const where = i => i.kind === "rule"
   ? `<a href="${esc(docHref(i.file.replace(/^docs\//, "") + "#" + i.id.split("#")[1]))}">${esc(i.file)}</a>`
   : `<a href="${vscode(i.file, i.line)}">${esc(i.file)}${i.line > 1 ? ":" + i.line : ""}</a>`;

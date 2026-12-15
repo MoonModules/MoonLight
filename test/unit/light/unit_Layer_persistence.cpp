@@ -143,17 +143,25 @@ TEST_CASE("Layer: prepare clears the buffer (a rebuild wipes stale pixels)") {
 
 
 #if MM_MOONLIVE_HAS_HOST_JIT
+// A layer with red written once and a script beside it: the scene both fade tests start from.
+struct ScriptedFade {
+    Scene s{4, 4};
+    WriteOnceEffect once;
+    mm::MoonLiveEffect scripted;
+    explicit ScriptedFade(const char* script) {
+        s.layer.addChild(&once);
+        s.layer.addChild(&scripted);
+        scripted.defineControls();
+        scripted.setScript(mmWriteScript(mmScript(script)));
+        s.layer.applyState();
+    }
+};
+
 // A script's fade(amt) reaches the layer's collected fade through the binding, so a scripted effect gets trails on a C++ effect's terms; it needs a JIT backend.
 // @covers rule:moonlive#a-scripted-module-is-still-a-module
 TEST_CASE("a scripted effect fades its layer the way a compiled one does") {
-    Scene s(4, 4);
-    WriteOnceEffect once;
-    mm::MoonLiveEffect scripted;
-    s.layer.addChild(&once);
-    s.layer.addChild(&scripted);
-    scripted.defineControls();
-    scripted.setScript(mmWriteScript(mmScript("fade(128);")));
-    s.layer.applyState();
+    ScriptedFade f("fade(128);");
+    Scene& s = f.s;
 
     // The fade is a RATE the Layer scales by elapsed time, so the clock has to move for any of it to land. Two 16 ms frames is roughly two reference frames at the requested amount.
     mm::platform::setTestNowMs(100000u);
@@ -169,23 +177,20 @@ TEST_CASE("a scripted effect fades its layer the way a compiled one does") {
     CHECK(after > 0);                            // and asked for a half fade, not a wipe
 }
 
-// A frame with no fade request leaves the buffer as it was, so a script that fades on one frame in four holds its trail through the three between.
+// A fade is a rate the Layer scales by elapsed time, so on a clock moving 16 ms a frame, a script that fades on one frame in four keeps more of its trail than one fading every frame.
 TEST_CASE("a trail survives many frames when the script fades only as it moves") {
-    Scene s(4, 4);
-    WriteOnceEffect once;
-    mm::MoonLiveEffect scripted;
-    s.layer.addChild(&once);
-    s.layer.addChild(&scripted);
-    scripted.defineControls();
-    // Fades hard, but only on the first of every four frames.
-    scripted.setScript(mmWriteScript(mmScript(
-        "if (mod(tick, 4) == 0) { fade(120); }")));
-    s.layer.applyState();
-
-    s.layer.tick();                              // frame 0: red written
-    REQUIRE(s.layer.buffer().data()[0] == 255);
-    for (int i = 0; i < 3; i++) s.layer.tick();  // three frames with no fade requested
-    const uint8_t held = s.layer.buffer().data()[0];
-    CHECK(held == 255);                          // held through the frames between requests
+    auto trailAfterEightFrames = [](const char* script) {
+        ScriptedFade f(script);
+        for (uint32_t frame = 0; frame < 8; frame++) {
+            mm::platform::setTestNowMs(100000u + 16u * frame);
+            f.s.layer.tick();                    // frame 0 writes red; every later frame applies what the earlier ones asked
+        }
+        mm::platform::setTestNowMs(0);
+        return f.s.layer.buffer().data()[0];
+    };
+    const uint8_t sparse = trailAfterEightFrames("if (mod(tick, 4) == 0) { fade(120); }");
+    const uint8_t every = trailAfterEightFrames("fade(120);");
+    CHECK(sparse > 0);                           // the trail is still there
+    CHECK(sparse > every);                       // fading only as it moves keeps more of it
 }
 #endif

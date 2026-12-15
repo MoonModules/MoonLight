@@ -42,6 +42,8 @@ flowchart TB
 
 Each level says what a thing is and links down for the rest. A fact stated above its home is a second copy that drifts.
 
+**A rule names what covers it.** A section of an architecture page or of the two standards pages that states a rule closes with a `Needs:` line naming the kinds that must cover it: a check, a test or a MoonWalk step. A check rule or a test covers it with an `@covers rule:<page>#<section>` comment above it, and a MoonWalk step by linking the section; [MoonModel](../reference/moonmodel.md) traces the links and shows what is left uncovered.
+
 Needs: step
 
 ### Zooming in on the green boxes

@@ -309,7 +309,7 @@ protected:
     /// The supply's rating less the board's own draw, in mA, per output; 0 for no limit.
     int32_t maxCurrent_ = 2000;
     /// One light at full white in mA; higher acts sooner.
-    /// @guide 42 mA for a WS2812, 24 for a panel pixel, more for COB. Measure with the limit off: (white − black) × scan ÷ lights, ÷ duty on HUB75.
+    /// @guide 42 mA for WS2812, 24 for a panel pixel, more for COB. Measure, limit off: (white − black) × scan ÷ lights, ÷ duty on HUB75 (0.33 for 33%).
     uint16_t lightCurrent_ = 42;
     /// A HUB75 pixel's draw while its row is lit, measured on a 64x64 1/32-scan indoor panel: 1.04 A at full white, 33% duty.
     static constexpr uint16_t kPanelLightCurrent = 24;

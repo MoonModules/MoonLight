@@ -4,7 +4,7 @@ Plan of 2026-12-07, a Restructure, approved the same day. **Goal: v8.0.0 tagged 
 
 ## Decisions
 
-- **The version is 8.0.0.** The tree carries 7.1.0 today. MIGRATING's section for the coming release holds 50 breaking changes, and a release with breaking changes takes a major number (product owner, 2026-12-07).
+- **The version is 8.0.0.** MIGRATING's section for the coming release holds 50 breaking changes, and a release with breaking changes takes a major number (product owner, 2026-12-07).
 - **From v9.0.0, upgrades go one major release at a time.** A device or a backup reaches vX.0.0 from v(X-1).0.0, and older ones step through each major release. v8 announces the rule and keeps every migration it has. v9 is the first release to enforce it: it drops the firmware's two temporary migrations and the migrate.js entries older than v8.0.0, as the card [Drop the migrations older than v8.0.0 in v9.0.0](https://github.com/users/MoonModules/projects/5?pane=issue&itemId=332584581) describes (product owner, 2026-12-07).
 - **The effect set's v8 steps are not bound to this release.** They land between v8 and v9 ([the effect set](Plan-20261129%20-%20The%20effect%20set%2C%20on%20strips%2C%20panels%20and%20cubes.md)).
 - **No release candidate for v8.** The `latest` build serves as one, tested through [the #forum post](https://discord.com/channels/700041398778331156/1579625680268697771); a release candidate tag comes in with v9 (product owner, 2026-12-09).

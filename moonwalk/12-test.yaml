@@ -33,7 +33,7 @@ processes:
         given: [{ input: kind, equals: Module logic }]
         when: { manual: "Use test/unit/{core,light}/unit_<ExactModuleName>[_<topic>].cpp, mirroring the module's src/ domain." }
         detail: |
-          The file starts with `// @module <Name>`, and each `TEST_CASE` has one `//` line above it saying what it verifies. A new file is created only when no existing one covers the module. Shape and naming: [Unit-test file shape](reference/testing.md#unit-test-file-shape), [Naming convention](reference/testing.md#naming-convention).
+          The file starts with `// @module <Name>`, and each `TEST_CASE` has one `//` line above it saying what it verifies, with an `// @covers rule:<page>#<section>` line where it pins a rule ([The hierarchy](contributing/documentation-standards.md#the-hierarchy)). A new file is created only when no existing one covers the module. Shape and naming: [Unit-test file shape](reference/testing.md#unit-test-file-shape), [Naming convention](reference/testing.md#naming-convention).
       - id: scenario
         say: Add a scenario JSON for the pipeline.
         given: [{ input: kind, equals: Full pipeline }]
