@@ -314,7 +314,7 @@ class _ExtrasOnlyDone(Exception):
 
 
 MOONDECK_URL   = "http://localhost:8420"
-INSTALLER_URL  = "http://localhost:8000"
+INSTALLER_URL  = "http://localhost:8421/install/"   # preview_installer.py's port and path
 
 EXTRA_SHOTS = [
     (

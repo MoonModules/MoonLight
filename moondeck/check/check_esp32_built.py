@@ -20,6 +20,7 @@ Exit codes: 0 fresh · 1 missing or stale (the message says which, and what to r
 """
 
 import argparse
+import re
 import subprocess
 import sys
 import time
@@ -96,10 +97,9 @@ def newest_source(only=None):
                 continue
             if rel_posix in SKIP_FILES or rel_posix.startswith(SKIP_PREFIXES):
                 continue
-            if path.suffix not in SOURCE_SUFFIXES:
+            # The build's own list decides when there is one, a fragment's chip suffix (.esp32c3) included; the suffixes only guide the scan of everything.
+            if (rel_posix not in only) if only is not None else (path.suffix not in SOURCE_SUFFIXES):
                 continue
-            if only is not None and rel_posix not in only:
-                continue   # this firmware does not compile it, so it cannot make it stale
             mtime = path.stat().st_mtime
             if mtime > newest_mtime:
                 newest_path, newest_mtime = path, mtime
@@ -161,10 +161,32 @@ def ninja_deps(build_dir: Path):
     return deps or None
 
 
+def configure_inputs(firmware: str, build_dir: Path) -> set:
+    """The repo files CMake reads to configure this firmware, which no compiler reports.
+
+    Two lists the build keeps itself: `build.ninja`'s regeneration edge (the CMake files, idf_component.yml, the partition table), and
+    the firmware's sdkconfig fragments from `FIRMWARES`, which ESP-IDF merges at configure time and leaves off that edge.
+    """
+    deps = {f"esp32/{f}" for f in FIRMWARES.get(firmware, {}).get("fragments", [])}
+    try:
+        text = (build_dir / "build.ninja").read_text(encoding="utf-8")
+    except OSError:
+        return deps
+    edge = re.search(r"^build build\.ninja .*?: RERUN_CMAKE \| (.*)$", text, re.MULTILINE)
+    for path in re.split(r"(?<!\$) ", edge.group(1)) if edge else []:
+        path = path.replace("$ ", " ").replace("$:", ":").replace("$$", "$")   # ninja's escapes
+        try:
+            deps.add(Path(path).resolve().relative_to(ROOT).as_posix())
+        except ValueError:
+            pass   # outside the repo (IDF, toolchain): not ours to watch
+    return deps
+
+
 def compiled_sources(firmware):
-    """The files this firmware's build reads, the UI's inputs with them; None when ninja's database cannot be read."""
-    deps = ninja_deps(ROOT / "build" / f"esp32-{firmware}")
-    return (with_ui(deps) or None) if deps else None
+    """The files this firmware's build reads, the UI's and the configure step's inputs with them; None when ninja's database cannot be read."""
+    build_dir = ROOT / "build" / f"esp32-{firmware}"
+    deps = ninja_deps(build_dir)
+    return (with_ui(deps) | configure_inputs(firmware, build_dir)) if deps else None
 
 
 def main():
@@ -177,7 +199,7 @@ def main():
                              "when no source is newer. 0 (default) disables the age rule — "
                              "source freshness is the check that matters.")
     parser.add_argument("--build", action="store_true",
-                        help="Rebuild a missing or stale firmware once and check it again: the commit gate's form, which the commit process allows without asking.")
+                        help="Rebuild a missing or stale firmware once and check it again: the commit gate's form, which the commit process runs unasked.")
     args = parser.parse_args()
     code = check(args)
     if code and args.build:

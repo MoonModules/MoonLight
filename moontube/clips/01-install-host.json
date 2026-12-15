@@ -16,14 +16,21 @@
       "action": "goto",
       "url": "http://localhost:8421/install/",
       "caption": "The same installer that flashes a device also runs MoonLight on your computer, with no hardware at all.",
-      "speech": 9.1
+      "speech": 9.2
     },
     {
       "action": "choose_option",
       "selector": "#port-select",
       "value": "This computer*",
       "caption": "Under Install to, pick this computer instead of a board on a USB port. The same page has a build for macOS, Windows and Linux.",
-      "speech": 12.4
+      "speech": 12.6
+    },
+    {
+      "action": "choose_option",
+      "selector": "#rp-release",
+      "value": "v*",
+      "caption": "Then the release. The newest stable one comes first, and that is the one to take. Latest is the build of every change, for testers.",
+      "speech": 12.3
     },
     {
       "action": "wait_for",
@@ -31,13 +38,13 @@
       "text": "macOS",
       "timeout": 30,
       "caption": "It works out which build your machine needs by itself: this one is macOS.",
-      "speech": 8.0
+      "speech": 8.1
     },
     {
       "action": "click",
       "selector": "#rp-install",
       "caption": "One button, and the app downloads. That is the whole installation, and from here it updates itself.",
-      "speech": 10.2
+      "speech": 10.1
     }
   ]
 }

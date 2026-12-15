@@ -12,6 +12,9 @@
       --plan:   #e8923a;   /* orange — "planned" capability (no module yet; greener than red, by design) */
     }
     * { box-sizing: border-box; }
+    /* `hidden` wins over any class's display, as in the device UI (src/ui/style.css): the browser's own
+       [hidden] {display:none} is weaker than a class rule, so the picker's .control-row showed its -lite line hidden. */
+    [hidden] { display: none !important; }
     body {
       margin: 0;
       min-height: 100vh;
@@ -116,9 +119,8 @@
     .button-row { margin-top: 16px; }
     .note { color: var(--muted); font-size: 13px; margin-top: 10px; }
     /* `.windows-only` elements are `hidden` by default in the HTML; the tiny
-       userAgent check at the top of <body> below removes `hidden` only on
-       Windows. Inverse to a CSS-only approach because CSS can't detect the
-       host OS — `[hidden]` already wins specificity-wise. */
+       userAgent check at the top of <body> removes `hidden` only on Windows,
+       since CSS can't detect the host OS. */
     .erase-row { margin-top: 12px; font-size: 13px; }
     .erase-row label { cursor: pointer; }
     .erase-row input { vertical-align: middle; margin-right: 6px; }

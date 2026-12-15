@@ -24,6 +24,7 @@
 namespace mm {
 
 /// The running device as a flow of nodes: what it renders, stage by stage, its other modules and its system tasks, each with its time and memory.
+/// @card MoonShineModule.png
 ///
 /// The MoonShine card under System, a diagram that reads left to right.
 ///
