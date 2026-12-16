@@ -6,7 +6,7 @@ Steps: [Watch the output as video](../moonwalk.md#watch-output).
 
 ## Installing ffmpeg
 
-HLS and RTSP on a host encode through ffmpeg, which MoonLight never ships or links. Any 5.x or newer on the PATH works:
+HLS and RTSP on a host encode through ffmpeg, and the Picture card's **video** source decodes through it. MoonLight runs it as a separate program; the `.deb` recommends it, so `apt install` brings it along. Any 5.x or newer on the PATH works:
 
 | OS | Command |
 |---|---|
@@ -14,7 +14,7 @@ HLS and RTSP on a host encode through ffmpeg, which MoonLight never ships or lin
 | Windows | `winget install ffmpeg` |
 | Debian, Ubuntu, Raspberry Pi OS | `sudo apt install ffmpeg` |
 
-Without it the driver's status reads `ffmpeg not found` and nothing else changes. The ESP32-P4 needs none of this: its own H.264 block encodes.
+When it is missing, the driver's status reads `ffmpeg not found`, the Picture card's video reads `video error: ffmpeg not found: install ffmpeg to play video, or use .gif`, and everything else runs as before. The ESP32-P4 needs none of this: its own H.264 block encodes.
 
 ### Picking an encoder
 

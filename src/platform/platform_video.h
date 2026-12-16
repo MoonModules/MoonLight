@@ -447,6 +447,12 @@ const char* videoFileLastError();
 /// True when `jpegDecodeRgb` can decode baseline JPEG frames on this target.
 bool jpegDecoderAvailable();
 
+/// What the user does when this target has no video decoder at all, for the video source's status: a computer names ffmpeg, a board names the GIF.
+const char* videoDecoderMissingHint();
+
+/// The hint of every board with no JPEG decoder.
+inline constexpr const char* kNoJpegDecoderHint = "no JPEG decoder on this target; use .gif";
+
 /// Decode a baseline JPEG frame into `dst` (`maxW` x `maxH` x 3 bytes), scaled to fill that size whatever the source's aspect; `outW`/`outH` report the size written.
 bool jpegDecodeRgb(const uint8_t* jpeg, size_t jpegLen,
                    uint8_t* dst, uint16_t maxW, uint16_t maxH,

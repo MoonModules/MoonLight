@@ -242,6 +242,10 @@ def package_deb(binary: Path, version: str) -> Path | None:
         # OS call it libcurl4, trixie renamed it libcurl4t64 in the 64-bit-time_t transition, and
         # the alternation satisfies whichever the target has.
         "Depends: libcurl4 | libcurl4t64\n"
+        # ffmpeg decodes video files and encodes the HLS and RTSP streams, run as a separate
+        # program rather than linked. Recommended, not required: `apt install` brings it by
+        # default, and a lean system that leaves it out runs everything else.
+        "Recommends: ffmpeg\n"
         "Maintainer: MoonModules <https://github.com/MoonModules/MoonLight>\n"
         "Description: Drive large LED installations and DMX fixtures\n"
         " MoonLight renders effects to LED fixtures and DMX, controlled from a\n"

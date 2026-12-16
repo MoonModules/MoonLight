@@ -39,6 +39,7 @@ namespace mm::platform {
 // ESP32 uses pure-core VideoDemux + jpegDecodeRgb rather than an external ffmpeg process.
 const char* videoFileLastError() { return nullptr; }
 bool videoFileDecoderAvailable() { return false; }
+const char* videoDecoderMissingHint() { return kNoJpegDecoderHint; }
 void videoFileClose(VideoFileHandle&) {}
 bool videoFileOpen(VideoFileHandle&, const char*, uint16_t, uint16_t, uint8_t&, bool) { return false; }
 VideoFrameStatus videoFileReadFrame(VideoFileHandle&, uint8_t*, size_t) { return VideoFrameStatus::Error; }

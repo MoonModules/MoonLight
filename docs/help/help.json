@@ -5341,7 +5341,7 @@
    "controls": {
     "source": {
      "line": "Where the picture comes from.",
-     "more": "The test pattern is a test card in the layout of Philips' PM5544, drawn at any size. With **usb capture**, MJPEG from an HDMI grabber fills the picture; the status names the grabber's mode. **gif** and **video** play a file from the filesystem."
+     "more": "The test pattern is a test card in the layout of Philips' PM5544, drawn at any size. With **usb capture**, MJPEG from an HDMI grabber fills the picture; the status names the grabber's mode. **gif** and **video** play a file from the filesystem. On a computer, **video** plays through ffmpeg ([Installing ffmpeg](https://moonmodules.org/MoonLight/reference/watching-the-output.html#installing-ffmpeg)), and a GIF plays either way."
     },
     "file": {
      "line": "Recursive sorted file list scanned for matching media extensions."

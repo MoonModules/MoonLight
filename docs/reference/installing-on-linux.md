@@ -73,7 +73,8 @@ then `sudo systemctl daemon-reload` and `sudo systemctl restart moonlight`. `CAP
 | Survives a reboot | the service it installs | `--restart unless-stopped` |
 | Runs on | Debian family, glibc 2.35+ | any Linux with Docker |
 | Disk | the binary plus libraries the system already has | an image carrying its own libraries |
-| Isolation | none: an ordinary program | its own filesystem and process space |
+| Isolation | a systemd sandbox: its own user, the system read-only | its own filesystem and process space |
+| ffmpeg (video files, HLS, RTSP) | recommended, so `apt install` brings it | none in the image |
 | Debugging | logs in the terminal, files on disk | `docker logs`, and no shell inside the image |
 
 **Take the package** on a board you own and administer. It updates itself from the Devices map as a board does, where a container waits for its host to pull a new image; it is also smaller, it starts faster, and its files are where you expect them.

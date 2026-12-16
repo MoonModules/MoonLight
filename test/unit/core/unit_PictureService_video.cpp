@@ -26,15 +26,16 @@ struct TempFs : mm::test::TempMediaFs {
     TempFs() : TempMediaFs("mm_video_test") {}
 };
 
-struct ForceEmbeddedGuard {
-    ForceEmbeddedGuard(uint8_t r, uint8_t g, uint8_t b) {
-        mm::platform::setTestVideoFileMode(mm::platform::VideoFileTestMode::ForceMissing);
-        mm::platform::setTestJpegDecodeFill(true, r, g, b);
-    }
-    ~ForceEmbeddedGuard() {
-        mm::platform::setTestVideoFileMode(mm::platform::VideoFileTestMode::Off);
-        mm::platform::setTestJpegDecodeFill(false, 0, 0, 0);
-    }
+// ffmpeg reads as missing until the guard ends, however the test case ends.
+struct ForceMissingGuard {
+    ForceMissingGuard() { mm::platform::setTestVideoFileMode(mm::platform::VideoFileTestMode::ForceMissing); }
+    ~ForceMissingGuard() { mm::platform::setTestVideoFileMode(mm::platform::VideoFileTestMode::Off); }
+};
+
+// A board: ffmpeg missing and the JPEG decoder filling every frame with one color.
+struct ForceEmbeddedGuard : ForceMissingGuard {
+    ForceEmbeddedGuard(uint8_t r, uint8_t g, uint8_t b) { mm::platform::setTestJpegDecodeFill(true, r, g, b); }
+    ~ForceEmbeddedGuard() { mm::platform::setTestJpegDecodeFill(false, 0, 0, 0); }
 };
 
 struct FrameSample {
@@ -168,6 +169,23 @@ TEST_CASE("a video file with no frame in it reports an error, not a still pictur
     CHECK(statusStarting(svc, "video error: ") == "video error: no frames in the file");
     CHECK(svc.severity() == mm::MoonModule::Severity::Warning);
     svc.release();
+}
+
+// A computer with no ffmpeg names ffmpeg as the fix, where a board's "no JPEG decoder" would send the user after the wrong package.
+TEST_CASE("a computer with no ffmpeg says to install ffmpeg when a video is picked, MP4 or MJPEG") {
+    for (const char* file : {"/videos/clip.mp4", "/videos/clip.mjpg"}) {
+        CAPTURE(file);
+        TempFs fs;
+        ForceMissingGuard guard;
+        fs.writeBytes(file, {0xFF, 0xD8, 0xFF, 0xDA, 0x00, 0x04, 0x01, 0x00, 0x55, 0xFF, 0xD9});
+
+        mm::PictureService svc;
+        prepareVideoService(svc, "NoFfmpegVid", 12, 8);
+        CHECK(statusStarting(svc, "video error: ") == std::string("video error: ") + mm::platform::videoDecoderMissingHint());
+        CHECK(std::string(mm::platform::videoDecoderMissingHint()).find("ffmpeg") != std::string::npos);
+        CHECK(svc.severity() == mm::MoonModule::Severity::Warning);
+        svc.release();
+    }
 }
 
 // A looping clip whose file is gone at the restart says why it stopped, where "finished" would hide that the loop was refused.

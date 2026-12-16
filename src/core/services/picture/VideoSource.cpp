@@ -86,7 +86,7 @@ bool VideoSource::openExternal(const char* path, const char*& outErr) {
 
 bool VideoSource::openDemux(const char* path, VideoDemux::Format fmt, const char*& outErr) {
     if (fmt != VideoDemux::Format::Avi && fmt != VideoDemux::Format::Mjpeg) {
-        outErr = "format needs host ffmpeg; use .avi/.mjpg or .gif";
+        outErr = platform::videoDecoderMissingHint();   // a file only ffmpeg plays, listed while ffmpeg was there
         return false;
     }
     if (!platform::fsReadStreamOpen(stream_, path)) {
@@ -97,11 +97,6 @@ bool VideoSource::openDemux(const char* path, VideoDemux::Format fmt, const char
     const VideoDemux::ByteSource src{&MediaFileList::readFsStream, &stream_};
     if (!demux_.open(src, fmt)) {
         outErr = demux_.error() ? demux_.error() : "invalid video file";
-        closeBackend();
-        return false;
-    }
-    if (!platform::jpegDecoderAvailable()) {
-        outErr = "no JPEG decoder on this target; use .gif";
         closeBackend();
         return false;
     }
@@ -122,6 +117,13 @@ bool VideoSource::reopenCurrent(const char*& outErr) {
 bool VideoSource::open(PictureSourceHost& host) {
     close(host);
     knobs_.syncToAtomics();
+
+    // A target with no decoder at all says what to do, where an empty file list would only say "no video files found".
+    if (!platform::videoFileDecoderAvailable() && !platform::jpegDecoderAvailable()) {
+        mm::formatTo(status_, sizeof(status_), "video error: %s", platform::videoDecoderMissingHint());
+        host.setSourceStatus(status_, MoonModule::Severity::Warning);
+        return false;
+    }
 
     rescanIfStale(host, &hasVideoExtension);
     if (files_.count() == 0) {

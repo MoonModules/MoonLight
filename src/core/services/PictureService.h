@@ -75,7 +75,7 @@ public:
     ~PictureService() override;
 
     /// Where the picture comes from.
-    /// @guide The test pattern is a test card in the layout of Philips' PM5544, drawn at any size. With **usb capture**, MJPEG from an HDMI grabber fills the picture; the status names the grabber's mode. **gif** and **video** play a file from the filesystem.
+    /// @guide The test pattern is a test card in the layout of Philips' PM5544, drawn at any size. With **usb capture**, MJPEG from an HDMI grabber fills the picture; the status names the grabber's mode. **gif** and **video** play a file from the filesystem. On a computer, **video** plays through ffmpeg ([Installing ffmpeg](https://moonmodules.org/MoonLight/reference/watching-the-output.html#installing-ffmpeg)), and a GIF plays either way.
     uint8_t source = 0;
     /// Gap tolerated before the picture is dropped, in milliseconds.
     /// @guide A source that stops leaves its last picture on the lights, which reads as the room lit from a frozen frame. Past **stale** the picture goes, and the lights with it.

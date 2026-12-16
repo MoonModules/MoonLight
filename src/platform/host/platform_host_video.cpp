@@ -95,7 +95,7 @@ bool spawnPosixChild(const char* exe, const char* const* argv, int& stdoutReadFd
     posix_spawn_file_actions_init(&fa);
     posix_spawn_file_actions_addopen(&fa, 0, "/dev/null", O_RDONLY, 0);
     posix_spawn_file_actions_adddup2(&fa, outPipe[1], 1);
-    posix_spawn_file_actions_addopen(&fa, 2, "/dev/null", O_WRONLY, 0);
+    // stderr stays MoonLight's own, as on Windows, so the reason ffmpeg quit lands in the terminal or the journal.
     posix_spawn_file_actions_addclose(&fa, outPipe[0]);
     posix_spawn_file_actions_addclose(&fa, outPipe[1]);
 
@@ -113,28 +113,15 @@ bool spawnPosixChild(const char* exe, const char* const* argv, int& stdoutReadFd
     return true;
 }
 
-// Whether the child exited and was reaped within `ms`, polling with WNOHANG.
-bool reapedWithin(pid_t pid, int ms) {
-    int status = 0;
-    for (int waitedMs = 0; waitedMs < ms; waitedMs += 5) {
-        const pid_t r = ::waitpid(pid, &status, WNOHANG);
-        if (r == pid || (r < 0 && errno != EINTR)) return true;
-        ::usleep(5000);
-    }
-    return false;
-}
-
-// Ask the child to end, then force it after a short bounded wait so the calling thread returns within that wait even from a wedged ffmpeg.
+// Kill the child, then close its pipe: ffmpeg only decodes into the pipe, so a kill is a clean stop, and gone before the close it stays quiet about a closed pipe.
 void stopPosixChild(pid_t& pid, int& outFd) {
-    if (outFd >= 0) { ::close(outFd); outFd = -1; }
-    if (pid <= 0) return;
-    ::kill(pid, SIGTERM);
-    if (!reapedWithin(pid, 500)) {
+    if (pid > 0) {
         ::kill(pid, SIGKILL);
         int status = 0;
         while (::waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+        pid = -1;
     }
-    pid = -1;
+    if (outFd >= 0) { ::close(outFd); outFd = -1; }
 }
 
 bool spawnFfmpegPosix(HostVideoImpl& impl, const std::string& osPath,
@@ -304,17 +291,25 @@ void videoFileClose(VideoFileHandle& h) {
     auto* impl = static_cast<HostVideoImpl*>(h.impl);
     if (!impl) return;
 #ifdef _WIN32
-    if (impl->stdoutRd) CloseHandle(impl->stdoutRd);
-    if (impl->process) {
+    if (impl->process) {   // ended before its pipe closes, as on POSIX, so it reports no broken pipe
         TerminateProcess(impl->process, 0);
         WaitForSingleObject(impl->process, 500);
         CloseHandle(impl->process);
     }
+    if (impl->stdoutRd) CloseHandle(impl->stdoutRd);
 #else
     stopPosixChild(impl->pid, impl->stdoutFd);
 #endif
     delete impl;
     h.impl = nullptr;
+}
+
+const char* videoDecoderMissingHint() {
+#ifdef __ANDROID__
+    return "this app plays no video file; use .gif";
+#else
+    return "ffmpeg not found: install ffmpeg to play video, or use .gif";
+#endif
 }
 
 bool jpegDecoderAvailable() {
