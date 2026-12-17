@@ -322,3 +322,52 @@ def test_a_change_lights_its_files_items_and_the_items_linking_to_them_one_hop_a
     assert got["files"] == [{"file": "src/core/Buffer.cpp", "items": ["component:Buffer.h"]}, {"file": "notes.txt", "items": []}]   # a source file is its header's
     assert got["changed"] == ["component:Buffer.h"]
     assert got["affected"] == ["module:Layer", "test:unit_Buffer"]   # the direct dependents; Effects is two hops away
+
+
+def test_a_module_split_over_several_sources_is_lit_by_each_of_them():
+    graph = {"items": [{"id": "module:HttpServerModule", "file": "src/core/system/HttpServerModule.h",
+                        "files": ["src/core/system/HttpServerModule.h", "src/core/system/HttpServerWled.cpp"]},
+                       {"id": "test:unit_Http", "file": "test/unit/core/unit_Http.cpp"}],
+             "links": [{"from": "test:unit_Http", "to": "module:HttpServerModule", "rel": "covers"}]}
+    got = tr.impact(graph, ["src/core/system/HttpServerWled.cpp"])
+    assert got["changed"] == ["module:HttpServerModule"] and got["affected"] == ["test:unit_Http"]
+
+
+def test_the_view_is_published_whole_so_a_reader_mid_build_reads_the_last_build(tmp_path, monkeypatch):
+    g = tr.build(tr.rules_in(PAGE, "moonmodule"), {}, KINDS)
+    tr.write_view({**g, "legacy": [], "root": "/r"}, tmp_path)
+    before = (tmp_path / "graph.json").read_text(encoding="utf-8")
+    monkeypatch.setattr(tr.os, "replace", lambda src, dst: (_ for _ in ()).throw(OSError("stopped")))   # a build stopped before it publishes
+    try:
+        tr.write_view({**g, "legacy": [], "root": "/other"}, tmp_path)
+    except OSError:
+        pass
+    assert (tmp_path / "graph.json").read_text(encoding="utf-8") == before
+
+
+def test_only_the_newest_change_read_lands_and_a_failed_one_is_said(tmp_path):
+    """Two reads in flight, the newer answering first: the older's answer is dropped. A failed read keeps the last results and names why."""
+    import json
+    import re
+    import subprocess
+    node, page = _node_and_view()
+    block = re.search(r"^let change = null.*?^function loadChange\(\) \{.*?^\}$", page, re.S | re.M).group(0)
+    script = tmp_path / "change.js"
+    script.write_text(f"""const G = {{}}, location = {{ protocol: "http:" }}, localStorage = {{ getItem: () => null }};
+const CHANGE = "change", OVERVIEW = "overview"; let selected = CHANGE;
+const summary = () => {{}}, list = () => {{}}, graph = () => {{}}, detail = () => {{}}, select = () => {{}};
+const answers = []; const fetch = () => new Promise(done => answers.push(done));
+const reply = (i, j) => answers[i]({{ json: () => j }});
+{block}
+(async () => {{
+  const tick = () => new Promise(r => setTimeout(r, 0));
+  loadChange(); loadChange();   // "Read again", then the Staged switch, before the first answers
+  reply(1, {{ scope: "staged", files: [] }}); await tick();
+  reply(0, {{ scope: "all", files: [] }}); await tick();
+  const landed = change.scope;
+  loadChange(); reply(2, {{ error: "git: bad base" }}); await tick();
+  console.log(JSON.stringify([landed, change.scope, changeError]));
+}})();
+""", encoding="utf-8")
+    out = subprocess.run([node, str(script)], capture_output=True, text=True, check=True).stdout
+    assert json.loads(out) == ["staged", "staged", "git: bad base"]

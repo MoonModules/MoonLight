@@ -15,7 +15,15 @@ def test_an_unknown_scope_is_refused_by_name_with_the_scopes_it_takes():
 def test_before_the_model_is_built_the_change_still_lists_its_files_and_gates_and_says_it_is_unbuilt(monkeypatch):
     monkeypatch.setattr(moondeck, "model_graph", lambda: None)
     monkeypatch.setattr(walk_status, "touched", lambda base, scope="all": ["src/platform/host/host_mdns.h"])
-    monkeypatch.setattr(moondeck, "gates", lambda base, change=None: {"processes": {"commit": [{"id": "commit-code/build-host"}]}})
+    monkeypatch.setattr(walk_status, "tree_index", lambda: "index-tree")
+    judged = []
+
+    def gates(base, change=None, now=None):
+        judged.append(now)
+        return {"processes": {"commit": [{"id": "commit-code/build-host"}]}}
+    monkeypatch.setattr(moondeck, "gates", gates)
     answer = moondeck.change(scope="staged")
     assert answer["built"] is None and answer["scope"] == "staged" and answer["base"] == "HEAD"
     assert answer["gates"] == [{"id": "commit-code/build-host"}]
+    moondeck.change(scope="all")
+    assert judged == ["index-tree", None]   # a staged pass holds against what the commit takes, the others against the working tree

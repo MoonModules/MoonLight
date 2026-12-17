@@ -912,6 +912,7 @@ private:
         bool attempted = false;
         const bool shouldRun = state_ == State::ConnectedEth || state_ == State::ConnectedSta;   // the name is the address, advertised whenever a network carries the device
         const char* devName = readDeviceName();
+        if (shouldRun && mdnsRunning_ && *platform::mdnsError()) mdnsRunning_ = false;   // a refused service or a silent responder: start it again
         if (shouldRun && !mdnsRunning_) {
             // Marked only on success, so a failure retries next tick; the status says which it was.
             if (platform::mdnsInit(devName)) {

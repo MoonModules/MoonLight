@@ -57,21 +57,23 @@ FROM --platform=$TARGETPLATFORM debian:trixie-slim AS fetch
 ARG TARGETARCH
 COPY moonlight_$TARGETARCH.deb /tmp/moonlight.deb
 # libcurl4t64 is installed because the binary LINKS it (the one outbound HTTPS call), and
-# libpulse0 because its audio input LOADS it at runtime, which ldd cannot see; the sweep
-# then collects both plus everything they need. libcap2-bin writes the file capability
-# panel-cards.md §6.2 describes (see ../../Dockerfile). BuildKit COPY keeps the xattr.
+# libpulse0 and libavahi-client3 because its audio input and its mDNS responder LOAD them at
+# runtime, which ldd cannot see; the sweep then collects them plus everything they need.
+# libcap2-bin writes the file capability panel-cards.md §6.2 describes (see ../../Dockerfile).
+# BuildKit COPY keeps the xattr.
 RUN apt-get update \\
- && apt-get install -y --no-install-recommends libcurl4t64 libpulse0 libcap2-bin \\
+ && apt-get install -y --no-install-recommends libcurl4t64 libpulse0 libavahi-client3 libcap2-bin \\
  && rm -rf /var/lib/apt/lists/* \\
  && dpkg-deb -x /tmp/moonlight.deb /rootfs \\
  && setcap cap_net_raw=ep /rootfs/usr/lib/moonlight/MoonLight \\
  && getcap /rootfs/usr/lib/moonlight/MoonLight | grep -q 'cap_net_raw=ep' \\
- && mkdir -p /doc \\
+ && mkdir -p /doc /data \\
  && cp /rootfs/usr/share/doc/moonlight/copyright /doc/copyright \\
  && mkdir -p /deps \\
  && pulse=$(find /usr/lib -name libpulse.so.0 | head -1) \\
- && test -n "$pulse" \\
- && { ldd /rootfs/usr/lib/moonlight/MoonLight; ldd "$pulse"; echo "libpulse.so.0 => $pulse (0)"; } | awk '/=> \\//{print $3}' | sort -u | grep -vE '/(libc|libm|libstdc\\+\\+|libgcc_s)\\.so' | xargs -I{} cp -L {} /deps/
+ && avahi=$(find /usr/lib -name libavahi-client.so.3 | head -1) \\
+ && test -n "$pulse" && test -n "$avahi" \\
+ && { ldd /rootfs/usr/lib/moonlight/MoonLight; ldd "$pulse"; ldd "$avahi"; echo "libpulse.so.0 => $pulse (0)"; echo "libavahi-client.so.3 => $avahi (0)"; } | awk '/=> \\//{print $3}' | sort -u | grep -vE '/(libc|libm|libstdc\\+\\+|libgcc_s)\\.so' | xargs -I{} cp -L {} /deps/
 # Both binaries are built on Ubuntu 22.04 and need glibc 2.35 at most, which
 # check_glibc_floor.py enforces, so debian13 (2.41) runs them. See ../../Dockerfile.
 # Pinned by digest, not by tag: `cc-debian13` is mutable, so an unpinned base means two
@@ -88,8 +90,11 @@ COPY --from=fetch /deps/ /usr/lib/
 # The package's copyright file travels with the binary.
 COPY --from=fetch /doc/copyright /usr/share/doc/moonlight/copyright
 ENV XDG_DATA_HOME=/data
+# The data folder owned by the user the program runs as, nobody (see ../../Dockerfile).
+COPY --from=fetch --chown=65534:65534 /data /data
 VOLUME /data
 EXPOSE 8080
+USER 65534:65534
 ENTRYPOINT ["/usr/bin/MoonLight"]
 """
 ARCHITECTURES = ("amd64", "arm64")

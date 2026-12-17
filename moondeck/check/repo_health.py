@@ -661,7 +661,7 @@ def render_gains(new, ref, tag):
         pct = f" ({100.0 * diff / was:+.1f}%)" if was else ""
         change = (f"{diff / 1024:+.1f} KB" if unit == "KB" else f"{diff:+,}") + pct
         L.append(f"| {metric} | {_gain_cell(unit, was)} | {_gain_cell(unit, now)} | {change} |")
-    L += ["", (f"Against the release `{tag}`, the fixed point a user compares with, its ESP32 flash the image it shipped; the tables below compare against the last commit. "
+    L += ["", (f"Against the release `{tag}`, the fixed point a user compares with, its ESP32 flash the image it shipped where the release can be read and the snapshot's otherwise; the tables below compare against the last commit. "
                f"A firmware not rebuilt since `{tag}` is left out, and a measure the release did not record yet, such as the code check, joins from the next one."), ""]
     return L
 

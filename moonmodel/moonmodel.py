@@ -22,6 +22,7 @@ import ast
 import fnmatch
 import importlib
 import json
+import os
 import posixpath
 import re
 import subprocess
@@ -371,11 +372,13 @@ def uses(graph: dict, target: str) -> list[dict]:
 
 def impact(graph: dict, files: list[str]) -> dict:
     """What a change touches, change-impact analysis as requirements tracing teaches it: each changed file's items, and the items linking
-    to them, the direct dependents (a core header's whole closure would light most of the model). A source file with no item of its own
-    belongs to its header's, the pair Lakos counts as one physical unit."""
+    to them, the direct dependents (a core header's whole closure would light most of the model). An item owns its `file` and every file
+    it lists in `files`, as a module split over several sources; a source file with no item of its own belongs to its header's, the pair
+    Lakos counts as one physical unit."""
     by_file: dict[str, list[str]] = {}
     for i in graph["items"]:
-        by_file.setdefault(i.get("file"), []).append(i["id"])
+        for f in dict.fromkeys([i.get("file"), *i.get("files", [])]):
+            by_file.setdefault(f, []).append(i["id"])
     def items_of(f: str) -> list[str]:
         own = by_file.get(f, [])
         stem, ext = posixpath.splitext(f)
@@ -391,10 +394,21 @@ def write_view(graph: dict, out: Path = OUT, with_json: bool = True) -> Path:
     out.mkdir(parents=True, exist_ok=True)
     data = json.dumps(graph, ensure_ascii=False, indent=1)
     if with_json:
-        (out / "graph.json").write_text(data, encoding="utf-8")
+        _publish(out / "graph.json", data)
     page = VIEW.read_text(encoding="utf-8").replace("/*GRAPH*/null", data.replace("<", "\\u003c"))
-    (out / "index.html").write_text(page, encoding="utf-8")
+    _publish(out / "index.html", page)
     return out / "index.html"
+
+
+def _publish(path: Path, text: str) -> None:
+    """Write `path` whole or not at all, through a file beside it and a rename, so a reader mid-build reads the last build."""
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    try:
+        tmp.write_text(text, encoding="utf-8")
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def for_site(graph: dict, out: Path) -> Path:

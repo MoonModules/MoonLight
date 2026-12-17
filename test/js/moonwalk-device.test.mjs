@@ -3,7 +3,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { doneOnDevice, nextOf, choicesOf, applies, stepHolds, targetOf, advance, commandOf, took, conditionText } from "../../docs/assets/moonwalk.js";
+import { doneOnDevice, nextOf, choicesOf, applies, hidesOff, stepHolds, targetOf, advance, commandOf, took, conditionText } from "../../docs/assets/moonwalk.js";
 
 const model = {
     stages: [{ id: "install", processes: ["install"] }, { id: "light", processes: ["grid", "effect", "status-only"] }],
@@ -175,4 +175,10 @@ test("a select's index also reads as its option's name, so a step that names the
     assert.equal(stepHolds(step({ equals: "network" }), state), false);
     assert.equal(stepHolds(step({ notEquals: "USB" }), state), false);
     assert.equal(stepHolds(step({ equals: 1 }), state), true);   // the index still matches
+});
+
+test("steps that don't apply start hidden, and a reader who shows them keeps that view", () => {
+    assert.equal(hidesOff({}), true);
+    assert.equal(hidesOff({ hideOff: false }), false);
+    assert.equal(hidesOff({ hideOff: true }), true);
 });

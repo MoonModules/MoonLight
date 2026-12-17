@@ -7,6 +7,8 @@ import os
 import sys
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "moondeck"))
 _spec = importlib.util.spec_from_file_location("run_gates", ROOT / "moondeck" / "check" / "run_gates.py")
@@ -371,34 +373,36 @@ def test_only_a_pass_is_cached_and_a_skipped_gate_loses_its_entry(monkeypatch, t
 def test_each_gate_reaches_the_cache_as_it_finishes_so_a_stopped_run_keeps_its_passes(monkeypatch):
     monkeypatch.delenv("MAKEFLAGS", raising=False)
     run = [{"id": "p/build", "needs": [], "cores": 1}, {"id": "p/test", "needs": ["p/build"], "cores": 1}]
-    monkeypatch.setattr(run_gates, "run_gate", lambda g, b, d, c=1: {"result": "PASS", "seconds": 0.0})
+    seen, cached_when_test_ran = [], []
+
+    def run_gate(g, b, d, c=1):
+        if g["id"] == "p/test":
+            cached_when_test_ran.extend(seen)   # what the cache file holds as the next gate runs
+        return {"result": "PASS", "seconds": 0.0}
+    monkeypatch.setattr(run_gates, "run_gate", run_gate)
     monkeypatch.setattr(run_gates, "_line", lambda g: g["id"])
-    seen = []
-
-    def on_done(g):   # what the cache file holds when the next gate starts
-        seen.append((g["id"], [x for x, _ in seen]))
     with JobBudget(2, scheduler=True) as budget:
-        run_gates.execute(run, budget, Path("."), [], every=60, on_done=on_done)
-    assert seen == [("p/build", []), ("p/test", ["p/build"])]   # build's pass was saved before test ran, not at the run's end
+        run_gates.execute(run, budget, Path("."), [], every=60, on_done=lambda g: seen.append(g["id"]))
+    assert cached_when_test_ran == ["p/build"] and seen == ["p/build", "p/test"]   # build's pass was saved before test ran, not at the run's end
 
 
-def test_a_gate_whose_cache_write_fails_still_frees_its_cores_so_the_run_ends(monkeypatch):
+@pytest.mark.parametrize("built", ["PASS", "FAIL"])
+def test_a_cache_write_that_fails_costs_its_entry_and_the_run_still_ends_with_every_result(monkeypatch, built):
     import threading
     monkeypatch.delenv("MAKEFLAGS", raising=False)
     run = [{"id": "p/build", "needs": [], "cores": 2}, {"id": "p/test", "needs": ["p/build"], "cores": 2}]
-    monkeypatch.setattr(run_gates, "run_gate", lambda g, b, d, c=1: {"result": "PASS", "seconds": 0.0})
+    monkeypatch.setattr(run_gates, "run_gate", lambda g, b, d, c=1: {"result": built if g["id"] == "p/build" else "PASS", "seconds": 0.0, "finding": "x"})
     monkeypatch.setattr(run_gates, "_line", lambda g: g["id"])
 
-    def on_done(g):
-        if g["id"] == "p/build":
-            raise OSError("disk full")
+    def on_done(g):   # every write fails, the worker's and the scheduler's skip alike
+        raise OSError("disk full")
     done = []
-    monkeypatch.setattr(threading, "excepthook", lambda args: None)   # the worker's error is expected here
     with JobBudget(2, scheduler=True) as budget:
         runner = threading.Thread(target=lambda: done.extend(run_gates.execute(run, budget, Path("."), [], every=60, on_done=on_done)))
         runner.start()
         runner.join(timeout=20)
-    assert not runner.is_alive() and [g["id"] for g in done] == ["p/build", "p/test"]
+    assert not runner.is_alive()
+    assert [(g["id"], g["result"]) for g in done] == [("p/build", built), ("p/test", "PASS" if built == "PASS" else "SKIP")]
 
 
 def test_the_cache_file_is_replaced_whole_so_a_stop_mid_write_keeps_the_last_one(monkeypatch, tmp_path):
@@ -406,6 +410,12 @@ def test_the_cache_file_is_replaced_whole_so_a_stop_mid_write_keeps_the_last_one
     monkeypatch.setattr(run_gates, "input_hash", lambda g, base: g["hash"])
     monkeypatch.setattr(run_gates, "outputs_state", lambda g: "")
     run_gates.save_result({"id": "p/js", "result": "PASS", "hash": "3"}, "HEAD")
+    assert json.loads((tmp_path / "cache.json").read_text()) == {"p/js": "3:"} and not list(tmp_path.glob("*.tmp"))
+    def stopped(src, dst):   # the write is done and stopped before it is published
+        raise OSError("stopped")
+    monkeypatch.setattr(run_gates.os, "replace", stopped)
+    with pytest.raises(OSError):
+        run_gates.save_result({"id": "p/code", "result": "PASS", "hash": "4"}, "HEAD")
     assert json.loads((tmp_path / "cache.json").read_text()) == {"p/js": "3:"} and not list(tmp_path.glob("*.tmp"))
 
 

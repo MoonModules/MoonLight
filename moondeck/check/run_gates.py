@@ -45,6 +45,7 @@ import shutil
 import statistics
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -338,9 +339,12 @@ def execute(run: list, budget: JobBudget, logdir: Path, history: list[dict] = ()
     pending = sorted(run, key=lambda g: -prio[g["id"]])   # stable: the process's order among equals
     done, running, cond = [], {}, threading.Condition()
 
-    def finish(g):   # under `cond`, so `on_done` runs for one gate at a time
+    def finish(g):   # under `cond`, so `on_done` runs for one gate at a time; a write it fails costs that gate's cache entry, not the run
         done.append(g)
-        on_done(g)
+        try:
+            on_done(g)
+        except OSError as e:
+            print(f"{g['id']}: its result was not cached ({e})", flush=True)
 
     def work(g, n):
         try:
@@ -349,11 +353,9 @@ def execute(run: list, budget: JobBudget, logdir: Path, history: list[dict] = ()
             with cond:
                 running.pop(g["id"])
                 for _ in range(n):
-                    budget.release()   # first, so a failing on_done leaves no gate waiting on these cores
-                try:
-                    finish(g)
-                finally:
-                    cond.notify()
+                    budget.release()
+                finish(g)
+                cond.notify()
         print(_line(g), flush=True)
 
     started = last = time.monotonic()
@@ -477,9 +479,15 @@ def save_result(g: dict, base: str) -> None:
         cache.pop(g["id"], None)   # a failure is retried and a skip is unrun, whatever passed under the same inputs before
     elif g.get("hash") and input_hash(g, base) == g["hash"]:   # a file edited while the gate ran makes its pass describe a version gone already
         cache[g["id"]] = cache_key(g)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(cache, indent=1), encoding="utf-8")
-    tmp.replace(path)   # whole or not at all, so a stop mid-write keeps every pass recorded before it
+    # Whole or not at all, so a stop mid-write keeps every pass recorded before it; a file of its own, so two runs saving at once cannot take each other's.
+    fd, tmp = tempfile.mkstemp(dir=RECORDS, prefix="cache.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(json.dumps(cache, indent=1))
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
 
 
 def _load(path: Path, default):

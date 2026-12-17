@@ -277,9 +277,9 @@ bool wifiSetTxPower(int8_t quarterDbm);
 int8_t testLastTxPower();
 #endif
 
-/// Start the mDNS responder under this name and announce every service mdnsAdvertise holds; a second call renames. It fails when the name cannot answer; a refused service is logged. The services are the modules' to name, the platform registers them.
+/// Start mDNS under this name with the services mdnsAdvertise holds; a second call renames. It fails while the name cannot answer or a service is refused; the next tick tries again. The services are the modules' to name, the platform registers them.
 bool mdnsInit(const char* deviceName);
-/// Why the last mdnsInit failed, the step and its error such as `init ESP_ERR_NO_MEM`; empty after one succeeded.
+/// Why mDNS is not announcing everything: the step and its error such as `init ESP_ERR_NO_MEM`, a refused service, or a silent responder; empty while all of it answers.
 const char* mdnsError();
 /// Announce a service on this device's name, such as `_apple-midi`/`_udp`, now and after every mdnsInit; a second call moves its port. `txt` is its one TXT item as `key=value` (RFC 6763 § 6), or null.
 void mdnsAdvertise(const char* type, const char* proto, uint16_t port, const char* txt = nullptr);

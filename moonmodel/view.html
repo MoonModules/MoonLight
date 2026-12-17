@@ -109,19 +109,23 @@ let selected = OVERVIEW;
 // The change in the working tree as an item, MoonDeck's GET /api/change: its files, their items, the items linking to them and the gates
 // it triggers, read without a script. Only MoonDeck serves it, so the docs site and a copy from disk show no Change.
 const CHANGE = "change";
-let change = null, changeOpened = false;
+let change = null, changeOpened = false, changeError = "", changeRequest = 0;   // the last read, why the newest failed, the newest's number
 const SCOPES = [["all", "All"], ["staged", "Staged"], ["unstaged", "Unstaged"]];   // git's areas: the index, the working tree, both
 let changeScope = localStorage.getItem("moonmodel.changeScope") || "all";
 const SERVED = /^https?:$/.test(location.protocol) && !G.site;
 function loadChange() {
   if (!SERVED) return;
+  const mine = ++changeRequest;   // only the newest read lands, whichever answers last
+  const failed = why => { if (mine !== changeRequest) return; changeError = why; if (selected === CHANGE) detail(); };
   fetch("/api/change?scope=" + changeScope).then(r => r.json()).then(j => {
-    change = j.error ? null : j;
+    if (mine !== changeRequest) return;
+    if (j.error) return failed(j.error);
+    change = j; changeError = "";
     summary();
     if (change && !changeOpened && selected === OVERVIEW && change.files.length) return select(CHANGE);   // a change opens the view on it, once
     list();
     if (selected === CHANGE) { graph(); detail(); }
-  }, () => {});
+  }, e => failed(String(e.message || e)));
 }
 
 const count = kind => G.items.filter(i => i.kind === kind).length;
@@ -348,7 +352,9 @@ function changeDetail() {
   const byKind = ids => Object.entries(ids.map(id => byId[id]).filter(Boolean).reduce((m, i) => ((m[i.kind] ||= []).push(i), m), {}))
     .map(([k, items]) => `<p><span class="muted">${esc(plural(kindTitle(k)))}:</span> ${items.sort(byTitle).map(pill).join("")}</p>`).join("");
   const scopes = `<span class="switch">${SCOPES.map(([s, l]) => `<button data-scope="${s}"${s === changeScope ? ' class="on"' : ""}>${l}</button>`).join("")}</span>`;
-  return `<h2>The change against ${esc(change.base)} ${scopes} <a href="#" id="change-reload" class="chip">Read again</a></h2>
+  const stale = changeError ? `<p class="bad">The last read failed (${esc(changeError)}): these are the results of the read before it.</p>`
+    : change.scope !== changeScope ? `<p class="muted">Reading the ${esc(changeScope)} part…</p>` : "";
+  return `<h2>The change against ${esc(change.base)} ${scopes} <a href="#" id="change-reload" class="chip">Read again</a></h2>${stale}
     <p>${change.files.length} files change ${change.changed.length} items of the model, and ${change.affected.length} items link to those.
     <span class="muted">The model as built ${esc(change.built || "never: run the MoonModel card")}; a file whose items are newer shows outside it until the next build.</span></p>
     <h2>Gates to run (${need.length})</h2><p>${need.length ? `${time(secs)} as last timed${untimed ? `, ${untimed} not timed yet` : ""}.` : "None: every triggered gate's pass still holds."}</p>${need.length ? table(need) : ""}
@@ -402,7 +408,9 @@ function testDetail(i) {
 function detail() {
   const i = byId[selected];
   let html;
-  if (selected === CHANGE) html = change ? changeDetail() : `<p class="muted">Reading the change…</p>`;
+  if (selected === CHANGE) html = change ? changeDetail()
+    : changeError ? `<p class="bad">The change could not be read: ${esc(changeError)}</p><p><a href="#" id="change-reload" class="chip">Read again</a></p>`
+    : `<p class="muted">Reading the change…</p>`;
   else if (selected.startsWith("kind:")) html = kindDetail(selected.slice(5));
   else if (!i) html = overview();
   else if (i.kind === "module" || i.kind === "base") html = moduleDetail(i);
@@ -429,7 +437,7 @@ function detail() {
   if (selected === OVERVIEW) metamodel();
   el.querySelector("#change-reload")?.addEventListener("click", ev => { ev.preventDefault(); loadChange(); });
   el.querySelectorAll("button[data-scope]").forEach(b => b.onclick = () => {
-    changeScope = b.dataset.scope; localStorage.setItem("moonmodel.changeScope", changeScope); loadChange(); });
+    changeScope = b.dataset.scope; localStorage.setItem("moonmodel.changeScope", changeScope); loadChange(); detail(); });
   el.querySelectorAll(".pill[data-id]").forEach(p => p.onclick = ev => { ev.preventDefault(); select(p.dataset.id); });
   el.querySelectorAll(".pill[data-kind]").forEach(p => p.onclick = () => showKind(p.dataset.kind));
   keyboard(el, ".pill[data-id], .pill[data-kind]");

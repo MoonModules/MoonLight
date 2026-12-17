@@ -248,3 +248,13 @@ def test_the_change_narrows_to_its_staged_or_unstaged_part_and_its_gates_follow(
     assert walk_status.touched(root=repo) == ["docs/b.md", "docs/new.md", "src/a.cpp"]
     steps = by_id(status(MODEL, {}, root=repo, change=walk_status.touched(root=repo, scope="staged")))
     assert steps["build"]["triggered"] and not steps["docs"]["triggered"]   # the staged part alone triggers the build, not the docs
+
+
+def test_a_path_beyond_ascii_reaches_every_scope_as_it_is_named(tmp_path):
+    repo = repo_with(tmp_path)
+    (repo / "docs/café.md").write_text("c")   # git quotes such a name in a plain listing
+    assert walk_status.touched(root=repo, scope="unstaged") == ["docs/café.md"]
+    assert walk_status.touched(root=repo) == ["docs/café.md"]
+    git(repo, "add", "docs/café.md")
+    assert walk_status.touched(root=repo, scope="staged") == ["docs/café.md"]
+    assert by_id(status(MODEL, {}, root=repo, change=["docs/café.md"]))["docs"]["triggered"]

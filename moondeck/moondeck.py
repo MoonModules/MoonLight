@@ -210,7 +210,7 @@ def walk_model() -> dict | None:
     return json.loads(WALK_JSON.read_text(encoding="utf-8")) if regenerate_moonwalk(WALK_JSON) else None
 
 
-def gates(base: str | None = None, every: bool = False, with_model: bool = False, change: list | None = None) -> dict:
+def gates(base: str | None = None, every: bool = False, with_model: bool = False, change: list | None = None, now: str | None = None) -> dict:
     """MoonWalk's steps that run a script, per process: triggered by the change (against HEAD, against `base` for a merge, every step for a release), still fresh, how long they took, and the card that runs each; with `with_model`, the map they were read from as well, so the map draws without generating it a second time."""
     model = walk_model()
     if model is None:
@@ -223,7 +223,7 @@ def gates(base: str | None = None, every: bool = False, with_model: bool = False
     with _lock:
         running = set(_running)
     try:
-        processes = walk_status.status(model, walk_status.read_runs(WALK_RUNS), walk_status.read_runs(walk_status.DURATIONS), base=base, every=every, change=change)
+        processes = walk_status.status(model, walk_status.read_runs(WALK_RUNS), walk_status.read_runs(walk_status.DURATIONS), base=base, every=every, change=change, now=now)
     except subprocess.CalledProcessError as e:
         return {"error": f"git: {e.stderr.strip() or e}"}   # a base git does not know
     for steps in processes.values():
@@ -255,9 +255,10 @@ def change(base: str | None = None, scope: str = "all") -> dict:
     graph = model_graph()
     try:
         files = walk_status.touched(base, scope=scope)
+        now = walk_status.tree_index() if scope == "staged" else None   # the staged part is the index's: a pass holds against what the commit takes
     except subprocess.CalledProcessError as e:
         return {"error": f"git: {e.stderr.strip() or e}"}   # a base git does not know
-    g = gates(base, change=files)
+    g = gates(base, change=files, now=now)
     if "error" in g:
         return g
     return {"base": base or "HEAD", "scope": scope, "built": datetime.fromtimestamp(_graph["mtime"]).isoformat(timespec="seconds") if graph else None,
@@ -345,7 +346,7 @@ def load_state():
     if STATE_FILE.exists():
         with open(STATE_FILE) as f:
             return _moondeck_config.migrate_state(json.load(f))
-    return {"networks": [], "active_network": "", "tab": "repo"}
+    return {"networks": [], "active_network": "", "tab": "model"}
 
 
 _MAC = re.compile(r"([0-9a-f]{2}:){5}[0-9a-f]{2}")   # a MAC as the map's rows carry it

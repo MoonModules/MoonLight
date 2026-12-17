@@ -32,6 +32,14 @@ v9.0.0 drops the firmware's two temporary migrations and the migrate.js entries 
 
 ---
 
+## v8.1.0
+
+### The container runs as an ordinary user
+
+**Action: *update a file* on a Docker volume made before this release: give it to the new user once, `docker run --rm -v moonlight-data:/data busybox chown -R 65534:65534 /data` (the volume's name as `docker volume ls` shows it). A new volume is ready as it is.**
+
+The image runs MoonLight as `nobody`, uid 65534, rather than root, so the machine's D-Bus, mounted for mDNS, sees an unprivileged caller with an account on the machine, which the system bus requires. A volume made by an older image belongs to root, and the program then keeps its config in memory alone: the log reads `FilesystemModule: cannot use /data/MoonLight/.config, persistence disabled`.
+
 ## v8.0.0
 
 ### A 4 MB ESP32-S3 on v7.0.0 updates MoonBase before the app

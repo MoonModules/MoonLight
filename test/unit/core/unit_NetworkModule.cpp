@@ -138,6 +138,23 @@ struct FrozenClock {
     FrozenClock() { mm::platform::setTestNowMs(1000); }
     ~FrozenClock() { mm::platform::setTestNowMs(0); }
 };
+
+// A station joined over WiFi with an mDNS responder, on frozen time; every test double it touches is reset on the way out.
+struct MdnsOverWifi {
+    FrozenClock clock;
+    MdnsOverWifi() {
+        mm::platform::setTestWifiStaAvailable(true);
+        mm::platform::setTestMdnsAvailable(true);
+    }
+    ~MdnsOverWifi() {
+        mm::platform::setHostMdns({});
+        mm::platform::setTestMdnsFailure(nullptr);
+        mm::platform::setTestMdnsAvailable(false);
+        mm::platform::setTestEthIPv4(nullptr);
+        mm::platform::setTestWifiStaIPv4(nullptr);
+        mm::platform::setTestWifiStaAvailable(false);
+    }
+};
 }  // namespace
 
 // A known network that does not join in time gives way to the next in priority order, and only after the last does the device open its access point.
@@ -406,9 +423,7 @@ TEST_CASE("a DHCP network joined after a Static one leases its own address") {
 
 // Every change of interface stops the advertisement, and the device must advertise its .local name again once connected, or it is reachable by address only.
 TEST_CASE("the local name is advertised again after switching from WiFi to Ethernet") {
-    FrozenClock clock;
-    mm::platform::setTestWifiStaAvailable(true);
-    mm::platform::setTestMdnsAvailable(true);
+    MdnsOverWifi mdns;
     {
         WiFiNetwork w;
         joinHomeOverWifi(w);
@@ -420,10 +435,6 @@ TEST_CASE("the local name is advertised again after switching from WiFi to Ether
         w.net.tick1s();
         CHECK(mm::platform::testMdnsInitCount() == 2);   // advertised again, now on Ethernet
     }
-    mm::platform::setTestMdnsAvailable(false);
-    mm::platform::setTestEthIPv4(nullptr);
-    mm::platform::setTestWifiStaIPv4(nullptr);
-    mm::platform::setTestWifiStaAvailable(false);
 }
 
 // An edit to the IP settings of the network the device is on applies at once, the way every setting applies live.
@@ -669,9 +680,7 @@ TEST_CASE("a link-local address counts on a WiFi build only when it is the stati
 
 // A local name that fails to advertise leaves a device reachable by address alone; the card says whether the name answers, and why not.
 TEST_CASE("the Network card says whether the local name answers, and why when it does not") {
-    FrozenClock clock;
-    mm::platform::setTestWifiStaAvailable(true);
-    mm::platform::setTestMdnsAvailable(true);
+    MdnsOverWifi mdns;
     mm::platform::setTestMdnsFailure("init ESP_ERR_NO_MEM");
     {
         WiFiNetwork w;
@@ -683,17 +692,29 @@ TEST_CASE("the Network card says whether the local name answers, and why when it
         CHECK(std::string(w.net.status()).find(".local") != std::string::npos);
         CHECK(std::string(w.net.status()).find("failed") == std::string::npos);
     }
-    mm::platform::setTestMdnsFailure(nullptr);
-    mm::platform::setTestMdnsAvailable(false);
-    mm::platform::setTestWifiStaIPv4(nullptr);
-    mm::platform::setTestWifiStaAvailable(false);
+}
+
+// A board short on memory refused its HTTP service after the name answered, and only a rename asked again: a refusal restarts mDNS each tick until it clears.
+TEST_CASE("a service the responder refuses after the name answers restarts mDNS on the next tick until it is announced") {
+    MdnsOverWifi mdns;
+    {
+        WiFiNetwork w;
+        joinHomeOverWifi(w);
+        REQUIRE(std::string(w.net.status()).find(".local") != std::string::npos);
+        const uint32_t inits = mm::platform::testMdnsInitCount();
+        mm::platform::setTestMdnsFailure("_http ESP_ERR_NO_MEM");   // refused while running, as a port move on a full heap
+        w.net.tick1s();
+        CHECK(std::string(w.net.status()).find("mDNS failed (_http ESP_ERR_NO_MEM)") != std::string::npos);
+        mm::platform::setTestMdnsFailure(nullptr);
+        w.net.tick1s();
+        CHECK(mm::platform::testMdnsInitCount() == inits + 1);   // asked again, and announced
+        CHECK(std::string(w.net.status()).find("failed") == std::string::npos);
+    }
 }
 
 // A computer's responder keeps the machine's host name, so the card names that name, the one the machine answers to.
 TEST_CASE("the Network card names the local name the device answers to: the device name on a board, the machine's on a computer") {
-    FrozenClock clock;
-    mm::platform::setTestWifiStaAvailable(true);
-    mm::platform::setTestMdnsAvailable(true);
+    MdnsOverWifi mdns;
     CHECK(std::string(mm::platform::mdnsHostName("MM-Board")) == "MM-Board");   // a board answers to its device name
     mm::platform::HostMdns machine;
     machine.begin = [](const char*) { return true; };
@@ -705,10 +726,6 @@ TEST_CASE("the Network card names the local name the device answers to: the devi
         joinHomeOverWifi(w);
         CHECK(std::string(w.net.status()).find("Studio-Mac.local") != std::string::npos);
     }
-    mm::platform::setHostMdns({});
-    mm::platform::setTestMdnsAvailable(false);
-    mm::platform::setTestWifiStaIPv4(nullptr);
-    mm::platform::setTestWifiStaAvailable(false);
 }
 
 // A computer's responder that cannot answer, a Linux box whose avahi-daemon is down, says why on the card; the services it holds reach it with an empty TXT for none.

@@ -1,6 +1,6 @@
 /// The platform's mDNS on Linux: the services the modules announce, registered with avahi-daemon through Avahi's client library.
 ///
-/// The library is opened at runtime, its few calls declared here from Avahi's headers, so the program carries no dependency and a system without Avahi runs on unannounced, saying so on the Network card.
+/// The library is opened at runtime, its few calls declared here from Avahi's headers, so the program needs Avahi only to announce: where Avahi is missing it runs unannounced, and the Network card says so.
 ///
 /// Avahi's threaded poll runs the client on a thread of its own; the module threads take its lock, and its callbacks run with the lock held. One entry group holds every service, renamed as Avahi suggests on a collision, and a daemon restart reconnects, as avahi-publish does.
 

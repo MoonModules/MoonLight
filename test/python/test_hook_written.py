@@ -136,6 +136,7 @@ def test_another_builds_unit_is_left_to_that_build_even_in_this_hosts_folder_and
     monkeypatch.setattr(hook, "_run", lambda cmd, **k: subprocess.CompletedProcess(cmd, 1, stdout="", stderr="x.cpp:1:1: error: sdkconfig.h not found\n"))
     assert hook.cpp(ROOT / "src" / "platform" / "esp32" / "platform_esp32_h264.cpp") == []
     assert hook.cpp(ROOT / "src" / "platform" / "host" / "main_android.cpp") == []       # a unit of another build in this host's own folder
+    assert "C++ does not compile" in hook.cpp(ROOT / "src" / "platform" / "host" / "platform_host_new.cpp")[0]   # new, before CMake is configured again: its folder's flags
     assert "C++ does not compile" in hook.cpp(ROOT / "src" / "platform" / "host" / "host_address.h")[0]
     assert "C++ does not compile" in hook.cpp(host_unit)[0]
 

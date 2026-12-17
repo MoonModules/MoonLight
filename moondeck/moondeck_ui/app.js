@@ -231,12 +231,12 @@ document.getElementById("view-open").addEventListener("click", () => {
     if (viewFrame.src) window.open(viewFrame.src, "_blank", "noopener");
 });
 
-// A page a tab's own pane frames opens there while that tab shows (a MoonModel run reloads the Model pane); any other in the View pane.
+// A page a tab's own pane frames reloads there, shown when that tab shows (a MoonModel run reloads the Model pane, on its tab or off it); any other opens in the View pane.
 function showInView(url) {
     const path = new URL(url, document.baseURI).pathname;
     const owner = Object.values(TAB_PANES).find(p => p.url === path);
+    if (owner) loadTabPane(owner, true);
     if (owner && !document.querySelector(`.pane-tab[data-pane="${owner.pane}"]`).hidden) {
-        loadTabPane(owner, true);
         switchPane(owner.pane);
         return;
     }

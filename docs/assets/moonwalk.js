@@ -37,6 +37,9 @@ function chosenOf(p, presets = {}) {
     return chosen;
 }
 
+// Steps that don't apply are hidden until the reader turns that off, a choice kept with their view.
+export const hidesOff = (view) => view.hideOff ?? true;
+
 // Whether a step applies to the reader's choices: every `given` naming an input must match its chosen option, one (`equals`) or one of several (`in`).
 export const applies = (s, chosen) => (s.given || []).every((g) => !g.input || (g.in ? g.in.includes(chosen[g.input]) : chosen[g.input] === g.equals));
 const ACTOR_COLOR = { user: "#2e7d32", contributor: "#1565c0", "product-owner": "#6a1b9a", agent: "#ef6c00", ci: "#546e7a" };   // who does a step, one color on the map and in the text
@@ -712,7 +715,7 @@ export async function drawMap(host, opts = {}) {
     hide.checked = Boolean(view.hide);
     // Steps for another choice, or not needed for this change: grayed in the text as on the map, or left out of the text.
     const hideOff = control("input", { type: "checkbox" });
-    hideOff.checked = Boolean(view.hideOff);
+    hideOff.checked = hidesOff(view);
     const hideOffLabel = control("label", { title: "Steps for another choice, or not needed for this change" });
     hideOffLabel.append(hideOff, " Hide steps that don't apply");
     const hideLabel = control("label");

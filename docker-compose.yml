@@ -29,7 +29,8 @@ services:
       # mount is the whole of its state: remove it and a restart comes up factory-fresh.
       - moonlight-data:/data
       # The machine's D-Bus, through which its avahi-daemon announces this instance over mDNS on
-      # the port below, so apps that browse for MoonLight and WLED devices find it.
+      # the port below, so apps that browse for MoonLight and WLED devices find it. The image runs
+      # as an ordinary user (nobody, uid 65534), which the bus lets announce and treats as unprivileged.
       - /run/dbus:/run/dbus:ro
 
     # The container has no browser to open, and an unknown argument is a hard error rather than

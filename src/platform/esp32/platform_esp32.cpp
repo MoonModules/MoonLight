@@ -1840,6 +1840,7 @@ static esp_err_t announce(const MdnsService& e) {
     if (eq) { *eq = '\0'; item.value = eq + 1; }
     const esp_err_t err = mdns_service_add(nullptr, e.type, e.proto, e.port, &item, eq ? 1 : 0);
     ESP_LOGI(NET_TAG, "mDNS %s.%s:%u %s add: %s", e.type, e.proto, static_cast<unsigned>(e.port), e.txt, esp_err_to_name(err));
+    if (err != ESP_OK) std::snprintf(mdnsError_, sizeof(mdnsError_), "%s %s", e.type, esp_err_to_name(err));   // the next tick starts mDNS again
     return err;
 }
 
@@ -1891,11 +1892,11 @@ bool mdnsInit(const char* deviceName) {
     }
 #endif
 
-    // Every service a module named, each afresh; announce logs a refused one, and the name answers all the same.
-    for (const auto& e : mdnsServices_.slots) if (e.port) announce(e);
-    ESP_LOGI(NET_TAG, "mDNS started: %s.local", deviceName);
+    // Every service a module named, each afresh; a refused one fails the call, so the next tick tries again.
     mdnsError_[0] = '\0';
-    return true;
+    for (const auto& e : mdnsServices_.slots) if (e.port) announce(e);
+    ESP_LOGI(NET_TAG, "mDNS started: %s.local %s", deviceName, mdnsError_);
+    return mdnsError_[0] == '\0';
 }
 
 const char* mdnsHostName(const char* deviceName) { return deviceName; }   // the hostname mdnsInit sets

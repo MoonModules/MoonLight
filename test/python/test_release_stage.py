@@ -7,7 +7,8 @@ import json
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "moondeck" / "ci"))
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "moondeck" / "ci"))
 import release_stage as rs  # noqa: E402
 
 REGISTRY = {"firmwares": [
@@ -185,3 +186,15 @@ def test_a_new_name_and_an_install_part_get_no_old_name_copy():
 
 def test_the_release_dockerfile_grants_the_program_net_raw_as_a_file_capability():
     assert "setcap cap_net_raw=ep" in rs.DOCKERFILE
+
+
+def test_the_release_image_carries_each_library_the_program_loads_at_runtime_as_the_dockerfile_does():
+    root = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+    for package, library in (("libpulse0", "libpulse.so.0"), ("libavahi-client3", "libavahi-client.so.3")):
+        assert package in root and package in rs.DOCKERFILE
+        assert f'echo "{library} => ' in rs.DOCKERFILE   # ldd cannot see a dlopen, so the sweep is told
+
+
+def test_both_container_recipes_run_the_program_as_nobody_owning_its_data():
+    for recipe in ((ROOT / "Dockerfile").read_text(encoding="utf-8"), rs.DOCKERFILE):
+        assert "USER 65534:65534" in recipe and "--chown=65534:65534 /data /data" in recipe

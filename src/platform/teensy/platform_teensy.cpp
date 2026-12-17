@@ -558,7 +558,7 @@ constexpr uint32_t kResolveTimeoutMs = 2000;   // bounded, as on the ESP32
 constexpr size_t kServices = 6;
 MdnsServices<kServices> g_services;
 
-// QNEthernet asks a function without arguments for a service's TXT, so each slot has its own, reading the slot's one `key=value` item.
+// QNEthernet asks an argumentless function for a service's TXT, so each slot has its own, reading the slot's one `key=value` item.
 template <size_t N> std::vector<std::string> slotTxt() {
     if (!g_services.slots[N].txt[0]) return {};
     return {g_services.slots[N].txt};
@@ -568,20 +568,23 @@ template <size_t... N> constexpr auto txtFuncs(std::index_sequence<N...>) {
 }
 constexpr auto kTxtFuncs = txtFuncs(std::make_index_sequence<kServices>{});
 
-bool announce(const MdnsService& e) {
+char g_mdnsError[40] = {};   // the service the responder refused, which the next tick announces again
+
+void announce(const MdnsService& e) {
     MDNS.removeService(e.type, e.proto, e.port);   // a fresh announcement when the port moved
-    return MDNS.addService(e.type, e.proto, e.port, kTxtFuncs[&e - g_services.slots]);
+    if (!MDNS.addService(e.type, e.proto, e.port, kTxtFuncs[&e - g_services.slots]))
+        std::snprintf(g_mdnsError, sizeof(g_mdnsError), "%s.%s refused", e.type, e.proto);
 }
 }  // namespace
 
 // Renames the responder when it already runs, so one path serves the first start and a rename.
-const char* mdnsError() { return ""; }   // the Teensy's responder reports no reason
+const char* mdnsError() { return g_mdnsError; }
 bool mdnsInit(const char* deviceName) {
     if (!deviceName || !deviceName[0] || !MDNS.begin(deviceName)) return false;
-    for (const auto& e : g_services.slots)
-        if (e.port && !announce(e)) std::printf("mDNS: %s.%s refused\n", e.type, e.proto);   // the name answers all the same
-    std::printf("mDNS: %s.local\n", deviceName);
-    return true;
+    g_mdnsError[0] = '\0';
+    for (const auto& e : g_services.slots) if (e.port) announce(e);
+    std::printf("mDNS: %s.local%s%s\n", deviceName, g_mdnsError[0] ? ", " : "", g_mdnsError);
+    return g_mdnsError[0] == '\0';
 }
 
 void mdnsAdvertise(const char* type, const char* proto, uint16_t port, const char* txt) {

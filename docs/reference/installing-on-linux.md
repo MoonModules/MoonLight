@@ -57,13 +57,14 @@ then `sudo systemctl daemon-reload` and `sudo systemctl restart moonlight`. `CAP
 |---|---|
 | **Config** | `/data/MoonLight/.config/` in the volume (`XDG_DATA_HOME=/data`) |
 | **Identity** | `/data/MoonLight/.config/identity`, written on the first run |
+| **User** | `nobody`, uid 65534, owner of `/data` |
 | **Logs** | standard output, so `docker logs` |
 | **mDNS** | the machine's avahi-daemon, through `/run/dbus` mounted read-only, as `docker-compose.yml` does |
 | **Updates** | the host's, by Watchtower or Podman's auto-update; the Devices map says so rather than offering an update |
 | **Output** | Art-Net UDP 6454, DDP 4048 (set by `ddp_port`), E1.31 5568, all outbound |
 | **Capabilities** | [ColorLight panel frames](hardware/panel-cards.md#62-linux-including-raspberry-pi): file capability `cap_net_raw=ep`, with `NET_RAW` in the bounding set |
 | **Audio input** | a PulseAudio server: [Set up audio input](../moonwalk.md#audio-input) |
-| **HDMI out** | `--device /dev/dri`, on a host with no desktop holding the screen |
+| **HDMI out** | `--device /dev/dri --group-add $(getent group video \| cut -d: -f3)`, the machine's `video` group by number, which the image lacks by name, on a host with no desktop holding the screen |
 
 **Several instances** run side by side: each container has its own ports and writes its own identity, so they are told apart on the network. CPU is the limit rather than memory, about one core each, since the host build renders as fast as it may; cap it with `cpus:` when running a fleet.
 

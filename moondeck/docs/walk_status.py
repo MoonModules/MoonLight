@@ -44,6 +44,11 @@ def tree_now(root: Path = ROOT) -> str:
         return _git("write-tree", env=env, root=root)
 
 
+def tree_index(root: Path = ROOT) -> str:
+    """The index as one git tree id: what the next commit holds, the staged part of the change."""
+    return _git("write-tree", root=root)
+
+
 @lru_cache(maxsize=256)
 def _glob(pattern: str) -> re.Pattern:
     """One path glob as a regex: `**` crosses folders, `*` and `?` stay inside one."""
@@ -72,9 +77,15 @@ def matches(path: str, globs: list) -> bool:
     return hit
 
 
+def _paths(command: str, *args, root: Path = ROOT) -> list:
+    """The paths a git listing names, read NUL-separated (`-z`), so a name with a space, a newline or a letter beyond ASCII comes through as it is."""
+    out = subprocess.run(["git", command, "-z", *args], cwd=root, capture_output=True, text=True, check=True).stdout
+    return [p for p in out.split("\0") if p]
+
+
 def changed_between(a: str, b: str, root: Path = ROOT) -> list:
     """The paths that differ between two trees."""
-    return _git("diff", "--name-only", a, b, root=root).splitlines() if a != b else []
+    return _paths("diff", "--name-only", a, b, root=root) if a != b else []
 
 
 SCOPES = ("all", "staged", "unstaged")
@@ -86,9 +97,9 @@ def touched(base: str | None = None, now: str | None = None, root: Path = ROOT, 
     the untracked files, `all` both."""
     since_base = _git("merge-base", base, "HEAD", root=root) if base else "HEAD"
     if scope == "staged":
-        return _git("diff", "--cached", "--name-only", since_base, root=root).splitlines()
+        return _paths("diff", "--cached", "--name-only", since_base, root=root)
     if scope == "unstaged":
-        return sorted({*_git("diff", "--name-only", root=root).splitlines(), *_git("ls-files", "--others", "--exclude-standard", root=root).splitlines()})
+        return sorted({*_paths("diff", "--name-only", root=root), *_paths("ls-files", "--others", "--exclude-standard", root=root)})
     return changed_between(_git("rev-parse", f"{since_base}^{{tree}}", root=root), now or tree_now(root), root)
 
 
