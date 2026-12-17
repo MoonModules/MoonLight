@@ -34,8 +34,9 @@ template <typename F> void onQueue(F& f) {
 }
 
 void registered(DNSServiceRef, DNSServiceFlags, DNSServiceErrorType err, const char* name, const char* regtype, const char*, void*) {
-    if (err == kDNSServiceErr_NoError) std::printf("mDNS: %s registered as %s\n", regtype, name);
-    else std::printf("mDNS: %s not registered, error %d\n", regtype, static_cast<int>(err));
+    if (err == kDNSServiceErr_NoError) { std::printf("mDNS: %s registered as %s\n", regtype, name); return; }
+    std::printf("mDNS: %s not registered, error %d\n", regtype, static_cast<int>(err));
+    registry_.refuse();
 }
 
 void stop(Service& s) {
@@ -59,6 +60,7 @@ void start(const std::string& regtype, Service& s) {
     if (err != kDNSServiceErr_NoError) {
         std::printf("mDNS: %s not registered, error %d\n", regtype.c_str(), static_cast<int>(err));
         s.ref = nullptr;
+        registry_.refuse();
         return;
     }
     DNSServiceSetDispatchQueue(s.ref, queue_);
@@ -67,7 +69,7 @@ void start(const std::string& regtype, Service& s) {
 bool begin(const char* deviceName) {
     auto f = [&] { registry_.begin(deviceName, start); };
     onQueue(f);
-    return true;
+    return !*registry_.refused.load();
 }
 
 void advertise(const char* type, const char* proto, uint16_t port, const char* txt) {
@@ -90,6 +92,8 @@ std::string localHostName_;
 
 const char* hostName() { return localHostName_.c_str(); }
 
+const char* error() { return registry_.refused.load(); }
+
 }  // namespace
 
 HostMdns systemMdns() {
@@ -99,7 +103,7 @@ HostMdns systemMdns() {
         if (CFStringGetCString(name, buf, sizeof(buf), kCFStringEncodingUTF8)) localHostName_ = buf;
         CFRelease(name);
     }
-    return {begin, advertise, withdraw, end, hostName};
+    return {begin, advertise, withdraw, end, hostName, error};
 }
 
 }  // namespace mm::platform

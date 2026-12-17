@@ -8,12 +8,12 @@ namespace mm::platform {
 
 /// The responder's calls, each null where the host lends none.
 struct HostMdns {
-    bool (*begin)(const char* deviceName) = nullptr;                          ///< announce every service under this name, again on a rename; false when the name cannot answer
+    bool (*begin)(const char* deviceName) = nullptr;                          ///< announce every service under this name, again on a rename; false when the name cannot answer or a service is refused
     void (*advertise)(const char* type, const char* proto, uint16_t port, const char* txt) = nullptr;   ///< announce a service, such as `_apple-midi._udp`, with its one TXT item `key=value`, empty for none
     void (*withdraw)(const char* type, const char* proto) = nullptr;          ///< withdraw one service
     void (*end)() = nullptr;                                                  ///< withdraw everything
     const char* (*hostName)() = nullptr;                                      ///< the host name the responder answers to, the label before `.local`
-    const char* (*error)() = nullptr;                                         ///< why the responder is silent, such as `avahi-daemon not running`, empty while it works
+    const char* (*error)() = nullptr;                                         ///< why the responder is silent, such as `avahi-daemon not running`, or what it refused; empty while it announces everything
 };
 
 /// Lend the platform a responder, before the firmware starts.

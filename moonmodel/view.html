@@ -111,7 +111,8 @@ let selected = OVERVIEW;
 const CHANGE = "change";
 let change = null, changeOpened = false, changeError = "", changeRequest = 0;   // the last read, why the newest failed, the newest's number
 const SCOPES = [["all", "All"], ["staged", "Staged"], ["unstaged", "Unstaged"]];   // git's areas: the index, the working tree, both
-let changeScope = localStorage.getItem("moonmodel.changeScope") || "all";
+let changeScope = "all";
+try { changeScope = localStorage.getItem("moonmodel.changeScope") || "all"; } catch { /* storage blocked: the default */ }
 const SERVED = /^https?:$/.test(location.protocol) && !G.site;
 function loadChange() {
   if (!SERVED) return;
@@ -437,7 +438,9 @@ function detail() {
   if (selected === OVERVIEW) metamodel();
   el.querySelector("#change-reload")?.addEventListener("click", ev => { ev.preventDefault(); loadChange(); });
   el.querySelectorAll("button[data-scope]").forEach(b => b.onclick = () => {
-    changeScope = b.dataset.scope; localStorage.setItem("moonmodel.changeScope", changeScope); loadChange(); detail(); });
+    changeScope = b.dataset.scope;
+    try { localStorage.setItem("moonmodel.changeScope", changeScope); } catch { /* kept for this visit only */ }
+    loadChange(); detail(); });
   el.querySelectorAll(".pill[data-id]").forEach(p => p.onclick = ev => { ev.preventDefault(); select(p.dataset.id); });
   el.querySelectorAll(".pill[data-kind]").forEach(p => p.onclick = () => showKind(p.dataset.kind));
   keyboard(el, ".pill[data-id], .pill[data-kind]");

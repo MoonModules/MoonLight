@@ -79,7 +79,8 @@ def matches(path: str, globs: list) -> bool:
 
 def _paths(command: str, *args, root: Path = ROOT) -> list:
     """The paths a git listing names, read NUL-separated (`-z`), so a name with a space, a newline or a letter beyond ASCII comes through as it is."""
-    out = subprocess.run(["git", command, "-z", *args], cwd=root, capture_output=True, text=True, check=True).stdout
+    # Decoded as UTF-8 whatever the locale, and a name that is no UTF-8 keeps its bytes (surrogateescape) rather than failing the listing.
+    out = subprocess.run(["git", command, "-z", *args], cwd=root, capture_output=True, encoding="utf-8", errors="surrogateescape", check=True).stdout
     return [p for p in out.split("\0") if p]
 
 
@@ -94,10 +95,10 @@ SCOPES = ("all", "staged", "unstaged")
 def touched(base: str | None = None, now: str | None = None, root: Path = ROOT, scope: str = "all") -> list:
     """The change: the paths the working tree changes against HEAD, a commit's, or with `base` against where the branch left it, a merge's.
     `scope` narrows it as git's own areas do: `staged` the index against that commit, `unstaged` the working tree against the index with
-    the untracked files, `all` both."""
+    the untracked files, `all` both. `now` is the tree compared with: the working tree's by default, the index's for `staged`."""
     since_base = _git("merge-base", base, "HEAD", root=root) if base else "HEAD"
     if scope == "staged":
-        return _paths("diff", "--cached", "--name-only", since_base, root=root)
+        return changed_between(_git("rev-parse", f"{since_base}^{{tree}}", root=root), now or tree_index(root), root)
     if scope == "unstaged":
         return sorted({*_paths("diff", "--name-only", root=root), *_paths("ls-files", "--others", "--exclude-standard", root=root)})
     return changed_between(_git("rev-parse", f"{since_base}^{{tree}}", root=root), now or tree_now(root), root)

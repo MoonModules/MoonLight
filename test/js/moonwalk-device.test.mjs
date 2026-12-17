@@ -3,7 +3,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { doneOnDevice, nextOf, choicesOf, applies, hidesOff, stepHolds, targetOf, advance, commandOf, took, conditionText } from "../../docs/assets/moonwalk.js";
+import { doneOnDevice, nextOf, choicesOf, applies, hidesOff, offSteps, stepHolds, targetOf, advance, commandOf, took, conditionText } from "../../docs/assets/moonwalk.js";
 
 const model = {
     stages: [{ id: "install", processes: ["install"] }, { id: "light", processes: ["grid", "effect", "status-only"] }],
@@ -181,4 +181,11 @@ test("steps that don't apply start hidden, and a reader who shows them keeps tha
     assert.equal(hidesOff({}), true);
     assert.equal(hidesOff({ hideOff: false }), false);
     assert.equal(hidesOff({ hideOff: true }), true);
+});
+
+test("a step for another option, or one this change does not need, does not apply, whichever panel shows it", () => {
+    const p = { inputs: { properties: { system: { enum: ["mac", "linux"] } } },
+                steps: [{ id: "all" }, { id: "mac", given: [{ input: "system", equals: "mac" }] }, { id: "js", run: { script: "js" } }] };
+    const host = { choices: { system: "linux" }, steps: { p: [{ process: "p", id: "js", triggered: false }] } };
+    assert.deepEqual(offSteps(p, "p", host), [false, true, true]);
 });

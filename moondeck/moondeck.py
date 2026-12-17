@@ -254,8 +254,8 @@ def change(base: str | None = None, scope: str = "all") -> dict:
         return {"error": f"scope is one of {', '.join(walk_status.SCOPES)}"}
     graph = model_graph()
     try:
-        files = walk_status.touched(base, scope=scope)
         now = walk_status.tree_index() if scope == "staged" else None   # the staged part is the index's: a pass holds against what the commit takes
+        files = walk_status.touched(base, now=now, scope=scope)   # read from that one tree, so the paths and the passes judged against them are one snapshot
     except subprocess.CalledProcessError as e:
         return {"error": f"git: {e.stderr.strip() or e}"}   # a base git does not know
     g = gates(base, change=files, now=now)

@@ -277,7 +277,7 @@ bool wifiSetTxPower(int8_t quarterDbm);
 int8_t testLastTxPower();
 #endif
 
-/// Start mDNS under this name with the services mdnsAdvertise holds; a second call renames. It fails while the name cannot answer or a service is refused; the next tick tries again. The services are the modules' to name, the platform registers them.
+/// Start mDNS under this name with the services mdnsAdvertise holds; a second call renames. It fails while the name cannot answer or a service is refused, and NetworkModule tries again with backoff. The modules name the services.
 bool mdnsInit(const char* deviceName);
 /// Why mDNS is not announcing everything: the step and its error such as `init ESP_ERR_NO_MEM`, a refused service, or a silent responder; empty while all of it answers.
 const char* mdnsError();

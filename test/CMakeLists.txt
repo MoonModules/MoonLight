@@ -132,6 +132,7 @@ add_executable(mm_tests
     unit/core/unit_IpSettings.cpp
     unit/core/unit_NetworkModule.cpp
     unit/core/unit_NetworkModule_ethernet.cpp
+    unit/core/unit_NetworkModule_mdns.cpp
     unit/core/unit_WiFiModule.cpp
     unit/core/unit_AccessPointModule.cpp
     unit/core/unit_Sort.cpp

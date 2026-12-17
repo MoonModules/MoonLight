@@ -2,8 +2,6 @@ package org.moonmodules.moonlight
 
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
-import android.os.Handler
-import android.os.Looper
 import android.util.Log
 
 /**
@@ -19,13 +17,13 @@ object Mdns {
     private data class Service(val port: Int, val txt: String)   // txt: one `key=value` item, empty for none
     private val services = mutableMapOf<String, Service>()
     private val listeners = mutableMapOf<String, NsdManager.RegistrationListener>()
-    private val retries = Handler(Looper.getMainLooper())
-    private const val TRIES = 5   // a registration that fails tries again after 2, 4, 6 and 8 s, then stays withdrawn with its warning
+    @Volatile private var refused = ""   // what NsdManager refused since the last begin; NetworkModule reads it and starts mDNS again with backoff
 
     /** Announce the device's services under [deviceName]; a rename registers every service again under the new one. */
     @JvmStatic @Synchronized fun begin(deviceName: String) {
         name = deviceName
         begun = true
+        refused = ""
         for ((type, service) in services.toMap()) register(type, service)
     }
 
@@ -40,14 +38,17 @@ object Mdns {
         unregister("$type.$proto")
     }
 
+    /** What NsdManager refused since the last [begin], empty while it announces everything: the platform's mDNS error. */
+    @JvmStatic fun error(): String = refused
+
     /** Withdraw every service from the network, remembering them, so the next [begin] announces them again, as a board does. */
     @JvmStatic @Synchronized fun end() {
         begun = false
         for (type in listeners.keys.toList()) unregister(type)
     }
 
-    // Registration answers through the listener, after registerService returned, so a failure tries again from there.
-    private fun register(type: String, service: Service, attempt: Int = 1) {
+    // Registration answers through the listener, after registerService returned, so a failure is reported from there.
+    private fun register(type: String, service: Service) {
         unregister(type)
         val info = NsdServiceInfo().apply {
             serviceName = name; serviceType = type; port = service.port
@@ -56,9 +57,8 @@ object Mdns {
         val listener = object : NsdManager.RegistrationListener {
             override fun onServiceRegistered(info: NsdServiceInfo) {}
             override fun onRegistrationFailed(info: NsdServiceInfo, error: Int) {
-                Log.w("MoonLight", "mdns: $type not registered, error $error, attempt $attempt of $TRIES")
-                val failed = this
-                if (attempt < TRIES) retries.postDelayed({ retry(type, failed, attempt + 1) }, 2000L * attempt)
+                Log.w("MoonLight", "mdns: $type not registered, error $error")
+                refused = "NsdManager refused $type (error $error)"
             }
             override fun onServiceUnregistered(info: NsdServiceInfo) {}
             override fun onUnregistrationFailed(info: NsdServiceInfo, error: Int) {}
@@ -67,14 +67,7 @@ object Mdns {
         nsd.registerService(info, NsdManager.PROTOCOL_DNS_SD, listener)
     }
 
-    /** Register [type] again, unless a withdraw, an end or a newer registration replaced [failed] since; static like them, so it takes their lock. */
-    @JvmStatic @Synchronized private fun retry(type: String, failed: NsdManager.RegistrationListener, attempt: Int) {
-        if (listeners[type] !== failed) return
-        listeners.remove(type)   // a failed registration holds nothing to unregister
-        services[type]?.let { register(type, it, attempt) }
-    }
-
     private fun unregister(type: String) {
-        listeners.remove(type)?.let { runCatching { nsd.unregisterService(it) } }
+        listeners.remove(type)?.let { runCatching { nsd.unregisterService(it) } }   // a refused registration holds nothing, which unregisterService throws on
     }
 }

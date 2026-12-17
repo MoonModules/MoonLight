@@ -97,6 +97,7 @@ std::string host_;                             // the host name the daemon answe
 char hostBuf_[64] = {};
 std::map<std::string, Service> services_;      // by `_type._proto`
 std::atomic<const char*> error_{""};           // why the responder is silent, a literal the Network card shows
+std::atomic<const char*> refused_{""};         // what the daemon refused since the last publish, which NetworkModule retries
 
 // The calls from the module threads take the poll's lock; the callbacks already hold it.
 struct Locked {
@@ -119,7 +120,10 @@ bool addServices() {
         int err = av.groupAddService(group_, kIfUnspec, kProtoUnspec, 0, name_.c_str(), regtype.c_str(), nullptr, nullptr, s.port,
                                      s.txt.empty() ? nullptr : s.txt.c_str(), nullptr);
         if (err == kErrCollision) return false;
-        if (err < 0) std::printf("mDNS: %s not added, %s\n", regtype.c_str(), av.strerror(err));
+        if (err < 0) {
+            std::printf("mDNS: %s not added, %s\n", regtype.c_str(), av.strerror(err));
+            refused_ = "Avahi refused a service";
+        }
     }
     return true;
 }
@@ -127,16 +131,24 @@ bool addServices() {
 // Put every service in the group afresh and commit it; with the lock held.
 void publish() {
     if (!client_ || !running_ || !begun_) return;
+    refused_ = "";
     if (group_) av.groupReset(group_);
     else group_ = av.groupNew(client_, groupChanged, nullptr);
-    if (!group_) { std::printf("mDNS: no entry group, %s\n", av.strerror(av.clientErrno(client_))); return; }
+    if (!group_) {
+        std::printf("mDNS: no entry group, %s\n", av.strerror(av.clientErrno(client_)));
+        refused_ = "Avahi gave no entry group";
+        return;
+    }
     if (!addServices()) { rename(); publish(); return; }
-    if (!av.groupIsEmpty(group_)) av.groupCommit(group_);
+    if (!av.groupIsEmpty(group_) && av.groupCommit(group_) < 0) refused_ = "Avahi refused the services";
 }
 
 void groupChanged(AvahiEntryGroup*, int state, void*) {
     if (state == kGroupCollision) { rename(); publish(); }
-    else if (state == kGroupFailure) std::printf("mDNS: the services failed, %s\n", av.strerror(av.clientErrno(client_)));
+    else if (state == kGroupFailure) {
+        std::printf("mDNS: the services failed, %s\n", av.strerror(av.clientErrno(client_)));
+        refused_ = "Avahi refused the services";
+    }
 }
 
 void clientChanged(AvahiClient* c, int state, void*);
@@ -182,13 +194,19 @@ void clientChanged(AvahiClient* c, int state, void*) {
     }
 }
 
+// Why the responder is silent, else what the daemon refused; empty while it announces everything.
+const char* error() {
+    const char* silent = error_.load();
+    return *silent ? silent : refused_.load();
+}
+
 bool begin(const char* deviceName) {
     if (!poll_) return false;
     Locked lock;
     name_ = deviceName;   // a rename announces under the new name
     begun_ = true;
     publish();
-    return *error_.load() == '\0';
+    return *error() == '\0';
 }
 
 void advertise(const char* type, const char* proto, uint16_t port, const char* txt) {
@@ -218,8 +236,6 @@ const char* hostName() {
     std::snprintf(hostBuf_, sizeof(hostBuf_), "%s", host_.c_str());
     return hostBuf_;
 }
-
-const char* error() { return error_.load(); }
 
 // Open the library and start the client on its poll thread, once.
 void start() {

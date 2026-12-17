@@ -339,12 +339,9 @@ def execute(run: list, budget: JobBudget, logdir: Path, history: list[dict] = ()
     pending = sorted(run, key=lambda g: -prio[g["id"]])   # stable: the process's order among equals
     done, running, cond = [], {}, threading.Condition()
 
-    def finish(g):   # under `cond`, so `on_done` runs for one gate at a time; a write it fails costs that gate's cache entry, not the run
+    def finish(g):   # under `cond`, so `on_done` runs for one gate at a time
         done.append(g)
-        try:
-            on_done(g)
-        except OSError as e:
-            print(f"{g['id']}: its result was not cached ({e})", flush=True)
+        cached(on_done, g)
 
     def work(g, n):
         try:
@@ -471,6 +468,14 @@ def proposals(record: dict, history: list[dict]) -> list[str]:
     return out
 
 
+def cached(save, g: dict) -> None:
+    """Record a gate's result through `save`; a write that fails costs that gate's cache entry, not the run."""
+    try:
+        save(g)
+    except OSError as e:
+        print(f"{g['id']}: its result was not cached ({e})", flush=True)
+
+
 def save_result(g: dict, base: str) -> None:
     """Cache a gate that passed, or drop the entry of one that did not, in the cache file at once."""
     path = RECORDS / "cache.json"
@@ -547,7 +552,7 @@ def main() -> int:
         print(f"Budget: {budget.tokens} jobs, niced.", flush=True)
         made = generate(args.process, base, budget, logdir, only)   # before the selection, which hashes the generated file's diff
         for g in made:
-            save_result(g, base)
+            cached(lambda g: save_result(g, base), g)
         run, skipped, judgment = select(args.process, base, not args.no_cache, only)
         announce(args.process, base, run, skipped, judgment)
         done = made + execute(run, budget, logdir, past, generated=made, on_done=lambda g: save_result(g, base))

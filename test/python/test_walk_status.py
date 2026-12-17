@@ -3,6 +3,7 @@
 Each test builds a small git repository of its own, so the trees and the change are the test's. Run: `uv run moondeck/test/test_tooling.py --python`.
 """
 
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -258,3 +259,23 @@ def test_a_path_beyond_ascii_reaches_every_scope_as_it_is_named(tmp_path):
     git(repo, "add", "docs/café.md")
     assert walk_status.touched(root=repo, scope="staged") == ["docs/café.md"]
     assert by_id(status(MODEL, {}, root=repo, change=["docs/café.md"]))["docs"]["triggered"]
+
+
+def test_the_staged_scope_reads_the_one_index_tree_it_is_given(tmp_path):
+    repo = repo_with(tmp_path)
+    (repo / "docs/a.md").write_text("a")
+    git(repo, "add", "docs/a.md")
+    snapshot = walk_status.tree_index(repo)
+    (repo / "docs/c.md").write_text("c")
+    git(repo, "add", "docs/c.md")   # staged after the snapshot the passes are judged against
+    assert walk_status.touched(root=repo, now=snapshot, scope="staged") == ["docs/a.md"]
+    assert walk_status.touched(root=repo, scope="staged") == ["docs/a.md", "docs/c.md"]
+
+
+def test_a_path_beyond_ascii_is_listed_under_any_locale(tmp_path):
+    repo = repo_with(tmp_path)
+    (repo / "docs/め.md").write_text("m")
+    probe = "import sys; sys.path.insert(0, sys.argv[1]); import walk_status; from pathlib import Path; print(walk_status.touched(root=Path(sys.argv[2]), scope='unstaged') == ['docs/め.md'])"
+    env = {**os.environ, "LC_ALL": "C", "LANG": "C", "PYTHONUTF8": "0", "PYTHONIOENCODING": "utf-8"}
+    out = subprocess.run([sys.executable, "-c", probe, str(Path(walk_status.__file__).parent), str(repo)], env=env, capture_output=True, text=True, encoding="utf-8")
+    assert out.stdout.strip() == "True", out.stderr

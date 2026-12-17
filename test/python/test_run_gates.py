@@ -419,6 +419,23 @@ def test_the_cache_file_is_replaced_whole_so_a_stop_mid_write_keeps_the_last_one
     assert json.loads((tmp_path / "cache.json").read_text()) == {"p/js": "3:"} and not list(tmp_path.glob("*.tmp"))
 
 
+def test_a_generated_result_that_cannot_be_cached_still_lets_every_gate_run(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(sys, "argv", ["run_gates.py"])
+    monkeypatch.setattr(run_gates, "RECORDS", tmp_path)
+    monkeypatch.setattr(run_gates, "generate", lambda *a: [{"id": "p/help", "result": "PASS"}])
+    def full(g, base):
+        raise OSError("disk full")
+    monkeypatch.setattr(run_gates, "save_result", full)
+    ran = []
+    monkeypatch.setattr(run_gates, "select", lambda *a: ([{"id": "p/docs"}], [], []))
+    monkeypatch.setattr(run_gates, "announce", lambda *a: None)
+    monkeypatch.setattr(run_gates, "execute", lambda run, *a, **k: ran.extend(run) or [{"id": "p/docs", "result": "PASS"}])
+    monkeypatch.setattr(run_gates, "proposals", lambda *a: [])
+    assert run_gates.main() == 0
+    assert [g["id"] for g in ran] == ["p/docs"]
+    assert "p/help: its result was not cached (disk full)" in capsys.readouterr().out
+
+
 def test_the_list_names_the_judgment_gates_for_the_reader(monkeypatch, capsys):
     monkeypatch.setattr(sys, "argv", ["run_gates.py", "--list", "--process", "pre-merge"])
     monkeypatch.setattr(run_gates, "merge_base", lambda: "HEAD")   # whatever refs the clone running the test holds

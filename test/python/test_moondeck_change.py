@@ -14,7 +14,7 @@ def test_an_unknown_scope_is_refused_by_name_with_the_scopes_it_takes():
 
 def test_before_the_model_is_built_the_change_still_lists_its_files_and_gates_and_says_it_is_unbuilt(monkeypatch):
     monkeypatch.setattr(moondeck, "model_graph", lambda: None)
-    monkeypatch.setattr(walk_status, "touched", lambda base, scope="all": ["src/platform/host/host_mdns.h"])
+    monkeypatch.setattr(walk_status, "touched", lambda base, now=None, scope="all": ["src/platform/host/host_mdns.h"])
     monkeypatch.setattr(walk_status, "tree_index", lambda: "index-tree")
     judged = []
 

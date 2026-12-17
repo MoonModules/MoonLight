@@ -371,3 +371,18 @@ const reply = (i, j) => answers[i]({{ json: () => j }});
 """, encoding="utf-8")
     out = subprocess.run([node, str(script)], capture_output=True, text=True, check=True).stdout
     assert json.loads(out) == ["staged", "staged", "git: bad base"]
+
+
+def test_a_blocked_browser_storage_leaves_the_change_on_its_default_scope(tmp_path):
+    """A browser that refuses storage throws on every read: the page still starts, on All."""
+    import re
+    import subprocess
+    node, page = _node_and_view()
+    block = re.search(r"^let change = null.*?^function loadChange\(\) \{.*?^\}$", page, re.S | re.M).group(0)
+    script = tmp_path / "scope.js"
+    script.write_text(f"""const G = {{}}, location = {{ protocol: "http:" }};
+const localStorage = {{ getItem: () => {{ throw new Error("SecurityError"); }}, setItem: () => {{ throw new Error("QuotaExceededError"); }} }};
+{block}
+console.log(changeScope);
+""", encoding="utf-8")
+    assert subprocess.run([node, str(script)], capture_output=True, text=True, check=True).stdout.strip() == "all"

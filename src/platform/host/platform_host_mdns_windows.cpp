@@ -59,7 +59,10 @@ void WINAPI completed(DWORD status, PVOID context, PDNS_SERVICE_INSTANCE instanc
     const wchar_t* registered = instance && instance->pszInstanceName ? instance->pszInstanceName : L"?";   // the name Windows settled on, which a clash changes
     if (!reg->withdrawn) reg->confirmed = true;
     if (status == ERROR_CANCELLED) std::printf("mDNS: %s registration canceled\n", reg->regtype.c_str());
-    else if (status != ERROR_SUCCESS) std::printf("mDNS: %s %s failed, error %lu\n", reg->regtype.c_str(), reg->withdrawn ? "withdrawal" : "registration", status);
+    else if (status != ERROR_SUCCESS) {
+        std::printf("mDNS: %s %s failed, error %lu\n", reg->regtype.c_str(), reg->withdrawn ? "withdrawal" : "registration", status);
+        if (!reg->withdrawn) registry_.refuse();
+    }
     else if (!reg->withdrawn) std::printf("mDNS: %s registered as %ls\n", reg->regtype.c_str(), registered);
     if (instance) DnsServiceFreeInstance(instance);
     drop(reg);
@@ -100,6 +103,7 @@ void start(const std::string& regtype, Service& s) {
         std::printf("mDNS: %s registration refused, error %lu\n", regtype.c_str(), status);
         reg->refs = 1;   // the service's alone, as no completion comes
         drop(reg);
+        registry_.refuse();
         return;
     }
     s.live = reg;
@@ -108,7 +112,7 @@ void start(const std::string& regtype, Service& s) {
 bool begin(const char* deviceName) {
     std::lock_guard lock(mutex_);
     registry_.begin(deviceName, start);
-    return true;   // Windows answers its own host name; a refused service is logged
+    return !*registry_.refused.load();   // Windows answers its own host name, so only a refused service fails
 }
 
 void advertise(const char* type, const char* proto, uint16_t port, const char* txt) {
@@ -128,12 +132,14 @@ void end() {
 
 const char* hostName() { return hostBuf_; }
 
+const char* error() { return registry_.refused.load(); }
+
 }  // namespace
 
 HostMdns systemMdns() {
     DWORD size = sizeof(hostBuf_);
     if (!GetComputerNameExA(ComputerNameDnsHostname, hostBuf_, &size)) hostBuf_[0] = '\0';
-    return {begin, advertise, withdraw, end, hostName};
+    return {begin, advertise, withdraw, end, hostName, error};
 }
 
 }  // namespace mm::platform

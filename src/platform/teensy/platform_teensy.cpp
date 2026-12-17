@@ -568,7 +568,7 @@ template <size_t... N> constexpr auto txtFuncs(std::index_sequence<N...>) {
 }
 constexpr auto kTxtFuncs = txtFuncs(std::make_index_sequence<kServices>{});
 
-char g_mdnsError[40] = {};   // the service the responder refused, which the next tick announces again
+char g_mdnsError[40] = {};   // why the name does not answer or which service the responder refused, which NetworkModule retries
 
 void announce(const MdnsService& e) {
     MDNS.removeService(e.type, e.proto, e.port);   // a fresh announcement when the port moved
@@ -580,7 +580,11 @@ void announce(const MdnsService& e) {
 // Renames the responder when it already runs, so one path serves the first start and a rename.
 const char* mdnsError() { return g_mdnsError; }
 bool mdnsInit(const char* deviceName) {
-    if (!deviceName || !deviceName[0] || !MDNS.begin(deviceName)) return false;
+    if (!deviceName || !deviceName[0]) return false;
+    if (!MDNS.begin(deviceName)) {
+        std::snprintf(g_mdnsError, sizeof(g_mdnsError), "begin refused");
+        return false;
+    }
     g_mdnsError[0] = '\0';
     for (const auto& e : g_services.slots) if (e.port) announce(e);
     std::printf("mDNS: %s.local%s%s\n", deviceName, g_mdnsError[0] ? ", " : "", g_mdnsError);
