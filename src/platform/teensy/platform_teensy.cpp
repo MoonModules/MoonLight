@@ -1,6 +1,7 @@
 /// The platform seam on PJRC's Teensy 4 core: one core, no RTOS, settings in LittleFS on program flash, Ethernet through the on-board PHY or a W5500.
 
 #include "platform/platform.h"
+#include "platform/MdnsServices.h"   // the table of announced services, shared with the ESP32
 
 #include <Arduino.h>
 #include <CrashReport.h>
@@ -11,12 +12,14 @@
 #include <lwip/opt.h>
 
 #include <algorithm>
+#include <array>
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <malloc.h>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <smalloc_i.h>   // PJRC's smalloc, with its block header, which the pool's accounting reads
@@ -545,36 +548,29 @@ bool netHolds(const uint8_t ip[4]) {
 
 void setHostname(const char* name) { if (name) Ethernet.setHostname(name); }
 
-// --- mDNS: QNEthernet's responder, with the records the ESP32 announces ---------------------------
+// --- mDNS: QNEthernet's responder, registering the services the modules name -----------------------
 
 namespace {
 using qindesign::network::DNSClient;
 using qindesign::network::MDNS;
 
-constexpr uint16_t kHttpPort = 80;
 constexpr uint32_t kResolveTimeoutMs = 2000;   // bounded, as on the ESP32
-struct ExtraService { char type[16]; char proto[8]; uint16_t port; };
-ExtraService g_extraServices[4] = {};
+constexpr size_t kServices = 6;
+MdnsServices<kServices> g_services;
 
-// `mm=1` tells a browsing MoonLight peer this is one of its own without an HTTP probe.
-std::vector<std::string> httpTxt() { return {"mm=1"}; }
-
-// The WLED apps key a device on `mac=`, lowercase hex without separators, and drop a record without it.
-std::vector<std::string> wledTxt() {
-    uint8_t m[6];
-    getMacAddress(m);
-    char buf[17];
-    std::snprintf(buf, sizeof(buf), "mac=%02x%02x%02x%02x%02x%02x", m[0], m[1], m[2], m[3], m[4], m[5]);
-    return {buf};
+// QNEthernet asks a function without arguments for a service's TXT, so each slot has its own, reading the slot's one `key=value` item.
+template <size_t N> std::vector<std::string> slotTxt() {
+    if (!g_services.slots[N].txt[0]) return {};
+    return {g_services.slots[N].txt};
 }
-
-bool sameService(const ExtraService& e, const char* type, const char* proto) {
-    return e.port && std::strcmp(e.type, type) == 0 && std::strcmp(e.proto, proto) == 0;
+template <size_t... N> constexpr auto txtFuncs(std::index_sequence<N...>) {
+    return std::array<std::vector<std::string> (*)(), sizeof...(N)>{slotTxt<N>...};
 }
+constexpr auto kTxtFuncs = txtFuncs(std::make_index_sequence<kServices>{});
 
-void announceExtra(const ExtraService& e) {
+bool announce(const MdnsService& e) {
     MDNS.removeService(e.type, e.proto, e.port);   // a fresh announcement when the port moved
-    MDNS.addService(e.type, e.proto, e.port);
+    return MDNS.addService(e.type, e.proto, e.port, kTxtFuncs[&e - g_services.slots]);
 }
 }  // namespace
 
@@ -582,42 +578,32 @@ void announceExtra(const ExtraService& e) {
 const char* mdnsError() { return ""; }   // the Teensy's responder reports no reason
 bool mdnsInit(const char* deviceName) {
     if (!deviceName || !deviceName[0] || !MDNS.begin(deviceName)) return false;
-    MDNS.removeService(deviceName, "_http", "_tcp", kHttpPort);
-    MDNS.removeService(deviceName, "_wled", "_tcp", kHttpPort);
-    const bool ok = MDNS.addService(deviceName, "_http", "_tcp", kHttpPort, httpTxt);
-    MDNS.addService(deviceName, "_wled", "_tcp", kHttpPort, wledTxt);
-    for (const auto& e : g_extraServices) if (e.port) announceExtra(e);
-    std::printf("mDNS: %s.local%s\n", deviceName, ok ? "" : " (the _http._tcp record failed)");
-    return ok;
+    for (const auto& e : g_services.slots)
+        if (e.port && !announce(e)) std::printf("mDNS: %s.%s refused\n", e.type, e.proto);   // the name answers all the same
+    std::printf("mDNS: %s.local\n", deviceName);
+    return true;
 }
 
-void mdnsAdvertise(const char* type, const char* proto, uint16_t port) {
-    ExtraService* slot = nullptr;
-    for (auto& e : g_extraServices) {
-        if (sameService(e, type, proto)) { slot = &e; break; }
-        if (!e.port && !slot) slot = &e;
-    }
-    if (!slot) return;   // the table is full: the service stays unannounced
-    if (slot->port && MDNS.hostname()[0]) MDNS.removeService(slot->type, slot->proto, slot->port);
-    std::snprintf(slot->type, sizeof(slot->type), "%s", type);
-    std::snprintf(slot->proto, sizeof(slot->proto), "%s", proto);
-    slot->port = port;
-    if (MDNS.hostname()[0]) announceExtra(*slot);
+void mdnsAdvertise(const char* type, const char* proto, uint16_t port, const char* txt) {
+    const MdnsService* old = g_services.find(type, proto);
+    if (old && MDNS.hostname()[0]) MDNS.removeService(old->type, old->proto, old->port);
+    MdnsService* slot = g_services.put(type, proto, port, txt);
+    if (slot && MDNS.hostname()[0]) announce(*slot);
 }
 
 void mdnsWithdraw(const char* type, const char* proto) {
-    for (auto& e : g_extraServices) {
-        if (!sameService(e, type, proto)) continue;
-        if (MDNS.hostname()[0]) MDNS.removeService(e.type, e.proto, e.port);
-        e = ExtraService{};
-    }
+    MdnsService* e = g_services.find(type, proto);
+    if (!e) return;
+    if (MDNS.hostname()[0]) MDNS.removeService(e->type, e->proto, e->port);
+    *e = MdnsService{};
 }
 
 uint16_t mdnsAdvertisedPort(const char* type, const char* proto) {
-    for (const auto& e : g_extraServices)
-        if (sameService(e, type, proto)) return e.port;
-    return 0;
+    const MdnsService* e = g_services.find(type, proto);
+    return e ? e->port : 0;
 }
+
+const char* mdnsHostName(const char* deviceName) { return deviceName; }   // the name MDNS.begin takes
 
 // The responder restarts cheaply here, so stopping and shutting down are one call.
 void mdnsStop() { MDNS.end(); }

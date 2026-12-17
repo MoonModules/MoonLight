@@ -85,8 +85,7 @@ void HttpServerModule::release() {
         if (previewClients_[i].valid() && clientSink_) clientSink_->onClientGone(i);
         previewClients_[i].close();
     }
-    server_.close();
-    boundPort_ = 0;
+    closeListener();
     if (instance_ == this) {
         MoonModule::setSchemaChangedHook(nullptr);
         MoonModule::setValuesChangedHook(nullptr);
@@ -95,11 +94,30 @@ void HttpServerModule::release() {
     MoonModule::release();   // chain: uniform override-and-chain (no buffers or children, but the convention holds)
 }
 
+// What this server serves, announced over mDNS on its bound port: `_http._tcp` with `mm=1` for a browsing MoonLight, `_wled._tcp` with `mac=` in twelve lowercase hex digits, the key the WLED apps require.
+void HttpServerModule::announceServices() const {
+    platform::mdnsAdvertise("_http", "_tcp", boundPort_, "mm=1");
+    uint8_t m[6];
+    platform::getMacAddress(m);
+    char mac[17];
+    std::snprintf(mac, sizeof(mac), "mac=%02x%02x%02x%02x%02x%02x", m[0], m[1], m[2], m[3], m[4], m[5]);
+    platform::mdnsAdvertise("_wled", "_tcp", boundPort_, mac);
+}
+
+void HttpServerModule::closeListener() {
+    server_.close();
+    if (!boundPort_) return;
+    platform::mdnsWithdraw("_http", "_tcp");
+    platform::mdnsWithdraw("_wled", "_tcp");
+    boundPort_ = 0;
+}
+
 void HttpServerModule::ensureListener() {
     if (boundPort_ && boundPort_ == port) return;
-    if (boundPort_) { server_.close(); boundPort_ = 0; }   // the control moved: the new port opens now
+    if (boundPort_) closeListener();   // the control moved: the new port opens now
     if (port && server_.open(port)) {
         boundPort_ = port;
+        announceServices();
         if (failedPort_) std::printf("HTTP server listening on port %u\n", port);
         failedPort_ = 0;
         return;
@@ -2615,7 +2633,7 @@ HttpServerModule::Refill HttpServerModule::refill(Send& s) {
     return Refill::End;
 }
 
-void HttpServerModule::drainSend(Send& s, platform::TcpConnection& conn, const void* who, size_t budget, uint32_t tickStart) {
+void HttpServerModule::drainSend(Send& s, platform::TcpConnection& conn, const void* who, size_t budget, uint32_t tickStart, uint32_t stallMs) {
     if (!s.busy) return;
     if (!conn.valid()) { endSendSlot(s); return; }
     const uint32_t now = platform::millis();
@@ -2655,7 +2673,7 @@ void HttpServerModule::drainSend(Send& s, platform::TcpConnection& conn, const v
         sent(who, now);
     }
     // A liveness guard, not a size or time cap on the answer: only a peer that stopped reading trips it.
-    if (now - s.lastActivityMs > kTransferStallMs) { endSendSlot(s); conn.close(); }
+    if (now - s.lastActivityMs > stallMs) { endSendSlot(s); conn.close(); }
 }
 
 void HttpServerModule::drainSends() {
@@ -2668,7 +2686,7 @@ void HttpServerModule::drainSends() {
             for (int i = 0; i < kMaxPreviewClients; i++) {
                 const bool was = previewClients_[i].valid();
                 // The frame is one send to the lease, shared by every preview client.
-                drainSend(previewSends_[i], previewClients_[i], &previewFrame_, chunk, start);
+                drainSend(previewSends_[i], previewClients_[i], &previewFrame_, chunk, start, kPreviewStallMs);
                 // Every close notifies the producer, or the dead slot's standing request steers on.
                 if (was && !previewClients_[i].valid() && clientSink_) clientSink_->onClientGone(i);
             }
@@ -2683,10 +2701,10 @@ void HttpServerModule::drainSends() {
     for (int k = 0; k < kTurns; k++) {
         const int i = (sendTurn_ + k) % kTurns;
         if (i < kMaxWsClients) {
-            drainSend(controlSends_[i], wsClients_[i], &controlSends_[i], chunk, start);
+            drainSend(controlSends_[i], wsClients_[i], &controlSends_[i], chunk, start, kTransferStallMs);
         } else {
             Send& a = sends_[i - kMaxWsClients];
-            drainSend(a, a.conn, &a, chunk, start);
+            drainSend(a, a.conn, &a, chunk, start, kTransferStallMs);
         }
     }
     sendTurn_ = (sendTurn_ + 1) % kTurns;

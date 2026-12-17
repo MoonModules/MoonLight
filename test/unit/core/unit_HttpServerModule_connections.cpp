@@ -10,7 +10,8 @@
 #include "platform/platform_clock.h"   // delayMs, setTestNowMs
 #include "platform/platform_heap.h"   // setTestFreeSendHeap
 #include "platform/platform_fs.h"   // setUiFolder
-#include "platform/platform_net.h"   // TcpConnection, setTestBindFails
+#include "platform/platform_net.h"   // TcpConnection, setTestBindFails, mdnsAdvertisedPort, mdnsAdvertisedTxt
+#include "platform/platform_system.h"   // getMacAddress
 #include "ui/ui_embedded.h"
 
 #include <cstdio>
@@ -414,6 +415,33 @@ TEST_CASE("HttpServer: a refused port is tried again each second, and a changed 
     http.tick1s();
     CHECK(mm::HttpServerModule::servedPort() == kTestPort + 8);
     http.release();
+}
+
+// The WLED apps, Home Assistant and MoonLightning find a computer serving on 8080 as they find a board: the server announces what it serves, on the port it serves it.
+TEST_CASE("HttpServer: it announces _http with mm=1 and _wled with its MAC on the port it serves, moves them with the port and withdraws them when it closes") {
+    struct Restore { ~Restore() { mm::platform::setTestBindFails(false); } } restore;
+    mm::HttpServerModule http;
+    http.port = kTestPort + 9;
+    mm::platform::setTestBindFails(true);
+    http.setup();
+    CHECK(mm::platform::mdnsAdvertisedPort("_http", "_tcp") == 0);   // a refused port leaves both services unannounced
+    mm::platform::setTestBindFails(false);
+    http.tick1s();
+    CHECK(mm::platform::mdnsAdvertisedPort("_http", "_tcp") == kTestPort + 9);
+    CHECK(std::string(mm::platform::mdnsAdvertisedTxt("_http", "_tcp")) == "mm=1");
+    CHECK(mm::platform::mdnsAdvertisedPort("_wled", "_tcp") == kTestPort + 9);
+    uint8_t m[6];
+    mm::platform::getMacAddress(m);
+    char mac[17];   // the MAC as WLED writes it: twelve lowercase hex digits after `mac=`
+    std::snprintf(mac, sizeof(mac), "mac=%02x%02x%02x%02x%02x%02x", m[0], m[1], m[2], m[3], m[4], m[5]);
+    CHECK(std::string(mm::platform::mdnsAdvertisedTxt("_wled", "_tcp")) == mac);
+    http.port = kTestPort + 10;
+    http.tick1s();
+    CHECK(mm::platform::mdnsAdvertisedPort("_http", "_tcp") == kTestPort + 10);
+    CHECK(mm::platform::mdnsAdvertisedPort("_wled", "_tcp") == kTestPort + 10);
+    http.release();
+    CHECK(mm::platform::mdnsAdvertisedPort("_http", "_tcp") == 0);
+    CHECK(mm::platform::mdnsAdvertisedPort("_wled", "_tcp") == 0);
 }
 
 // A site from the internet, opened in a browser on this network, drove every device: the browser stamps its Origin, and the server refuses a public one before any route.

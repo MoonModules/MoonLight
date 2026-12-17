@@ -58,6 +58,15 @@ def test_a_step_is_triggered_only_when_the_change_touches_its_paths(tmp_path):
     assert "stage" not in steps   # only steps that run a script have a status
 
 
+def test_a_triggered_step_names_the_changed_paths_that_trigger_it(tmp_path):
+    repo = repo_with(tmp_path)
+    (repo / "src/a.cpp").write_text("a2")
+    (repo / "docs/b.md").write_text("b2")
+    steps = by_id(status(MODEL, {}, root=repo))
+    assert steps["build"]["because"] == ["src/a.cpp"] and steps["docs"]["because"] == ["docs/b.md"]
+    assert walk_status.touched(root=repo) == ["docs/b.md", "src/a.cpp"]   # the change the steps are read against
+
+
 # @covers rule:moonwalk#done-is-observed
 def test_a_pass_holds_until_a_file_it_covers_changes(tmp_path):
     repo = repo_with(tmp_path)
@@ -226,3 +235,16 @@ def test_a_subprocess_reached_twice_or_through_a_cycle_is_read_once(tmp_path):
     assert [(s["process"], s["id"]) for s in result["a"]] == [("a", "build"), ("b", "test")]
     assert [(s["process"], s["id"]) for s in result["b"]] == [("b", "test"), ("a", "build")]
     assert "lost" not in result   # a process naming none that exists runs no script
+
+
+def test_the_change_narrows_to_its_staged_or_unstaged_part_and_its_gates_follow(tmp_path):
+    repo = repo_with(tmp_path)
+    (repo / "src/a.cpp").write_text("a2")
+    git(repo, "add", "src/a.cpp")   # staged
+    (repo / "docs/b.md").write_text("b2")   # unstaged
+    (repo / "docs/new.md").write_text("n")   # untracked, unstaged too
+    assert walk_status.touched(root=repo, scope="staged") == ["src/a.cpp"]
+    assert walk_status.touched(root=repo, scope="unstaged") == ["docs/b.md", "docs/new.md"]
+    assert walk_status.touched(root=repo) == ["docs/b.md", "docs/new.md", "src/a.cpp"]
+    steps = by_id(status(MODEL, {}, root=repo, change=walk_status.touched(root=repo, scope="staged")))
+    assert steps["build"]["triggered"] and not steps["docs"]["triggered"]   # the staged part alone triggers the build, not the docs

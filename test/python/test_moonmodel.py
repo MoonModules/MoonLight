@@ -310,3 +310,15 @@ def test_the_sites_view_links_source_on_github_and_carries_no_path_of_the_machin
     g = tr.build(tr.rules_in(PAGE, "moonmodule"), {}, KINDS)
     page = tr.for_site({**g, "legacy": [], "root": "/Users/someone/MoonLight"}, tmp_path).read_text(encoding="utf-8")
     assert "/Users/someone" not in page and '"blob": "https://github.com/MoonModules/MoonLight/blob/' in page
+
+
+def test_a_change_lights_its_files_items_and_the_items_linking_to_them_one_hop_away():
+    graph = {"items": [{"id": "component:Buffer.h", "file": "src/core/Buffer.h"}, {"id": "module:Layer", "file": "src/light/Layer.h"},
+                       {"id": "test:unit_Buffer", "file": "test/unit/core/unit_Buffer.cpp"}, {"id": "module:Effects", "file": "src/light/Effects.h"}],
+             "links": [{"from": "module:Layer", "to": "component:Buffer.h", "rel": "includes"},
+                       {"from": "test:unit_Buffer", "to": "component:Buffer.h", "rel": "covers"},
+                       {"from": "module:Effects", "to": "module:Layer", "rel": "contains"}]}
+    got = tr.impact(graph, ["src/core/Buffer.cpp", "notes.txt"])
+    assert got["files"] == [{"file": "src/core/Buffer.cpp", "items": ["component:Buffer.h"]}, {"file": "notes.txt", "items": []}]   # a source file is its header's
+    assert got["changed"] == ["component:Buffer.h"]
+    assert got["affected"] == ["module:Layer", "test:unit_Buffer"]   # the direct dependents; Effects is two hops away

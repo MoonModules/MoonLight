@@ -9,7 +9,7 @@ Requirements tracing as OpenFastTrace teaches it. An item is declared where it l
 with a `Needs:` line. A link is declared at the item it leaves, as an `@covers <id>` comment, so it has one home. This script reads
 both, builds the graph, and reports four things: a link to an item that does not exist, a link the metamodel's relations do not
 declare, a rule a needed kind does not cover, and the old mechanisms the model replaces that are still present ([metamodel.yaml](metamodel.yaml)). It writes the graph and its view,
-`build/moonmodel/graph.json` and `build/moonmodel/index.html`, which MoonDeck's MoonModel card opens, and with `--site` the view the docs build publishes. It fails on nothing; v9 plan step 36 decides which findings fail a commit.
+`build/moonmodel/graph.json` and `build/moonmodel/index.html`, which MoonDeck's Model tab shows, and with `--site` the view the docs build publishes. It fails on nothing; v9 plan step 36 decides which findings fail a commit.
 
 Usage:
   uv run moonmodel/moonmodel.py                                          # the summary, the graph and its view
@@ -367,6 +367,23 @@ def uses(graph: dict, target: str) -> list[dict]:
     """Every item that links to one item: the impact of changing it."""
     by_id = {i["id"]: i for i in graph["items"]}
     return [by_id[l["from"]] for l in graph["links"] if l["to"] == target]
+
+
+def impact(graph: dict, files: list[str]) -> dict:
+    """What a change touches, change-impact analysis as requirements tracing teaches it: each changed file's items, and the items linking
+    to them, the direct dependents (a core header's whole closure would light most of the model). A source file with no item of its own
+    belongs to its header's, the pair Lakos counts as one physical unit."""
+    by_file: dict[str, list[str]] = {}
+    for i in graph["items"]:
+        by_file.setdefault(i.get("file"), []).append(i["id"])
+    def items_of(f: str) -> list[str]:
+        own = by_file.get(f, [])
+        stem, ext = posixpath.splitext(f)
+        return own or ([i for h in (".h", ".hpp") for i in by_file.get(stem + h, [])] if ext in (".cpp", ".c") else [])
+    files_items = [{"file": f, "items": items_of(f)} for f in files]
+    changed = {i for f in files_items for i in f["items"]}
+    affected = sorted({l["from"] for l in graph["links"] if l["to"] in changed} - changed)
+    return {"files": files_items, "changed": sorted(changed), "affected": affected}
 
 
 def write_view(graph: dict, out: Path = OUT, with_json: bool = True) -> Path:

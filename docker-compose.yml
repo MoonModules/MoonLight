@@ -28,6 +28,9 @@ services:
       # Config, presets and scripts. Everything the app writes lands in /data/MoonLight, so this one
       # mount is the whole of its state: remove it and a restart comes up factory-fresh.
       - moonlight-data:/data
+      # The machine's D-Bus, through which its avahi-daemon announces this instance over mDNS on
+      # the port below, so apps that browse for MoonLight and WLED devices find it.
+      - /run/dbus:/run/dbus:ro
 
     # The container has no browser to open, and an unknown argument is a hard error rather than
     # something ignored. CHANGE ME: --port is the port YOU open in the browser, 8081 rather than
@@ -36,9 +39,8 @@ services:
     command: ["--no-browser", "--port", "8081"]
 
     # NAMING an instance happens in the UI (System > deviceName), not on the command line: it is
-    # persisted state, so it lives in the volume above and survives a restart. It is not a hostname
-    # either, because the host build advertises no mDNS. Instances address each other by IP,
-    # which is what the network drivers take.
+    # persisted state, so it lives in the volume above and survives a restart. mDNS announces the
+    # instance under that name, on the machine's own host name.
 
     restart: unless-stopped
 

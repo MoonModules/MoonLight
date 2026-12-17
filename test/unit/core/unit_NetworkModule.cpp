@@ -10,6 +10,7 @@
 #include "conditional_controls.h"  // shared conditional-control invariant helpers
 #include "platform/platform_clock.h"   // setTestNowMs, setTestClockStep
 #include "platform/platform_net.h"   // setTestDeviceNetwork, setTestWifiStaAvailable, testLastStaSsid
+#include "platform/host/host_mdns.h"   // setHostMdns: a computer's responder, which keeps the machine's host name
 
 #include <cstdio>
 #include <cstring>
@@ -666,7 +667,7 @@ TEST_CASE("a link-local address counts on a WiFi build only when it is the stati
     CHECK_FALSE(mm::addressCounts(linkLocal, /*buildHasWiFi=*/true, elsewhere));
 }
 
-// A local name that fails to advertise looks like a device nothing can find; the card says whether it answers, and why not.
+// A local name that fails to advertise leaves a device reachable by address alone; the card says whether the name answers, and why not.
 TEST_CASE("the Network card says whether the local name answers, and why when it does not") {
     FrozenClock clock;
     mm::platform::setTestWifiStaAvailable(true);
@@ -684,6 +685,61 @@ TEST_CASE("the Network card says whether the local name answers, and why when it
     }
     mm::platform::setTestMdnsFailure(nullptr);
     mm::platform::setTestMdnsAvailable(false);
+    mm::platform::setTestWifiStaIPv4(nullptr);
+    mm::platform::setTestWifiStaAvailable(false);
+}
+
+// A computer's responder keeps the machine's host name, so the card names that name, the one the machine answers to.
+TEST_CASE("the Network card names the local name the device answers to: the device name on a board, the machine's on a computer") {
+    FrozenClock clock;
+    mm::platform::setTestWifiStaAvailable(true);
+    mm::platform::setTestMdnsAvailable(true);
+    CHECK(std::string(mm::platform::mdnsHostName("MM-Board")) == "MM-Board");   // a board answers to its device name
+    mm::platform::HostMdns machine;
+    machine.begin = [](const char*) { return true; };
+    machine.hostName = [] { return "Studio-Mac"; };
+    mm::platform::setHostMdns(machine);
+    CHECK(std::string(mm::platform::mdnsHostName("MM-Board")) == "Studio-Mac");
+    {
+        WiFiNetwork w;
+        joinHomeOverWifi(w);
+        CHECK(std::string(w.net.status()).find("Studio-Mac.local") != std::string::npos);
+    }
+    mm::platform::setHostMdns({});
+    mm::platform::setTestMdnsAvailable(false);
+    mm::platform::setTestWifiStaIPv4(nullptr);
+    mm::platform::setTestWifiStaAvailable(false);
+}
+
+// A computer's responder that cannot answer, a Linux box whose avahi-daemon is down, says why on the card; the services it holds reach it with an empty TXT for none.
+TEST_CASE("the Network card shows why a computer's responder is silent, and the services reach the responder it lends") {
+    FrozenClock clock;
+    mm::platform::setTestWifiStaAvailable(true);
+    static bool answering = false;
+    static std::string advertised;
+    answering = false;
+    advertised.clear();
+    mm::platform::HostMdns daemon;
+    daemon.begin = [](const char*) { return answering; };
+    daemon.error = [] { return answering ? "" : "avahi-daemon not running"; };
+    daemon.advertise = [](const char* type, const char* proto, uint16_t port, const char* txt) {
+        advertised = std::string(type) + "." + proto + ":" + std::to_string(port) + " [" + txt + "]";
+    };
+    daemon.withdraw = [](const char*, const char*) { advertised = "withdrawn"; };
+    mm::platform::setHostMdns(daemon);
+    {
+        WiFiNetwork w;
+        joinHomeOverWifi(w);
+        CHECK(std::string(w.net.status()).find("mDNS failed (avahi-daemon not running)") != std::string::npos);
+        answering = true;   // the daemon came up: the next tick announces the name
+        w.net.tick1s();
+        CHECK(std::string(w.net.status()).find(".local") != std::string::npos);
+    }
+    mm::platform::mdnsAdvertise("_apple-midi", "_udp", 5004);
+    CHECK(advertised == "_apple-midi._udp:5004 []");
+    mm::platform::mdnsWithdraw("_apple-midi", "_udp");
+    CHECK(advertised == "withdrawn");
+    mm::platform::setHostMdns({});
     mm::platform::setTestWifiStaIPv4(nullptr);
     mm::platform::setTestWifiStaAvailable(false);
 }

@@ -134,7 +134,7 @@ setInterval(updateRunningState, 5000);
 function setupTabs() {
     // ?tab=<name> URL param overrides saved state (used by screenshot automation)
     const urlTab = new URLSearchParams(location.search).get("tab");
-    const activeTab = urlTab || state.tab;
+    const activeTab = urlTab || state.tab || document.querySelector(".tab.active")?.dataset.tab;   // the page's own, Model, on a first visit
     if (activeTab) {
         document.querySelectorAll(".tab").forEach(b => b.classList.remove("active"));
         document.querySelectorAll(".tab-content").forEach(s => s.classList.remove("active"));
@@ -146,7 +146,7 @@ function setupTabs() {
         }
         applyNetworkBarVisibility(activeTab);
     }
-    applyMapPane(activeTab);
+    applyTabPanes(activeTab);
 
     document.querySelectorAll(".tab").forEach(btn => {
         btn.addEventListener("click", () => {
@@ -157,18 +157,32 @@ function setupTabs() {
             state.tab = btn.dataset.tab;
             saveState();
             applyNetworkBarVisibility(btn.dataset.tab);
-            applyMapPane(btn.dataset.tab);
+            applyTabPanes(btn.dataset.tab);
         });
     });
 }
 
-// The device map is the Live tab's own pane: first of the panes there and shown on arriving, hidden on every other tab.
-function applyMapPane(tab) {
-    const mapTab = document.querySelector('.pane-tab[data-pane="map"]');
-    const live = tab === "live";
-    mapTab.hidden = !live;
-    if (live) switchPane("map");
-    else if (mapTab.classList.contains("active")) switchPane("log");
+// A tab may own a pane of the main area: the Live tab its device map, the Model tab MoonModel's view. The pane shows on its tab
+// alone and is chosen on arriving there; a page it frames loads on the first arrival and again when a run reopens it.
+const TAB_PANES = {
+    live: { pane: "map" },
+    model: { pane: "model", frame: "model-frame", url: "/api/moonmodel" },
+};
+
+function applyTabPanes(tab) {
+    for (const [owner, p] of Object.entries(TAB_PANES)) {
+        const btn = document.querySelector(`.pane-tab[data-pane="${p.pane}"]`);
+        btn.hidden = owner !== tab;
+        if (owner === tab) {
+            if (p.frame) loadTabPane(p, false);
+            switchPane(p.pane);
+        } else if (btn.classList.contains("active")) switchPane("log");
+    }
+}
+
+function loadTabPane(p, reload) {
+    const frame = document.getElementById(p.frame);
+    if (reload || !frame.getAttribute("src")) frame.src = p.url;
 }
 
 // The network bar (selector + WiFi panel) holds what the ESP32 tab uses: the active network's
@@ -217,7 +231,15 @@ document.getElementById("view-open").addEventListener("click", () => {
     if (viewFrame.src) window.open(viewFrame.src, "_blank", "noopener");
 });
 
+// A page a tab's own pane frames opens there while that tab shows (a MoonModel run reloads the Model pane); any other in the View pane.
 function showInView(url) {
+    const path = new URL(url, document.baseURI).pathname;
+    const owner = Object.values(TAB_PANES).find(p => p.url === path);
+    if (owner && !document.querySelector(`.pane-tab[data-pane="${owner.pane}"]`).hidden) {
+        loadTabPane(owner, true);
+        switchPane(owner.pane);
+        return;
+    }
     viewFrame.src = url;
     switchPane("view");
 }
@@ -314,6 +336,7 @@ function renderScripts() {
         teensy: document.getElementById("scripts-teensy"),
         live: document.getElementById("scripts-live"),
         repo: document.getElementById("scripts-repo"),
+        model: document.getElementById("scripts-model"),
     };
     // The esp32 tab splits its scripts across three containers so the
     // dropdowns (Firmware, Port) can sit *between* the script groups they

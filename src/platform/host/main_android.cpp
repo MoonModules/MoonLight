@@ -82,13 +82,15 @@ bool nsdBegin(const char* deviceName) {
     return !threw(env);   // false shows on the Network card, as a board's failed mDNS does
 }
 
-void nsdAdvertise(const char* type, const char* proto, uint16_t port) {
+void nsdAdvertise(const char* type, const char* proto, uint16_t port, const char* txt) {
     JNIEnv* env = threadEnv();
     jstring t = env->NewStringUTF(type);
     jstring p = env->NewStringUTF(proto);
-    env->CallStaticVoidMethod(mdnsClass_, mdnsAdvertise_, t, p, static_cast<jint>(port));
+    jstring x = env->NewStringUTF(txt);
+    env->CallStaticVoidMethod(mdnsClass_, mdnsAdvertise_, t, p, static_cast<jint>(port), x);
     env->DeleteLocalRef(t);
     env->DeleteLocalRef(p);
+    env->DeleteLocalRef(x);
     threw(env);
 }
 
@@ -145,7 +147,7 @@ void lendMdns(JNIEnv* env) {
     mdnsClass_ = static_cast<jclass>(env->NewGlobalRef(local));
     env->DeleteLocalRef(local);
     mdnsBegin_ = env->GetStaticMethodID(mdnsClass_, "begin", "(Ljava/lang/String;)V");
-    mdnsAdvertise_ = env->GetStaticMethodID(mdnsClass_, "advertise", "(Ljava/lang/String;Ljava/lang/String;I)V");
+    mdnsAdvertise_ = env->GetStaticMethodID(mdnsClass_, "advertise", "(Ljava/lang/String;Ljava/lang/String;ILjava/lang/String;)V");
     mdnsWithdraw_ = env->GetStaticMethodID(mdnsClass_, "withdraw", "(Ljava/lang/String;Ljava/lang/String;)V");
     mdnsEnd_ = env->GetStaticMethodID(mdnsClass_, "end", "()V");
     if (!mdnsBegin_ || !mdnsAdvertise_ || !mdnsWithdraw_ || !mdnsEnd_) { env->ExceptionClear(); return; }

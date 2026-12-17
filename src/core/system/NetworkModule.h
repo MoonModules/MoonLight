@@ -855,7 +855,7 @@ private:
         formatDottedQuad(ipStr, ip);
         if (state_ == State::ConnectedEth && isLinkLocalIPv4(ip)) {
             // Working, but the address says why it is unusual and the name says how to reach it: @xref{a-link-local-address-is-a-last-resort}.
-            mm::formatTo(statusBuf_, sizeof(statusBuf_), "%s: %s (no DHCP), %s.local", platform::wiredLinkName(), ipStr, readDeviceName());
+            mm::formatTo(statusBuf_, sizeof(statusBuf_), "%s: %s (no DHCP), %s.local", platform::wiredLinkName(), ipStr, platform::mdnsHostName(readDeviceName()));
             setStatus(statusBuf_, Severity::Warning);
             return;
         }
@@ -876,7 +876,7 @@ private:
         const bool wanted = state_ == State::ConnectedEth || state_ == State::ConnectedSta;
         const char* why = platform::mdnsError();
         const size_t used = std::strlen(statusBuf_);
-        if (wanted && mdnsRunning_) mm::formatTo(statusBuf_ + used, sizeof(statusBuf_) - used, ", %s.local", lastMdnsName_);
+        if (wanted && mdnsRunning_) mm::formatTo(statusBuf_ + used, sizeof(statusBuf_) - used, ", %s.local", platform::mdnsHostName(lastMdnsName_));
         else if (wanted && *why) mm::formatTo(statusBuf_ + used, sizeof(statusBuf_) - used, ", mDNS failed (%s)", why);
         setStatus(statusBuf_, wanted && !mdnsRunning_ && *why ? Severity::Warning : Severity::Status);
     }

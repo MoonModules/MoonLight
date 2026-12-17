@@ -207,6 +207,18 @@ target_link_libraries(mm_platform PUBLIC $<$<PLATFORM_ID:Windows>:ws2_32> $<$<PL
 # Objective-C++ with ARC for that one file, on Apple's clang only: GCC's Objective-C++ reads neither blocks nor ARC, so the
 # GCC compile-proof build (build_host.py --gcc) has no macOS screen and the driver says so. On Windows the same window
 # takes user32, gdi32 and setupapi (the EDID), all in the SDK.
+# mDNS on macOS: the system's mDNSResponder through dns_sd, part of libSystem, and the machine's Bonjour name from SystemConfiguration, a framework the OS ships.
+# On Linux, avahi-daemon through Avahi's client library, opened at runtime with the `dl` linked above, so the build needs no Avahi package.
+# On Windows, the system's own responder through `DnsServiceRegister` in dnsapi, part of the SDK.
+if(APPLE)
+    target_sources(mm_platform PRIVATE src/platform/host/platform_host_mdns_mac.cpp)
+    target_link_libraries(mm_platform PUBLIC "-framework SystemConfiguration" "-framework CoreFoundation")
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_sources(mm_platform PRIVATE src/platform/host/platform_host_mdns_linux.cpp)
+elseif(WIN32)
+    target_sources(mm_platform PRIVATE src/platform/host/platform_host_mdns_windows.cpp)
+    target_link_libraries(mm_platform PUBLIC dnsapi)
+endif()
 if(APPLE AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
     enable_language(OBJCXX)
     target_sources(mm_platform PRIVATE src/platform/host/platform_host_hdmi_mac.mm)

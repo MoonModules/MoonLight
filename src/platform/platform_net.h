@@ -181,6 +181,8 @@ void setTestMdnsAvailable(bool available);
 uint32_t testMdnsInitCount();
 /// Make mdnsInit fail with this reason, as a board out of memory does; null succeeds again.
 void setTestMdnsFailure(const char* why);
+/// The TXT item a service is announced with, empty when it has none or is not announced.
+const char* mdnsAdvertisedTxt(const char* type, const char* proto);
 #endif
 
 using mm::WifiFailure;   // shared with MoonBase, so the card and the recovery page say the same thing
@@ -275,12 +277,14 @@ bool wifiSetTxPower(int8_t quarterDbm);
 int8_t testLastTxPower();
 #endif
 
-/// Advertise this device over mDNS as `_http._tcp` and `_wled._tcp`, which is how the WLED app and Home Assistant find it.
+/// Start the mDNS responder under this name and announce every service mdnsAdvertise holds; a second call renames. It fails when the name cannot answer; a refused service is logged. The services are the modules' to name, the platform registers them.
 bool mdnsInit(const char* deviceName);
 /// Why the last mdnsInit failed, the step and its error such as `init ESP_ERR_NO_MEM`; empty after one succeeded.
 const char* mdnsError();
-/// Announce one more service on this board's name, such as `_apple-midi`/`_udp`, now and after every mdnsInit; a second call moves its port.
-void mdnsAdvertise(const char* type, const char* proto, uint16_t port);
+/// Announce a service on this device's name, such as `_apple-midi`/`_udp`, now and after every mdnsInit; a second call moves its port. `txt` is its one TXT item as `key=value` (RFC 6763 § 6), or null.
+void mdnsAdvertise(const char* type, const char* proto, uint16_t port, const char* txt = nullptr);
+/// The name this device answers to over mDNS, the label before `.local`: the device name on a board, the machine's own on a computer, whose responder keeps its host name.
+const char* mdnsHostName(const char* deviceName);
 /// Stop announcing a service mdnsAdvertise added.
 void mdnsWithdraw(const char* type, const char* proto);
 /// The port a service is announced on, 0 when it is not: what a test reads back.

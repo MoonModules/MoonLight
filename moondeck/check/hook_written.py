@@ -106,6 +106,8 @@ def cpp(path: Path) -> list[str]:
     # includes every module, since a core unit does not see light/ and the light domain is headers only.
     parts = rel.split("/")[:-1]
     platform_own = len(parts) >= 3 and parts[:2] == ["src", "platform"]   # src/platform/<p>/: compiled only by builds whose units come from <p>
+    if entry is None and platform_own and path.suffix == ".cpp":
+        return []   # a unit another build compiles, such as main_android.cpp or a Windows responder beside this host's own units
     while entry is None and len(parts) > (2 if platform_own else 1):
         folder = "/" + "/".join(parts) + "/"
         entry = next((e for e in entries if folder in e["file"]), None)

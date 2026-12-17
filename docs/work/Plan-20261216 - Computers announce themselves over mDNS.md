@@ -1,0 +1,40 @@
+# Plan: computers announce themselves over mDNS
+
+Plan of 2026-12-16, a Feature, for approval. **Goal: MoonLight on Linux, macOS and Windows announces itself over mDNS as a board does, so MoonLightning finds a computer running it with no change on its side, and the WLED apps and Home Assistant once they connect on the announced port (step 5).**
+
+## What exists
+
+- **A board announces two services** when its network comes up ([platform_esp32.cpp](../../src/platform/esp32/platform_esp32.cpp), `mdnsInit`): `_http._tcp` with the TXT `mm=1`, and `_wled._tcp` with `mac=<12 hex>`, the key the WLED apps drop a record without. Both carry port 80, written into the platform code. `mdnsAdvertise` adds more, such as `_apple-midi._udp` from [MidiService](../../src/core/services/MidiService.h).
+- **A computer announces nothing.** The host's mDNS calls hand their work to a responder the app lends ([host_mdns.h](../../src/platform/host/host_mdns.h)); only the Android app lends one, NsdManager through `android/app/src/main/java/org/moonmodules/moonlight/Mdns.kt`, and it announces `_http._tcp` alone, without TXT. Linux, macOS and Windows lend none, so a Linux box, a Mac or a PC running MoonLight stays out of every app that browses for it, MoonLightning's reported case.
+- **Discovery of others works on a computer**: [Mdns.h](../../src/core/util/Mdns.h) asks with a legacy unicast query from an ordinary port, binding nothing on 5353, so it runs beside the system's responder.
+- **The ports**: a board serves on 80; a computer on 8080 by default, or the port `--port` names ([main_host.cpp](../../src/platform/host/main_host.cpp)). The Linux package's service ([moonlight.service](../../moondeck/ci/linux/moonlight.service)) runs unprivileged with one ambient capability, `CAP_NET_RAW`, on 8080.
+
+## End state
+
+- **Core owns what is announced.** The HTTP server announces what it serves, `_http._tcp` (`mm=1`) and `_wled._tcp` (`mac=`), on its bound port through `mdnsAdvertise`, as MidiService announces its session; the platforms register what they are handed and decide nothing.
+- **Every computer lends the system's responder**, the textbook on each, never a second responder on port 5353:
+
+  | OS | Responder | API |
+  |--|--|--|
+  | Linux | avahi-daemon, run by Raspberry Pi OS, Debian, Ubuntu and Armbian | Avahi's client library over D-Bus, loaded at runtime, so a system without it runs on unannounced |
+  | macOS | mDNSResponder (Bonjour) | `dns_sd.h`, `DNSServiceRegister`, part of the system |
+  | Windows | the DNS client's mDNS | `windns.h`, `DnsServiceRegister`, Windows 10 1809 and later |
+
+- **The announced port is the real one**, as DNS-SD ([RFC 6763](https://www.rfc-editor.org/rfc/rfc6763)) carries it in the service record: 80 on a board, 8080 or the chosen port on a computer. A client that ignores it has a defect of its own; the service is announced regardless.
+- **Every computer serves on 8080**, the Linux service and the Docker container included, `--port` choosing another. A computer hosts other web servers beside MoonLight, Home Assistant itself on 8123 and a reverse proxy on 80, so MoonLight leaves 80 to them, and its address stays the same from one start to the next.
+- **The instance name is the device name, the host the machine's own**: a computer keeps its OS hostname, so a service record points at `<machine>.local`, the device name is the instance a browser lists, and the startup line prints `<machine>.local`, the name the machine answers to.
+- **Failure shows on the Network card**, as a board's does through `mdnsError`: no responder, the daemon not running, a name clash resolved.
+
+## Steps
+
+1. 🧪 **Core owns the announcement** (built 2026-12-16; a board verified the same day, MM-777-2 resolving with `dns-sd -L` as `_http` with `mm=1` and `_wled` with `mac=` on port 80; to test: the Android app announcing `_wled` too). The HTTP server announces both on its bound port, moves them with the port and withdraws them when it closes ([HttpServerModule](../../src/core/system/HttpServerModule.h#the-served-port-is-not-the-port-control)); ESP32, Teensy, Android and the computer's seam register what they are handed, each service with one TXT item through `mdnsAdvertise(type, proto, port, txt)`. A unit test pins both services, their TXT, the served port, the move with the port and the withdrawal; `NetworkModule` keeps the name's lifecycle, re-announcing every service on a rename.
+2. ✅ **macOS** (2026-12-16, [platform_host_mdns_mac.cpp](../../src/platform/host/platform_host_mdns_mac.cpp): `dns-sd -L` resolves MM-Desktop's `_http` with `mm=1` and `_wled` with `mac=` at `<machine>.local:8080`, MoonLightning lists it (product owner), and the startup line and the Network card name the machine's Bonjour name through `mdnsHostName`): the smallest, and verified at once on the product owner's Mac with MoonLightning. A responder over `DNSServiceRegister` with `DNSServiceSetDispatchQueue`, so no thread of its own; Bonjour renames on a clash and reports it. Lent in main_host.cpp, as Android lends its own. The startup line prints the machine's `.local` name.
+3. ✅ **Linux**, the reported case. On the bench NanoPi R3S (Debian 13, arm64) on 2026-12-16 the service answers `dns-sd -L` from the Mac as `MM-R3S` at `NanoPi-R3S-LTS.local.:8080`, `_wled` with its `mac=` and `_http` with `mm=1`, and its log names `MM_DEVICE=NanoPi-R3S-LTS.local`, and MoonLightning lists it as `MM-R3S` by discovery alone. The Docker image and compose file carry the library and the mount; the container awaits a release, as the image installs the released package. A responder over Avahi's client API: an `AvahiThreadedPoll`, one entry group for the services, `avahi_alternative_service_name` on a collision, and `AVAHI_CLIENT_NO_FAIL` so a daemon restart re-registers. `libavahi-client.so.3` opened with `dlopen`, so the binary carries no dependency and a box without Avahi says so on the Network card. In Docker the container reaches the host's daemon through its D-Bus socket mounted in, beside the host networking it already needs.
+4. ✅ **Windows**, on the bench mini PC. A responder over `DnsServiceRegister` and `DnsServiceDeRegister`, linked against `dnsapi`. On the Windows 11 mini PC on 2026-12-17 the scheduled task answers `dns-sd -L` from the Mac as `MM-Windows` at `HA.local.:8080`, `_wled` with its `mac=` and `_http` with `mm=1`, on a network the firewall files as Public, and MoonLightning lists it as `MM-Windows` by discovery alone.
+5. ⏳ **The WLED clients take the announced port**, asked of their projects (product owner posts). Read in their sources on 2026-12-16, all three connect on 80 whatever the record says: [python-wled](https://github.com/frenck/python-wled/blob/main/src/wled/wled.py) builds its HTTP and websocket URLs with `port=80`; Home Assistant's [WLED config flow](https://github.com/home-assistant/core/blob/dev/homeassistant/components/wled/config_flow.py) keeps `discovery_info.host` alone and passes no port to `WLED(...)`; [WLED-App](https://github.com/Moustachauve/WLED-App), Android and iOS, stores the resolved address alone and opens `http://$address`. The requests: a `port` argument in python-wled, default 80; the integration keeping the discovered port in its config entry; the app storing the resolved port in its device URL. Each keeps a real WLED on 80 as it is.
+6. ⏳ **Verified with the apps** (product owner): MoonLightning on the Mac and the iPhone lists a Linux box, the Mac and the Windows PC on 8080; the WLED app and Home Assistant once step 5's changes ship.
+7. ✅ **Document**: avahi-daemon and the Docker mount on [installing on Linux](../reference/installing-on-linux.md), and the responder per platform where the platform layer is described.
+
+## What it removes
+
+The service lists written into each platform: the ESP32's `_http` and `_wled` with their fixed port 80, and Android's own `_http`. The host's comment that advertising is a device concern, with the stubs it explains, becomes the lent responder. The startup line's `<device name>.local` on a computer, a name it does not answer to ([main.cpp](../../src/main.cpp)).

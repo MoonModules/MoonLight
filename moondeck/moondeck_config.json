@@ -298,7 +298,7 @@
     },
     {
       "id": "moonmodel",
-      "tab": "repo",
+      "tab": "model",
       "group": "check",
       "label": "MoonModel",
       "help": "moonmodel",

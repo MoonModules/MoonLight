@@ -321,7 +321,7 @@ void mm_main(const std::atomic<bool>& keepRunning, uint16_t httpPort) {
                         mm::formatDottedQuad(ipStr, ip);
                         std::printf("  MM_IP=%s", ipStr);
                         // The discovery name alongside the address, so the installer's link survives a lease change: @xref{why-the-address-token-rides-the-periodic-line}.
-                        std::printf("  MM_DEVICE=%s.local", systemModule->deviceName());
+                        std::printf("  MM_DEVICE=%s.local", mm::platform::mdnsHostName(systemModule->deviceName()));
                     }
                 }
             }

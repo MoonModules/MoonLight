@@ -15,37 +15,44 @@ import android.util.Log
 object Mdns {
     lateinit var nsd: NsdManager   // the service sets it before the program starts
     private var name = "MoonLight"
-    private val ports = mutableMapOf<String, Int>()
+    private var begun = false   // between begin and end, when a service registers as it is announced
+    private data class Service(val port: Int, val txt: String)   // txt: one `key=value` item, empty for none
+    private val services = mutableMapOf<String, Service>()
     private val listeners = mutableMapOf<String, NsdManager.RegistrationListener>()
     private val retries = Handler(Looper.getMainLooper())
     private const val TRIES = 5   // a registration that fails tries again after 2, 4, 6 and 8 s, then stays withdrawn with its warning
 
-    /** Announce the device and its page under [deviceName]; a rename registers every service again under the new one. */
+    /** Announce the device's services under [deviceName]; a rename registers every service again under the new one. */
     @JvmStatic @Synchronized fun begin(deviceName: String) {
         name = deviceName
-        ports["_http._tcp"] = MoonLightService.PORT
-        for ((type, port) in ports.toMap()) register(type, port)
+        begun = true
+        for ((type, service) in services.toMap()) register(type, service)
     }
 
-    @JvmStatic @Synchronized fun advertise(type: String, proto: String, port: Int) {
-        ports["$type.$proto"] = port
-        register("$type.$proto", port)
+    @JvmStatic @Synchronized fun advertise(type: String, proto: String, port: Int, txt: String) {
+        val service = Service(port, txt)
+        services["$type.$proto"] = service
+        if (begun) register("$type.$proto", service)
     }
 
     @JvmStatic @Synchronized fun withdraw(type: String, proto: String) {
-        ports.remove("$type.$proto")
+        services.remove("$type.$proto")
         unregister("$type.$proto")
     }
 
     /** Withdraw every service from the network, remembering them, so the next [begin] announces them again, as a board does. */
     @JvmStatic @Synchronized fun end() {
+        begun = false
         for (type in listeners.keys.toList()) unregister(type)
     }
 
     // Registration answers through the listener, after registerService returned, so a failure tries again from there.
-    private fun register(type: String, port: Int, attempt: Int = 1) {
+    private fun register(type: String, service: Service, attempt: Int = 1) {
         unregister(type)
-        val info = NsdServiceInfo().apply { serviceName = name; serviceType = type; this.port = port }
+        val info = NsdServiceInfo().apply {
+            serviceName = name; serviceType = type; port = service.port
+            if (service.txt.contains('=')) setAttribute(service.txt.substringBefore('='), service.txt.substringAfter('='))
+        }
         val listener = object : NsdManager.RegistrationListener {
             override fun onServiceRegistered(info: NsdServiceInfo) {}
             override fun onRegistrationFailed(info: NsdServiceInfo, error: Int) {
@@ -64,7 +71,7 @@ object Mdns {
     @JvmStatic @Synchronized private fun retry(type: String, failed: NsdManager.RegistrationListener, attempt: Int) {
         if (listeners[type] !== failed) return
         listeners.remove(type)   // a failed registration holds nothing to unregister
-        ports[type]?.let { register(type, it, attempt) }
+        services[type]?.let { register(type, it, attempt) }
     }
 
     private fun unregister(type: String) {

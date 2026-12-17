@@ -15,7 +15,8 @@
         <button type="button" id="walk-open" class="walk-open" title="MoonWalk: the contributor's processes, and what your last runs show done">🗺️ MoonWalk</button>
         <span class="app-version">v{{VERSION}}</span>
         <nav id="tabs">
-            <button class="tab active" data-tab="repo">Repo</button>
+            <button class="tab active" data-tab="model">Model</button>
+            <button class="tab" data-tab="repo">Repo</button>
             <button class="tab" data-tab="host">Host</button>
             <button class="tab" data-tab="esp32">ESP32</button>
             <button class="tab" data-tab="teensy">Teensy</button>
@@ -86,8 +87,13 @@
                 <div id="scripts-teensy" class="script-grid"></div>
             </section>
 
+            <!-- MoonModel: the repository as one model, its view in the Model pane. -->
+            <section id="tab-model" class="tab-content active">
+                <div id="scripts-model" class="script-grid"></div>
+            </section>
+
             <!-- The work on the source tree whatever the target: tests, checks, tools, docs. -->
-            <section id="tab-repo" class="tab-content active">
+            <section id="tab-repo" class="tab-content">
                 <div id="scripts-repo" class="script-grid"></div>
             </section>
 
@@ -100,6 +106,7 @@
         <main class="main-pane">
             <div class="pane-header">
                 <div class="pane-tabs">
+                    <button class="pane-tab" data-pane="model" hidden>Model</button>
                     <button class="pane-tab" data-pane="map" hidden>Map</button>
                     <button class="pane-tab active" data-pane="log">Log</button>
                     <button class="pane-tab" data-pane="view">View</button>
@@ -116,6 +123,9 @@
             </div>
             <div id="pane-log" class="pane-content active">
                 <pre id="log"></pre>
+            </div>
+            <div id="pane-model" class="pane-content">
+                <iframe id="model-frame" title="MoonModel" sandbox="allow-same-origin allow-scripts"></iframe>
             </div>
             <div id="pane-map" class="pane-content">
                 <!-- The device map, the device UI's own (src/ui/devicemap.js); the status names the MoonLight whose Discovery list it draws. -->

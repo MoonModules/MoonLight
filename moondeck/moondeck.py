@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # /// script
 # requires-python = ">=3.10"
-# dependencies = ["markdown>=3"]   # the site's heading slug (_anchor)
+# dependencies = ["markdown>=3", "pyyaml>=6"]   # the site's heading slug (_anchor); MoonModel's metamodel
 # ///
 """MoonDeck — browser-based developer console for MoonLight."""
 
@@ -70,7 +70,7 @@ BUILD_PAGES = {
     "/api/history-report": ("build/history.md", "run the History Report button first."),
     "/api/tempo-view": ("build/tempo/view.md", "a run of bench_tempo.py makes it."),
     "/api/notes-view": ("build/notes/view.md", "a run of bench_notes.py makes it."),
-    "/api/moonmodel": ("build/moonmodel/index.html", "run the MoonModel button first."),
+    "/api/moonmodel": ("build/moonmodel/index.html", "run the MoonModel card on the Model tab first."),
 }
 ASSETS_DIR = ROOT / "docs" / "assets"
 STATE_FILE = SCRIPTS_DIR / "moondeck.json"
@@ -181,6 +181,8 @@ SCRIPTS = _scripts_data["scripts"]
 sys.path.insert(0, str(SCRIPTS_DIR / "docs"))
 from gen_moonwalk import regenerate as regenerate_moonwalk  # noqa: E402  the one home of regenerating MoonWalk's map on request
 import walk_status  # noqa: E402  MoonWalk's rule for which steps a change needs and which passes hold
+sys.path.insert(0, str(ROOT / "moonmodel"))
+import moonmodel  # noqa: E402  the model the console sits on: its graph and what a change touches in it
 WALK_JSON = ROOT / "build" / "moonwalk" / "moonwalk.json"
 WALK_RUNS = walk_status.WALK_RUNS
 IN_CHECKOUT = walk_status.in_checkout()   # outside a git checkout a run counts for nothing on the map
@@ -208,7 +210,7 @@ def walk_model() -> dict | None:
     return json.loads(WALK_JSON.read_text(encoding="utf-8")) if regenerate_moonwalk(WALK_JSON) else None
 
 
-def gates(base: str | None = None, every: bool = False, with_model: bool = False) -> dict:
+def gates(base: str | None = None, every: bool = False, with_model: bool = False, change: list | None = None) -> dict:
     """MoonWalk's steps that run a script, per process: triggered by the change (against HEAD, against `base` for a merge, every step for a release), still fresh, how long they took, and the card that runs each; with `with_model`, the map they were read from as well, so the map draws without generating it a second time."""
     model = walk_model()
     if model is None:
@@ -221,7 +223,7 @@ def gates(base: str | None = None, every: bool = False, with_model: bool = False
     with _lock:
         running = set(_running)
     try:
-        processes = walk_status.status(model, walk_status.read_runs(WALK_RUNS), walk_status.read_runs(walk_status.DURATIONS), base=base, every=every)
+        processes = walk_status.status(model, walk_status.read_runs(WALK_RUNS), walk_status.read_runs(walk_status.DURATIONS), base=base, every=every, change=change)
     except subprocess.CalledProcessError as e:
         return {"error": f"git: {e.stderr.strip() or e}"}   # a base git does not know
     for steps in processes.values():
@@ -229,6 +231,38 @@ def gates(base: str | None = None, every: bool = False, with_model: bool = False
             step["card"] = by_call.get(walk_status.run_key(step["script"], step["args"])) or by_script.get(step["script"])
             step["running"] = step["card"] in running
     return {"processes": processes, **({"model": model} if with_model else {})}
+
+
+_graph = {}   # MoonModel's graph as its card last built it, with the build's time
+
+
+def model_graph() -> dict | None:
+    """MoonModel's graph as its card last built it, read again once a newer build lands; None before the first build."""
+    path = moonmodel.OUT / "graph.json"
+    try:
+        mtime = path.stat().st_mtime
+    except OSError:
+        return None
+    if _graph.get("mtime") != mtime:
+        _graph.update(graph=json.loads(path.read_text(encoding="utf-8")), mtime=mtime)
+    return _graph["graph"]
+
+
+def change(base: str | None = None, scope: str = "all") -> dict:
+    """The change as an item of the model, by lookups alone: the files it touches against HEAD (with `base`, against where the branch left it; `scope` its staged or unstaged part), their items and the items linking to them in the graph as last built, and the commit's gates (a merge's with `base`) that those files trigger, each with its reason and whether its pass still holds."""
+    if scope not in walk_status.SCOPES:
+        return {"error": f"scope is one of {', '.join(walk_status.SCOPES)}"}
+    graph = model_graph()
+    try:
+        files = walk_status.touched(base, scope=scope)
+    except subprocess.CalledProcessError as e:
+        return {"error": f"git: {e.stderr.strip() or e}"}   # a base git does not know
+    g = gates(base, change=files)
+    if "error" in g:
+        return g
+    return {"base": base or "HEAD", "scope": scope, "built": datetime.fromtimestamp(_graph["mtime"]).isoformat(timespec="seconds") if graph else None,
+            **moonmodel.impact(graph or {"items": [], "links": []}, files),
+            "gates": g["processes"].get("pre-merge" if base else "commit", [])}
 
 
 FIRMWARES = _load_firmwares()
@@ -795,6 +829,9 @@ class MoonDeckHandler(http.server.BaseHTTPRequestHandler):
         elif self.path.split("?", 1)[0] == "/api/gates":
             q = urllib.parse.parse_qs(self.path.partition("?")[2])
             self._send_json(gates(q.get("base", [None])[0], q.get("every", ["0"])[0] == "1", q.get("model", ["0"])[0] == "1"))
+        elif self.path.split("?", 1)[0] == "/api/change":
+            q = urllib.parse.parse_qs(self.path.partition("?")[2])
+            self._send_json(change(q.get("base", [None])[0], q.get("scope", ["all"])[0]))
         elif self.path.split("?", 1)[0] == "/moonwalk/moonwalk.json":
             if regenerate_moonwalk(WALK_JSON):
                 self._send_file(WALK_JSON, "application/json")

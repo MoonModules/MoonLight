@@ -564,16 +564,34 @@ def reference_tag():
     return out.stdout.strip() or None
 
 
+def shipped_flash(tag, assets=None):
+    """The ESP32 app images `tag` shipped, {firmware: bytes}, from the release's `moonlight-<firmware>-<tag>.bin`; {} offline.
+
+    The snapshot at the tag is written before CI builds the release, so it holds the last local build; the shipped image is what a user runs.
+    """
+    if assets is None:
+        try:
+            out = subprocess.run(["gh", "release", "view", tag, "--json", "assets", "--jq", ".assets[] | \"\\(.name) \\(.size)\""],
+                                 cwd=ROOT, capture_output=True, text=True, timeout=20)
+        except (subprocess.SubprocessError, OSError):
+            return {}
+        assets = dict(line.rsplit(" ", 1) for line in out.stdout.splitlines() if " " in line) if out.returncode == 0 else {}
+    return {fw: int(assets[f"moonlight-{fw}-{tag}.bin"]) for fw in FIRMWARES if f"moonlight-{fw}-{tag}.bin" in assets}
+
+
 def load_reference(tag):
-    """The snapshot committed at `tag`, or {} when that release predates repo health."""
+    """The snapshot committed at `tag` with the flash `tag` shipped over it, or {} when that release predates repo health."""
     if not tag:
         return {}
     try:
         out = subprocess.run(["git", "show", f"{tag}:{HEALTH_FILE.relative_to(ROOT).as_posix()}"],
                              cwd=ROOT, capture_output=True, text=True, timeout=10)
-        return _valid_snapshot(json.loads(out.stdout), f"the {tag} snapshot") if out.returncode == 0 else {}
+        ref = _valid_snapshot(json.loads(out.stdout), f"the {tag} snapshot") if out.returncode == 0 else {}
     except (subprocess.SubprocessError, OSError, json.JSONDecodeError):
         return {}
+    if ref:
+        ref["flash"] = {**ref.get("flash", {}), **shipped_flash(tag)}
+    return ref
 
 
 def gains(new, ref, since="", code=(None, None)):
@@ -643,7 +661,7 @@ def render_gains(new, ref, tag):
         pct = f" ({100.0 * diff / was:+.1f}%)" if was else ""
         change = (f"{diff / 1024:+.1f} KB" if unit == "KB" else f"{diff:+,}") + pct
         L.append(f"| {metric} | {_gain_cell(unit, was)} | {_gain_cell(unit, now)} | {change} |")
-    L += ["", (f"Against the release `{tag}`, the fixed point a user compares with; the tables below compare against the last commit. "
+    L += ["", (f"Against the release `{tag}`, the fixed point a user compares with, its ESP32 flash the image it shipped; the tables below compare against the last commit. "
                f"A firmware not rebuilt since `{tag}` is left out, and a measure the release did not record yet, such as the code check, joins from the next one."), ""]
     return L
 

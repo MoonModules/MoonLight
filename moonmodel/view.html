@@ -1,6 +1,6 @@
 <!DOCTYPE html>
-<!-- MoonModel's view: moonmodel.py inlines the graph where GRAPH stands and writes build/moonmodel/index.html, which MoonDeck's MoonModel card
-     opens in its View pane, and with --site the docs site's copy, which Reference's MoonModel page embeds. One page, no dependencies, master and detail: the left pane lists the Overview and the items as trees, the right pane
+<!-- MoonModel's view: moonmodel.py inlines the graph where GRAPH stands and writes build/moonmodel/index.html, which MoonDeck's Model tab
+     shows, and with --site the docs site's copy, which Reference's MoonModel page embeds. One page, no dependencies, master and detail: the left pane lists the Change (served by MoonDeck), the Overview and the items as trees, the right pane
      shows what is selected. The Overview is the metamodel drawn as a diagram, then what the trace found across the model: uncovered rules, untested modules, broken links and the old
      mechanisms the model replaces that are still present; an item's page shows its links drawn as a graph and its own facts. -->
 <html lang="en">
@@ -106,6 +106,23 @@ const UNDER = { base: "module", step: "process" };   // a kind listed inside ano
 const closed = new Set();   // a group whose heading was clicked shut
 const OVERVIEW = "overview";   // the model as a whole, overview first, the details on demand
 let selected = OVERVIEW;
+// The change in the working tree as an item, MoonDeck's GET /api/change: its files, their items, the items linking to them and the gates
+// it triggers, read without a script. Only MoonDeck serves it, so the docs site and a copy from disk show no Change.
+const CHANGE = "change";
+let change = null, changeOpened = false;
+const SCOPES = [["all", "All"], ["staged", "Staged"], ["unstaged", "Unstaged"]];   // git's areas: the index, the working tree, both
+let changeScope = localStorage.getItem("moonmodel.changeScope") || "all";
+const SERVED = /^https?:$/.test(location.protocol) && !G.site;
+function loadChange() {
+  if (!SERVED) return;
+  fetch("/api/change?scope=" + changeScope).then(r => r.json()).then(j => {
+    change = j.error ? null : j;
+    summary();
+    if (change && !changeOpened && selected === OVERVIEW && change.files.length) return select(CHANGE);   // a change opens the view on it, once
+    list();
+    if (selected === CHANGE) { graph(); detail(); }
+  }, () => {});
+}
 
 const count = kind => G.items.filter(i => i.kind === kind).length;
 function summary() {
@@ -119,10 +136,14 @@ function summary() {
     [`${G.broken.length} broken links`, G.broken.length ? "bad" : "ok", "ov-broken"],
     [`${old.length} of ${G.legacy.length} old mechanisms left`, old.length ? "bad" : "ok", "ov-legacy"],
   ];
+  if (change) { const need = change.gates.filter(g => g.triggered && !g.fresh).length;
+    chips.unshift([`Change: ${change.files.length} files, ${need} gates to run`, need ? "bad" : "ok", CHANGE]); }
   const el = document.getElementById("summary");
   el.innerHTML = "<h1>MoonModel</h1>" + chips.map(([t, c, to]) => to
     ? `<a class="chip ${c}" href="#${to}" data-to="${to}">${esc(t)}</a>` : `<span class="chip ${c}">${esc(t)}</span>`).join("");
-  el.querySelectorAll("a[data-to]").forEach(a => a.onclick = ev => { ev.preventDefault(); select(OVERVIEW); document.getElementById(a.dataset.to).scrollIntoView(); });
+  el.querySelectorAll("a[data-to]").forEach(a => a.onclick = ev => { ev.preventDefault();
+    if (a.dataset.to === CHANGE) return select(CHANGE);
+    select(OVERVIEW); document.getElementById(a.dataset.to).scrollIntoView(); });
 }
 
 // The left pane: each group a tree of nodes, an item or a heading over items, folded until opened, so it starts at the top level.
@@ -225,6 +246,7 @@ function list() {
     html += `<h3 data-kind="${kind}"${sel ? ' class="sel"' : ""}>${open ? "▾" : "▸"} ${esc(plural(title))}${switcher}<span class="n">${n}</span></h3>` + (open ? body : "");
   }
   if (!f || "overview".includes(f)) html = `<div class="row grp${selected === OVERVIEW ? " sel" : ""}" data-id="${OVERVIEW}" data-key="${OVERVIEW}">Overview</div>` + html;
+  if (change && (!f || "change".includes(f))) html = `<div class="row grp${selected === CHANGE ? " sel" : ""}" data-id="${CHANGE}" data-key="${CHANGE}">Change<span class="n">${change.files.length}</span></div>` + html;
   reveal = false;
   const el = document.getElementById("list"), had = document.activeElement;   // the row or heading the keyboard is on keeps it after the redraw
   const focusKey = el.contains(had) ? (had.dataset.key ? `[data-key="${CSS.escape(had.dataset.key)}"]` : had.dataset.kind ? `h3[data-kind="${had.dataset.kind}"]` : "") : "";
@@ -262,6 +284,7 @@ function node(i, x, y, w) {
 
 function graph() {
   const svg = document.getElementById("graph"), W = svg.clientWidth || 900, w = Math.min(260, W / 3.4);
+  if (selected === CHANGE && change) { svg.style.display = ""; return changeGraph(svg, W, w); }
   const me = byId[selected]; svg.style.display = me ? "" : "none"; if (!me) return;
   const MAX = 24;   // a base class has dozens of subclasses: the rest are counted, and listed in the tree
   const first = i => i.kind === "test" ? 0 : 1;   // a class's tests before its subclasses, which the tree lists anyway
@@ -285,6 +308,56 @@ function graph() {
   svg.innerHTML = caption + edges + nodes;
   svg.querySelectorAll(".node").forEach(n => n.onclick = () => select(n.dataset.id));
   keyboard(svg, ".node");
+}
+
+// The change's impact: the items linking to it on the left, its own items on the right, an edge for each link between them.
+function changeGraph(svg, W, w) {
+  const MAX = 24, mine = new Set(change.changed);
+  const allLeft = change.affected.map(id => byId[id]).filter(Boolean).sort((a, b) => a.kind.localeCompare(b.kind) || byTitle(a, b));
+  const allRight = change.changed.map(id => byId[id]).filter(Boolean).sort((a, b) => a.kind.localeCompare(b.kind) || byTitle(a, b));
+  const left = allLeft.slice(0, MAX), right = allRight.slice(0, MAX);
+  const foot = Math.max(allLeft.length, allRight.length) > MAX ? 24 : 0;
+  const H = Math.max(200, 34 * Math.max(left.length, right.length, 1) + 50 + foot);
+  svg.style.height = H + "px";
+  const ys = n => Array.from({ length: n }, (_, k) => 40 + ((H - 50 - foot) / Math.max(n, 1)) * (k + 0.5));
+  const lx = w / 2 + 10, rx = W - w / 2 - 10, ly = ys(left.length), ry = ys(right.length);
+  const at = Object.fromEntries(right.map((i, k) => [i.id, ry[k]]));
+  let edges = "", nodes = "";
+  left.forEach((i, k) => {
+    nodes += node(i, lx, ly[k], w);
+    linksOut(i.id).filter(l => mine.has(l.to) && at[l.to] !== undefined).forEach(l =>
+      edges += `<path d="M${lx + w / 2},${ly[k]} C${W / 2},${ly[k]} ${W / 2},${at[l.to]} ${rx - w / 2},${at[l.to]}" fill="none" stroke="var(--line)" stroke-width="1.5"/>`);
+  });
+  right.forEach((i, k) => nodes += node(i, rx, ry[k], w));
+  const more = (n, x, anchor) => n > MAX ? `<text x="${x}" y="${H - 8}" text-anchor="${anchor}" class="muted">+${n - MAX} more</text>` : "";
+  svg.innerHTML = `<text x="12" y="22">${left.length ? "← linking to the change" : ""}</text><text x="${W - 12}" y="22" text-anchor="end">changed →</text>` +
+    more(allLeft.length, 12, "start") + more(allRight.length, W - 12, "end") + edges + nodes;
+  svg.querySelectorAll(".node").forEach(n => n.onclick = () => select(n.dataset.id));
+  keyboard(svg, ".node");
+}
+
+// The change's page: the gates it needs first, as that is what a commit waits on, then its items and its files.
+function changeDetail() {
+  const time = s => s < 60 ? `${Math.round(s)} s` : `${Math.floor(s / 60)} min ${Math.round(s % 60)} s`;
+  const gates = change.gates, need = gates.filter(g => g.triggered && !g.fresh), held = gates.filter(g => g.triggered && g.fresh), idle = gates.filter(g => !g.triggered);
+  const secs = need.reduce((s, g) => s + (g.seconds || 0), 0), untimed = need.filter(g => g.seconds == null).length;
+  const because = g => g.because.length ? esc(g.because.slice(0, 3).join(", ")) + (g.because.length > 3 ? ` +${g.because.length - 3}` : "") : "every change";
+  const row = g => `<tr><td>${esc(g.id)}</td><td><code>${esc(g.script.replace(/^moondeck\//, ""))}${g.args ? " " + esc(g.args) : ""}</code></td>
+    <td>${g.seconds == null ? '<span class="muted">not timed</span>' : time(g.seconds)}</td><td class="muted">${because(g)}</td></tr>`;
+  const table = list => `<table><tr><th>Gate</th><th>Runs</th><th>Takes</th><th>Because of</th></tr>${list.map(row).join("")}</table>`;
+  const byKind = ids => Object.entries(ids.map(id => byId[id]).filter(Boolean).reduce((m, i) => ((m[i.kind] ||= []).push(i), m), {}))
+    .map(([k, items]) => `<p><span class="muted">${esc(plural(kindTitle(k)))}:</span> ${items.sort(byTitle).map(pill).join("")}</p>`).join("");
+  const scopes = `<span class="switch">${SCOPES.map(([s, l]) => `<button data-scope="${s}"${s === changeScope ? ' class="on"' : ""}>${l}</button>`).join("")}</span>`;
+  return `<h2>The change against ${esc(change.base)} ${scopes} <a href="#" id="change-reload" class="chip">Read again</a></h2>
+    <p>${change.files.length} files change ${change.changed.length} items of the model, and ${change.affected.length} items link to those.
+    <span class="muted">The model as built ${esc(change.built || "never: run the MoonModel card")}; a file whose items are newer shows outside it until the next build.</span></p>
+    <h2>Gates to run (${need.length})</h2><p>${need.length ? `${time(secs)} as last timed${untimed ? `, ${untimed} not timed yet` : ""}.` : "None: every triggered gate's pass still holds."}</p>${need.length ? table(need) : ""}
+    ${held.length ? `<h2>Passes that still hold (${held.length})</h2>${table(held)}` : ""}
+    ${idle.length ? `<h2>Not triggered (${idle.length})</h2><p class="muted">${idle.map(g => esc(g.id)).join(", ")}</p>` : ""}
+    <h2>Changed items (${change.changed.length})</h2>${byKind(change.changed) || '<p class="muted">none</p>'}
+    <h2>Items linking to them (${change.affected.length})</h2>${byKind(change.affected) || '<p class="muted">none</p>'}
+    <h2>Files (${change.files.length})</h2><table>${change.files.map(f => `<tr><td><a href="${vscode(f.file)}">${esc(f.file)}</a></td>
+      <td>${f.items.map(id => byId[id]).filter(Boolean).map(pill).join("") || '<span class="muted">outside the model</span>'}</td></tr>`).join("")}</table>`;
 }
 
 function testList(tests) {
@@ -329,7 +402,8 @@ function testDetail(i) {
 function detail() {
   const i = byId[selected];
   let html;
-  if (selected.startsWith("kind:")) html = kindDetail(selected.slice(5));
+  if (selected === CHANGE) html = change ? changeDetail() : `<p class="muted">Reading the change…</p>`;
+  else if (selected.startsWith("kind:")) html = kindDetail(selected.slice(5));
   else if (!i) html = overview();
   else if (i.kind === "module" || i.kind === "base") html = moduleDetail(i);
   else if (i.kind === "test" && i.cases) html = testDetail(i);
@@ -353,6 +427,9 @@ function detail() {
   const el = document.getElementById("detail");
   el.innerHTML = html;
   if (selected === OVERVIEW) metamodel();
+  el.querySelector("#change-reload")?.addEventListener("click", ev => { ev.preventDefault(); loadChange(); });
+  el.querySelectorAll("button[data-scope]").forEach(b => b.onclick = () => {
+    changeScope = b.dataset.scope; localStorage.setItem("moonmodel.changeScope", changeScope); loadChange(); });
   el.querySelectorAll(".pill[data-id]").forEach(p => p.onclick = ev => { ev.preventDefault(); select(p.dataset.id); });
   el.querySelectorAll(".pill[data-kind]").forEach(p => p.onclick = () => showKind(p.dataset.kind));
   keyboard(el, ".pill[data-id], .pill[data-kind]");
@@ -487,10 +564,11 @@ function overview() {
       <td class="${l.present ? "bad" : "ok"}">${l.present ? l.lines : "gone"}</td></tr>`).join("") + "</table>";
 }
 
-function select(id) { selected = id; reveal = true; list(); graph(); detail(); document.querySelector("main").scrollTop = 0; }
+function select(id) { selected = id; reveal = true; list(); graph(); detail(); document.querySelector("main").scrollTop = 0; if (id === CHANGE) changeOpened = true; }
 document.getElementById("filter").oninput = list;
 window.onresize = () => { graph(); if (selected === OVERVIEW) metamodel(); };
-summary(); select(selected);
+summary(); select(selected); loadChange();
+window.addEventListener("focus", loadChange);   // back from the editor: the change as it is now
 </script>
 </body>
 </html>
