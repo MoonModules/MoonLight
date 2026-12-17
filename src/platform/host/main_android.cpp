@@ -74,12 +74,15 @@ bool threw(JNIEnv* env) {
     return true;
 }
 
+std::atomic<bool> beginThrew_{false};   // the last Mdns.begin threw, which nsdError names
+
 bool nsdBegin(const char* deviceName) {
     JNIEnv* env = threadEnv();
     jstring name = env->NewStringUTF(deviceName);
     env->CallStaticVoidMethod(mdnsClass_, mdnsBegin_, name);
     env->DeleteLocalRef(name);
-    return !threw(env);   // false shows on the Network card, as a board's failed mDNS does
+    beginThrew_ = threw(env);
+    return !beginThrew_;   // false shows on the Network card with nsdError's reason, as a board's failed mDNS does
 }
 
 void nsdAdvertise(const char* type, const char* proto, uint16_t port, const char* txt) {
@@ -112,13 +115,14 @@ void nsdEnd() {
 
 // What NsdManager refused since the last begin, which NetworkModule shows on the card and retries with backoff; copied per calling thread, as the platform's error lives past the call.
 const char* nsdError() {
+    if (beginThrew_) return "the app's mDNS did not start";
     thread_local char why[96];
     JNIEnv* env = threadEnv();
     auto refused = static_cast<jstring>(env->CallStaticObjectMethod(mdnsClass_, mdnsError_));
     if (threw(env) || !refused) return "";
-    const char* text = env->GetStringUTFChars(refused, nullptr);
-    std::snprintf(why, sizeof(why), "%s", text);
-    env->ReleaseStringUTFChars(refused, text);
+    const char* text = env->GetStringUTFChars(refused, nullptr);   // null when the VM is out of memory
+    std::snprintf(why, sizeof(why), "%s", text ? text : "");
+    if (text) env->ReleaseStringUTFChars(refused, text);
     env->DeleteLocalRef(refused);
     return why;
 }
@@ -134,9 +138,9 @@ bool installPackage(const char* path, char* status, size_t statusLen) {
     env->DeleteLocalRef(p);
     if (threw(env)) { std::snprintf(status, statusLen, "error: the installer failed"); return false; }
     if (!failure) return true;
-    const char* why = env->GetStringUTFChars(failure, nullptr);
-    std::snprintf(status, statusLen, "error: %s", why);
-    env->ReleaseStringUTFChars(failure, why);
+    const char* why = env->GetStringUTFChars(failure, nullptr);   // null when the VM is out of memory
+    std::snprintf(status, statusLen, "error: %s", why ? why : "the installer failed");
+    if (why) env->ReleaseStringUTFChars(failure, why);
     env->DeleteLocalRef(failure);
     return false;
 }

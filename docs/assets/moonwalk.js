@@ -309,10 +309,10 @@ export function gateOf(steps, pid, s) {
 // Whether a step doesn't apply: it is for another option of a choice, or this change does not need it.
 export const stepOff = (s, chosen, steps, pid) => !applies(s, chosen) || gateOf(steps, pid, s)?.triggered === false;
 
-// Which of a process's steps don't apply, in order.
-export const offSteps = (p, pid, host) => {
+// How each of a process's steps shows, in order: "shown"; "grayed" when it doesn't apply; "hidden" when it doesn't apply and the reader hides those.
+export const stepViews = (p, pid, host) => {
     const chosen = chosenOf(p, host.choices);
-    return (p.steps || []).map((s) => stepOff(s, chosen, host.steps, pid));
+    return (p.steps || []).map((s) => (!stepOff(s, chosen, host.steps, pid) ? "shown" : host.hideOff ? "hidden" : "grayed"));
 };
 
 // The processes a contributor's runs show done: every step the change triggers has a pass that still holds, and there is at least one.
@@ -533,13 +533,13 @@ function showPanel(panel, model, pid, done, onDone, host = {}) {
         host.offChoice?.(p, chosen);   // the map grays out the steps of the options not chosen
         // A step that does not apply, for another choice or not needed for this change, is grayed as on the map, or left out when the reader hides them.
         const steps = p.steps || [];
-        const off = offSteps(p, pid, host);
+        const shows = stepViews(p, pid, host);
         let current = null;
         const sectionOf = steps.map((s) => (current = s.section || current));
-        const live = new Set(sectionOf.filter((sec, i) => sec && !off[i]));
+        const live = new Set(sectionOf.filter((sec, i) => sec && shows[i] === "shown"));
         let chapter = 0, section = null;
         steps.forEach((s, i) => {
-            if (off[i] && host.hideOff) return;
+            if (shows[i] === "hidden") return;
             // A heading once per section, numbered by the sections with a step that applies; one whose steps are all grayed is grayed with them.
             if (sectionOf[i] && sectionOf[i] !== section) {
                 section = sectionOf[i];
@@ -548,7 +548,7 @@ function showPanel(panel, model, pid, done, onDone, host = {}) {
             // A step and its detail are one block, the part of the text that belongs to the step on the map.
             const block = control("div");
             block.dataset.step = s.id;
-            if (off[i]) block.classList.add("mm-map-off");
+            if (shows[i] === "grayed") block.classList.add("mm-map-off");
             // The instruction in its box from the map, bordered in its actor's color, what it waits on as a quiet aside after it.
             const line = control("p", { className: "mm-map-step" });
             line.append(s.say);
@@ -610,11 +610,11 @@ function showPanel(panel, model, pid, done, onDone, host = {}) {
         }
         if (p.steps?.length) {
             const ol = control("ol");
-            const off = offSteps(p, pid, host);   // grayed, or left out when the reader hides them, as in the panel with prose
+            const shows = stepViews(p, pid, host);   // grayed, or left out when the reader hides them, as in the panel with prose
             p.steps.forEach((s, i) => {
-                if (off[i] && host.hideOff) return;
+                if (shows[i] === "hidden") return;
                 const li = control("li");
-                if (off[i]) li.classList.add("mm-map-off");
+                if (shows[i] === "grayed") li.classList.add("mm-map-off");
                 li.append(s.say, stepNote(s, p));
                 li.dataset.step = s.id;
                 for (const how of [howTo(s), linkOf(s, host)]) if (how) li.append(how);

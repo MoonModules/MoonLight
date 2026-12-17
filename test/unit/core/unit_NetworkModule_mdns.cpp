@@ -3,6 +3,7 @@
 
 #include "doctest.h"
 #include "platform_config.h"   // pulls in platform::hasWiFi before NetworkModule.h
+#include "core/system/SystemModule.h"
 #include "wifi_network.h"   // WiFiNetwork, FrozenClock, MdnsOverWifi, joinHomeOverWifi, switchToEthernet
 
 #include <cstdint>
@@ -58,118 +59,155 @@ TEST_CASE("a service the responder refuses after the name answers restarts mDNS 
     }
 }
 
+namespace {
+// A computer's responder lent over WiFi that counts its starts and stops; it refuses while `refusing` holds: at the start, or with `late` in the completion after an accepted start.
+struct CountingResponder : MdnsOverWifi {
+    static inline int starts = 0, ends = 0;
+    static inline bool refusing = true, late = false;
+    explicit CountingResponder(bool lateRefusal = false) {
+        starts = ends = 0;
+        refusing = true;
+        late = lateRefusal;
+        mm::platform::HostMdns responder;
+        responder.begin = [](const char*) { ++starts; return late || !refusing; };
+        responder.end = [] { ++ends; };
+        responder.error = [] { return refusing ? "a service was refused" : ""; };
+        mm::platform::setHostMdns(responder);
+    }
+    // One tick at `ms`, and the starts so far.
+    int at(WiFiNetwork& w, uint32_t ms) {
+        mm::platform::setTestNowMs(ms);
+        w.net.tick1s();
+        return starts;
+    }
+};
+}  // namespace
+
 // A refusal that lasts re-announces the services that work with every retry, so the retries back off: 1 s, then twice as long each time, up to a minute.
 TEST_CASE("a responder that keeps refusing is asked again after 1, 2 and 4 s, and at once after it answers") {
-    MdnsOverWifi mdns;
-    static int starts = 0;
-    static bool refusing = true;
-    starts = 0;
-    refusing = true;
-    mm::platform::HostMdns responder;
-    responder.begin = [](const char*) { ++starts; return !refusing; };
-    responder.error = [] { return refusing ? "a service was refused" : ""; };
-    mm::platform::setHostMdns(responder);
+    CountingResponder r;
     {
         WiFiNetwork w;
         joinHomeOverWifi(w);   // at 1000 ms: the first start, refused
-        REQUIRE(starts == 1);
-        const auto at = [&](uint32_t ms) { mm::platform::setTestNowMs(ms); w.net.tick1s(); return starts; };
-        CHECK(at(1500) == 1);   // waiting out 1 s
-        CHECK(at(2000) == 2);   // then 2 s
-        CHECK(at(3999) == 2);
-        CHECK(at(4000) == 3);   // then 4 s
-        CHECK(at(7999) == 3);
-        refusing = false;
-        CHECK(at(8000) == 4);   // announced
+        REQUIRE(r.starts == 1);
+        CHECK(r.at(w, 1500) == 1);   // waiting out 1 s
+        CHECK(r.at(w, 2000) == 2);   // then 2 s
+        CHECK(r.at(w, 3999) == 2);
+        CHECK(r.at(w, 4000) == 3);   // then 4 s
+        CHECK(r.at(w, 7999) == 3);
+        r.refusing = false;
+        CHECK(r.at(w, 8000) == 4);   // announced
         CHECK(std::string(w.net.status()).find(".local") != std::string::npos);
     }
 }
 
 // The waits double to a minute and stay there, so a refusal that lasts costs one re-announcement a minute.
 TEST_CASE("a responder that never answers is asked again at most once a minute") {
-    MdnsOverWifi mdns;
-    static int starts = 0;
-    starts = 0;
-    mm::platform::HostMdns responder;
-    responder.begin = [](const char*) { ++starts; return false; };
-    responder.error = [] { return "a service was refused"; };
-    mm::platform::setHostMdns(responder);
+    CountingResponder r;
     {
         WiFiNetwork w;
         joinHomeOverWifi(w);   // at 1 s
-        const auto at = [&](uint32_t ms) { mm::platform::setTestNowMs(ms); w.net.tick1s(); return starts; };
-        for (uint32_t t : {2000u, 4000u, 8000u, 16000u, 32000u, 64000u}) at(t);   // waits of 1, 2, 4, 8, 16 and 32 s
-        REQUIRE(starts == 7);
-        CHECK(at(123999) == 7);   // the next wait is the minute, not 64 s
-        CHECK(at(124000) == 8);
-        CHECK(at(183999) == 8);
-        CHECK(at(184000) == 9);
+        for (uint32_t t : {2000u, 4000u, 8000u, 16000u, 32000u, 64000u}) r.at(w, t);   // waits of 1, 2, 4, 8, 16 and 32 s
+        REQUIRE(r.starts == 7);
+        CHECK(r.at(w, 123999) == 7);   // the next wait is the minute, not 64 s
+        CHECK(r.at(w, 124000) == 8);
+        CHECK(r.at(w, 183999) == 8);
+        CHECK(r.at(w, 184000) == 9);
     }
 }
 
 // A refusal that comes in a completion after the start returned, as dns_sd, Windows and Avahi report one, counts as a failed start.
 TEST_CASE("a refusal reported after the start returned shows on the card and backs off like a failed start") {
-    MdnsOverWifi mdns;
-    static int starts = 0;
-    starts = 0;
-    mm::platform::HostMdns responder;
-    responder.begin = [](const char*) { ++starts; return true; };   // accepted at once
-    responder.error = [] { return "a service was refused"; };   // refused in the completion that follows
-    mm::platform::setHostMdns(responder);
+    CountingResponder r(/*lateRefusal=*/true);   // accepted at once, refused in the completion that follows
     {
         WiFiNetwork w;
         joinHomeOverWifi(w);   // at 1 s: started
-        REQUIRE(starts == 1);
-        const auto at = [&](uint32_t ms) { mm::platform::setTestNowMs(ms); w.net.tick1s(); return starts; };
-        CHECK(at(1000) == 1);   // the refusal arrives: stopped, waiting 1 s
+        REQUIRE(r.starts == 1);
+        CHECK(r.at(w, 1000) == 1);   // the refusal arrives: stopped, waiting 1 s
         CHECK(std::string(w.net.status()).find("mDNS failed (a service was refused)") != std::string::npos);
-        CHECK(at(1999) == 1);
-        CHECK(at(2000) == 2);
-        CHECK(at(2000) == 2);   // refused again: the wait doubles
-        CHECK(at(3999) == 2);
-        CHECK(at(4000) == 3);
+        CHECK(r.at(w, 1999) == 1);
+        CHECK(r.at(w, 2000) == 2);
+        CHECK(r.at(w, 2000) == 2);   // refused again: the wait doubles
+        CHECK(r.at(w, 3999) == 2);
+        CHECK(r.at(w, 4000) == 3);
     }
 }
 
 // The wait is compared as a signed difference, so it holds across the wrap of the millisecond clock after 49 days.
 TEST_CASE("a backoff that ends past the wrap of the millisecond clock still waits its time") {
-    MdnsOverWifi mdns;
-    static int starts = 0;
-    starts = 0;
-    mm::platform::HostMdns responder;
-    responder.begin = [](const char*) { ++starts; return false; };
-    responder.error = [] { return "a service was refused"; };
-    mm::platform::setHostMdns(responder);
+    CountingResponder r;
     mm::platform::setTestNowMs(0xFFFFFC19u);   // 999 ms before the wrap
     {
         WiFiNetwork w;
         joinHomeOverWifi(w);   // refused: the retry is due at 1 ms past the wrap
-        REQUIRE(starts == 1);
-        const auto at = [&](uint32_t ms) { mm::platform::setTestNowMs(ms); w.net.tick1s(); return starts; };
-        CHECK(at(0xFFFFFFFFu) == 1);
-        CHECK(at(1) == 2);
+        REQUIRE(r.starts == 1);
+        CHECK(r.at(w, 0xFFFFFFFFu) == 1);
+        CHECK(r.at(w, 1) == 2);
+    }
+}
+
+// The reason a failed start gave clearing means the responder answers again, so it starts then rather than when its wait ends.
+TEST_CASE("a responder whose refusal clears during the wait starts at once") {
+    CountingResponder r;
+    {
+        WiFiNetwork w;
+        joinHomeOverWifi(w);   // at 1 s: refused
+        r.at(w, 2000);
+        r.at(w, 4000);   // refused three times: the next wait ends at 8 s
+        REQUIRE(r.starts == 3);
+        r.refusing = false;
+        CHECK(r.at(w, 5000) == 4);   // started, three seconds before the wait ends
+    }
+}
+
+// A start that stays clean through the wait it ended on starts the backoff over, so a later refusal waits 1 s, not twice the last wait.
+TEST_CASE("a responder that stayed clean through its wait backs off from 1 s again") {
+    CountingResponder r;
+    {
+        WiFiNetwork w;
+        joinHomeOverWifi(w);   // at 1 s: refused, waiting 1 s
+        r.at(w, 2000);   // refused, waiting 2 s
+        r.refusing = false;
+        REQUIRE(r.at(w, 3000) == 3);   // the reason cleared: started, and clean through the 2 s that follow
+        r.at(w, 5000);
+        r.refusing = true;   // refused later, in a completion
+        CHECK(r.at(w, 6000) == 3);   // stopped, waiting 1 s
+        CHECK(r.at(w, 6999) == 3);
+        CHECK(r.at(w, 7000) == 4);
+    }
+}
+
+// A rename is a new name to announce, so it starts at once whatever wait the old name was in.
+TEST_CASE("a rename during the wait starts the responder under the new name at once") {
+    CountingResponder r;
+    mm::SystemModule sys;
+    sys.rebuildControls();
+    for (uint8_t i = 0; i < sys.controls().count(); i++)
+        if (std::strcmp(sys.controls()[i].name, "deviceName") == 0) std::strcpy(static_cast<char*>(sys.controls()[i].ptr), "MM-Old");
+    {
+        WiFiNetwork w;
+        w.net.setSystemModule(&sys);
+        joinHomeOverWifi(w);   // at 1 s: refused, waiting 1 s
+        r.at(w, 2000);   // refused, waiting 2 s
+        REQUIRE(r.starts == 2);
+        for (uint8_t i = 0; i < sys.controls().count(); i++)
+            if (std::strcmp(sys.controls()[i].name, "deviceName") == 0) std::strcpy(static_cast<char*>(sys.controls()[i].ptr), "MM-New");
+        CHECK(r.at(w, 2500) == 3);   // started under the new name, inside the old name's wait
     }
 }
 
 // A start that fails halfway still holds the name or the services it announced, so the next interface change withdraws them all the same.
 TEST_CASE("a responder that refused a service is stopped when the interface changes, like one that announced everything") {
-    MdnsOverWifi mdns;
-    static int ends = 0, starts = 0;
-    ends = starts = 0;
-    mm::platform::HostMdns refusing;
-    refusing.begin = [](const char*) { ++starts; return false; };   // the name answers, a service does not
-    refusing.end = [] { ++ends; };
-    refusing.error = [] { return "a service was refused"; };
-    mm::platform::setHostMdns(refusing);
+    CountingResponder r;   // the name answers, a service does not
     {
         WiFiNetwork w;
         joinHomeOverWifi(w);
         CHECK(std::string(w.net.status()).find("mDNS failed (a service was refused)") != std::string::npos);
-        const int before = starts;
+        const int before = r.starts;
         switchToEthernet(w);
-        CHECK(ends >= 1);   // withdrawn, though it announced only part of it
+        CHECK(r.ends >= 1);   // withdrawn, though it announced only part of it
         w.net.tick1s();
-        CHECK(starts == before + 1);   // and started at once on the new interface, its backoff forgotten
+        CHECK(r.starts == before + 1);   // and started at once on the new interface, its backoff forgotten
     }
 }
 

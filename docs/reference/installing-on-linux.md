@@ -24,7 +24,7 @@ The package installs MoonLight as `moonlight.service` and starts it, so the mach
 | **Config** | `/var/lib/moonlight/MoonLight/.config/` |
 | **Logs** | `journalctl -u moonlight` |
 | **Page** | `http://localhost:8080/`, which the menu entry opens |
-| **mDNS** | avahi-daemon announces it as `_http._tcp` and `_wled._tcp` on 8080, under the machine's host name, so MoonLightning and the Devices map find it; the Network card names the reason when avahi-daemon is down |
+| **mDNS** | avahi-daemon announces it as `_http._tcp` and `_wled._tcp` on 8080, under the machine's host name, so MoonLightning and the Devices map find it. The package recommends avahi-daemon and libavahi-client3, and the Network card names the reason when either is missing or the daemon is down |
 
 **Updating, as a board updates.** The service owns the folder its program runs from, so it installs a new version of itself through the same routes, Firmware card and map as a board, from the release's `firmware-host-linux-<arch>-v….bin`. It checks the image is a program for this processor and, from the map, against the SHA-256 GitHub publishes for it; it keeps the running program as `MoonLight.prev`, puts the new one in its place and restarts on it in place, the same process systemd started. Its `/api/system` says `update: self`. A package-managed program that updates itself is uncommon on Linux, where the textbook is an APT repository; that needs root to update from the map, and the network-facing service stays unprivileged, so the service owns a copy of the program the package seeds, as Syncthing does.
 

@@ -57,14 +57,21 @@ object Mdns {
         val listener = object : NsdManager.RegistrationListener {
             override fun onServiceRegistered(info: NsdServiceInfo) {}
             override fun onRegistrationFailed(info: NsdServiceInfo, error: Int) {
-                Log.w("MoonLight", "mdns: $type not registered, error $error")
-                refused = "NsdManager refused $type (error $error)"
+                refuse(type, this, error)
             }
             override fun onServiceUnregistered(info: NsdServiceInfo) {}
             override fun onUnregistrationFailed(info: NsdServiceInfo, error: Int) {}
         }
         listeners[type] = listener
         nsd.registerService(info, NsdManager.PROTOCOL_DNS_SD, listener)
+    }
+
+    /** Note a refused registration, unless a withdraw, an end or a newer registration replaced [failed] since; static like them, so it takes their lock. */
+    @JvmStatic @Synchronized private fun refuse(type: String, failed: NsdManager.RegistrationListener, error: Int) {
+        Log.w("MoonLight", "mdns: $type not registered, error $error")
+        if (listeners[type] !== failed) return
+        listeners.remove(type)   // a refused registration holds nothing to unregister
+        refused = "NsdManager refused $type (error $error)"
     }
 
     private fun unregister(type: String) {

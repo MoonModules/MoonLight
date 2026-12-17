@@ -93,6 +93,7 @@ AvahiEntryGroup* group_ = nullptr;
 bool running_ = false;                         // the daemon has its host name established
 bool begun_ = false;                           // between begin and end
 std::string name_;                             // the instance name, the device name or Avahi's alternative to it
+std::string asked_;                            // the device name last asked for, so a retry keeps the alternative a clash gave
 std::string host_;                             // the host name the daemon answers to
 char hostBuf_[64] = {};
 std::map<std::string, Service> services_;      // by `_type._proto`
@@ -157,7 +158,7 @@ void clientChanged(AvahiClient* c, int state, void*);
 void connect() {
     int err = 0;
     client_ = av.clientNew(av.threadedPollGet(poll_), kClientNoFail, clientChanged, nullptr, &err);
-    if (!client_) error_ = "Avahi refused the client";
+    if (!client_) error_ = err ? av.strerror(err) : "Avahi refused the client";   // Avahi's own words, such as no D-Bus to reach the daemon through
 }
 
 void clientChanged(AvahiClient* c, int state, void*) {
@@ -178,17 +179,16 @@ void clientChanged(AvahiClient* c, int state, void*) {
         running_ = false;
         error_ = "avahi-daemon not running";
         break;
-    case kClientFailure:
+    case kClientFailure: {
         running_ = false;
-        if (av.clientErrno(c) == kErrDisconnected) {   // the daemon restarted: a new client waits for it
-            av.clientFree(c);
-            client_ = nullptr;
-            group_ = nullptr;   // freed with its client
-            connect();
-        } else {
-            error_ = "Avahi client failed";
-        }
+        const bool restarted = av.clientErrno(c) == kErrDisconnected;
+        av.clientFree(c);
+        client_ = nullptr;
+        group_ = nullptr;   // freed with its client
+        if (restarted) connect();   // the daemon restarted: a new client waits for it
+        else error_ = "Avahi client failed";   // the next begin connects again
         break;
+    }
     default:
         break;
     }
@@ -203,8 +203,9 @@ const char* error() {
 bool begin(const char* deviceName) {
     if (!poll_) return false;
     Locked lock;
-    name_ = deviceName;   // a rename announces under the new name
+    if (asked_ != deviceName) name_ = asked_ = deviceName;   // a rename announces under the new name
     begun_ = true;
+    if (!client_) connect();   // D-Bus was out of reach, at startup or since: NetworkModule's retry reaches it again
     publish();
     return *error() == '\0';
 }
@@ -239,9 +240,9 @@ const char* hostName() {
 
 // Open the library and start the client on its poll thread, once.
 void start() {
-    if (!load()) { error_ = "Avahi not installed"; return; }
+    if (!load()) { error_ = "libavahi-client3 not installed"; return; }
     poll_ = av.threadedPollNew();
-    if (!poll_) return;
+    if (!poll_) { error_ = "Avahi gave no poll thread"; return; }
     connect();
     av.threadedPollStart(poll_);
 }

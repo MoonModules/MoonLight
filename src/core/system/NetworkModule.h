@@ -33,7 +33,9 @@ inline bool addressCounts(const uint8_t ip[4], bool buildHasWiFi, const uint8_t*
 /// Brings the device onto the LAN before the HTTP and WebSocket servers start, trying Ethernet, then WiFi, then its own access point.
 /// @card NetworkModule.png
 ///
-/// Network holds the cascade, its mode and the `<name>.local` address it advertises on whichever interface is up; each interface's settings are on its own card: Ethernet, WiFi and the access point.
+/// Network holds the cascade, its mode and the local name it advertises on whichever interface is up, `<device name>.local` on a board and the machine's own on a computer; each interface's settings are on its own card: Ethernet, WiFi and the access point.
+///
+/// When the local name cannot answer, the card says why after the address, and Network starts it again after 1 s, then twice as long each time up to a minute.
 ///
 /// A host builds the same cards over stubs, for developer mode. The order is described under @xref{the-cascade|The cascade} in the header.
 ///
@@ -572,11 +574,12 @@ private:
     static constexpr uint32_t kMdnsBackoffMaxMs = 60000;   ///< the longest wait between two failed starts
     uint32_t mdnsBackoffMs_ = 0;   ///< the wait after the last failed start, 0 while none waits
     uint32_t mdnsRetryAt_ = 0;     ///< when a failed start is tried again
+    bool mdnsErrorSeen_ = false;   ///< the last failed start named its reason, so the reason clearing means the responder answers again
     /// The name last advertised, so a live rename is noticed and re-registered.
     char lastMdnsName_[24] = {};
 
     /// The storage behind the inherited status slot, which holds only a pointer into it.
-    char statusBuf_[80] = {};   // 62 needed by the longest line, the link-local one: a 15-character address, a 23-character device name and .local
+    char statusBuf_[112] = {};   // 102 needed by the longest line, the link-local one: a 15-character address, a computer's 63-character host name and .local
 
     /// The interface in use.
     char modeStr_[20] = {};
@@ -913,23 +916,23 @@ private:
     /// Forget the applied cap, since stopping the radio resets what it holds.
     void noteRadioStopped() { appliedTxPowerSetting_ = -1; }
 
-    /// Whether a start may go now: none failed, its wait is over, the responder answers again on its own, or the name changed.
+    /// Whether a start may go now: none failed, its wait is over, the reason it gave cleared, or the name changed.
     bool mdnsStartDue(const char* devName) const {
-        return mdnsBackoffMs_ == 0 || !*platform::mdnsError() || std::strcmp(devName, lastMdnsName_) != 0
+        return mdnsBackoffMs_ == 0 || (mdnsErrorSeen_ && !*platform::mdnsError()) || std::strcmp(devName, lastMdnsName_) != 0
             || static_cast<int32_t>(platform::millis() - mdnsRetryAt_) >= 0;   // signed, so the 49-day wrap of millis keeps the order
     }
 
     /// Wait twice as long as the last time, 1 s up to a minute, so a refusal that lasts re-announces the working services once a minute rather than every second.
     void backOffMdns() {
         mdnsBackoffMs_ = mdnsBackoffMs_ ? std::min<uint32_t>(mdnsBackoffMs_ * 2, kMdnsBackoffMaxMs) : 1000;
+        mdnsErrorSeen_ = *platform::mdnsError() != 0;   // a failure with no reason waits its time out
         mdnsRetryAt_ = platform::millis() + mdnsBackoffMs_;
     }
 
     /// Start the responder under this name, a rename's included; running only on success, and a failure backs off.
     void startMdns(const char* devName) {
         mdnsStarted_ = true;
-        std::strncpy(lastMdnsName_, devName, sizeof(lastMdnsName_) - 1);   // the name tried, so a rename is noticed whether this one answered or not
-        lastMdnsName_[sizeof(lastMdnsName_) - 1] = 0;
+        mm::formatTo(lastMdnsName_, sizeof(lastMdnsName_), "%s", devName);   // the name tried, so a rename is noticed whether this one answered or not
         mdnsRunning_ = platform::mdnsInit(devName);
         if (!mdnsRunning_) backOffMdns();
         else mdnsRetryAt_ = platform::millis() + mdnsBackoffMs_;   // the wait it has to stay clean before the backoff starts over

@@ -8,7 +8,7 @@ namespace mm::platform {
 
 /// The responder's calls, each null where the host lends none.
 struct HostMdns {
-    bool (*begin)(const char* deviceName) = nullptr;                          ///< announce every service under this name, again on a rename; false when the name cannot answer or a service is refused
+    bool (*begin)(const char* deviceName) = nullptr;                          ///< announce every service under this name, again on a rename; false when the name cannot answer or a service is refused, with `error` saying why
     void (*advertise)(const char* type, const char* proto, uint16_t port, const char* txt) = nullptr;   ///< announce a service, such as `_apple-midi._udp`, with its one TXT item `key=value`, empty for none
     void (*withdraw)(const char* type, const char* proto) = nullptr;          ///< withdraw one service
     void (*end)() = nullptr;                                                  ///< withdraw everything

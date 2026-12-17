@@ -275,7 +275,7 @@ def test_the_staged_scope_reads_the_one_index_tree_it_is_given(tmp_path):
 def test_a_path_beyond_ascii_is_listed_under_any_locale(tmp_path):
     repo = repo_with(tmp_path)
     (repo / "docs/め.md").write_text("m")
-    probe = "import sys; sys.path.insert(0, sys.argv[1]); import walk_status; from pathlib import Path; print(walk_status.touched(root=Path(sys.argv[2]), scope='unstaged') == ['docs/め.md'])"
+    probe = "import sys; sys.path.insert(0, sys.argv[1]); import walk_status; from pathlib import Path; print(walk_status.touched(root=Path(sys.argv[2]), scope='unstaged') == ['docs/\\u3081.md'])"   # escaped: an ASCII locale cannot decode め on the command line itself
     env = {**os.environ, "LC_ALL": "C", "LANG": "C", "PYTHONUTF8": "0", "PYTHONIOENCODING": "utf-8"}
     out = subprocess.run([sys.executable, "-c", probe, str(Path(walk_status.__file__).parent), str(repo)], env=env, capture_output=True, text=True, encoding="utf-8")
     assert out.stdout.strip() == "True", out.stderr

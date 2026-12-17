@@ -201,7 +201,9 @@ namespace ui { struct EmbeddedFile; }   // one served UI file, from the generate
 ///
 /// `servedPort` reports the port the listener bound, or zero, and is what a module prints in its URL; the `port` control says what was asked for. The listener follows the control each second, reopening on a change and trying a port the system refused again, printing the failure and the recovery once each (found by Funkelfetisch).
 ///
-/// The bound port is what the server announces over mDNS: `_http._tcp` with `mm=1` and `_wled._tcp` with `mac=`, the WLED apps' and Home Assistant's way in, on the port it serves and so 8080 on a computer, moved with the listener and withdrawn when it closes. The platform registers them under the device's name.
+/// The bound port is what the server announces over mDNS: `_http._tcp` with `mm=1` and `_wled._tcp` with `mac=`, on the port it serves and so 8080 on a computer, moved with the listener and withdrawn when it closes. The platform registers them under the device's name.
+///
+/// MoonLightning and the Devices map connect on the announced port; the WLED apps and Home Assistant connect on 80 whatever it says, so they reach a computer only while it serves on 80.
 ///
 /// The schema hook installs without the listener, so a unit test proves it fires a resync without binding a port that may be busy.
 ///
