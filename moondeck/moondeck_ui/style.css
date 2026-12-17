@@ -387,7 +387,7 @@ select {
 }
 #log a:hover { color: #fff; }
 
-#view-frame {
+#view-frame, #model-frame {
     flex: 1;
     border: none;
     background: #fff;

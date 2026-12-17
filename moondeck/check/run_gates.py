@@ -14,7 +14,7 @@ agent typing the chain by hand:
 - **Generated first.** A step that `generates` a committed file (help.json) runs before every other gate of a commit, so the gates read
   and hash the file the source says, and its rewrite is left unstaged for the reader; a merge leaves it out.
 - **Once.** A gate that passed is cached under a hash of its inputs: HEAD, its files' diff, its script with the modules it imports, and the built outputs it checks. A rerun after a fix runs
-  only the gates whose inputs moved; only a pass is cached.
+  only the gates whose inputs moved; only a pass is cached, written the moment its gate finishes, so a run stopped halfway keeps every pass before the stop.
 - **Scheduled by need, as make does.** A gate starts once the gates it `needs` finished, holding the job budget's tokens its `cores`
   names (`_budget.py`, GNU make's jobserver protocol), taken all at once or not at all: a compile takes every core, the Python suite and the KPI too (the KPI so no
   gate beside it skews a timing), a step naming no `cores` one. Its count reaches its builds (`CMAKE_BUILD_PARALLEL_LEVEL`) and its test workers.
@@ -45,6 +45,7 @@ import shutil
 import statistics
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -327,14 +328,20 @@ def unmet_needs(gate: dict, done: list) -> list[str]:
     return sorted({g["id"] for g in done if g["result"] != "PASS"} & set(gate["needs"]))
 
 
-def execute(run: list, budget: JobBudget, logdir: Path, history: list[dict] = (), every: float = 60.0, generated: list = ()) -> list:
+def execute(run: list, budget: JobBudget, logdir: Path, history: list[dict] = (), every: float = 60.0, generated: list = (),
+            on_done=lambda g: None) -> list:
     """Start each gate once its needs finished and its tokens are free, the longest path first; a progress line each `every` seconds.
 
     `generated` are the generators that ran before: a failed one skips the gates that need it, a passed one releases them.
+    `on_done` sees each gate as it finishes, one at a time, before the run ends.
     """
     ids, prio = {g["id"] for g in run}, priorities(run, list(history))
     pending = sorted(run, key=lambda g: -prio[g["id"]])   # stable: the process's order among equals
     done, running, cond = [], {}, threading.Condition()
+
+    def finish(g):   # under `cond`, so `on_done` runs for one gate at a time
+        done.append(g)
+        cached(on_done, g)
 
     def work(g, n):
         try:
@@ -342,9 +349,9 @@ def execute(run: list, budget: JobBudget, logdir: Path, history: list[dict] = ()
         finally:
             with cond:
                 running.pop(g["id"])
-                done.append(g)
                 for _ in range(n):
                     budget.release()
+                finish(g)
                 cond.notify()
         print(_line(g), flush=True)
 
@@ -355,7 +362,7 @@ def execute(run: list, budget: JobBudget, logdir: Path, history: list[dict] = ()
                 for g in skip:
                     pending.remove(g)
                     g.update(result="SKIP", why=f"needs {', '.join(unmet_needs(g, [*generated, *done]))}, which did not pass")
-                    done.append(g)
+                    finish(g)
                     print(_line(g), flush=True)
             passed = {g["id"] for g in done if g["result"] == "PASS"}
             for g in [g for g in pending if all(n in passed or n not in ids for n in g["needs"])]:
@@ -367,7 +374,7 @@ def execute(run: list, budget: JobBudget, logdir: Path, history: list[dict] = ()
             if pending and not running and not any(all(n in passed or n not in ids for n in g["needs"]) for g in pending):
                 for g in pending:   # what is left needs itself, through a loop in the YAML: a configuration error, said and failed rather than waited on
                     g.update(result="FAIL", seconds=0.0, finding="its needs form a loop")
-                    done.append(g)
+                    finish(g)
                     print(_line(g), flush=True)
                 break
             if not (pending or running):
@@ -461,13 +468,31 @@ def proposals(record: dict, history: list[dict]) -> list[str]:
     return out
 
 
-def update_cache(cache: dict, done: list, base: str) -> None:
-    """Cache each gate that passed, and drop the entry of one that did not."""
-    for g in done:
-        if g["result"] != "PASS":
-            cache.pop(g["id"], None)   # a failure is retried and a skip is unrun, whatever passed under the same inputs before
-        elif g.get("hash") and input_hash(g, base) == g["hash"]:   # a file edited while the gate ran makes its pass describe a version gone already
-            cache[g["id"]] = cache_key(g)
+def cached(save, g: dict) -> None:
+    """Record a gate's result through `save`; a write that fails costs that gate's cache entry, not the run."""
+    try:
+        save(g)
+    except OSError as e:
+        print(f"{g['id']}: its result was not cached ({e})", flush=True)
+
+
+def save_result(g: dict, base: str) -> None:
+    """Cache a gate that passed, or drop the entry of one that did not, in the cache file at once."""
+    path = RECORDS / "cache.json"
+    cache = _load(path, {})
+    if g["result"] != "PASS":
+        cache.pop(g["id"], None)   # a failure is retried and a skip is unrun, whatever passed under the same inputs before
+    elif g.get("hash") and input_hash(g, base) == g["hash"]:   # a file edited while the gate ran makes its pass describe a version gone already
+        cache[g["id"]] = cache_key(g)
+    # Whole or not at all, so a stop mid-write keeps every pass recorded before it; a file of its own, so two runs saving at once cannot take each other's.
+    fd, tmp = tempfile.mkstemp(dir=RECORDS, prefix="cache.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(json.dumps(cache, indent=1))
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
 
 
 def _load(path: Path, default):
@@ -526,13 +551,12 @@ def main() -> int:
     with JobBudget(scheduler=True) as budget:
         print(f"Budget: {budget.tokens} jobs, niced.", flush=True)
         made = generate(args.process, base, budget, logdir, only)   # before the selection, which hashes the generated file's diff
+        for g in made:
+            cached(lambda g: save_result(g, base), g)
         run, skipped, judgment = select(args.process, base, not args.no_cache, only)
         announce(args.process, base, run, skipped, judgment)
-        done = made + execute(run, budget, logdir, past, generated=made)
+        done = made + execute(run, budget, logdir, past, generated=made, on_done=lambda g: save_result(g, base))
 
-    cache = _load(RECORDS / "cache.json", {})
-    update_cache(cache, done, base)
-    (RECORDS / "cache.json").write_text(json.dumps(cache, indent=1), encoding="utf-8")
     record = {"started": stamp, "process": args.process, "base": base, "load": load, "seconds": round(time.monotonic() - start, 1),
               "gates": [{k: g.get(k) for k in ("id", "script", "args", "trigger", "result", "why", "start", "seconds", "cores", "load", "compiled", "exit", "finding",
                                                  "rises", "tail", "log")}

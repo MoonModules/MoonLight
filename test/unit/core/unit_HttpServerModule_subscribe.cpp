@@ -637,6 +637,29 @@ TEST_CASE("a preview frame is backpressured only once a transport turn left byte
     CHECK_FALSE(sv.http.bufferedSendBackpressured());
 }
 
+// A phone app the system suspended kept its /wsp socket open and unread, and every other viewer's next frame waited the 10 s stall guard: a preview client standing still 2 s is closed.
+// @covers rule:mooncore#a-lossy-channel-drops-at-the-source
+TEST_CASE("a preview client whose send stands still past the preview's stall window is closed, and the next frame goes") {
+    struct Restore { ~Restore() { mm::platform::setTestTcpWriteStalled(false); mm::platform::setTestNowMs(0); } } restore;
+    mm::platform::setTestNowMs(1000);
+    Served sv;
+    WsClient c{sv.http, {}, {}};
+    REQUIRE(c.open(kTestPort, "/wsp"));
+    REQUIRE(sv.http.subscriberCount() == 1);
+    mm::platform::setTestTcpWriteStalled(true);   // the client stopped reading: its socket takes no byte
+    REQUIRE(offerPreview(sv.http, std::string(1000, 'p')));
+    sv.http.tick20ms();
+    mm::platform::setTestNowMs(1000 + mm::HttpServerModule::kPreviewStallMs - 100);
+    sv.http.tick20ms();
+    CHECK(sv.http.subscriberCount() == 1);   // inside the window: kept, a slow reader's gap
+    CHECK_FALSE(sv.http.bufferedSendIdle());
+    mm::platform::setTestNowMs(1000 + mm::HttpServerModule::kPreviewStallMs + 100);
+    sv.http.tick20ms();
+    CHECK(sv.http.subscriberCount() == 0);   // past it: closed, and the frame is done
+    CHECK(sv.http.bufferedSendIdle());
+    CHECK(offerPreview(sv.http, std::string(1000, 'q')));
+}
+
 TEST_CASE("GET /api/state answers the whole state, written a fragment at a time") {
     Served sv;
     mm::platform::TcpConnection client;

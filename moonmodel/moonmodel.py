@@ -9,7 +9,7 @@ Requirements tracing as OpenFastTrace teaches it. An item is declared where it l
 with a `Needs:` line. A link is declared at the item it leaves, as an `@covers <id>` comment, so it has one home. This script reads
 both, builds the graph, and reports four things: a link to an item that does not exist, a link the metamodel's relations do not
 declare, a rule a needed kind does not cover, and the old mechanisms the model replaces that are still present ([metamodel.yaml](metamodel.yaml)). It writes the graph and its view,
-`build/moonmodel/graph.json` and `build/moonmodel/index.html`, which MoonDeck's MoonModel card opens, and with `--site` the view the docs build publishes. It fails on nothing; v9 plan step 36 decides which findings fail a commit.
+`build/moonmodel/graph.json` and `build/moonmodel/index.html`, which MoonDeck's Model tab shows, and with `--site` the view the docs build publishes. It fails on nothing; v9 plan step 36 decides which findings fail a commit.
 
 Usage:
   uv run moonmodel/moonmodel.py                                          # the summary, the graph and its view
@@ -22,6 +22,7 @@ import ast
 import fnmatch
 import importlib
 import json
+import os
 import posixpath
 import re
 import subprocess
@@ -369,15 +370,45 @@ def uses(graph: dict, target: str) -> list[dict]:
     return [by_id[l["from"]] for l in graph["links"] if l["to"] == target]
 
 
+def impact(graph: dict, files: list[str]) -> dict:
+    """What a change touches, change-impact analysis as requirements tracing teaches it: each changed file's items, and the items linking
+    to them, the direct dependents (a core header's whole closure would light most of the model). An item owns its `file` and every file
+    it lists in `files`, as a module split over several sources; a source file with no item of its own belongs to its header's, the pair
+    Lakos counts as one physical unit."""
+    by_file: dict[str, list[str]] = {}
+    for i in graph["items"]:
+        for f in dict.fromkeys([i.get("file"), *i.get("files", [])]):
+            by_file.setdefault(f, []).append(i["id"])
+    def items_of(f: str) -> list[str]:
+        own = by_file.get(f, [])
+        stem, ext = posixpath.splitext(f)
+        return own or ([i for h in (".h", ".hpp") for i in by_file.get(stem + h, [])] if ext in (".cpp", ".c") else [])
+    files_items = [{"file": f, "items": items_of(f)} for f in files]
+    changed = {i for f in files_items for i in f["items"]}
+    affected = sorted({l["from"] for l in graph["links"] if l["to"] in changed} - changed)
+    return {"files": files_items, "changed": sorted(changed), "affected": affected}
+
+
 def write_view(graph: dict, out: Path = OUT, with_json: bool = True) -> Path:
     """The graph and its view: the view's page with the graph inlined, so it opens from MoonDeck or straight from disk; `graph.json` beside it for a script."""
     out.mkdir(parents=True, exist_ok=True)
     data = json.dumps(graph, ensure_ascii=False, indent=1)
     if with_json:
-        (out / "graph.json").write_text(data, encoding="utf-8")
+        _publish(out / "graph.json", data)
     page = VIEW.read_text(encoding="utf-8").replace("/*GRAPH*/null", data.replace("<", "\\u003c"))
-    (out / "index.html").write_text(page, encoding="utf-8")
+    _publish(out / "index.html", page)
     return out / "index.html"
+
+
+def _publish(path: Path, text: str) -> None:
+    """Write `path` whole or not at all, through a file beside it and a rename, so a reader mid-build reads the last build."""
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    try:
+        tmp.write_text(text, encoding="utf-8")
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def for_site(graph: dict, out: Path) -> Path:

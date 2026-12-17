@@ -173,6 +173,44 @@ Anjin measured his 21 merged PRs of 10-28 to 11-21 from GitHub's API, his Claude
 - **Review waiting is out of scope here**: a median 6.6 h from PR open to merge, across a 9-hour time difference, which the product owner judged fast for a review of every line.
 - **Limits**: agent minutes are estimates from transcripts, where parallel sessions overlap; foreground gate minutes are a floor, since a run sent to the background returns at once.
 
+## After-action review: the ffmpeg hotfix round (2026-12-15 to 16)
+
+14 files, +76 / −48: a video error message that names ffmpeg, the `.deb` recommending ffmpeg, ffmpeg's stderr kept, two docs, the release plan and three generated files. The tests covering the change run in under a second. **Happened**: "run pre-commit" at 23:59, the commit at 07:51 (7 h 52 min), of which about 30 minutes were gate runs. Records: `build/gates/run-20261216-001923.json`, `-004006.json`, `-074142.json`; the two stopped runs left logs only (`run-20261215-235941/`, `run-20261216-001231/`).
+
+| Run | Start | Gates | Gate time | Result |
+|--|--|--|--|--|
+| 1 | 23:59 | 16 | 6 min | stopped for the Reviewer's fixes; its 5 passes lost, the cache being written at a run's end |
+| 2 | 00:12 | 16 | 5 min | stopped to leave out scenarios and kpi; its 4 passes lost |
+| 3 | 00:19 | 14 | 12.5 min | plans failed on a stale `docs/work/index.md` |
+| 4 | 00:40 | 7 | 5.8 min, in 2 h 55 min of clock | the Mac slept mid-run; three timing tests failed at a load of 45 |
+| 5 | 07:41 | 1 | 1.1 min | the suite passed |
+
+Run 3 spent 812 gate-seconds in 749 s, nearly serial on a budget of four jobs:
+
+| Gate | Time | Read | The change needed |
+|--|--|--|--|
+| esp32-fresh | 228 s, 1,069 objects | `platform_video.h`, through `platform.h`, which 42 files include | one stub line compiled |
+| help | 157 s, alone and first, in all five runs | every header through libclang | one header's entry |
+| docgen | 153 s | the whole tree | nine files |
+| code | 76 s | the whole tree | seven files |
+| test | 64 s | 4,468 cases | about 18 |
+| hook | 48 s | the branch diff | 14 files |
+| python | 32 s | the whole suite | the tests importing `package_host.py` |
+| seven more | 33 s | | |
+
+The whole-tree text checks (help, docgen, code, hook) took 434 s, 58 % of the run, for two changed doc lines and about 60 code lines; help.json was rebuilt whole five times, about 13 minutes.
+
+**What went wrong**
+
+1. **Two stopped runs**: 11 minutes of passes thrown away, the cache being written once a run ends. The agent stopped both, the second to change the gate set, where letting the run finish keeps them.
+2. **The Reviewer's fixes reran every code gate**: it read beside run 1, as the process says, and its four real findings changed the code.
+3. **A stale plan index**: a plan edited earlier left `docs/work/index.md` behind, which the write-time hook leaves to the plans gate, 12 minutes into the run.
+4. **The Mac slept mid-run**, three hours of clock for six minutes of gates.
+5. **Three timing tests fail under load**: `unit_platform_hub75pio_buffer.cpp:343`, `unit_platform_hub75pio_stub.cpp:408` and `unit_MoonShineModule.cpp:151` failed at a load of 45 and pass alone.
+6. **One umbrella header**: a constant added to `platform_video.h` reached every ESP32 object through `platform.h`.
+
+**Actions**: steps 41 to 45 below, beside the open steps this round measured: 4 (checks per changed file, about 280 s here), 5 (affected tests, about 90 s), 19 (help.json per header, about 150 s), 27 (the cost on screen) and 28 (each gate on what it reads: about 7 gates for this change, where 16 ran). The target for a change this size: about 7 gates in 2 minutes, plus the firmware build when an ESP32 file changes.
+
 ## The plan against the textbook (2026-11-19)
 
 The textbook shape is layered, each layer catching its class of defect at its cheapest moment: **shift left and fail fast** (Humble and Farley's commit stage: [under five minutes, never ten](https://www.oreilly.com/library/view/continuous-delivery-reliable/9780321670250/ch07.xhtml)), an **inner loop** of seconds on the file written and an **outer loop** of CI on the whole tree, every stage checking **only what changed** ([pre-commit](https://pre-commit.com/) on the staged files, [Nx affected](https://nx.dev/docs/features/ci-features/affected)), fed by **small batches** ([Google: about 100 lines a change](https://google.github.io/eng-practices/review/developer/small-cls.html); [DORA](https://dora.dev/guides/dora-metrics-four-keys/)). Agentic development adds that the agent needs a verification signal at every step ([Anthropic's best practices](https://code.claude.com/docs/en/best-practices)), that a guardrail must prove it is alive, since an agent cannot notice a missing check, and that the agent's memory and rule changes stay visible to the human.
@@ -253,6 +291,12 @@ The steps still open are v9's gate work: [the v9 plan](Plan-20261214%20-%20v9%2C
 | 38 | **The hook compares prose findings with HEAD** (product owner, 2026-11-20): `diff_gate` fails on any prose warning in a touched file, so a file met for a one-line fix fails on sections it never changed (five long sections in moonlight.md and mooncore.md on 2026-11-20); it compares as it does for lizard and jscpd, failing on what the change raised. | ✅ `check_prose --files` reports a change's added lines and only the sections it lengthened | an hour |
 | 39 | **A manual hook run cannot hang** (2026-11-20): four manual `hook_written.py` runs waited on the queue's lock for up to six and a half hours, each behind the one before; a stale holder is detected by its process and a run waits a bounded time. | ✅ the hook takes its lock without waiting, and a deadline bounds every check | an hour |
 | 40 | **The code check's build uses its cores** (2026-11-20): after a widely included header changed, its build compiled the test target one file at a time (`make -s`, no jobs), 324 s of the code gate, where the host build before it took 19 s; it builds with the runner's job tokens or reads that build (step 22). | ✅ `check_nonblocking` builds with `--parallel build_jobs()` | minutes |
+| 41 | **A pass is cached as its gate finishes** (2026-12-16): `save_result` writes each gate's result to `build/gates/cache.json` the moment it finishes, so a stopped run keeps every pass before the stop. | ✅ | an hour |
+| 42 | **A run keeps the machine awake** (2026-12-16): `run_gates.py` holds `caffeinate -i` on macOS for its length, as a build does, so a sleeping laptop pauses no gate. | ⏳ | minutes |
+| 43 | **The hook regenerates the plan index** (2026-12-16): a written `docs/work/Plan-*.md` reruns `plan_index.py`, so the plans gate reads an index already current. | ⏳ | minutes |
+| 44 | **A file includes the concern header it uses** (2026-12-16): sources include `platform_video.h` and its siblings directly, `platform.h` stays for the few that need all, so an edit to one platform API rebuilds the files using it. Step 12 split the headers; this ends the umbrella's reach. | ⏳ | half a day, mechanical |
+| 45 | **The timing tests hold under load** (2026-12-16): the three of the review above wait on their condition for a bound that a loaded machine meets, so a shared CI runner and a busy laptop pass them. | ⏳ | an hour |
+| 46 | **An editable gate plan per tree** (product owner, 2026-12-16): `run_gates.py --plan` writes the plan for the tree as it stands, one line per gate as `git rebase -i`'s todo list has one per commit: `run` or `skip`, its parameters (the files a check reads, the test cases, the firmware), its scope and the reason it is in, its expected time from the records, and the total. The scope comes from MoonModel's reverse links (a changed file, its component or module, the tests and checks covering it) and the compiler's dependency files, as regression test selection and Bazel's `rdeps` select; MoonModel's view shows the plan as a change-impact overlay. The product owner reviews it, in the file or in MoonDeck, turns lines off or narrows them, each change with its reason, and `--apply` runs exactly that plan, refusing a tree changed since, as Terraform's `apply` refuses a stale plan. A skipped or narrowed line is a recorded risk acceptance: its reason reaches the run record and the commit message, and the merge gate and CI run everything, as Google's TAP runs all tests after submit. Builds on steps 4, 5, 27, 28 and 41; the plan lives in `build/gates/` beside the records, an instance the model computes rather than an item it holds. | ⏳ | a day |
 
 ## Every script, its cost and its value
 

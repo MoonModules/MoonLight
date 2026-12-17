@@ -37,6 +37,9 @@ function chosenOf(p, presets = {}) {
     return chosen;
 }
 
+// Steps that don't apply are hidden until the reader turns that off, a choice kept with their view.
+export const hidesOff = (view) => view.hideOff ?? true;
+
 // Whether a step applies to the reader's choices: every `given` naming an input must match its chosen option, one (`equals`) or one of several (`in`).
 export const applies = (s, chosen) => (s.given || []).every((g) => !g.input || (g.in ? g.in.includes(chosen[g.input]) : chosen[g.input] === g.equals));
 const ACTOR_COLOR = { user: "#2e7d32", contributor: "#1565c0", "product-owner": "#6a1b9a", agent: "#ef6c00", ci: "#546e7a" };   // who does a step, one color on the map and in the text
@@ -303,6 +306,15 @@ export function gateOf(steps, pid, s) {
     return steps?.[pid]?.find((r) => r.process === pid && r.id === s.id);   // a process's list holds its subprocesses' steps too, keyed by their own process
 }
 
+// Whether a step doesn't apply: it is for another option of a choice, or this change does not need it.
+export const stepOff = (s, chosen, steps, pid) => !applies(s, chosen) || gateOf(steps, pid, s)?.triggered === false;
+
+// How each of a process's steps shows, in order: "shown"; "grayed" when it doesn't apply; "hidden" when it doesn't apply and the reader hides those.
+export const stepViews = (p, pid, host) => {
+    const chosen = chosenOf(p, host.choices);
+    return (p.steps || []).map((s) => (!stepOff(s, chosen, host.steps, pid) ? "shown" : host.hideOff ? "hidden" : "grayed"));
+};
+
 // The processes a contributor's runs show done: every step the change triggers has a pass that still holds, and there is at least one.
 export function doneBySteps(steps) {
     return new Set(Object.entries(steps || {}).filter(([, list]) => together(list).fresh).map(([pid]) => pid));
@@ -521,14 +533,13 @@ function showPanel(panel, model, pid, done, onDone, host = {}) {
         host.offChoice?.(p, chosen);   // the map grays out the steps of the options not chosen
         // A step that does not apply, for another choice or not needed for this change, is grayed as on the map, or left out when the reader hides them.
         const steps = p.steps || [];
-        const runOf = (s) => gateOf(host.steps, pid, s);
-        const off = steps.map((s) => !applies(s, chosen) || runOf(s)?.triggered === false);
+        const shows = stepViews(p, pid, host);
         let current = null;
         const sectionOf = steps.map((s) => (current = s.section || current));
-        const live = new Set(sectionOf.filter((sec, i) => sec && !off[i]));
+        const live = new Set(sectionOf.filter((sec, i) => sec && shows[i] === "shown"));
         let chapter = 0, section = null;
         steps.forEach((s, i) => {
-            if (off[i] && host.hideOff) return;
+            if (shows[i] === "hidden") return;
             // A heading once per section, numbered by the sections with a step that applies; one whose steps are all grayed is grayed with them.
             if (sectionOf[i] && sectionOf[i] !== section) {
                 section = sectionOf[i];
@@ -537,7 +548,7 @@ function showPanel(panel, model, pid, done, onDone, host = {}) {
             // A step and its detail are one block, the part of the text that belongs to the step on the map.
             const block = control("div");
             block.dataset.step = s.id;
-            if (off[i]) block.classList.add("mm-map-off");
+            if (shows[i] === "grayed") block.classList.add("mm-map-off");
             // The instruction in its box from the map, bordered in its actor's color, what it waits on as a quiet aside after it.
             const line = control("p", { className: "mm-map-step" });
             line.append(s.say);
@@ -546,7 +557,7 @@ function showPanel(panel, model, pid, done, onDone, host = {}) {
             if (conditionText(s.then)) line.append(control("span", { className: "mm-map-note" }, ` Done when ${conditionText(s.then)}.`));
             // In a host that can show a card, a step with a target follows from here: the map gives way to the app and the bar.
             // A step the device already shows done is ticked, as a checklist ticks a finished item, and has nothing to show.
-            const run = runOf(s);
+            const run = gateOf(host.steps, pid, s);
             if (host.types && stepHolds(s, host.state, host.types) === true) line.append(control("span", { className: "mm-map-meta" }, " \u2714 done"));
             else if (run) {
                 // A script step: not needed for this change, passed and still holding, or to run, with how long it took last time.
@@ -599,13 +610,16 @@ function showPanel(panel, model, pid, done, onDone, host = {}) {
         }
         if (p.steps?.length) {
             const ol = control("ol");
-            for (const s of p.steps) {
+            const shows = stepViews(p, pid, host);   // grayed, or left out when the reader hides them, as in the panel with prose
+            p.steps.forEach((s, i) => {
+                if (shows[i] === "hidden") return;
                 const li = control("li");
+                if (shows[i] === "grayed") li.classList.add("mm-map-off");
                 li.append(s.say, stepNote(s, p));
                 li.dataset.step = s.id;
                 for (const how of [howTo(s), linkOf(s, host)]) if (how) li.append(how);
                 ol.append(li);
-            }
+            });
             panel.append(ol);
         }
     }
@@ -712,7 +726,7 @@ export async function drawMap(host, opts = {}) {
     hide.checked = Boolean(view.hide);
     // Steps for another choice, or not needed for this change: grayed in the text as on the map, or left out of the text.
     const hideOff = control("input", { type: "checkbox" });
-    hideOff.checked = Boolean(view.hideOff);
+    hideOff.checked = hidesOff(view);
     const hideOffLabel = control("label", { title: "Steps for another choice, or not needed for this change" });
     hideOffLabel.append(hideOff, " Hide steps that don't apply");
     const hideLabel = control("label");
@@ -782,7 +796,7 @@ export async function drawMap(host, opts = {}) {
         chips.append(chip);
     }
     // A step that does not apply, for the reader's choice or not needed for this change, leaves the layout when the reader hides them.
-    const keepStep = (pid, s) => !hideOff.checked || (applies(s, chosenOf(model.processes[pid], opts.choices)) && gateOf(opts.steps, pid, s)?.triggered !== false);
+    const keepStep = (pid, s) => !hideOff.checked || !stepOff(s, chosenOf(model.processes[pid], opts.choices), opts.steps, pid);
     const cy = window.cytoscape({ container: canvas, elements: elements(model, by.value, keepStep), style: style(host), layout: { name: "preset" }, minZoom: 0.05, maxZoom: 3, autoungrabify: true });   // the layout is the model's order, so a block taps but never drags
     const nodesOf = (pid) => cy.nodes().filter((n) => n.data("pid") === pid);
     // A drag that starts on a block pans the map, as one on the background does; a tap without moving still opens the block.

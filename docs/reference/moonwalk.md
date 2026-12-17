@@ -44,7 +44,7 @@ The picture shows a device with the preset and control-surface cards in view. Wh
 1. **The search box.** It matches a process's title, goal and systems, and every step's text and action. Matches stay lit, the rest fade, and the map zooms to the matches.
 2. **The actor select.** It shows the processes of one actor: you are the user. A device and the installer start on the user, the website on every actor. The choice is kept for the next visit.
 3. **Columns.** The columns are the stages of the journey, or, switched to system, the systems of [the architecture](../explanation/architecture/index.md). Kept for the next visit.
-4. **Hide steps that don't apply.** A step for another option of a choice, or one a change does not need, leaves the text instead of graying out.
+4. **Hide steps that don't apply.** On by default: a step for another option of a choice, or one a change does not need, leaves the text. Off, it grays out instead. Kept for the next visit.
 5. **The system chips**, MoonCore to MoonWalk. One chip per system some process touches. Switched on, a chip keeps only the processes of that system, and several chips add up. None on means every system.
 6. **The map.** A column per stage, a box per process holding one row per step. The border says the actor: green the user, blue the contributor, purple the product owner, orange an agent, gray CI. A thick accent border marks the processes the text on the right lists, as the picture shows. Solid arrows between processes are dependencies, a process waiting for another. Drag the map to pan it, scroll to zoom, and click a process or a step to read it.
 7. **The text panel.** Before a process is picked it holds two lists and a hint:

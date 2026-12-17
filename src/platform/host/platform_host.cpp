@@ -158,6 +158,7 @@
 #include <mutex>
 #include <condition_variable>
 #include <atomic>
+#include <limits>
 #include <cerrno>
 
 #ifdef _WIN32
@@ -2413,7 +2414,7 @@ bool wifiSetTxPower(int8_t quarterDbm) {
     return quarterDbm == 0;
 }
 
-static bool testMdns_ = false;      // the host has no mDNS responder of ours, so a test opts in
+static bool testMdns_ = false;      // a stand-in mDNS stack a test opts in to, used while no responder is lent
 static uint32_t testMdnsInits_ = 0;
 void setTestMdnsAvailable(bool available) { testMdns_ = available; testMdnsInits_ = 0; }
 uint32_t testMdnsInitCount() { return testMdnsInits_; }
@@ -2426,17 +2427,25 @@ bool mdnsInit(const char* deviceName) {
     if (hostMdns_.begin) return hostMdns_.begin(deviceName);
     return testMdns_ && !testMdnsFailure_ && ++testMdnsInits_;
 }
-const char* mdnsError() { return testMdnsFailure_ ? testMdnsFailure_ : ""; }
+const char* mdnsError() {
+    if (testMdnsFailure_) return testMdnsFailure_;
+    return hostMdns_.error ? hostMdns_.error() : "";
+}
 void mdnsStop() { if (hostMdns_.end) hostMdns_.end(); }
+const char* mdnsHostName(const char* deviceName) {
+    const char* own = hostMdns_.hostName ? hostMdns_.hostName() : nullptr;
+    return own && *own ? own : deviceName;
+}
 
 // A computer reports no heap, so the network holds what a test says.
 static size_t testNetHeap_[2] = {};
 void networkHeap(size_t& total, size_t& psram) { total = testNetHeap_[0]; psram = testNetHeap_[1]; }
 void setTestNetworkHeap(size_t total, size_t psram) { testNetHeap_[0] = total; testNetHeap_[1] = psram; }
-static std::map<std::string, uint16_t> mdnsServices_;
-void mdnsAdvertise(const char* type, const char* proto, uint16_t port) {
-    mdnsServices_[std::string(type) + "." + proto] = port;
-    if (hostMdns_.advertise) hostMdns_.advertise(type, proto, port);
+struct MdnsService { uint16_t port; std::string txt; };
+static std::map<std::string, MdnsService> mdnsServices_;
+void mdnsAdvertise(const char* type, const char* proto, uint16_t port, const char* txt) {
+    mdnsServices_[std::string(type) + "." + proto] = {port, txt ? txt : ""};
+    if (hostMdns_.advertise) hostMdns_.advertise(type, proto, port, txt ? txt : "");
 }
 void mdnsWithdraw(const char* type, const char* proto) {
     mdnsServices_.erase(std::string(type) + "." + proto);
@@ -2444,7 +2453,11 @@ void mdnsWithdraw(const char* type, const char* proto) {
 }
 uint16_t mdnsAdvertisedPort(const char* type, const char* proto) {
     const auto it = mdnsServices_.find(std::string(type) + "." + proto);
-    return it == mdnsServices_.end() ? 0 : it->second;
+    return it == mdnsServices_.end() ? 0 : it->second.port;
+}
+const char* mdnsAdvertisedTxt(const char* type, const char* proto) {
+    const auto it = mdnsServices_.find(std::string(type) + "." + proto);
+    return it == mdnsServices_.end() ? "" : it->second.txt.c_str();
 }
 void mdnsShutdown() { if (hostMdns_.end) hostMdns_.end(); }
 
@@ -2462,7 +2475,6 @@ bool resolveName(const char* name, uint8_t ip[4]) {
 
 // resolveName runs on the resolver's worker task here, so this step answers Failed: it is reached only when that task could not be created.
 LookupStep resolveNameStep(const char*, uint8_t*) { return LookupStep::Failed; }
-// Advertising is a device concern, so these are stubs; discovery itself is datagram presence and runs here too, testable over real loopback.
 
 // No partitions on host: there is no recovery image and nothing to boot into, unless a host test gives it one to read.
 static const char* testMoonBaseVersion_ = nullptr;
@@ -3485,11 +3497,11 @@ bool videoCaptureInit(VideoCaptureHandle& h, uint16_t width, uint16_t height, ui
     if (g_grabber.open) { g_grabber.fault = "a capture is already open"; return false; }
     g_grabber.fault = nullptr;   // this open answers for itself
     // The nearest advertised mode by area then by rate, as a grabber settles a request it cannot meet.
-    const VideoCaptureFormat* best = nullptr;
-    long bestCost = 0;
+    const VideoCaptureFormat* best = &g_grabber.formats.front();
+    long bestCost = std::numeric_limits<long>::max();
     for (const VideoCaptureFormat& f : g_grabber.formats) {
         const long cost = apart(long(f.width) * f.height, long(width) * height) + apart(f.fps, fps);
-        if (!best || cost < bestCost) { best = &f; bestCost = cost; }
+        if (cost < bestCost) { best = &f; bestCost = cost; }
     }
     g_grabber.openW = best->width;
     g_grabber.openH = best->height;

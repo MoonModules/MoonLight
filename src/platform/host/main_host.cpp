@@ -19,6 +19,7 @@
 #include <thread>
 #include "main_thread.h"   // runMainThread
 #endif
+#include "host_mdns.h"   // setHostMdns, systemMdns: the system's responder announces the device
 
 #ifdef _WIN32
 #include <io.h>      // _write
@@ -218,6 +219,9 @@ int main(int argc, char** argv) {
     std::printf("  Close this window (or press Ctrl-C) to stop.\n\n");
 
     if (openBrowser) openLocalUi(httpPort);
+
+    // The system's responder, lent before the firmware starts, as the Android app lends its own.
+    mm::platform::setHostMdns(mm::platform::systemMdns());
 
 #ifdef MM_MAC_SCREEN
     // AppKit serves windows only on the main thread, which the HDMI output's window needs, so MoonLight's loop runs on a thread of its own here.

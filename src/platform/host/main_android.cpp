@@ -48,7 +48,7 @@ void logToLogcat() {
 // The app's mDNS, the Kotlin object Mdns over NsdManager, reached from whichever thread the firmware calls on.
 JavaVM* vm_ = nullptr;
 jclass mdnsClass_ = nullptr;
-jmethodID mdnsBegin_ = nullptr, mdnsAdvertise_ = nullptr, mdnsWithdraw_ = nullptr, mdnsEnd_ = nullptr;
+jmethodID mdnsBegin_ = nullptr, mdnsAdvertise_ = nullptr, mdnsWithdraw_ = nullptr, mdnsEnd_ = nullptr, mdnsError_ = nullptr;
 
 // A thread this file attached detaches as it ends, since the runtime aborts one that exits attached.
 struct AttachedThread {
@@ -74,21 +74,26 @@ bool threw(JNIEnv* env) {
     return true;
 }
 
+std::atomic<bool> beginThrew_{false};   // the last Mdns.begin threw, which nsdError names
+
 bool nsdBegin(const char* deviceName) {
     JNIEnv* env = threadEnv();
     jstring name = env->NewStringUTF(deviceName);
     env->CallStaticVoidMethod(mdnsClass_, mdnsBegin_, name);
     env->DeleteLocalRef(name);
-    return !threw(env);   // false shows on the Network card, as a board's failed mDNS does
+    beginThrew_ = threw(env);
+    return !beginThrew_;   // false shows on the Network card with nsdError's reason, as a board's failed mDNS does
 }
 
-void nsdAdvertise(const char* type, const char* proto, uint16_t port) {
+void nsdAdvertise(const char* type, const char* proto, uint16_t port, const char* txt) {
     JNIEnv* env = threadEnv();
     jstring t = env->NewStringUTF(type);
     jstring p = env->NewStringUTF(proto);
-    env->CallStaticVoidMethod(mdnsClass_, mdnsAdvertise_, t, p, static_cast<jint>(port));
+    jstring x = env->NewStringUTF(txt);
+    env->CallStaticVoidMethod(mdnsClass_, mdnsAdvertise_, t, p, static_cast<jint>(port), x);
     env->DeleteLocalRef(t);
     env->DeleteLocalRef(p);
+    env->DeleteLocalRef(x);
     threw(env);
 }
 
@@ -108,6 +113,20 @@ void nsdEnd() {
     threw(env);
 }
 
+// What NsdManager refused since the last begin, which NetworkModule shows on the card and retries with backoff; copied per calling thread, as the platform's error lives past the call.
+const char* nsdError() {
+    if (beginThrew_) return "the app's mDNS did not start";
+    thread_local char why[96];
+    JNIEnv* env = threadEnv();
+    auto refused = static_cast<jstring>(env->CallStaticObjectMethod(mdnsClass_, mdnsError_));
+    if (threw(env) || !refused) return "";
+    const char* text = env->GetStringUTFChars(refused, nullptr);   // null when the VM is out of memory
+    std::snprintf(why, sizeof(why), "%s", text ? text : "");
+    if (text) env->ReleaseStringUTFChars(refused, text);
+    env->DeleteLocalRef(refused);
+    return why;
+}
+
 // The app's installer, the Kotlin object Updater over PackageInstaller.
 jclass updaterClass_ = nullptr;
 jmethodID updaterInstall_ = nullptr;
@@ -119,9 +138,9 @@ bool installPackage(const char* path, char* status, size_t statusLen) {
     env->DeleteLocalRef(p);
     if (threw(env)) { std::snprintf(status, statusLen, "error: the installer failed"); return false; }
     if (!failure) return true;
-    const char* why = env->GetStringUTFChars(failure, nullptr);
-    std::snprintf(status, statusLen, "error: %s", why);
-    env->ReleaseStringUTFChars(failure, why);
+    const char* why = env->GetStringUTFChars(failure, nullptr);   // null when the VM is out of memory
+    std::snprintf(status, statusLen, "error: %s", why ? why : "the installer failed");
+    if (why) env->ReleaseStringUTFChars(failure, why);
     env->DeleteLocalRef(failure);
     return false;
 }
@@ -145,11 +164,12 @@ void lendMdns(JNIEnv* env) {
     mdnsClass_ = static_cast<jclass>(env->NewGlobalRef(local));
     env->DeleteLocalRef(local);
     mdnsBegin_ = env->GetStaticMethodID(mdnsClass_, "begin", "(Ljava/lang/String;)V");
-    mdnsAdvertise_ = env->GetStaticMethodID(mdnsClass_, "advertise", "(Ljava/lang/String;Ljava/lang/String;I)V");
+    mdnsAdvertise_ = env->GetStaticMethodID(mdnsClass_, "advertise", "(Ljava/lang/String;Ljava/lang/String;ILjava/lang/String;)V");
     mdnsWithdraw_ = env->GetStaticMethodID(mdnsClass_, "withdraw", "(Ljava/lang/String;Ljava/lang/String;)V");
     mdnsEnd_ = env->GetStaticMethodID(mdnsClass_, "end", "()V");
-    if (!mdnsBegin_ || !mdnsAdvertise_ || !mdnsWithdraw_ || !mdnsEnd_) { env->ExceptionClear(); return; }
-    mm::platform::setHostMdns({nsdBegin, nsdAdvertise, nsdWithdraw, nsdEnd});
+    mdnsError_ = env->GetStaticMethodID(mdnsClass_, "error", "()Ljava/lang/String;");
+    if (!mdnsBegin_ || !mdnsAdvertise_ || !mdnsWithdraw_ || !mdnsEnd_ || !mdnsError_) { env->ExceptionClear(); return; }
+    mm::platform::setHostMdns({nsdBegin, nsdAdvertise, nsdWithdraw, nsdEnd, nullptr, nsdError});   // no hostName: Android keeps its own
 }
 
 }  // namespace

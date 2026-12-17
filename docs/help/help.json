@@ -6220,7 +6220,7 @@
   },
   "NetworkModule": {
    "line": "Brings the device onto the LAN before the HTTP and WebSocket servers start, trying Ethernet, then WiFi, then its own access point.",
-   "summary": "Network holds the cascade, its mode and the `<name>.local` address it advertises on whichever interface is up; each interface's settings are on its own card: Ethernet, WiFi and the access point.\n\nA host builds the same cards over stubs, for developer mode. The order is described under The cascade in the header.",
+   "summary": "Network holds the cascade, its mode and the local name it advertises on whichever interface is up, `<device name>.local` on a board and the machine's own on a computer; each interface's settings are on its own card: Ethernet, WiFi and the access point.\n\nWhen the local name cannot answer, the card says why after the address, and Network starts it again after 1 s, then twice as long each time up to a minute.\n\nA host builds the same cards over stubs, for developer mode. The order is described under The cascade in the header.",
    "guide": [
     {
      "title": "A direct cable to a computer",

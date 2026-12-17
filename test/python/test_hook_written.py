@@ -124,7 +124,7 @@ def test_a_header_compiles_through_a_unit_that_includes_it_so_a_constant_only_in
     assert "C++ does not compile" in hook.cpp(broken)[0]
 
 
-def test_another_platforms_file_is_left_to_its_own_build_and_this_hosts_platform_file_is_compiled(tmp_path, monkeypatch):
+def test_another_builds_unit_is_left_to_that_build_even_in_this_hosts_folder_and_this_hosts_files_are_compiled(tmp_path, monkeypatch):
     import subprocess
     sys.path.insert(0, str(ROOT / "moondeck" / "build"))
     import build_host
@@ -135,7 +135,10 @@ def test_another_platforms_file_is_left_to_its_own_build_and_this_hosts_platform
     monkeypatch.setattr(hook.shutil, "which", lambda name: "/usr/bin/c++")
     monkeypatch.setattr(hook, "_run", lambda cmd, **k: subprocess.CompletedProcess(cmd, 1, stdout="", stderr="x.cpp:1:1: error: sdkconfig.h not found\n"))
     assert hook.cpp(ROOT / "src" / "platform" / "esp32" / "platform_esp32_h264.cpp") == []
+    assert hook.cpp(ROOT / "src" / "platform" / "host" / "main_android.cpp") == []       # a unit of another build in this host's own folder
+    assert "C++ does not compile" in hook.cpp(ROOT / "src" / "platform" / "host" / "platform_host_new.cpp")[0]   # new, before CMake is configured again: its folder's flags
     assert "C++ does not compile" in hook.cpp(ROOT / "src" / "platform" / "host" / "host_address.h")[0]
+    assert "C++ does not compile" in hook.cpp(host_unit)[0]
 
 
 def test_a_file_is_recorded_as_checked_once_its_checks_ran_and_not_when_the_budget_cut_one_short(repo, monkeypatch):

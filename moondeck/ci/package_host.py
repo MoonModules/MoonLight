@@ -244,8 +244,10 @@ def package_deb(binary: Path, version: str) -> Path | None:
         "Depends: libcurl4 | libcurl4t64\n"
         # ffmpeg decodes video files and encodes the HLS and RTSP streams, run as a separate
         # program rather than linked. Recommended, not required: `apt install` brings it by
-        # default, and a lean system that leaves it out runs everything else.
-        "Recommends: ffmpeg\n"
+        # default, and a lean system that leaves it out runs everything else. avahi-daemon answers
+        # the machine's mDNS and libavahi-client3 is the library the responder opens at runtime;
+        # the daemon does not pull the library in, so both are named.
+        "Recommends: ffmpeg, avahi-daemon, libavahi-client3\n"
         "Maintainer: MoonModules <https://github.com/MoonModules/MoonLight>\n"
         "Description: Drive large LED installations and DMX fixtures\n"
         " MoonLight renders effects to LED fixtures and DMX, controlled from a\n"

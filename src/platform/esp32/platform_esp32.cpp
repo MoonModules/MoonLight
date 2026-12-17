@@ -77,6 +77,7 @@
 /// Below that the filter drops unwanted multicast in hardware, at no cost.
 
 #include "platform/platform.h"
+#include "platform/MdnsServices.h"   // the table of announced services, shared with the Teensy
 #include <netinet/tcp.h>   // TCP_NODELAY on an accepted connection
 
 #include "esp_timer.h"
@@ -1827,41 +1828,37 @@ static bool ensureMdnsStack() {
     return true;
 }
 
-// The services modules announce besides the two below, kept so every mdnsInit announces them again.
-struct ExtraService { char type[16]; char proto[8]; uint16_t port; };
-static ExtraService extraServices_[4] = {};
+static MdnsServices<6> mdnsServices_;
 
-static void announceExtra(const ExtraService& e) {
-    mdns_service_remove(e.type, e.proto);   // a fresh announcement, as for _http below
-    const esp_err_t err = mdns_service_add(nullptr, e.type, e.proto, e.port, nullptr, 0);
-    ESP_LOGI(NET_TAG, "mDNS %s.%s:%u add: %s", e.type, e.proto, static_cast<unsigned>(e.port), esp_err_to_name(err));
+// Announce one service afresh, removing it first: @xref{advertising-needs-the-interface-registered-by-hand|why renaming does not announce}. The instance is the hostname, the device name.
+static esp_err_t announce(const MdnsService& e) {
+    mdns_service_remove(e.type, e.proto);
+    char key[24];
+    std::snprintf(key, sizeof(key), "%s", e.txt);
+    char* eq = std::strchr(key, '=');
+    mdns_txt_item_t item = {key, ""};
+    if (eq) { *eq = '\0'; item.value = eq + 1; }
+    const esp_err_t err = mdns_service_add(nullptr, e.type, e.proto, e.port, &item, eq ? 1 : 0);
+    ESP_LOGI(NET_TAG, "mDNS %s.%s:%u %s add: %s", e.type, e.proto, static_cast<unsigned>(e.port), e.txt, esp_err_to_name(err));
+    if (err != ESP_OK) std::snprintf(mdnsError_, sizeof(mdnsError_), "%s %s", e.type, esp_err_to_name(err));   // NetworkModule starts mDNS again
+    return err;
 }
 
-void mdnsAdvertise(const char* type, const char* proto, uint16_t port) {
-    ExtraService* slot = nullptr;
-    for (auto& e : extraServices_) {
-        if (e.port && std::strcmp(e.type, type) == 0 && std::strcmp(e.proto, proto) == 0) { slot = &e; break; }
-        if (!e.port && !slot) slot = &e;
-    }
-    if (!slot) return;   // the table is full: the service stays unannounced
-    std::snprintf(slot->type, sizeof(slot->type), "%s", type);
-    std::snprintf(slot->proto, sizeof(slot->proto), "%s", proto);
-    slot->port = port;
-    if (mdnsStackUp_) announceExtra(*slot);
+void mdnsAdvertise(const char* type, const char* proto, uint16_t port, const char* txt) {
+    MdnsService* slot = mdnsServices_.put(type, proto, port, txt);
+    if (slot && mdnsStackUp_) announce(*slot);
 }
 
 void mdnsWithdraw(const char* type, const char* proto) {
-    for (auto& e : extraServices_) {
-        if (!e.port || std::strcmp(e.type, type) != 0 || std::strcmp(e.proto, proto) != 0) continue;
-        if (mdnsStackUp_) mdns_service_remove(e.type, e.proto);
-        e = ExtraService{};
-    }
+    MdnsService* e = mdnsServices_.find(type, proto);
+    if (!e) return;
+    if (mdnsStackUp_) mdns_service_remove(e->type, e->proto);
+    *e = MdnsService{};
 }
 
 uint16_t mdnsAdvertisedPort(const char* type, const char* proto) {
-    for (const auto& e : extraServices_)
-        if (e.port && std::strcmp(e.type, type) == 0 && std::strcmp(e.proto, proto) == 0) return e.port;
-    return 0;
+    const MdnsService* e = mdnsServices_.find(type, proto);
+    return e ? e->port : 0;
 }
 
 bool mdnsInit(const char* deviceName) {
@@ -1895,58 +1892,22 @@ bool mdnsInit(const char* deviceName) {
     }
 #endif
 
-    // Force a fresh announcement by removing the record and adding it back: @xref{advertising-needs-the-interface-registered-by-hand|why renaming does not announce}. The remove is a no-op on a first run, so one path serves both cases.
-    const bool reAdvertise = mdns_service_exists("_http", "_tcp", nullptr);
-    mdns_service_remove("_http", "_tcp");
-    mdns_service_remove("_wled", "_tcp");
-
-    // `_http._tcp`: how other devices DISCOVER us by browsing the service type (the standard push-style announce, WLED/ESPHome/Hue all advertise `_http._tcp`). Fatal if it fails: discovery is the point. Instance name = deviceName, port = HTTP (80).
-    esp_err_t httpErr = mdns_service_add(deviceName, "_http", "_tcp", 80, nullptr, 0);
-    ESP_LOGI(NET_TAG, "mDNS _http._tcp add (%s): %s",
-             reAdvertise ? "re-advertise" : "fresh", esp_err_to_name(httpErr));
-    if (httpErr != ESP_OK) {
-        ESP_LOGE(NET_TAG, "mDNS _http._tcp advertise failed: %s", esp_err_to_name(httpErr));
-        std::snprintf(mdnsError_, sizeof(mdnsError_), "_http %s", esp_err_to_name(httpErr));
-        return false;
-    }
-    // `mm=1` TXT so a browsing MoonLight peer tells us apart from a generic `_http._tcp` box without an HTTP probe, DevicesModule classifies us MoonLight straight from the announcement. Non-fatal (advertising still works without it).
-    esp_err_t txtErr = mdns_service_txt_item_set("_http", "_tcp", "mm", "1");
-    ESP_LOGI(NET_TAG, "mDNS _http._tcp TXT mm=1 set: %s", esp_err_to_name(txtErr));
-
-    // `_wled._tcp`: the service the WLED apps and Home Assistant browse for. The HTTP server on :80 answers their /json/info probe, so no WLED UDP protocol is needed. Non-fatal: a failure only hides us from those apps.
-    esp_err_t wledErr = mdns_service_add(deviceName, "_wled", "_tcp", 80, nullptr, 0);
-    ESP_LOGI(NET_TAG, "mDNS _wled._tcp add: %s", esp_err_to_name(wledErr));
-    // `mac=` TXT: a real WLED carries `mac=<12 hex>` on its _wled._tcp record and the native apps key the device on it, discarding the record without it. Lowercase hex, no separators, as WLED formats it.
-    uint8_t mac[6] = {};
-    esp_efuse_mac_get_default(mac);
-    char macStr[13];
-    std::snprintf(macStr, sizeof(macStr), "%02x%02x%02x%02x%02x%02x",
-                  mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
-    esp_err_t wledTxtErr = mdns_service_txt_item_set("_wled", "_tcp", "mac", macStr);
-    ESP_LOGI(NET_TAG, "mDNS _wled._tcp TXT mac=%s set: %s", macStr, esp_err_to_name(wledTxtErr));
-
-    // The summary reflects the actual per-step results: _http._tcp is up (we returned early otherwise), and the TXT and _wled additions are non-fatal, so each reports ok or fail.
-    ESP_LOGI(NET_TAG, "mDNS started: %s.local (_http._tcp:80 mm=1:%s, _wled._tcp:80:%s mac=%s:%s)",
-             deviceName,
-             txtErr == ESP_OK ? "ok" : "fail",
-             wledErr == ESP_OK ? "ok" : "fail",
-             macStr,
-             wledTxtErr == ESP_OK ? "ok" : "fail");
-    for (const auto& e : extraServices_) if (e.port) announceExtra(e);
+    // Every service a module named, each afresh; a refused one fails the call, so NetworkModule tries again.
     mdnsError_[0] = '\0';
-    return true;
+    for (const auto& e : mdnsServices_.slots) if (e.port) announce(e);
+    ESP_LOGI(NET_TAG, "mDNS started: %s.local %s", deviceName, mdnsError_);
+    return mdnsError_[0] == '\0';
 }
+
+const char* mdnsHostName(const char* deviceName) { return deviceName; }   // the hostname mdnsInit sets
 
 void mdnsStop() {
     NetHeapScope measured;   // what this call takes or gives back counts as the network's
-    // Stop advertising but keep the stack up, so a re-init re-advertises cheaply; the release path frees it. Both services and the hostname go, matching the init, or a stale record survives an interface switch and confuses the next announcement.
+    // Stop advertising but keep the stack up, so a re-init re-advertises cheaply; the release path frees it. Every service and the hostname go, matching the init, or a stale record survives an interface switch and confuses the next announcement.
     if (mdnsStackUp_) {
-        esp_err_t httpRm = mdns_service_remove("_http", "_tcp");
-        esp_err_t wledRm = mdns_service_remove("_wled", "_tcp");
-        for (const auto& e : extraServices_) if (e.port) mdns_service_remove(e.type, e.proto);
+        for (const auto& e : mdnsServices_.slots) if (e.port) mdns_service_remove(e.type, e.proto);
         mdns_hostname_set("");
-        ESP_LOGI(NET_TAG, "mDNS stopped advertising (_http remove: %s, _wled remove: %s)",
-                 esp_err_to_name(httpRm), esp_err_to_name(wledRm));
+        ESP_LOGI(NET_TAG, "mDNS stopped advertising");
     }
 }
 

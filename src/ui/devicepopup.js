@@ -81,7 +81,7 @@ export function openDevicePopup(row, opts) {
 }
 
 // The fields a node's popup lists: its flavor as its type (WLED-MM), and as its url the `<name>.local` address a MoonLight board answers on;
-// the ip links to the address the device was found on, so a url saying the same goes. A host serves on a port and answers no mDNS.
+// the ip links to the address the device was found on, so a url saying the same goes. A host answers on its machine's own name, which the row lacks, so its ip stands alone.
 function popupFields(row) {
     const shown = Object.assign({}, row);
     if (shown.flavor) { shown.type = shown.flavor; delete shown.flavor; }

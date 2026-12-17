@@ -2,9 +2,12 @@
 job budget a run's processes share through GNU make's jobserver protocol."""
 
 import importlib.util
+import json
 import os
 import sys
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "moondeck"))
@@ -357,13 +360,80 @@ def test_a_failed_generator_skips_the_gates_that_need_it_and_a_passed_one_releas
         assert done["p/docs"]["result"] == expected and done["p/js"]["result"] == "PASS"
 
 
-def test_only_a_pass_is_cached_and_a_skipped_gate_loses_its_entry(monkeypatch):
+def test_only_a_pass_is_cached_and_a_skipped_gate_loses_its_entry(monkeypatch, tmp_path):
+    monkeypatch.setattr(run_gates, "RECORDS", tmp_path)
     monkeypatch.setattr(run_gates, "input_hash", lambda g, base: g["hash"])
     monkeypatch.setattr(run_gates, "outputs_state", lambda g: "")
-    done = [{"id": "p/build", "result": "FAIL", "hash": "1"}, {"id": "p/code", "result": "SKIP", "hash": "2"}, {"id": "p/js", "result": "PASS", "hash": "3"}]
-    cache = {"p/build": "old:", "p/code": "2:"}
-    run_gates.update_cache(cache, done, "HEAD")
-    assert cache == {"p/js": "3:"}
+    (tmp_path / "cache.json").write_text(json.dumps({"p/build": "old:", "p/code": "2:"}))
+    for g in ({"id": "p/build", "result": "FAIL", "hash": "1"}, {"id": "p/code", "result": "SKIP", "hash": "2"}, {"id": "p/js", "result": "PASS", "hash": "3"}):
+        run_gates.save_result(g, "HEAD")
+    assert json.loads((tmp_path / "cache.json").read_text()) == {"p/js": "3:"}
+
+
+def test_each_gate_reaches_the_cache_as_it_finishes_so_a_stopped_run_keeps_its_passes(monkeypatch):
+    monkeypatch.delenv("MAKEFLAGS", raising=False)
+    run = [{"id": "p/build", "needs": [], "cores": 1}, {"id": "p/test", "needs": ["p/build"], "cores": 1}]
+    seen, cached_when_test_ran = [], []
+
+    def run_gate(g, b, d, c=1):
+        if g["id"] == "p/test":
+            cached_when_test_ran.extend(seen)   # what the cache file holds as the next gate runs
+        return {"result": "PASS", "seconds": 0.0}
+    monkeypatch.setattr(run_gates, "run_gate", run_gate)
+    monkeypatch.setattr(run_gates, "_line", lambda g: g["id"])
+    with JobBudget(2, scheduler=True) as budget:
+        run_gates.execute(run, budget, Path("."), [], every=60, on_done=lambda g: seen.append(g["id"]))
+    assert cached_when_test_ran == ["p/build"] and seen == ["p/build", "p/test"]   # build's pass was saved before test ran, not at the run's end
+
+
+@pytest.mark.parametrize("built", ["PASS", "FAIL"])
+def test_a_cache_write_that_fails_costs_its_entry_and_the_run_still_ends_with_every_result(monkeypatch, built):
+    import threading
+    monkeypatch.delenv("MAKEFLAGS", raising=False)
+    run = [{"id": "p/build", "needs": [], "cores": 2}, {"id": "p/test", "needs": ["p/build"], "cores": 2}]
+    monkeypatch.setattr(run_gates, "run_gate", lambda g, b, d, c=1: {"result": built if g["id"] == "p/build" else "PASS", "seconds": 0.0, "finding": "x"})
+    monkeypatch.setattr(run_gates, "_line", lambda g: g["id"])
+
+    def on_done(g):   # every write fails, the worker's and the scheduler's skip alike
+        raise OSError("disk full")
+    done = []
+    with JobBudget(2, scheduler=True) as budget:
+        runner = threading.Thread(target=lambda: done.extend(run_gates.execute(run, budget, Path("."), [], every=60, on_done=on_done)))
+        runner.start()
+        runner.join(timeout=20)
+    assert not runner.is_alive()
+    assert [(g["id"], g["result"]) for g in done] == [("p/build", built), ("p/test", "PASS" if built == "PASS" else "SKIP")]
+
+
+def test_the_cache_file_is_replaced_whole_so_a_stop_mid_write_keeps_the_last_one(monkeypatch, tmp_path):
+    monkeypatch.setattr(run_gates, "RECORDS", tmp_path)
+    monkeypatch.setattr(run_gates, "input_hash", lambda g, base: g["hash"])
+    monkeypatch.setattr(run_gates, "outputs_state", lambda g: "")
+    run_gates.save_result({"id": "p/js", "result": "PASS", "hash": "3"}, "HEAD")
+    assert json.loads((tmp_path / "cache.json").read_text()) == {"p/js": "3:"} and not list(tmp_path.glob("*.tmp"))
+    def stopped(src, dst):   # the write is done and stopped before it is published
+        raise OSError("stopped")
+    monkeypatch.setattr(run_gates.os, "replace", stopped)
+    with pytest.raises(OSError):
+        run_gates.save_result({"id": "p/code", "result": "PASS", "hash": "4"}, "HEAD")
+    assert json.loads((tmp_path / "cache.json").read_text()) == {"p/js": "3:"} and not list(tmp_path.glob("*.tmp"))
+
+
+def test_a_generated_result_that_cannot_be_cached_still_lets_every_gate_run(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(sys, "argv", ["run_gates.py"])
+    monkeypatch.setattr(run_gates, "RECORDS", tmp_path)
+    monkeypatch.setattr(run_gates, "generate", lambda *a: [{"id": "p/help", "result": "PASS"}])
+    def full(g, base):
+        raise OSError("disk full")
+    monkeypatch.setattr(run_gates, "save_result", full)
+    ran = []
+    monkeypatch.setattr(run_gates, "select", lambda *a: ([{"id": "p/docs"}], [], []))
+    monkeypatch.setattr(run_gates, "announce", lambda *a: None)
+    monkeypatch.setattr(run_gates, "execute", lambda run, *a, **k: ran.extend(run) or [{"id": "p/docs", "result": "PASS"}])
+    monkeypatch.setattr(run_gates, "proposals", lambda *a: [])
+    assert run_gates.main() == 0
+    assert [g["id"] for g in ran] == ["p/docs"]
+    assert "p/help: its result was not cached (disk full)" in capsys.readouterr().out
 
 
 def test_the_list_names_the_judgment_gates_for_the_reader(monkeypatch, capsys):

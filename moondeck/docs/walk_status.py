@@ -44,6 +44,11 @@ def tree_now(root: Path = ROOT) -> str:
         return _git("write-tree", env=env, root=root)
 
 
+def tree_index(root: Path = ROOT) -> str:
+    """The index as one git tree id: what the next commit holds, the staged part of the change."""
+    return _git("write-tree", root=root)
+
+
 @lru_cache(maxsize=256)
 def _glob(pattern: str) -> re.Pattern:
     """One path glob as a regex: `**` crosses folders, `*` and `?` stay inside one."""
@@ -72,9 +77,31 @@ def matches(path: str, globs: list) -> bool:
     return hit
 
 
+def _paths(command: str, *args, root: Path = ROOT) -> list:
+    """The paths a git listing names, read NUL-separated (`-z`), so a name with a space, a newline or a letter beyond ASCII comes through as it is."""
+    # Decoded as UTF-8 whatever the locale, and a name that is no UTF-8 keeps its bytes (surrogateescape) rather than failing the listing.
+    out = subprocess.run(["git", command, "-z", *args], cwd=root, capture_output=True, encoding="utf-8", errors="surrogateescape", check=True).stdout
+    return [p for p in out.split("\0") if p]
+
+
 def changed_between(a: str, b: str, root: Path = ROOT) -> list:
     """The paths that differ between two trees."""
-    return _git("diff", "--name-only", a, b, root=root).splitlines() if a != b else []
+    return _paths("diff", "--name-only", a, b, root=root) if a != b else []
+
+
+SCOPES = ("all", "staged", "unstaged")
+
+
+def touched(base: str | None = None, now: str | None = None, root: Path = ROOT, scope: str = "all") -> list:
+    """The change: the paths the working tree changes against HEAD, a commit's, or with `base` against where the branch left it, a merge's.
+    `scope` narrows it as git's own areas do: `staged` the index against that commit, `unstaged` the working tree against the index with
+    the untracked files, `all` both. `now` is the tree compared with: the working tree's by default, the index's for `staged`."""
+    since_base = _git("merge-base", base, "HEAD", root=root) if base else "HEAD"
+    if scope == "staged":
+        return changed_between(_git("rev-parse", f"{since_base}^{{tree}}", root=root), now or tree_index(root), root)
+    if scope == "unstaged":
+        return sorted({*_paths("diff", "--name-only", root=root), *_paths("ls-files", "--others", "--exclude-standard", root=root)})
+    return changed_between(_git("rev-parse", f"{since_base}^{{tree}}", root=root), now or tree_now(root), root)
 
 
 def read_runs(path: Path) -> dict:
@@ -146,14 +173,13 @@ def step_run(model: dict, ref: str) -> dict | None:
 
 
 def status(model: dict, runs: dict, durations: dict | None = None, root: Path = ROOT, now: str | None = None,
-           base: str | None = None, every: bool = False) -> dict:
-    """Per process that runs scripts, each step's status: triggered by the change, whether its last pass still holds, and the longest of its recent runs with whether that is slow. A step that runs a subprocess stands for the subprocess's steps, each keyed by its own process and step id, as a call graph is flattened: a process reached twice, or through a cycle, is read once.
+           base: str | None = None, every: bool = False, change: list | None = None) -> dict:
+    """Per process that runs scripts, each step's status: triggered by the change and by which of its paths, whether its last pass still holds, and the longest of its recent runs with whether that is slow. A step that runs a subprocess stands for the subprocess's steps, each keyed by its own process and step id, as a call graph is flattened: a process reached twice, or through a cycle, is read once.
 
-    The change is the working tree against HEAD, a commit's; with `base`, against where the branch left it (`main`), a merge's; `every` triggers every step, a release's.
+    The change is the working tree against HEAD, a commit's; with `base`, against where the branch left it (`main`), a merge's; `every` triggers every step, a release's; `change` names the paths instead, a part of the change such as its staged files.
     """
     now = now or tree_now(root)
-    since_base = _git("merge-base", base, "HEAD", root=root) if base else "HEAD"
-    touched = changed_between(_git("rev-parse", f"{since_base}^{{tree}}", root=root), now, root)
+    change = touched(base, now, root) if change is None else change
     since = {}   # the paths changed since each recorded run's tree, computed once per tree
 
     def globs_of(s: dict) -> list:
@@ -174,7 +200,8 @@ def status(model: dict, runs: dict, durations: dict | None = None, root: Path = 
                     since[last["tree"]] = None   # a tree git has pruned: the pass proves nothing
             fresh = since[last["tree"]] is not None and not covers(since[last["tree"]])
         seconds = longest(durations or {}, key)
-        return {"id": s["id"], "process": pid, "script": run["script"], "args": run.get("args", ""), "triggered": every or covers(touched),
+        return {"id": s["id"], "process": pid, "script": run["script"], "args": run.get("args", ""), "triggered": every or covers(change),
+                "because": [q for q in change if any(matches(q, g) for g in sets)],   # the changed paths under its own or a caller's paths
                 "fresh": fresh, "seconds": seconds, "slow": seconds is not None and seconds > SLOW_SECONDS}
 
     def steps_of(pid: str, seen: set, guards: tuple = ()) -> list:

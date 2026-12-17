@@ -174,6 +174,14 @@ def test_the_gains_leave_out_a_metric_the_release_lacked_and_mark_a_new_firmware
     assert "flash esp32" in [r[0] for r in repo_health.gains(new, ref, since="2026-09-30")]
 
 
+def test_the_release_reference_is_the_esp32_image_the_release_shipped():
+    """The snapshot at a tag predates the release build, so the shipped app image is the reference; computers and the Teensy keep the snapshot's measure."""
+    assets = {"moonlight-esp32s3-opi-v8.0.0.bin": "2629776", "moonlight-esp32-v8.0.0-bootloader-8mb.bin": "26000",
+              "moonlight-host-macos-arm64-v8.0.0.bin": "3083968", "moonlight-teensy41-v8.0.0.bin": "1489920"}
+    assert repo_health.shipped_flash("v8.0.0", assets) == {"esp32s3-opi": 2629776}
+    assert repo_health.shipped_flash("v8.0.0", {}) == {}   # offline: the snapshot stands
+
+
 def test_the_gains_section_shows_each_change_with_its_share():
     ref = {"flash": {"esp32": 2_000_000}, "loc": {"core": 100}}
     new = {"flash": {"esp32": 2_010_240}, "loc": {"core": 90}, "measured": {"esp32": "2099-01-01"}}

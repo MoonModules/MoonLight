@@ -9,6 +9,7 @@
 #include "core/system/NetworkModule.h"
 #include "core/system/EthernetModule.h"
 #include "core/system/WiFiModule.h"
+#include "wifi_network.h"   // FrozenClock
 #include <cstring>
 #include <string>
 
@@ -113,12 +114,6 @@ TEST_CASE("Static mode pins the static IP during STA bring-up (WaitingSta)") {
 }
 
 namespace {
-// Frozen time, so the cascade's timeouts cannot fire on a slow machine; restored when the test ends.
-struct FrozenClock {
-    FrozenClock() { mm::platform::setTestNowMs(1000); }
-    ~FrozenClock() { mm::platform::setTestNowMs(0); }
-};
-
 // Switch the wired interface to Static with this address through the normal control-apply path.
 void setStatic(mm::EthernetModule& eth, const char* ipJson) {
     for (uint8_t i = 0; i < eth.controls().count(); i++) {

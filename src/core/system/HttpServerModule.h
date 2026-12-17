@@ -55,6 +55,8 @@ namespace ui { struct EmbeddedFile; }   // one served UI file, from the generate
 ///
 /// One preview frame is in flight and a new offer meanwhile is dropped. On `/ws` a client's frames queue behind the one leaving while memory holds them (backlogFits, growBacklog), past which the client is closed and reconnects to a fresh document. Besides that bound, a client is closed on a real error, a FIN or the stall guard, so a slow one stays.
 ///
+/// The preview's guard is 2 s rather than 10. Its clients share one frame, so a client that stopped reading, such as a phone app the system suspended with its socket open, would hold every other viewer's next frame for 10 s.
+///
 /// ## What a preview client may send back
 ///
 /// Inbound `/wsp` payloads go unmasked and opaque to the producer's sink: a standing frame request and a one-shot table request.
@@ -135,7 +137,7 @@ namespace ui { struct EmbeddedFile; }   // one served UI file, from the generate
 ///
 /// Each slot moves as much as its socket takes now. A refill, the costly part, waits for the next tick once the tick's 3 ms are spent, and the turn rotates so no slot is favored.
 ///
-/// Below the internal-RAM headroom one send queues at a time through the lease, and a send that moves nothing for 10 s is closed. No client, however slow, holds the render loop.
+/// Below the internal-RAM headroom one send queues at a time through the lease, and a send that stands still for 10 s is closed, a preview client's after 2 s. No client, however slow, holds the render loop.
 ///
 /// ## The WLED-compatibility shim
 ///
@@ -199,6 +201,10 @@ namespace ui { struct EmbeddedFile; }   // one served UI file, from the generate
 ///
 /// `servedPort` reports the port the listener bound, or zero, and is what a module prints in its URL; the `port` control says what was asked for. The listener follows the control each second, reopening on a change and trying a port the system refused again, printing the failure and the recovery once each (found by Funkelfetisch).
 ///
+/// The bound port is what the server announces over mDNS: `_http._tcp` with `mm=1` and `_wled._tcp` with `mac=`, on the port it serves and so 8080 on a computer, moved with the listener and withdrawn when it closes. The platform registers them under the device's name.
+///
+/// MoonLightning and the Devices map connect on the announced port; the WLED apps and Home Assistant connect on 80 whatever it says, so they reach a computer only while it serves on 80.
+///
 /// The schema hook installs without the listener, so a unit test proves it fires a resync without binding a port that may be busy.
 ///
 /// ## How the two channel caps are sized
@@ -240,6 +246,8 @@ public:
     bool bufferedSendBackpressured() const MM_NONBLOCKING override { return previewFrame_.active && previewFrame_.backpressured; }
     /// Drop the in-flight frame, closing any client left mid-message, whose stream would desync.
     void cancelBufferedSend() override;
+    /// A preview client whose send stands still this long is closed, the slow-consumer rule: the clients share one frame, so a stopped one holds the next frame from all of them. Shorter than a viewer's reconnect, longer than a slow reader's gaps.
+    static constexpr uint32_t kPreviewStallMs = 2000;
 
 
     /// How many preview clients are connected.
@@ -541,8 +549,8 @@ private:
     Send* claimSend(platform::TcpConnection& conn);
     /// Every send in flight, one loop: what each socket takes now within one time budget, the lease below the headroom, and the stall guard.
     void drainSends();
-    /// One send as far as `budget` bytes, the socket and the tick's time allow; `who` is the send as the lease knows it.
-    void drainSend(Send& s, platform::TcpConnection& conn, const void* who, size_t budget, uint32_t tickStart);
+    /// One send as far as `budget` bytes, the socket and the tick's time allow; `who` is the send as the lease knows it, `stallMs` how long it may stand still before its client is closed.
+    void drainSend(Send& s, platform::TcpConnection& conn, const void* who, size_t budget, uint32_t tickStart, uint32_t stallMs);
     /// What a refill found: more bytes, the source's end, or a failure that ends the connection.
     enum class Refill : uint8_t { More, End, Failed };
     /// Free what went out and load the next bytes: queued frames first, at a frame boundary, then the source's next piece.
@@ -814,6 +822,10 @@ private:
     uint16_t failedPort_ = 0;      // the refused port last reported, so its recovery is too; 0 while listening
     /// Listen on `port`: reopen when it changed, and try a refused one again, once a second from tick1s.
     void ensureListener();
+    /// Announce what the server serves on the bound port.
+    void announceServices() const;
+    /// Close the bound port and withdraw what was announced on it.
+    void closeListener();
 
     // HTTP handling
 
