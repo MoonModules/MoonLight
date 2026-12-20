@@ -376,9 +376,8 @@ size_t hdmiModes(const HdmiMode** out) MM_NONBLOCKING {
 
 bool hdmiTakeDismiss() MM_NONBLOCKING { return false; }   // no desktop, so nobody to ask for it back
 
-size_t hdmiScreens(const char* /*keep*/, const char* const** out) {   // one port, no choice
-    static constexpr const char* kAuto[] = {"auto"};
-    if (out) *out = kAuto;
+size_t hdmiScreens(const char* /*keep*/, char (&names)[hdmiScreenSlots][hdmiScreenNameLen]) {   // one port, no choice
+    std::memcpy(names[0], "auto", sizeof("auto"));
     return 1;
 }
 uint32_t hdmiScreensRevision() MM_NONBLOCKING { return 0; }

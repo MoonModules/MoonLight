@@ -72,8 +72,8 @@ bool hdmiOpen(uint8_t index, bool ownScreen, const char* screen);
 /// The longest display name `hdmiScreens` gives, its terminator included.
 constexpr size_t hdmiScreenNameLen = 24;
 
-/// The driver's `screen` options: auto, the connected displays as the computer calls them (Windows DISPLAY2, Linux HDMI-A-1), and `keep` while it is away; the count, 1 on a board, whose one port has no choice. Valid until the next call.
-size_t hdmiScreens(const char* keep, const char* const** out);
+/// The driver's `screen` options, written into the caller's `names`: auto, the connected displays as the computer calls them (Windows DISPLAY2, Linux HDMI-A-1), and `keep` while it is away; the count, 1 on a board, whose one port has no choice.
+size_t hdmiScreens(const char* keep, char (&names)[hdmiScreenSlots][hdmiScreenNameLen]);
 
 /// Moves when a display is plugged in or out while the output runs, so the driver lists them again.
 uint32_t hdmiScreensRevision() MM_NONBLOCKING;

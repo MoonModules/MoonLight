@@ -694,9 +694,9 @@ ApplyResult applyControlValue(const ControlDescriptor& c,
                             return clampInto(static_cast<uint8_t*>(c.ptr), i, 0, hi);
                     }
                 }
-                // A label that names no current option (a peripheral this board can't run, or one too long to be any real option) is not an error in Lenient policy. The driver keeps its default; Strict rejects it.
+                // A label that names no current option (a peripheral this board can't run, or one too long to be any real option) is not an error in Lenient policy. The driver keeps its default, and hears a real one; Strict rejects it.
                 if (policy == ApplyPolicy::Strict) return ApplyResult::OutOfRange;
-                return ApplyResult::Ok;
+                return overlong ? ApplyResult::Ok : ApplyResult::Unlisted;
             }
             int v = mm::json::parseInt(json, key);
             if (policy == ApplyPolicy::Strict && (v < 0 || v > hi)) {

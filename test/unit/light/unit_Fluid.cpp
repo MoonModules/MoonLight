@@ -39,8 +39,8 @@ int64_t worstDivergence(const Fluid& f) {
 }
 }  // namespace
 
-TEST_CASE("each step drives the flow further toward divergence-free") {
-    // One pass leaves about 60% of a point impulse, as a float reference does, so this pins convergence: the divergence falls with every step and ends far below its start.
+TEST_CASE("no step lets the divergence rise more than a quarter, and the run ends below a hundredth of its start") {
+    // One pass leaves about 60% of a point impulse, as a float reference does, so this pins convergence: no step rises more than a quarter above the one before, and the run ends below a hundredth of its start.
     Owner owner;
     Fluid fluid(owner);
     REQUIRE(fluid.resize(24, 24));

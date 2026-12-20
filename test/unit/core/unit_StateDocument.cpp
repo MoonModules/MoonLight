@@ -48,6 +48,17 @@ struct SdScript : public mm::MoonModule {
         rebuildControls();
     }
 };
+// A by-name pick, as a screen is, that hears a saved label missing from its options.
+struct SdPick : public mm::MoonModule {
+    static constexpr const char* kOptions[] = {"auto", "one"};
+    uint8_t pick = 0;
+    std::string unlisted;
+    void defineControls() override {
+        controls_.addSelect("pick", pick, kOptions, 2);
+        controls_.setPersistLabel(controls_.count() - 1);
+    }
+    void onUnlistedLabel(const char* control, const char* label) override { unlisted = std::string(control) + "=" + label; }
+};
 struct SdCount : public mm::MoonModule {
     int prepares = 0;
     void prepare() override { prepares++; }
@@ -78,6 +89,7 @@ void registerTypes() {
     mm::ModuleFactory::registerType<SdBox>("SdBox");
     mm::ModuleFactory::registerType<SdDriver>("SdDriver");
     mm::ModuleFactory::registerType<SdFixed>("SdFixed");
+    mm::ModuleFactory::registerType<SdPick>("SdPick");
     mm::ModuleFactory::registerCompiledOut("SdLeftOut");   // a type this build leaves out, as a -lite firmware does SdCardService
     done = true;
 }
@@ -264,6 +276,42 @@ TEST_CASE("a document adds no module of a type the firmware wires once") {
     CHECK_FALSE(r.ok);
     CHECK(std::string(r.error) == "the firmware wires this module once");
     CHECK(t.children(t.effects) == "Fixed");
+
+    // Refused before the prune pass, so a replacing document that would add one keeps every sibling it leaves out.
+    REQUIRE(t.apply(R"({"Effects": {"Knob": {"type": "SdKnob"}}})").ok);
+    r = t.apply(R"({"Effects": {"$patch": "replace", "Extra": {"type": "SdFixed"}}})");
+    CHECK_FALSE(r.ok);
+    CHECK(std::string(r.error) == "the firmware wires this module once");
+    CHECK(r.changes == 0);
+    CHECK(t.children(t.effects) == "Fixed,Knob");
+}
+
+// Re-typing is adding too: a module the user owns does not become one the firmware wires once.
+TEST_CASE("a document re-types no module to a type the firmware wires once") {
+    Tree t;
+    REQUIRE(t.apply(R"({"Effects": {"Knob": {"type": "SdKnob"}}})").ok);
+    const auto r = t.apply(R"({"Effects": {"Knob": {"type": "SdFixed"}}})");
+    CHECK_FALSE(r.ok);
+    CHECK(std::string(r.error) == "the firmware wires this module once");
+    CHECK(std::string(t.find("Knob")->typeName()) == "SdKnob");
+}
+
+// A saved label missing from the options, a display unplugged at boot, keeps the value and goes to the module, which may list it again.
+TEST_CASE("a stored label that names no option keeps the value and is handed to the module") {
+    Tree t;
+    REQUIRE(t.apply(R"({"Effects": {"Pick": {"type": "SdPick"}}})").ok);
+    auto* pick = static_cast<SdPick*>(t.find("Pick"));
+    for (const auto source : {mm::StateSource::Stored, mm::StateSource::Boot}) {   // a file the device wrote; a request names an option it lists
+        pick->unlisted.clear();
+        const auto r = mm::applyStateDocument(t.s, R"({"Effects": {"Pick": {"pick": "two"}}})", source);
+        REQUIRE_MESSAGE(r.ok, std::string(r.error), " at ", std::string(r.where));
+        CHECK(pick->pick == 0);
+        CHECK(pick->unlisted == "pick=two");
+    }
+    pick->unlisted.clear();
+    REQUIRE(t.apply(R"({"Effects": {"Pick": {"pick": "one"}}})").ok);
+    CHECK(pick->pick == 1);
+    CHECK(pick->unlisted.empty());
 }
 
 TEST_CASE("a name the same document frees, by removal or a re-typed parent, can be created elsewhere") {

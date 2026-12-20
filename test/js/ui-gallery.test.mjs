@@ -217,3 +217,39 @@ test("a shipped script's repo path is its catalog folder, and a script the catal
     assert.equal(mlRepoPath(cat, "effects", "mine.mle"), "moonlive/effects/mine.mle");
     assert.equal(mlRepoPath(null, "effects", "mine.mle"), "moonlive/effects/mine.mle");
 });
+
+// A gallery install, the device's calls stood in: what it writes, the state it reads back and the move it asks for.
+const installer = (rows, moveOk = true) => {
+    const wrote = [], moved = [];
+    const install = new Function("deviceScriptNames", "galleryFetchScripts", "writeDeviceFile", "refetchState", "allModules", "presetModuleName", "listMoveRow", `
+        ${fnSource("galleryFileName")}
+        ${fnSource("galleryPresetName")}
+        ${fnSource("galleryPresetText")}
+        return ${fnSource("galleryInstall")}`)(
+        async () => new Set(), async () => {}, async (dir, name, text) => { wrote.push([name, text]); }, async () => {},
+        () => [{ name: "Control", controls: [{ name: "presets", value: rows }] }], () => "Control",
+        async (...a) => { moved.push(a); return moveOk; });
+    return { install, wrote, moved };
+};
+
+test("an install moves the preset by its row id from the device's state, a name of digits included", async () => {
+    const { install, moved } = installer([{ id: 7, name: "other" }, { id: 12, name: "123" }]);
+    await install({ kind: "Preset", name: "123", file: "presets/0001-x.json" }, [], '{"Effects":{}}', 4);
+    assert.deepEqual(moved, [["Control", "presets", 12, 4]]);
+});
+
+test("an install that cannot find or move its row says so", async () => {
+    const entry = { kind: "Preset", name: "Ocean", file: "presets/0001-x.json" };
+    await assert.rejects(installer([]).install(entry, [], '{"Effects":{}}', 0), /not on the device's pads/);
+    await assert.rejects(installer([{ id: 1, name: "Ocean" }], false).install(entry, [], '{"Effects":{}}', 0), /did not move/);
+});
+
+test("an entry's pad at its root is dropped from what try now applies and from what an install writes", async () => {
+    assert.equal(g2.galleryPresetText('{"$slot":3,"Effects":{}}', { $slot: 3, Effects: {} }), '{"Effects":{}}');
+    assert.equal(g2.galleryPresetText('{"Effects":{}}', { Effects: {} }), '{"Effects":{}}');
+    const { install, wrote } = installer([]);
+    await install({ kind: "Preset", name: "Ocean", file: "presets/0001-x.json" }, [], '{"$slot":3,"Effects":{}}', -1);
+    assert.deepEqual(wrote, [["Ocean.json", '{"Effects":{}}']]);
+    assert.ok(tryNowHandler().includes("galleryPresetText(text, doc)"));
+});
+const g2 = new Function(`${fnSource("galleryPresetText")} return { galleryPresetText };`)();

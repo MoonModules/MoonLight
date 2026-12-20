@@ -829,7 +829,7 @@ TEST_CASE("a vanished persisted NIC degrades to capture-only, never a crash") {
         // The config remembers an adapter this machine no longer has.
         const auto r = mm::applyControlValue(cs[i], "{\"interface\":\"en-vanished\"}",
                                              "interface", mm::ApplyPolicy::Clamp);
-        CHECK(r == mm::ApplyResult::Ok);   // Lenient-shaped: the tree is left alone, no error
+        CHECK(r == mm::ApplyResult::Unlisted);   // the tree is left alone, no error: the load hands the name to the driver
         CHECK(*static_cast<uint8_t*>(cs[i].ptr) == 0);   // still row 0: none (capture only)
     }
     CHECK(mm::platform::rawInterfaceName(0) == nullptr);   // and row 0 binds nothing

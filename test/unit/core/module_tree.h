@@ -4,28 +4,29 @@
 
 #include "doctest.h"
 
+#include "core/module/MoonModule.h"
 #include "core/util/ModuleFactory.h"
 #include "light/effects/NoiseEffect.h"
 #include "light/effects/RainbowEffect.h"
 #include "light/layers/Effects.h"
 #include "light/layers/Layer.h"
 
-namespace {
+namespace mm {
 /// Register Effects, Layer and the two effects a look test swaps between.
 inline void registerLookTypes() {
-    mm::ModuleFactory::registerType<mm::Effects>("Effects");
-    mm::ModuleFactory::registerType<mm::Layer>("Layer");
-    mm::ModuleFactory::registerType<mm::NoiseEffect>("NoiseEffect");
-    mm::ModuleFactory::registerType<mm::RainbowEffect>("RainbowEffect");
+    ModuleFactory::registerType<Effects>("Effects");
+    ModuleFactory::registerType<Layer>("Layer");
+    ModuleFactory::registerType<NoiseEffect>("NoiseEffect");
+    ModuleFactory::registerType<RainbowEffect>("RainbowEffect");
 }
 
 /// A new `type` under `parent`, its controls defined and set up.
-inline mm::MoonModule* addModule(mm::MoonModule* parent, const char* type) {
-    auto* m = mm::ModuleFactory::create(type);
+inline MoonModule* addModule(MoonModule* parent, const char* type) {
+    auto* m = ModuleFactory::create(type);
     REQUIRE(m != nullptr);
     parent->addChild(m);
     m->defineControls();
     m->setup();
     return m;
 }
-}  // namespace
+}  // namespace mm

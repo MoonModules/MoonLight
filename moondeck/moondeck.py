@@ -251,21 +251,17 @@ def model_graph() -> dict | None:
     return _graph["graph"]
 
 
-def stale(graph: dict | None, files: list[str], now: float) -> bool:
-    """Whether a changed file was saved after the graph's trace started: a graph with no start stamp is stale, and a file dated ahead of
-    the clock is not, so a skewed clock cannot rebuild on every read."""
-    if not graph or not graph.get("built"):
-        return True
-    started = datetime.fromisoformat(graph["built"]).timestamp()
-    return any(started < (ROOT / f).stat().st_mtime <= now for f in files if (ROOT / f).is_file())
+def stale(graph: dict | None, tree: str) -> bool:
+    """Whether the graph was traced from another tree than `tree`, the working tree as one git tree id as walk_status judges a gate's pass: a restored or deleted file counts, and a graph with no tree stamp is stale."""
+    return not graph or graph.get("tree") != tree
 
 
-def current_graph(files: list[str]) -> tuple[dict | None, str | None]:
-    """The graph, built again first when a changed file is newer than it, so the change view reads the tree as it is; the error of a
+def current_graph(tree: str) -> tuple[dict | None, str | None]:
+    """The graph, built again first when it was traced from another working tree than `tree`, so the change view reads the tree as it is; the error of a
     build that failed, the last good graph kept. The build is the MoonModel card's own call in a process of its own, so it traces with
     the tracer and the check rules as they are on disk, not as this server imported them."""
     graph = model_graph()
-    if not stale(graph, files, time.time()):
+    if not stale(graph, tree):
         return graph, None
     with _tracing:
         if model_graph() is not graph:
@@ -289,18 +285,19 @@ def gate_seconds() -> dict:
 
 
 def change(base: str | None = None, scope: str = "all") -> dict:
-    """The change as an item of the model: the files it touches against HEAD (with `base`, against where the branch left it; `scope` its staged or unstaged part), their items and the items linking to them in the graph, built again first when a changed file is newer than it, and the commit's gates (a merge's with `base`) that those files trigger, each with its reason and whether its pass still holds."""
+    """The change as an item of the model: the files it touches against HEAD (with `base`, against where the branch left it; `scope` its staged or unstaged part), their items and the items linking to them in the graph, built again first when the working tree is not the one it was traced from, and the commit's gates (a merge's with `base`) that those files trigger, each with its reason and whether its pass still holds."""
     if scope not in walk_status.SCOPES:
         return {"error": f"scope is one of {', '.join(walk_status.SCOPES)}"}
     try:
-        now = walk_status.tree_index() if scope == "staged" else None   # the staged part is the index's: a pass holds against what the commit takes
+        tree = walk_status.tree_now()   # the working tree once: the model's freshness, the change and the passes are judged against it
+        now = walk_status.tree_index() if scope == "staged" else tree   # the staged part is the index's: a pass holds against what the commit takes
         files = walk_status.touched(base, now=now, scope=scope)   # read from that one tree, so the paths and the passes judged against them are one snapshot
     except subprocess.CalledProcessError as e:
         return {"error": f"git: {e.stderr.strip() or e}"}   # a base git does not know
     g = gates(base, change=files, now=now)
     if "error" in g:
         return g
-    graph, trace_error = current_graph(files)
+    graph, trace_error = current_graph(tree)
     steps, timed = g["processes"].get("pre-merge" if base else "commit", []), gate_seconds()
     for s in steps:
         s["seconds"] = timed.get(f"{s.get('process')}/{s['id']}", s.get("seconds"))

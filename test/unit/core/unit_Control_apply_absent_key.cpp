@@ -195,6 +195,13 @@ TEST_CASE("applyControlValue: a Select accepts an option label as a string value
     CHECK(mm::applyControlValue(controls[0], "{\"peripheral\":1}", "peripheral",
                                 mm::ApplyPolicy::Clamp) == mm::ApplyResult::Ok);
     CHECK(sel == 1);
+
+    // A label no option carries leaves the choice alone and says so, so the load can hand it to the module.
+    CHECK(mm::applyControlValue(controls[0], "{\"peripheral\":\"RMT\"}", "peripheral",
+                                mm::ApplyPolicy::Clamp) == mm::ApplyResult::Unlisted);
+    CHECK(sel == 1);
+    CHECK(mm::applyControlValue(controls[0], "{\"peripheral\":\"RMT\"}", "peripheral",
+                                mm::ApplyPolicy::Strict) == mm::ApplyResult::OutOfRange);
 }
 
 // Saved by name, a scripted palette survives a script added before it, which shifts every index after it.

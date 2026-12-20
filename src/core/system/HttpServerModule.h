@@ -939,8 +939,8 @@ private:
 
     /// One module's JSON, identical to its entry in the full state, its name possibly encoded. @xref{the-per-module-state-route}
     void serveModule(platform::TcpConnection& conn, const char* name);
-    /// A type's control defaults, from a probe instance; returns whether the user may remove one, which a firmware-wired type declines.
-    bool writeTypeDefaults(JsonSink& sink, const char* typeName);
+    /// A type's control defaults, from a probe instance.
+    void writeTypeDefaults(JsonSink& sink, const char* typeName);
     void handleMoveModule(platform::TcpConnection& conn, const char* moduleName, const char* body);
     /// The editable-list primitive, the tail naming a module, a control and optionally a row.
     void handleListAddRow(platform::TcpConnection& conn, const char* tail);

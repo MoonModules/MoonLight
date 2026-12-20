@@ -339,6 +339,24 @@ def test_a_long_text_splits_at_paragraph_breaks_each_part_under_the_limit():
     assert dr._chunks("b" * 4100) == ["b" * 2000, "b" * 2000, "b" * 100]   # one paragraph past the limit splits hard
 
 
+def test_a_paragraph_without_line_breaks_splits_between_words_so_a_mention_stays_whole():
+    mention = "<@123456789012345678>"
+    parts = dr._chunks("word " * 398 + "abcdef " + mention + " please test")
+    assert all(len(p) <= dr.MAX_MESSAGE for p in parts)
+    assert sum(p.count(mention) for p in parts) == 1
+
+
+def test_a_text_that_fits_exactly_stays_one_part():
+    text = "a " * 989 + "x" + "<@123456789012345678>"
+    assert len(text) == dr.MAX_MESSAGE and dr._chunks(text) == [text]
+
+
+def test_a_mention_at_the_limit_of_a_text_without_spaces_moves_whole_to_the_next_part():
+    mention = "<@123456789012345678>"
+    parts = dr._chunks("a" * 1999 + mention)
+    assert [p for p in parts if mention in p] == [mention] and all(len(p) <= dr.MAX_MESSAGE for p in parts)
+
+
 def test_a_post_carries_its_tags_by_name_and_an_unknown_tag_is_refused(monkeypatch):
     serve(monkeypatch, {f"/channels/{dr.AGENT_FORUM}": {"available_tags": [{"id": "1", "name": "question"}, {"id": "2", "name": "audio"}]}})
     posts = []

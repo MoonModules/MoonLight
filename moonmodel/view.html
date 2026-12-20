@@ -120,10 +120,9 @@ const UNDER = { base: "module", step: "process" };   // a kind listed inside ano
 const closed = new Set();   // a group whose heading was clicked shut
 const OVERVIEW = "overview";   // the model as a whole, overview first, the details on demand
 let selected = OVERVIEW;
-// The change in the working tree as an item, MoonDeck's GET /api/change: its files, their items, the items linking to them and the gates
-// it triggers, read without a script. Only MoonDeck serves it, so the docs site and a copy from disk show no Change.
+// The change in the working tree as an item, MoonDeck's GET /api/change: its files, their items, the items linking to them and the gates it triggers; only MoonDeck serves it, so the docs site and a copy from disk show no Change.
 const CHANGE = "change";
-let change = null, changeOpened = false, changeError = "", changeRequest = 0;   // the last read, why the newest failed, the newest's number
+let change = null, changeOpened = !!(history.state && history.state.changeOpened), changeError = "", changeRequest = 0;   // the last read, why the newest failed, the newest's number
 const SCOPES = [["all", "All"], ["staged", "Staged"], ["unstaged", "Unstaged"]];   // git's areas: the index, the working tree, both
 let changeScope = "all";
 try { changeScope = localStorage.getItem("moonmodel.changeScope") || "all"; } catch { /* storage blocked: the default */ }
@@ -142,8 +141,7 @@ function loadChange() {
   fetch("/api/change?scope=" + changeScope).then(r => r.json()).then(j => {
     if (mine !== changeRequest) return;
     if (j.error) return failed(j.error);
-    // The read built the model again: the page takes the new build, its address keeping the pick, once per build, so a page that
-    // could not be written leaves this one in place rather than reloading without end.
+    // Reload onto a new build once per build: a page that could not be written would otherwise reload without end.
     if (j.built && G.built && j.built !== G.built && session.get("moonmodel.reloadedFor") !== j.built) {
       session.set("moonmodel.reloadedFor", j.built); return location.reload(); }
     change = j; changeError = "";
@@ -169,7 +167,7 @@ function summary() {
   if (change) { const need = change.gates.filter(g => g.triggered && !g.fresh).length;
     chips.unshift([`Change: ${change.files.length} files, ${need} gates to run`, need ? "bad" : "ok", CHANGE]); }
   const el = document.getElementById("summary");
-  el.innerHTML = `<span class="nav"><button id="nav-back" title="Back">‹</button> <button id="nav-forward" title="Forward">›</button></span><h1>MoonModel</h1>` + chips.map(([t, c, to]) => to
+  el.innerHTML = `<span class="nav"><button id="nav-back" title="Back" aria-label="Back">‹</button> <button id="nav-forward" title="Forward" aria-label="Forward">›</button></span><h1>MoonModel</h1>` + chips.map(([t, c, to]) => to
     ? `<a class="chip ${c}" href="#${to}" data-to="${to}">${esc(t)}</a>` : `<span class="chip ${c}">${esc(t)}</span>`).join("");
   el.querySelectorAll("a[data-to]").forEach(a => a.onclick = ev => { ev.preventDefault();
     if (a.dataset.to === CHANGE) return select(CHANGE);
@@ -193,8 +191,7 @@ function moduleRoots() {
   return G.items.filter(i => i.kind === "module" && i.top != null).sort((a, b) => a.top - b.top).map(i => itemNode(i, contained));
 }
 
-// The rules by the page that states them, in the site's order, a subsection's rules under its section: the section's own rule when it
-// states one, which then holds them, or else a heading over them.
+// The rules by the page that states them, in the site's order, a subsection's rules under its section: the section's own rule when it states one, which then holds them, or else a heading over them.
 function ruleRoots() {
   const pages = new Map(), sections = new Map();
   for (const r of G.items.filter(i => i.kind === "rule").sort((a, b) => a.page_order - b.page_order || a.line - b.line)) {
@@ -208,8 +205,7 @@ function ruleRoots() {
   return [...pages.values()];
 }
 
-// Files by their folders: the components under src/, the tests under test/ (unit, scenarios, and their domains), the scripts under
-// moondeck/ and moonmodel/.
+// Files by their folders: the components under src/, the tests under test/ (unit, scenarios, and their domains), the scripts under moondeck/ and moonmodel/.
 function folderRoots(kind, drop) {
   const root = groupNode(`dir:${kind}:`, ""), dirs = new Map([["", root]]);
   for (const t of G.items.filter(i => i.kind === kind).sort(byTitle)) {
@@ -345,10 +341,7 @@ function graph() {
   keyboard(svg, ".node");
 }
 
-// The change's impact: the items linking to it on the left, a row per kind with its count until a click opens it to its items, so a
-// change under a widely included header stays readable; its own items on the right; an edge for each link between them, as wide as the
-// links it stands for. The rows are ordered by Sugiyama's two-layer crossing reduction: each side by the mean place of what it links to
-// on the other, swept twice.
+// The change's impact in two layers, the dependents by kind on the left and its own items on the right, ordered by Sugiyama's two-layer crossing reduction; a kind stays one counted row until clicked, so a widely included header stays readable.
 function changeGraph(svg, W, w) {
   const MAX = 24, mine = new Set(change.changed), LAST = 1e9;   // LAST: a row linking to nothing shown keeps its place at the end
   const allRight = change.changed.map(id => byId[id]).filter(Boolean).sort((a, b) => a.kind.localeCompare(b.kind) || byTitle(a, b));
@@ -421,7 +414,7 @@ function changeDetail() {
     : change.scope !== changeScope ? `<p class="muted">Reading the ${esc(changeScope)} part…</p>` : "";
   return `<h2>The change against ${esc(change.base)} ${scopes} <a href="#" id="change-reload" class="chip">Read again</a></h2>${stale}
     <p>${change.files.length} files change ${change.changed.length} items of the model, and ${change.affected.length} items link to those.
-    <span class="muted">The model as built ${esc(change.built || "never: run the MoonModel card")}, again on a read when a changed file is newer.</span></p>
+    <span class="muted">The model as built ${esc(change.built || "never: run the MoonModel card")}, again on a read when the working tree has moved on from it.</span></p>
     ${change.trace_error ? `<p class="bad">Building the model again failed (${esc(change.trace_error)}): these items are the last build's.</p>` : ""}
     <h2>Gates to run (${need.length})</h2><p>${need.length ? `${time(secs)} as last timed${untimed ? `, ${untimed} not timed yet` : ""}.` : "None: every triggered gate's pass still holds."}</p>${need.length ? table(need) : ""}
     ${held.length ? `<h2>Passes that still hold (${held.length})</h2>${table(held)}` : ""}
@@ -514,10 +507,7 @@ function detail() {
   keyboard(el, ".pill[data-id], .pill[data-kind]");
 }
 
-// The metamodel as a diagram, UML's class-diagram level: a box per kind with its items, an arrow per relation with its links, a dashed
-// one for a relation no link uses yet and a red one for links no relation declares. The layout is Sugiyama's: each kind's layer is its
-// longest path to a kind no relation leaves, the arrows pointing right; within a layer a kind sits at the mean height of the kinds it
-// reaches; an arrow that skips a layer runs through the gap between that layer's boxes, as the textbook's dummy node does.
+// The metamodel as a diagram, UML's class-diagram level: a box per kind, an arrow per relation (dashed when no link uses it, red when no relation declares it), laid out by Sugiyama's layers with dummy nodes for the arrows that skip a layer.
 function metamodel() {
   const svg = document.getElementById("metamodel"), kinds = Object.keys(G.kinds), W = svg.clientWidth || 900, w = 150, h = 46, gap = 92;
   const edges = [...(G.relations || []).map(r => ({ ...r, bad: false })), ...Object.values((G.undeclared || []).reduce((acc, l) => {
@@ -592,8 +582,7 @@ function metamodel() {
   keyboard(svg, ".node");
 }
 
-// A kind selected, the zoom from the metamodel: its list the one open in the left pane, the others folded (an accordion), and its page
-// on the right. A base class opens the class tree, a step its process's tree.
+// A kind selected, the zoom from the metamodel: its list the one open in the left pane, the others folded (an accordion), and its page on the right; a base class opens the class tree, a step its process's tree.
 function showKind(k, how) {
   const top = UNDER[k] || k;
   if (k === "base") moduleTree = "extends";
@@ -643,16 +632,14 @@ function overview() {
       <td class="${l.present ? "bad" : "ok"}">${l.present ? l.lines : "gone"}</td></tr>`).join("") + "</table>";
 }
 
-// Back and forward, the History API's: each selection is an entry, its id the address's fragment, so the browser's buttons, a link
-// and a reload land on it. `how` is "push" for a click, "replace" for a selection standing in for the current one, "none" for one
-// the history itself restores. The view counts its own entries, so its buttons stay inside it when a page frames it.
-let position = (history.state && history.state.position) || 0, newest = position;
+// Each selection is a History API entry with its id as the fragment, so back, forward, a link and a reload land on it; the view counts its own entries, so its buttons stay inside it when a page frames it.
+let position = (history.state && history.state.position) || 0, newest = (history.state && history.state.newest) || position;
 function select(id, how = "push") {
   if (how === "push" && id === selected && history.state) how = "replace";   // the same item again adds no entry
   selected = id; reveal = true; list(); graph(); detail(); document.querySelector("main").scrollTop = 0; if (id === CHANGE) changeOpened = true;
   if (how === "none") return navButtons();
   if (how === "push") newest = ++position;
-  try { history[how === "push" ? "pushState" : "replaceState"]({ id, position }, "", "#" + encodeURIComponent(id)); }
+  try { history[how === "push" ? "pushState" : "replaceState"]({ id, position, newest, changeOpened }, "", "#" + encodeURIComponent(id)); }
   catch { /* a sandboxed frame refuses the history: the view works on without it */ }
   navButtons();
 }
@@ -661,17 +648,20 @@ function navButtons() {
   if (back) { back.disabled = position <= 0; forward.disabled = position >= newest; }
 }
 // The item an address names: an item, a kind, the Overview, or the Change where MoonDeck serves it.
+const fragment = h => { try { return decodeURIComponent(h); } catch { return h; } };   // an address that is no valid escape reads as it is
 const known = id => id === OVERVIEW || (id === CHANGE && SERVED) || !!byId[id] || (id.startsWith("kind:") && !!G.kinds[id.slice(5)]);
 const open = (id, how) => id.startsWith("kind:") ? showKind(id.slice(5), how) : select(id, how);
 window.addEventListener("popstate", ev => {
-  const id = (ev.state && ev.state.id) || decodeURIComponent(location.hash.slice(1));
+  const id = (ev.state && ev.state.id) || fragment(location.hash.slice(1));
   if (!known(id)) return;   // a help text's own anchor
   position = (ev.state && ev.state.position) || 0;
+  newest = Math.max(newest, (ev.state && ev.state.newest) || 0, position);   // the entries ahead stay countable after a reload
   open(id, "none");
+  try { history.replaceState({ id, position, newest, changeOpened }, ""); } catch { /* a sandboxed frame refuses the history */ }
 });
 document.getElementById("filter").oninput = list;
 window.onresize = () => { graph(); if (selected === OVERVIEW) metamodel(); };
-const start = decodeURIComponent(location.hash.slice(1));
+const start = fragment(location.hash.slice(1));
 summary(); open(known(start) ? start : OVERVIEW, "replace"); loadChange();
 window.addEventListener("focus", loadChange);   // back from the editor: the change as it is now
 </script>

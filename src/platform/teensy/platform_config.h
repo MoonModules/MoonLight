@@ -85,6 +85,8 @@ constexpr bool hasHdmi = false;
 constexpr bool hasHdmiBridge = false;
 /// No HDMI, so no mode to start in.
 constexpr uint8_t hdmiDefaultMode = 0;
+/// No HDMI, so auto is the one `screen` option.
+constexpr uint8_t hdmiScreenSlots = 1;
 /// False: no HDMI, so no desktop to cover.
 constexpr bool hasHdmiOwnScreen = false;
 /// False: the Teensy has no MIPI-DSI controller.

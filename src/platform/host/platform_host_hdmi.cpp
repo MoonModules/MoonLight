@@ -647,10 +647,8 @@ bool hdmiMonitor(edid::Monitor& out) MM_NONBLOCKING {
     return true;
 }
 
-size_t hdmiScreens(const char* keep, const char* const** out) {
-    constexpr size_t kMax = 8;   // displays listed: a desk has a few
-    static char names[kMax + 2][hdmiScreenNameLen];
-    static const char* options[kMax + 2];
+size_t hdmiScreens(const char* keep, char (&names)[hdmiScreenSlots][hdmiScreenNameLen]) {
+    constexpr size_t kMax = hdmiScreenSlots - 2;   // displays listed, room left for auto and a kept one
     screen::Display found[kMax];
     const size_t listed = hdmiStandIn_ ? hdmiTestScreenCount_ : screen::list(found, kMax);
     const screen::Display* from = hdmiStandIn_ ? hdmiTestScreens_ : found;
@@ -662,8 +660,6 @@ size_t hdmiScreens(const char* keep, const char* const** out) {
         kept = kept || std::strcmp(names[n], keep) == 0;
     }
     if (!kept) std::snprintf(names[n++], sizeof(names[0]), "%s", keep);   // away, still listed, so the choice holds
-    for (size_t i = 0; i < n; i++) options[i] = names[i];
-    if (out) *out = options;
     return n;
 }
 

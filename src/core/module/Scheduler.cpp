@@ -396,7 +396,8 @@ Scheduler::SetControlResult Scheduler::setControl(const char* moduleName,
         // Per-type parse, validate and apply live in Control.cpp; a non-Ok result leaves the storage untouched.
         switch (applyControlValue(c, valueJson, "value")) {
             case ApplyResult::Ok:         break;
-            case ApplyResult::OutOfRange: return SetControlResult::OutOfRange;
+            case ApplyResult::OutOfRange:
+            case ApplyResult::Unlisted:   return SetControlResult::OutOfRange;   // Strict reports a label it lists no option for as out of range
             case ApplyResult::Malformed:  return SetControlResult::Malformed;
             case ApplyResult::ReadOnly:   return SetControlResult::ReadOnly;
         }

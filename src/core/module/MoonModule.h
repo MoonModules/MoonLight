@@ -107,6 +107,9 @@ public:
     /// React cheaply to one control changing, which runs on every change.
     virtual void onControlChanged(const char* /*controlName*/) {}
 
+    /// A loaded Select named an option it lists no more, a display unplugged at boot, say: the value stays, and a module that keeps the label lists it again so the next save writes it. Runs inside the load, so it rebuilds no controls.
+    virtual void onUnlistedLabel(const char* /*controlName*/, const char* /*label*/) {}
+
     /// Whether this control's change reshapes dimensions, and so triggers the build sweep.
     virtual bool affectsPrepare(const char* /*controlName*/) const { return false; }
     /// How far that build sweep reaches: the whole tree unless this module knows its change stays closer, a reader of what changed re-preparing itself in onTreePrepared.

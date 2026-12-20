@@ -343,5 +343,6 @@ void mm_main(const std::atomic<bool>& keepRunning, uint16_t httpPort) {
     }
 
     std::printf("\nShutting down.\n");
+    filesystemModule->flush();   // a quit inside the save debounce keeps the changes it was waiting to write
     scheduler.release();
 }

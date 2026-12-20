@@ -26,7 +26,7 @@ namespace mm {
 ///
 /// ## Playing
 ///
-/// Add items, each an effects preset and how many seconds it plays. `playing` starts and pauses, `next` and `previous` step, `stop` goes back to the first item. Applying a playlist preset loads it here and starts it.
+/// Add items, each an effects preset and how many seconds it plays. `playing` starts and pauses, `next` and `previous` step, `stop` goes back to the first item. A step taken while paused applies as play starts. Applying a playlist preset loads it here and starts it.
 ///
 /// ## Shuffle and repeat
 ///
@@ -38,9 +38,11 @@ namespace mm {
 ///
 /// @technical
 ///
-/// ## Steps are not saved
+/// Header-only, as main.cpp and module_types.cpp alone include it.
 ///
-/// A step applies its preset live, which leaves the look it sets unmarked for saving: `Effects.json` keeps the look from before the playlist. A change by hand during playback is saved as any change is.
+/// ## A step applies live
+///
+/// A step applies its preset live, which leaves the look it sets unmarked for saving and keeps it on this device: `Effects.json` keeps the look from before the playlist, and a device group's peers run their own playlists. A change by hand during playback is saved as any change is.
 ///
 /// ## A step applies at the frame boundary
 ///
@@ -54,7 +56,7 @@ public:
     /// Most items one playlist holds, so an item index fits a byte.
     static constexpr uint8_t kMaxItems = 64;
     /// How the player goes on at the end of an item, index-aligned with the `repeat` options.
-    enum Repeat : uint8_t { kRepeatOff, kRepeatOne, kRepeatAll };
+    enum Repeat : uint8_t { kRepeatOff, kRepeatOne, kRepeatAll, kRepeatCount };
 
     /// The items are the module's own heap block.
     ~PlaylistModule() override { platform::free(items_); }
@@ -68,7 +70,7 @@ public:
         /// Plays every item once per pass, in a fresh order each pass.
         controls_.addControl("shuffle", shuffle_);
         /// After an item: stop at the end (off), play it again (one), or start the next pass (all).
-        controls_.addSelect("repeat", repeat_, kRepeatOptions, 3);
+        controls_.addSelect("repeat", repeat_, kRepeatOptions, kRepeatCount);
         /// Starts and pauses the playlist.
         controls_.addControl("playing", playing_);
         controls_.setDeviceState(controls_.count() - 1);
@@ -128,7 +130,7 @@ public:
             }
             if (!ended_ && current() != was) applyDue_ = true;
         }
-        if (ended_ || applyDue_) askForStep();
+        if (ended_ || (applyDue_ && playing_)) askForStep();
     }
 
     /// Refresh the now-playing line.
@@ -331,6 +333,7 @@ private:
     /// A pass's order, starting at item `first`: in list order from it, or shuffled with it first. A negative `first` starts where the order does.
     void startPass(int first) {
         newOrder();
+        ended_ = false;
         positioned_ = count_ > 0;
         if (first < 0) return;
         for (uint8_t i = 0; i < count_; i++) {
@@ -365,16 +368,17 @@ private:
 
     static void stepAtBoundary(MoonModule& m) { static_cast<PlaylistModule&>(m).runStep(); }
 
-    /// The step asked for: the playlist's end, or the item now due.
+    /// The step asked for: the playlist's end, or the item now due; a disabled or paused playlist keeps it for later.
     void runStep() {
         stepAsked_ = false;
+        if (!effectivelyEnabled()) return;
         if (ended_) { stop(); return; }   // the last item played: paused at the first, as a stop leaves it
-        if (!applyDue_) return;
+        if (!applyDue_ || !playing_) return;
         applyDue_ = false;
         applyCurrent();
     }
 
-    /// Apply the item playing, live, so the step leaves the look unmarked for saving: @xref{steps-are-not-saved}. Only an effects preset applies, so an item is always a look.
+    /// Apply the item playing, live, so the step leaves the look unmarked for saving: @xref{a-step-applies-live}. Only an effects preset applies, so an item is always a look.
     void applyCurrent() {
         if (!positioned_ || !count_) return;
         ControlModule* c = ControlModule::active();
@@ -382,6 +386,8 @@ private:
         if (!c || !c->applyLookByName(name, StateSource::Live)) {
             formatTo(statusText_, sizeof(statusText_), "%s did not apply", name[0] ? name : "(no preset)");
             setStatus(statusText_, Severity::Warning);
+        } else if (status() == statusText_) {
+            clearStatus();   // an item that applies clears the warning an earlier one left
         }
         showNowPlaying();
     }
@@ -403,8 +409,7 @@ private:
             itemStartMs_ = platform::millis();
             applyDue_ = true;
         } else {
-            itemStartMs_ = platform::millis() - pausedMs_;
-            if (!pausedMs_) applyDue_ = true;   // an item that took its place while paused applies as it starts
+            itemStartMs_ = platform::millis() - pausedMs_;   // a step taken while paused is still due, and applies now
         }
         stamp();
     }
@@ -412,7 +417,6 @@ private:
     /// Pause, keeping the place in the item.
     void pause() {
         if (positioned_) pausedMs_ = platform::millis() - itemStartMs_;
-        applyDue_ = false;
         stamp();
     }
 
@@ -437,6 +441,7 @@ private:
         else pos_ = pos_ > 0 ? static_cast<uint8_t>(pos_ - 1) : static_cast<uint8_t>(count_ - 1);
         itemStartMs_ = platform::millis();
         pausedMs_ = 0;
+        ended_ = false;
         stamp();
         applyDue_ = true;
     }
@@ -484,7 +489,7 @@ private:
         if (fresh || at < 0) {
             itemStartMs_ = platform::millis();
             pausedMs_ = 0;
-            applyDue_ = playing_;
+            applyDue_ = true;   // while paused, it applies as play starts
         }
         stamp();
     }

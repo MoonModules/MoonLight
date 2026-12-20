@@ -75,17 +75,28 @@ const ControlDescriptor* controlNamed(MoonModule& m, const char* key) {
     return nullptr;
 }
 
-// A stored value, clamped to the control's bounds since a file an older build wrote may hold one past them; false when the control refused it, `changed` whether it changed the value.
-bool storeClamped(const ControlDescriptor& c, const char* valueJson, bool& changed) {
+// A stored value, clamped to the control's bounds since a file an older build wrote may hold one past them, and a label `m` lists no option for handed to it; false when the control refused it.
+bool storeLoaded(MoonModule& m, const ControlDescriptor& c, const char* valueJson) {
+    const ApplyResult result = applyControlValue(c, valueJson, "value", ApplyPolicy::Clamp);
+    if (result != ApplyResult::Unlisted) return result == ApplyResult::Ok;
+    char label[64] = {};   // Control.cpp's longest label, so an unlisted one arrives whole
+    json::parseString(valueJson, "value", label, sizeof(label));
+    m.onUnlistedLabel(c.name, label);
+    return true;
+}
+
+// A stored value as storeLoaded sets it; `changed` whether it changed the value.
+bool storeClamped(MoonModule& m, const ControlDescriptor& c, const char* valueJson, bool& changed) {
     JsonSink before, after;
     writeControlValue(before, c, /*saving=*/true);
-    if (applyControlValue(c, valueJson, "value", ApplyPolicy::Clamp) != ApplyResult::Ok) return false;
+    if (!storeLoaded(m, c, valueJson)) return false;
     writeControlValue(after, c, /*saving=*/true);
     changed = std::strcmp(before.data(), after.data()) != 0;
     return true;
 }
 
 constexpr const char* kNameRule = "a module name has 1 to 15 characters";
+constexpr const char* kWiredOnce = "the firmware wires this module once";
 
 // Keys a module object reads itself rather than as a control or a child.
 bool reserved(const char* key) { return key[0] == '$' || std::strcmp(key, "type") == 0; }
@@ -101,13 +112,6 @@ MoonModule* childNamed(MoonModule* parent, const char* name) {
 const char* typeOf(const JsonDoc& doc, const JsonNode* obj) {
     const JsonNode* t = json::member(doc, obj, "type");
     return (t && t->type == JsonType::String) ? t->str : nullptr;
-}
-
-// The role a registered type declares, or false when no such type is registered.
-bool registeredRole(const char* type, ModuleRole& role) {
-    for (uint8_t i = 0; i < ModuleFactory::typeCount(); i++)
-        if (std::strcmp(ModuleFactory::typeName(i), type) == 0) { role = ModuleFactory::typeRole(i); return true; }
-    return false;
 }
 
 struct Applier {
@@ -226,9 +230,10 @@ struct Applier {
     }
 
     bool validateCreation(MoonModule* parent, MoonModule* existing, const JsonNode* member, const char* type) {
-        ModuleRole role;
-        if (!registeredRole(type, role)) return fail("unknown type");
-        if (parent && !parent->acceptsRole(role)) return fail("a module of this role cannot go here");
+        const int t = ModuleFactory::indexOf(type);
+        if (t < 0) return fail("unknown type");
+        if (parent && !parent->acceptsRole(ModuleFactory::typeRole(static_cast<uint8_t>(t)))) return fail("a module of this role cannot go here");
+        if (!ModuleFactory::typeUserEditable(static_cast<uint8_t>(t))) return fail(kWiredOnce);
         if (existing) return existing->userEditable() || fail("this module cannot be replaced");
         return validateNewName(member);
     }
@@ -317,6 +322,14 @@ struct Applier {
         return false;
     }
 
+    // A new module of `type`, or null with the reason: a module the user may not remove is one the firmware wires once, so a document adds none, and a stored one is skipped at boot.
+    MoonModule* build(const char* type) {
+        MoonModule* m = ModuleFactory::create(type);
+        if (!m) { fail("unknown type"); return nullptr; }
+        if (!m->userEditable()) { delete m; fail(kWiredOnce); return nullptr; }
+        return m;
+    }
+
     MoonModule* create(MoonModule* parent, const char* name, const char* type) {
         if (!nameFits(name)) { fail(kNameRule); return nullptr; }
         // Names are unique across the tree, so a clash is refused, except for a stored file, which must come back: it takes a free name.
@@ -326,10 +339,8 @@ struct Applier {
             if (!s.freeName(name, freeName, sizeof(freeName))) { fail("no free name"); return nullptr; }
             name = freeName;
         }
-        MoonModule* m = ModuleFactory::create(type);
-        if (!m) { fail("unknown type"); return nullptr; }
-        // A module the user may not remove is one the firmware wires once, so a document adds none, and a stored one is skipped at boot.
-        if (!m->userEditable()) { delete m; fail("the firmware wires this module once"); return nullptr; }
+        MoonModule* m = build(type);
+        if (!m) return nullptr;
         m->setName(name);
         if (!parent->acceptsRole(m->role())) { delete m; fail("a module of this role cannot go here"); return nullptr; }
         if (!parent->addChild(m)) { delete m; fail("the parent takes no more children"); return nullptr; }
@@ -341,8 +352,8 @@ struct Applier {
 
     MoonModule* replace(MoonModule* parent, MoonModule* old, const char* type) {
         if (!old->userEditable()) { fail("this module cannot be replaced"); return nullptr; }
-        MoonModule* fresh = ModuleFactory::create(type);
-        if (!fresh) { fail("unknown type"); return nullptr; }
+        MoonModule* fresh = build(type);
+        if (!fresh) return nullptr;
         if (!parent->acceptsRole(fresh->role())) { delete fresh; fail("a module of this role cannot go here"); return nullptr; }
         fresh->setName(old->name());   // the document addresses it by this name
         uint8_t index = 0;
@@ -452,17 +463,17 @@ struct Applier {
         // A stored file sets only what the device itself saves: a live input an older build wrote stays as the device starts it.
         if (!isPersistable(*c)) return true;
         bool now = false;
-        if (!storeControl(*c, sink.data(), now)) return !final || fail("value refused");   // reported once, in the final pass
+        if (!storeControl(*m, *c, sink.data(), now)) return !final || fail("value refused");   // reported once, in the final pass
         changed = now || changed;
         if (final && changed) react(m, member->key, c->live);
         return true;
     }
 
     // One stored value, false when the control refuses it (a list it could not copy, say), which the load reports, as it reports a password written as the mask with none stored to keep; at boot it is set alone.
-    bool storeControl(const ControlDescriptor& c, const char* valueJson, bool& changed) const {
+    bool storeControl(MoonModule& m, const ControlDescriptor& c, const char* valueJson, bool& changed) const {
         if (c.type == ControlType::Password && !static_cast<const char*>(c.ptr)[0] && isPasswordMask(valueJson, "value")) return false;
-        if (!boot()) return storeClamped(c, valueJson, changed);
-        return applyControlValue(c, valueJson, "value", ApplyPolicy::Clamp) == ApplyResult::Ok;
+        if (!boot()) return storeClamped(m, c, valueJson, changed);
+        return storeLoaded(m, c, valueJson);
     }
 
     bool storeEnabled(MoonModule* m, const JsonNode* member, bool final) {
@@ -891,7 +902,7 @@ void applyDeferredControls(Scheduler& scheduler) {
             MoonModule* m = scheduler.firstByName(d.module);
             const ControlDescriptor* c = m ? controlNamed(*m, d.key) : nullptr;
             bool changed = false;
-            ok = c && storeClamped(*c, d.valueJson, changed);
+            ok = c && storeClamped(*m, *c, d.valueJson, changed);
             if (ok && changed) scheduler.reactToControlChange(m, d.key);
         } else {
             // A live document's write stays unsaved after the rebuild as it would have before it.

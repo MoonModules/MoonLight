@@ -809,10 +809,12 @@ async function listMoveRow(moduleName, ctrlName, id, to) {
             headers: {"Content-Type": "application/json"},
             body: JSON.stringify({to: to})
         });
-        if (!res.ok) { console.warn(`[list] move ${moduleName}.${ctrlName}#${id}→${to} failed (status=${res.status})`); return; }
+        if (!res.ok) { console.warn(`[list] move ${moduleName}.${ctrlName}#${id}→${to} failed (status=${res.status})`); return false; }
         refetchState();
+        return true;
     } catch (e) {
         console.warn(`[list] move ${moduleName}.${ctrlName}#${id} failed (error=${e && e.message ? e.message : e})`);
+        return false;
     }
 }
 
@@ -6911,6 +6913,12 @@ async function galleryFetchScripts(doc, index) {
     }
 }
 
+/// A preset's text as the device takes it: the root pad an entry from an older build names is dropped, since the device refuses it.
+function galleryPresetText(text, doc) {
+    const { $slot, ...rest } = doc;
+    return $slot === undefined ? text : JSON.stringify(rest);
+}
+
 /// Install one entry from its text: a preset with the scripts it needs, onto pad `pad` when it names one, a script into /moonlive unless one of its name is there.
 async function galleryInstall(entry, index, text, pad = -1) {
     if (entry.kind !== "Preset") {
@@ -6922,10 +6930,15 @@ async function galleryInstall(entry, index, text, pad = -1) {
     const doc = JSON.parse(text);
     await galleryFetchScripts(doc, index);
     // A file arrives on no pad, and the pad is this device's to choose: an entry from an older build names its author's pad at its root, dropped here.
-    const { $slot, ...rest } = doc;
     const name = galleryPresetName(entry);
-    await writeDeviceFile("/.config/presets", name + ".json", $slot === undefined ? text : JSON.stringify(rest));
-    if (pad >= 0) await listMoveRow("Control", "presets", encodeURIComponent(name), pad);
+    await writeDeviceFile("/.config/presets", name + ".json", galleryPresetText(text, doc));
+    if (pad < 0) return;
+    // The row moves by its numeric id from the refreshed state: a name of digits would read as another row's id.
+    const control = presetModuleName();
+    await refetchState();
+    const row = ((allModules().find(m => m.name === control)?.controls || []).find(c => c.name === "presets")?.value || []).find(r => r.name === name);
+    if (!row) throw new Error(`${name} is not on the device's pads`);
+    if (!await listMoveRow(control, "presets", row.id, pad)) throw new Error(`${name} did not move to pad ${pad + 1}`);
 }
 
 const GALLERY_PER_PAGE = 12;
@@ -7049,7 +7062,7 @@ function renderGallery(host, mod) {
                         if (!galleryAppliesUnasked(doc) && !confirm(`${e.name} sets more than a look or a palette, such as pins or geometry from the author's rig. Apply it here?`)) return;
                         if (newer(e) && !confirm(`${e.name} was made on ${e.firmware}, newer than this device's ${running}. Apply it anyway?`)) return;
                         await galleryFetchScripts(doc, index);
-                        const res = await fetch("/api/state", { method: "PATCH", body: text });
+                        const res = await fetch("/api/state", { method: "PATCH", body: galleryPresetText(text, doc) });
                         const answer = await res.json().catch(() => ({}));
                         say(res.ok ? `applied ${e.name}` : `${e.name}: ${answer.error || res.status}${answer.at ? " at " + answer.at : ""}`);
                     } catch (err) { say(err.message); }

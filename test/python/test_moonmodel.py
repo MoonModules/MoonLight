@@ -67,6 +67,10 @@ def test_a_rule_is_described_by_its_sections_first_paragraph():
     assert tr.rules_in(page, "moonmodule")[0]["about"] == "No allocation per frame."
     listed = "\n".join(["# Page", "", "## Hot path", "", "- one", "- two", "", "No allocation.", "", "Needs: test"])
     assert tr.rules_in(listed, "moonmodule")[0]["about"] == "No allocation."
+    bold = "\n".join(["# Page", "", "## Hot path", "", "**No allocation** per frame.", "", "Needs: test"])
+    assert tr.rules_in(bold, "moonmodule")[0]["about"] == "**No allocation** per frame."
+    continued = "\n".join(["# Page", "", "## Hot path", "", "- **One** item", "", "  **continued** text.", "", "Prose after.", "", "Needs: test"])
+    assert tr.rules_in(continued, "moonmodule")[0]["about"] == "Prose after."   # a list item's indented continuation is no description
 
 
 def test_a_base_class_is_described_by_its_class_doc_comment():
@@ -377,7 +381,7 @@ def test_only_the_newest_change_read_lands_and_a_failed_one_is_said(tmp_path):
     node, page = _node_and_view()
     block = re.search(r"^let change = null.*?^function loadChange\(\) \{.*?^\}$", page, re.S | re.M).group(0)
     script = tmp_path / "change.js"
-    script.write_text(f"""const G = {{}}, location = {{ protocol: "http:" }}, localStorage = {{ getItem: () => null }};
+    script.write_text(f"""const history = {{ state: null }}; const G = {{}}, location = {{ protocol: "http:" }}, localStorage = {{ getItem: () => null }};
 const CHANGE = "change", OVERVIEW = "overview"; let selected = CHANGE;
 const summary = () => {{}}, list = () => {{}}, graph = () => {{}}, detail = () => {{}}, select = () => {{}};
 const answers = []; const fetch = () => new Promise(done => answers.push(done));
@@ -404,7 +408,7 @@ def test_a_blocked_browser_storage_leaves_the_change_on_its_default_scope(tmp_pa
     node, page = _node_and_view()
     block = re.search(r"^let change = null.*?^function loadChange\(\) \{.*?^\}$", page, re.S | re.M).group(0)
     script = tmp_path / "scope.js"
-    script.write_text(f"""const G = {{}}, location = {{ protocol: "http:" }};
+    script.write_text(f"""const history = {{ state: null }}; const G = {{}}, location = {{ protocol: "http:" }};
 const localStorage = {{ getItem: () => {{ throw new Error("SecurityError"); }}, setItem: () => {{ throw new Error("QuotaExceededError"); }} }};
 {block}
 console.log(changeScope);
@@ -420,7 +424,7 @@ def test_a_read_that_built_the_model_again_reloads_the_page_once_per_build(tmp_p
     node, page = _node_and_view()
     block = re.search(r"^let change = null.*?^function loadChange\(\) \{.*?^\}$", page, re.S | re.M).group(0)
     script = tmp_path / "reload.js"
-    script.write_text(f"""const G = {{ built: "b1" }}, localStorage = {{ getItem: () => null }};
+    script.write_text(f"""const history = {{ state: null }}; const G = {{ built: "b1" }}, localStorage = {{ getItem: () => null }};
 let reloads = 0; const location = {{ protocol: "http:", reload: () => reloads++ }};
 const store = {{}}; const sessionStorage = {{ getItem: k => store[k] ?? null, setItem: (k, v) => store[k] = v }};
 const CHANGE = "change", OVERVIEW = "overview"; let selected = CHANGE;
@@ -435,6 +439,65 @@ const fetch = () => Promise.resolve({{ json: () => ({{ scope: "all", files: [], 
 """, encoding="utf-8")
     out = subprocess.run([node, str(script)], capture_output=True, text=True, check=True).stdout
     assert json.loads(out) == [1, "b2"]   # the second read lands in place instead of reloading again
+
+
+def _opens_on_change(tmp_path, state: str) -> list:
+    """The selections a loaded change makes on an Overview the reader reached with `state` as the history entry's state."""
+    import json
+    import re
+    import subprocess
+    node, page = _node_and_view()
+    block = re.search(r"^let change = null.*?^function loadChange\(\) \{.*?^\}$", page, re.S | re.M).group(0)
+    script = tmp_path / "opened.js"
+    script.write_text(f"""const history = {{ state: {state} }}, G = {{}}, location = {{ protocol: "http:" }}, localStorage = {{ getItem: () => null }};
+const CHANGE = "change", OVERVIEW = "overview"; let selected = OVERVIEW; const picks = [];
+const summary = () => {{}}, list = () => {{}}, graph = () => {{}}, detail = () => {{}}, select = (...a) => picks.push(a);
+const fetch = () => Promise.resolve({{ json: () => ({{ scope: "all", files: ["src/a.h"] }}) }});
+{block}
+loadChange(); setTimeout(() => console.log(JSON.stringify(picks)), 0);
+""", encoding="utf-8")
+    return json.loads(subprocess.run([node, str(script)], capture_output=True, text=True, check=True).stdout)
+
+
+def test_a_reload_on_an_overview_the_reader_picked_stays_on_it(tmp_path):
+    assert _opens_on_change(tmp_path, "{ changeOpened: true }") == []
+    assert _opens_on_change(tmp_path, "null") == [["change", "replace"]]   # a first visit opens on the change
+
+
+def _history_block(tmp_path, body: str) -> str:
+    """The view's history code (position, select, navButtons, fragment) run in node with `body` after it."""
+    import re
+    import subprocess
+    node, page = _node_and_view()
+    block = re.search(r"^let position = .*?^function navButtons\(\) \{.*?^\}$", page, re.S | re.M).group(0)
+    frag = re.search(r"^const fragment = .*$", page, re.M).group(0)
+    script = tmp_path / "history.js"
+    script.write_text(f"""const history = {{ state: {{ id: "module:A", position: 1, newest: 2 }} }};
+const buttons = {{ "nav-back": {{}}, "nav-forward": {{}} }}; const document = {{ getElementById: id => buttons[id] }};
+{block}
+{frag}
+{body}
+""", encoding="utf-8")
+    return subprocess.run([node, str(script)], capture_output=True, text=True, check=True).stdout.strip()
+
+
+def test_a_reload_on_an_earlier_entry_keeps_forward_enabled(tmp_path):
+    assert _history_block(tmp_path, "navButtons(); console.log(buttons['nav-forward'].disabled);") == "false"
+
+
+def test_an_address_that_is_no_valid_escape_reads_as_it_is(tmp_path):
+    out = _history_block(tmp_path, "console.log(JSON.stringify([fragment('%'), fragment('rule%3Aa%23b')]));")
+    assert out == '["%","rule:a#b"]'
+
+
+def test_the_address_is_decoded_in_one_place(tmp_path):
+    _, page = _node_and_view()
+    assert page.count("decodeURIComponent(") == 1
+
+
+def test_the_history_buttons_carry_accessible_names(tmp_path):
+    _, page = _node_and_view()
+    assert 'id="nav-back" title="Back" aria-label="Back"' in page and 'id="nav-forward" title="Forward" aria-label="Forward"' in page
 
 
 def _change_graph(tmp_path, tests: int, open_kinds: list[str]) -> str:

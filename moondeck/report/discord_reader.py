@@ -10,6 +10,7 @@ Each server has its own bot, so a server past Discord's 10,000 users, whose bot 
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 import tempfile
@@ -82,8 +83,12 @@ def _post(path: str, body: dict) -> object:
                                         headers={"Content-Type": "application/json"}), GUILD)
 
 
+MENTION = re.compile(r"<[@#][!&]?\d+>")   # a user, role or channel mention, one token Discord reads whole
+MAX_MENTION = 24   # the longest mention: "<@&", a 20-digit id and ">"
+
+
 def _chunks(text: str) -> list[str]:
-    """A text as messages Discord takes, split at paragraph breaks, then at line breaks, then hard, each under MAX_MESSAGE."""
+    """A text as messages Discord takes, split at paragraph breaks, then at line breaks, then between words, then hard, keeping a mention whole, each under MAX_MESSAGE."""
     out, cur = [], ""
     for para in text.split("\n\n"):
         piece = para if not cur else cur + "\n\n" + para
@@ -93,10 +98,10 @@ def _chunks(text: str) -> list[str]:
         if cur:
             out.append(cur)
         while len(para) > MAX_MESSAGE:
-            cut = para.rfind("\n", 0, MAX_MESSAGE)
-            cut = cut if cut > 0 else MAX_MESSAGE
+            cut = next((c for c in (para.rfind("\n", 0, MAX_MESSAGE), para.rfind(" ", 0, MAX_MESSAGE + 1)) if c > 0), MAX_MESSAGE)
+            cut = next((m.start() for m in MENTION.finditer(para, 0, MAX_MESSAGE + MAX_MENTION) if 0 < m.start() < cut < m.end()), cut)   # a mention stays whole
             out.append(para[:cut])
-            para = para[cut:].lstrip("\n")
+            para = para[cut:].lstrip("\n ")
         cur = para
     if cur:
         out.append(cur)

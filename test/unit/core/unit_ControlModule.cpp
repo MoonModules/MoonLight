@@ -46,7 +46,7 @@ struct Device {
         std::filesystem::remove_all(root_);
         mm::platform::fsSetRoot(root_.c_str());
 
-        registerLookTypes();
+        mm::registerLookTypes();
         mm::ModuleFactory::registerType<mm::ControlModule>("ControlModule");
         mm::ModuleFactory::registerType<mm::Drivers>("Drivers");
 
@@ -66,7 +66,7 @@ struct Device {
     // Every seat is static: releasing and freeing the tree vacates them, or the first test's modules would answer active() for every later one.
     ~Device() { scheduler.release(); std::filesystem::remove_all(root_); }
 
-    mm::MoonModule* add(mm::MoonModule* parent, const char* type) { return addModule(parent, type); }
+    mm::MoonModule* add(mm::MoonModule* parent, const char* type) { return mm::addModule(parent, type); }
 
     /// Set a control's text value without firing the change hook, which a test fires with press() as the UI does.
     void setText(const char* controlName, const char* value) {
@@ -95,13 +95,15 @@ struct Device {
         return "";
     }
 
-    /// Apply a preset by name, the way a pad click does.
-    void apply(const char* name) {
+    /// A preset's row id, by name, as the pad grid addresses it.
+    uint32_t idOf(const char* name) const {
         const std::string row = rowNamed(name);
         REQUIRE_MESSAGE(!row.empty(), "no preset named ", name);
-        const uint32_t id = static_cast<uint32_t>(std::stoul(row.substr(row.find("\"id\":") + 5)));
-        control->applyListRow(id);
+        return static_cast<uint32_t>(std::stoul(row.substr(row.find("\"id\":") + 5)));
     }
+
+    /// Apply a preset by name, the way a pad click does.
+    void apply(const char* name) { control->applyListRow(idOf(name)); }
 
     /// Re-read the preset folder, as a folder changing from outside does.
     void rescan() { control->onFileChanged(mm::ControlModule::kPresetDir); }
@@ -637,6 +639,38 @@ TEST_CASE("an applied effects preset is told to the surfaces as a look, and a dr
     d.control->removeSurface(&listener);
 }
 
+// A live apply, a playlist's step, is not saved here, so it is not handed to the group either: each peer would save it.
+TEST_CASE("a live look stays on this device and is not told to the surfaces") {
+    Device d;
+    d.add(d.layers, "Layer");
+    d.setSource("Effects");
+    d.setText("name", "look");
+    d.press("save");
+    LookListener listener;
+    d.control->addSurface(&listener, mm::ControlModule::Seed::None);
+    CHECK(d.control->applyLookByName("look", mm::StateSource::Live));
+    CHECK(std::string(d.control->currentLook()) == "look");
+    CHECK(listener.looks.empty());
+    d.control->removeSurface(&listener);
+}
+
+// A preset may hold the pads list itself, which re-sorts the presets while it applies, so the name the apply reports is the one it was asked for.
+TEST_CASE("a preset that moves the pads while it applies still reports its own name") {
+    Device d;
+    d.add(d.layers, "Layer");
+    d.writePreset("A", R"({"Control":{"presets":[{"name":"B","slot":0},{"name":"A","slot":1}]},"Effects":{"enabled":true}})");
+    d.writePreset("B", R"({"Effects":{"enabled":true}})");
+    d.rescan();
+    REQUIRE(d.control->moveListRow(d.idOf("A"), 0));
+    REQUIRE(d.control->moveListRow(d.idOf("B"), 1));
+    LookListener listener;
+    d.control->addSurface(&listener, mm::ControlModule::Seed::None);
+    REQUIRE(d.control->applyLookByName("A"));
+    CHECK(std::string(d.control->currentLook()) == "A");
+    CHECK(listener.looks == std::vector<std::string>{"A"});
+    d.control->removeSurface(&listener);
+}
+
 // Each role is held independently, so applying a look replaces the look and leaves the geometry alone. With one role per preset this is the whole supersede rule.
 TEST_CASE("ControlModule replaces only the role a preset carries") {
     Device d;
@@ -795,7 +829,7 @@ TEST_CASE("ControlModule puts each preset on a free pad on a boot whose file lis
     d.writePreset("one", "{\"Effects\":{\"enabled\":true}}");
     d.writePreset("two", "{\"Effects\":{\"enabled\":true},\"$slot\":4}");
     const auto rowOf = [](const mm::ControlModule& m, const char* name) {
-        for (uint8_t i = 0; i < m.listRowCount(); i++) {
+        for (mm::ListRow i = 0; i < m.listRowCount(); i++) {
             mm::JsonSink sink;
             m.writeListRow(sink, i);
             const std::string row(sink.data(), sink.size());

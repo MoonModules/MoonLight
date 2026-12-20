@@ -968,7 +968,7 @@ private:
         sortBySlot();
     }
 
-    /// A file removed from outside no longer holds its role.
+    /// Clear each active name whose preset file is gone.
     void dropStaleActive() {
         for (auto& held : current_)
             if (held[0] && !presetNamed(held)) { held[0] = '\0'; markDirty(); }
@@ -1284,15 +1284,20 @@ private:
         return true;
     }
 
-    /// Put the device into a preset's state, by applying its document; a look also goes to this device's groups: @xref{a-device-group}. A live apply leaves what it changes unmarked for saving.
-    bool applyPreset(const char* presetName, StateSource source = StateSource::Request) {
+    /// Put the device into a preset's state, by applying its document; a look also goes to this device's groups: @xref{a-device-group}. A live apply leaves what it changes unmarked for saving and stays on this device.
+    bool applyPreset(const char* requested, StateSource source = StateSource::Request) {
         auto* sched = Scheduler::instance();
         if (!sched) return false;
-        const Preset* p = presetNamed(presetName);
+        const Preset* p = presetNamed(requested);
         if (p && p->older) {
-            setStatusf(Severity::Warning, "%s predates presets as documents: Restore a backup to convert it", presetName);
+            setStatusf(Severity::Warning, "%s predates presets as documents: Restore a backup to convert it", requested);
             return false;
         }
+        // Copied before the apply: a document that writes this module's presets list re-sorts presets_, which `requested` and `p` may point into.
+        char presetName[kMaxNameLen];
+        std::snprintf(presetName, sizeof(presetName), "%s", requested);
+        const uint8_t roles = p ? p->roles : 0;
+        const bool lookOnly = p && isLookOnly(static_cast<uint8_t>(p - presets_));
         char path[128];
         pathFor(presetName, path, sizeof(path));
         // Each part timed, so the status names where an apply spends its time: reading the file, changing the tree, rebuilding it.
@@ -1315,11 +1320,12 @@ private:
             mm::formatTo(partMs[i], sizeof(partMs[i]), "%u.%u", static_cast<unsigned>(partUs[i] / 1000), static_cast<unsigned>(partUs[i] / 100 % 10));
         setStatusf(Severity::Status, "applied %s in %s ms: read %s, apply %s, prepare %s", presetName, partMs[0], partMs[1], partMs[2], partMs[3]);
         // The preset now holds each role it sets; the others keep whoever held them, so a look and a layout stay active together.
-        for (uint8_t i = 0; p && i < kCaptureCount; i++)
-            if (p->roles & (1u << i)) std::snprintf(current_[i], sizeof(current_[i]), "%s", presetName);
+        for (uint8_t i = 0; i < kCaptureCount; i++)
+            if (roles & (1u << i)) std::snprintf(current_[i], sizeof(current_[i]), "%s", presetName);
         if (source != StateSource::Live) markDirty();   // the active presets are this module's file, so the pads light the same after a reboot
         padsRevision_++;
-        if (p && isLookOnly(static_cast<uint8_t>(p - presets_)))   // only a look leaves the board: the rule Home Assistant follows
+        // Only a look leaves the board, the rule Home Assistant follows, and only a saved one: a live step stays on this device.
+        if (lookOnly && source != StateSource::Live)
             for (uint8_t s = 0; s < surfaceCount_; s++) surfaces_[s]->lookApplied(presetName);
         writeStrip("applied %s", presetName);
         return true;

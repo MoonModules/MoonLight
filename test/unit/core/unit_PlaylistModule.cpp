@@ -5,11 +5,14 @@
 
 #include "doctest.h"
 
+#include "core/module/Control.h"
 #include "core/module/Scheduler.h"
 #include "core/module/StateDocument.h"   // applyStateDocument: a playlist arrives as a document, as a preset brings it
 #include "core/system/ControlModule.h"
 #include "core/system/FilesystemModule.h"
 #include "core/system/PlaylistModule.h"
+#include "core/util/JsonSink.h"
+#include "core/util/JsonUtil.h"   // parseInt: an item's id
 #include "core/util/ModuleFactory.h"
 #include "light/drivers/Drivers.h"
 #include "module_tree.h"   // registerLookTypes, addModule
@@ -42,7 +45,7 @@ struct Show {
         mm::platform::fsSetRoot(root_.c_str());
         mm::platform::setTestNowMs(now_);
         mm::platform::setTestWallSeconds(1800000000);
-        registerLookTypes();
+        mm::registerLookTypes();
         mm::ModuleFactory::registerType<mm::ControlModule>("ControlModule");
         mm::ModuleFactory::registerType<mm::PlaylistModule>("PlaylistModule");
         mm::ModuleFactory::registerType<mm::Drivers>("Drivers");
@@ -74,7 +77,7 @@ struct Show {
         std::filesystem::remove_all(root_);
     }
 
-    static mm::MoonModule* add(mm::MoonModule* parent, const char* type) { return addModule(parent, type); }
+    static mm::MoonModule* add(mm::MoonModule* parent, const char* type) { return mm::addModule(parent, type); }
 
     void swapEffect(const char* type) {
         mm::MoonModule* l = effects->child(0);
@@ -108,10 +111,17 @@ struct Show {
 
     /// Time passes, then one 20 ms pass and the frame boundary run, as the loop does.
     void advance(uint32_t ms) {
-        now_ += ms;
-        mm::platform::setTestNowMs(now_);
+        clock(ms);
         frame();
     }
+
+    /// Moves the clock alone; the tick and the frame stay where they are.
+    void clock(uint32_t ms) {
+        now_ += ms;
+        mm::platform::setTestNowMs(now_);
+    }
+
+    void setPlaying(bool on) { REQUIRE(scheduler.setControl("Playlist", "playing", on ? "{\"value\":true}" : "{\"value\":false}") == mm::Scheduler::SetControlResult::Ok); }
 
     void frame() {
         playlist->tick20ms();
@@ -162,11 +172,16 @@ struct Show {
 
 constexpr const char* kTwoLooks = "[{\"preset\":\"noise\",\"duration\":2},{\"preset\":\"rainbow\",\"duration\":3}]";
 
+/// The repeat member a playlist document carries, by the option's name.
+std::string repeatMember(mm::PlaylistModule::Repeat r) { return ",\"repeat\":" + std::to_string(r); }
+/// The same, as the value a control set takes.
+std::string repeatValue(mm::PlaylistModule::Repeat r) { return "{\"value\":" + std::to_string(r) + "}"; }
+
 }  // namespace
 
 TEST_CASE("Playlist plays its items in order, each for its duration, and stops after the last with repeat off") {
     Show s;
-    s.load(kTwoLooks, ",\"repeat\":0");
+    s.load(kTwoLooks, repeatMember(mm::PlaylistModule::kRepeatOff).c_str());
     CHECK(s.playing());
     CHECK(s.playlist->playingItem() == 0);
     CHECK(std::strcmp(s.effectType(), "NoiseEffect") == 0);
@@ -186,14 +201,14 @@ TEST_CASE("Playlist plays its items in order, each for its duration, and stops a
 
 TEST_CASE("Playlist with repeat all starts the next pass, and with repeat one keeps its item") {
     Show s;
-    s.load(kTwoLooks, ",\"repeat\":2");
+    s.load(kTwoLooks, repeatMember(mm::PlaylistModule::kRepeatAll).c_str());
     s.advance(2000);
     s.advance(3000);
     CHECK(s.playing());
     CHECK(s.playlist->playingItem() == 0);
     CHECK(std::strcmp(s.effectType(), "NoiseEffect") == 0);
 
-    REQUIRE(s.scheduler.setControl("Playlist", "repeat", "{\"value\":1}") == mm::Scheduler::SetControlResult::Ok);
+    REQUIRE(s.scheduler.setControl("Playlist", "repeat", repeatValue(mm::PlaylistModule::kRepeatOne).c_str()) == mm::Scheduler::SetControlResult::Ok);
     s.advance(2000);
     s.advance(2000);
     CHECK(s.playlist->playingItem() == 0);
@@ -204,7 +219,7 @@ TEST_CASE("Playlist shuffled plays every item once per pass, and a pass opens on
     Show s;
     s.load("[{\"preset\":\"noise\",\"duration\":1},{\"preset\":\"rainbow\",\"duration\":1},"
            "{\"preset\":\"noise\",\"duration\":1},{\"preset\":\"rainbow\",\"duration\":1}]",
-           ",\"shuffle\":true,\"repeat\":2");
+           (",\"shuffle\":true" + repeatMember(mm::PlaylistModule::kRepeatAll)).c_str());
     std::vector<int> seen{s.playlist->playingItem()};
     for (int i = 0; i < 4 * 4 - 1; i++) {
         s.advance(1000);
@@ -273,7 +288,7 @@ TEST_CASE("Playlist leaves a change by hand during playback marked for saving, a
 
 TEST_CASE("Playlist resumes after a reboot where the wall clock says, and at its start item with no clock") {
     Show s;
-    s.load(kTwoLooks, ",\"repeat\":2");
+    s.load(kTwoLooks, repeatMember(mm::PlaylistModule::kRepeatAll).c_str());
     const std::string file = s.ownFile();
     CHECK(file.find("\"playing\":true") != std::string::npos);
     CHECK(file.find("\"startedAt\":1800000000") != std::string::npos);
@@ -380,12 +395,69 @@ TEST_CASE("Playlist restored paused applies no item, and plays it as play starts
     CHECK(std::strcmp(s.effectType(), "NoiseEffect") == 0);
 }
 
+// The tick asks for the step and the frame boundary runs it, so a pause can fall between the two: the step waits for play.
+TEST_CASE("Playlist paused between an item's change and the frame boundary applies that item as play starts, and a step taken while paused too") {
+    Show s;
+    s.load(kTwoLooks);
+    s.clock(2005);
+    s.playlist->tick20ms();
+    s.setPlaying(false);
+    s.scheduler.preparePending();
+    CHECK(std::strcmp(s.effectType(), "NoiseEffect") == 0);
+    s.setPlaying(true);
+    s.frame();
+    CHECK(std::strcmp(s.effectType(), "RainbowEffect") == 0);
+
+    s.setPlaying(false);
+    s.press("next");
+    s.frame();
+    CHECK(s.playlist->playingItem() == 0);
+    CHECK(std::strcmp(s.effectType(), "RainbowEffect") == 0);
+    s.setPlaying(true);
+    s.frame();
+    CHECK(std::strcmp(s.effectType(), "NoiseEffect") == 0);
+}
+
+// The boundary runs after the tick asked, so the playlist may be disabled in between: a disabled playlist changes no look.
+TEST_CASE("Playlist disabled before its step reaches the frame boundary applies no item") {
+    Show s;
+    s.load(kTwoLooks);
+    s.clock(2005);
+    s.playlist->tick20ms();
+    s.playlist->setEnabled(false);
+    s.scheduler.preparePending();
+    CHECK(std::strcmp(s.effectType(), "NoiseEffect") == 0);
+}
+
+// A warning names what went wrong now, so an item that applies takes back the one an earlier item left.
+TEST_CASE("Playlist clears an item's did-not-apply warning once a later item applies") {
+    Show s;
+    s.load(R"([{"preset":"missing","duration":2},{"preset":"noise","duration":2}])");
+    REQUIRE(s.playlist->status() != nullptr);
+    REQUIRE(std::string(s.playlist->status()).find("did not apply") != std::string::npos);
+    s.advance(2000);
+    CHECK(s.playlist->status() == nullptr);
+}
+
+// The end of a pass stops the player at the frame boundary, unless a new playlist is loaded first: that one plays.
+TEST_CASE("Playlist loaded after the last item ended but before the stop plays the new playlist") {
+    Show s;
+    s.load(kTwoLooks, repeatMember(mm::PlaylistModule::kRepeatOff).c_str());
+    s.advance(2000);
+    REQUIRE(std::strcmp(s.effectType(), "RainbowEffect") == 0);
+    s.clock(3005);
+    s.playlist->tick20ms();
+    s.load(R"([{"preset":"noise","duration":2}])");
+    CHECK(s.playing());
+    CHECK(std::strcmp(s.effectType(), "NoiseEffect") == 0);
+}
+
 TEST_CASE("Playlist notes where it stands again when repeat changes, so a reboot resumes under it") {
     Show s;
     s.load(kTwoLooks);
     s.advance(2500);
     REQUIRE(s.ownFile().find("\"startItem\":0") != std::string::npos);
-    REQUIRE(s.scheduler.setControl("Playlist", "repeat", "{\"value\":1}") == mm::Scheduler::SetControlResult::Ok);
+    REQUIRE(s.scheduler.setControl("Playlist", "repeat", repeatValue(mm::PlaylistModule::kRepeatOne).c_str()) == mm::Scheduler::SetControlResult::Ok);
     CHECK(s.ownFile().find("\"startItem\":1") != std::string::npos);
 }
 

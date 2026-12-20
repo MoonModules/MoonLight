@@ -72,6 +72,13 @@ public:
         controls_.setHidden(controls_.count() - 1, !platform::hasHdmiBridge);   // a platform without a bridge has nothing to read back
     }
 
+    /// A screen saved by name and away at boot stays the pick, listed while away, so the next save keeps it.
+    void onUnlistedLabel(const char* controlName, const char* label) override {
+        if (std::strcmp(controlName, "screen") != 0) return;
+        std::snprintf(wantedScreen_, sizeof(wantedScreen_), "%s", label);
+        relistScreens();
+    }
+
     /// A mode or screen change rebuilds the output; a geometry change resizes the frame.
     bool affectsPrepare(const char* name) const override {
         return std::strcmp(name, "mode") == 0 || std::strcmp(name, "ownScreen") == 0 || std::strcmp(name, "screen") == 0 || isWindowControl(name) || isCorrectionControl(name);
@@ -156,7 +163,7 @@ public:
         // Both rebuild the card, which a tick may not do, so they run at the frame boundary.
         Scheduler* s = Scheduler::instance();
         // A display plugged in or out lists the screens again; a call refused for want of a slot is asked again next second.
-        if (const uint32_t seen = platform::hdmiScreensRevision(); seen != screensSeen_ && s && s->callAtFrameBoundary(*this, &relistScreens))
+        if (const uint32_t seen = platform::hdmiScreensRevision(); seen != screensSeen_ && s && s->callAtFrameBoundary(*this, &rebuildAtBoundary))
             screensSeen_ = seen;
         // Esc on a covered screen switches the driver off, as its card's switch does, so the card shows what the screen does and a restart leaves the screen alone.
         if (s && platform::hdmiTakeDismiss()) s->callAtFrameBoundary(*this, &switchOff);
@@ -218,7 +225,7 @@ private:
 
     static constexpr uint8_t kMaxModes = 9;
 
-    static void relistScreens(MoonModule& m) { m.rebuildControls(); }
+    static void rebuildAtBoundary(MoonModule& m) { m.rebuildControls(); }
     static void switchOff(MoonModule& m) {
         if (Scheduler* s = Scheduler::instance()) s->setControl(m.name(), "enabled", "{\"value\":false}");
     }
@@ -226,7 +233,13 @@ private:
     /// The `screen` options from the platform, the chosen one listed while it is away, so a rebuild keeps the choice; `screen` follows its name.
     void listScreens() {
         if (screen < screenCount_) std::snprintf(wantedScreen_, sizeof(wantedScreen_), "%s", screen > 0 ? screenOptions_[screen] : "");   // the choice made since the output opened, auto included
-        screenCount_ = static_cast<uint8_t>(platform::hdmiScreens(wantedScreen_, &screenOptions_));
+        relistScreens();
+    }
+
+    /// The `screen` options listed again around `wantedScreen_`, into this driver's own names, so another driver's list leaves this one alone.
+    void relistScreens() {
+        screenCount_ = static_cast<uint8_t>(platform::hdmiScreens(wantedScreen_, screenNames_));
+        for (uint8_t i = 0; i < screenCount_; i++) screenOptions_[i] = screenNames_[i];
         screen = 0;
         for (uint8_t i = 1; wantedScreen_[0] && i < screenCount_; i++)
             if (std::strcmp(screenOptions_[i], wantedScreen_) == 0) screen = i;
@@ -301,7 +314,8 @@ private:
     uint8_t        modeCount_ = 0;
     char           modeNames_[kMaxModes][20]{};
     const char*    modeOptions_[kMaxModes]{};
-    const char* const* screenOptions_ = nullptr;   ///< the platform's list, valid until it lists again
+    char           screenNames_[platform::hdmiScreenSlots][platform::hdmiScreenNameLen]{};   ///< the `screen` options, this driver's own
+    const char*    screenOptions_[platform::hdmiScreenSlots]{};   ///< screenNames_ as the select reads them
     uint8_t        screenCount_ = 0;
     char           wantedScreen_[platform::hdmiScreenNameLen]{};   ///< the display `screen` names, "" for auto, kept across a rebuild
     char           openScreen_[platform::hdmiScreenNameLen]{};     ///< the display the running output was opened on

@@ -1904,15 +1904,15 @@ void HttpServerModule::writeTypeJson(JsonSink& sink, uint8_t i, bool first) {
                  static_cast<unsigned>(ModuleFactory::typeDim(i)),
                  static_cast<unsigned>(ModuleFactory::typeMinMode(i)),
                  childRoles ? childRoles : "");
-    const bool editable = writeTypeDefaults(sink, name);
+    writeTypeDefaults(sink, name);
     sink.append("}");
-    if (!editable) sink.append(",\"userEditable\":false");   // the firmware wires it once, so the picker leaves it out
+    if (!ModuleFactory::typeUserEditable(i)) sink.append(",\"userEditable\":false");   // the firmware wires it once, so the picker leaves it out
     sink.append("}");
 }
 
-bool HttpServerModule::writeTypeDefaults(JsonSink& sink, const char* typeName) {
+void HttpServerModule::writeTypeDefaults(JsonSink& sink, const char* typeName) {
     MoonModule* probe = ModuleFactory::create(typeName);
-    if (!probe) return true;
+    if (!probe) return;
     probe->defineControls();
     auto& cs = probe->controls();
     bool first = true;
@@ -1924,10 +1924,8 @@ bool HttpServerModule::writeTypeDefaults(JsonSink& sink, const char* typeName) {
         writeControlValue(sink, c);
         first = false;
     }
-    const bool editable = probe->userEditable();
     // Deleted unreleased: release undoes a prepare, which the probe skipped, and a module's release shuts down shared platform state (mDNS, the camera, USB MIDI, HDMI) that the live module owns.
     delete probe;
-    return editable;
 }
 
 void HttpServerModule::handleMoveModule(platform::TcpConnection& conn, const char* moduleName, const char* body) {

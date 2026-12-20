@@ -35,6 +35,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "moondeck" / "docs"))   # _test_metadata, the one parser of the test files, and _anchor, a heading's id
 from _anchor import heading_id  # noqa: E402
+import walk_status  # noqa: E402  the working tree as one git tree id, the stamp a change read compares
 sys.path.insert(0, str(ROOT / "moondeck" / "report"))   # module_map, the modules' functions and dependencies
 METAMODEL = Path(__file__).with_name("metamodel.yaml")
 VIEW = Path(__file__).with_name("view.html")
@@ -49,7 +50,7 @@ DOC_BLOCK = re.compile(r"(?:^[ \t]*///.*\n)+", re.M)   # a run of `///` lines, a
 DECLARATION = re.compile(r"^\s*(?:class|struct|template|inline|enum|using|constexpr)\b", re.M)   # where a header's code starts, its namespace only the wrapper
 DEFINES = re.compile(r"^\s*(?:class|struct)\s+(\w+)\b(?!\s*;)", re.M)   # a class or struct defined here, a forward declaration left out
 XREF = re.compile(r"@xref\{([^|}]*)\|?([^}]*)\}")   # @xref{anchor|label}, read as its label
-NOT_PROSE = re.compile(r"[-*|>]|\d+\.|```")   # a paragraph opening as a list, a table, a quote or code
+NOT_PROSE = re.compile(r"\s|(?:[-*+]|\d+[.)])\s|[|>]|```")   # a paragraph opening indented (a list item's continuation), as a list item (marker, then a space), a table, a quote or code
 RULE_LINK = re.compile(r"([\w./-]+\.md)#([\w-]+)")   # a link to a page's section, a rule when that section states one
 SCRIPT = re.compile(r"(?<![\w/])((?:moondeck|moonmodel)/[\w./-]+\.py)\b")   # a MoonDeck script, by its path from the repository root
 
@@ -65,10 +66,10 @@ def rules_in(text: str, page: str) -> list[dict]:
             outer = heading if level == 2 else outer
         elif (m := NEEDS.match(line)) and heading:
             rules.append({"id": f"rule:{page}#{heading_id(heading)}", "kind": "rule", "title": heading, "line": line_of,
-                          "page": page, "page_title": title, "section": outer if level > 2 else None, "about": " ".join(para),
+                          "page": page, "page_title": title, "section": outer if level > 2 else None, "about": " ".join(p.strip() for p in para),
                           "needs": [k.strip() for k in m.group(1).split(",") if k.strip()]})
         elif line.strip() and not ended:
-            para.append(line.strip())
+            para.append(line.rstrip() if not para else line.strip())   # the first line keeps its indent for NOT_PROSE
         else:
             ended = ended or bool(para)
             if para and NOT_PROSE.match(para[0]):
@@ -411,9 +412,10 @@ def impact(graph: dict, files: list[str]) -> dict:
 
 def trace() -> dict:
     """The model as the tree holds it now: the metamodel read and the repository traced against it."""
-    started = datetime.now().isoformat(timespec="seconds")   # a file saved while the trace reads is newer, so the next change read builds again
+    tree = walk_status.tree_now()   # taken before the trace reads, so a file saved while it reads makes the next change read build again
     graph = collect(yaml.safe_load(METAMODEL.read_text(encoding="utf-8")))
-    graph["built"] = started   # the build a page and the change it reads must share
+    graph["built"] = datetime.now().isoformat(timespec="seconds")   # the build a page and the change it reads must share
+    graph["tree"] = tree   # the working tree this graph was traced from
     return graph
 
 

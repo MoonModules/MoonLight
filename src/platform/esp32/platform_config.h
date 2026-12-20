@@ -238,6 +238,8 @@ constexpr bool hasHdmiBridge = false;
 #endif
 /// The HDMI driver's starting mode, its place in `hdmiModes`: 1280x720 at 60 Hz, which the bridge's two lanes carry and a 1080p monitor scales by exactly 1.5.
 constexpr uint8_t hdmiDefaultMode = 2;
+/// The HDMI driver's `screen` options: auto alone, as a board's one port has no choice.
+constexpr uint8_t hdmiScreenSlots = 1;
 /// False: a board's HDMI port carries no desktop to cover.
 constexpr bool hasHdmiOwnScreen = false;
 /// True on the P4, the one chip here with a MIPI-DSI controller, so a panel wired to it can be driven. The HDMI bridge is a separate build symbol and uses the same PHY.

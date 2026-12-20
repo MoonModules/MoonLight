@@ -34,7 +34,7 @@ struct Tree {
         std::filesystem::remove_all(root_);
         mm::platform::fsSetRoot(root_.c_str());
 
-        registerLookTypes();
+        mm::registerLookTypes();
 
         fs = new mm::FilesystemModule();
         fs->setTypeName("FilesystemModule");
@@ -49,7 +49,7 @@ struct Tree {
     ~Tree() { std::filesystem::remove_all(root_); }   // don't leave a directory per test behind
 
     /// Add a child at runtime, driving the lifecycle the caller owns (MoonModule.h's contract).
-    mm::MoonModule* add(mm::MoonModule* parent, const char* type) { return addModule(parent, type); }
+    mm::MoonModule* add(mm::MoonModule* parent, const char* type) { return mm::addModule(parent, type); }
 
     // The effect type at Effects→Layer[0]→child[0], or "" when there is none.
     const char* effectType() const {

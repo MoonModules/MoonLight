@@ -397,6 +397,7 @@ enum class ApplyResult : uint8_t {
     OutOfRange,    ///< numeric value outside the descriptor's bounds (Strict only).
     Malformed,     ///< the value didn't parse (e.g. a bad IPv4 string).
     ReadOnly,      ///< tried to write a display-only control.
+    Unlisted,      ///< a Select's label that names no option listed now, the storage left alone (Clamp only); the caller tells the module: MoonModule::onUnlistedLabel.
 };
 
 /// What an out-of-range write does, since an API rejects where a load tolerates.

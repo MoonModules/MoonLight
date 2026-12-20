@@ -70,6 +70,7 @@ const std::vector<Known> kTooBig = {
     {"NetworkSendDriver", "two 32-entry destination tables (dest and dest_) sit inline"},
     {"RtspDriver", "the request, SDP and reply buffers (512 and 1024 bytes) sit inline", false, mm::platform::hasRtsp},
     {"PanelCardDriver", "the packet_ frame buffer sits inline, sized to the largest card frame", false, mm::platform::hasRawEthernet},
+    {"HdmiDriver", "the screen names a computer lists sit inline, since the screen select binds them; a board keeps one", false, mm::platform::hasHdmi},
     {"ParallelLedDriver", "the pin and strand text fields and the in-flight state sit inline"},
     {"HttpServerModule", "the eight WebSocket client connections sit inline"},
     {"Hub75Driver", "the Pi 5's PIO output and the Pi 3/4's GPIO output sit inline beside the bus output, each with its 512-byte status text", true},
@@ -170,11 +171,12 @@ Row place(uint8_t index) {
         s.prepareTree();
         for (int i = 0; i < 3; i++) { mm::platform::setTestNowMs(now); s.tick(); now += 1100; }
         row.dynamicAfter = dynamicTotal(*m);
-        // Measured from before the add: a module added by document less its own objects, a standalone one, already in that baseline with its setup allocations, by what it holds beyond them. Others have no add.
-        if (byDocument || standalone)
-            row.heldAfterDisable = static_cast<long>(mm::platform::allocatedBytes()) - static_cast<long>(beforeAdd) - (byDocument ? static_cast<long>(objectBytes(*m)) : 0L);
+        // Measured from before the add: one added by document less its own objects, a standalone one by what it holds beyond its setup allocations; others, a firmware-wired one included, have no add.
+        const bool added = byDocument && s.firstByName("X") == m;
+        if (added || standalone)
+            row.heldAfterDisable = static_cast<long>(mm::platform::allocatedBytes()) - static_cast<long>(beforeAdd) - (added ? static_cast<long>(objectBytes(*m)) : 0L);
         // Removed the way the API's DELETE removes it, a top-level module leaving with its tree; a module the API refuses to remove (PreviewDriver) is out of this check.
-        if (byDocument && m->userEditable()) {
+        if (added && m->userEditable()) {
             const char* parent = role == mm::ModuleRole::Layout ? "Layouts" : role == mm::ModuleRole::Driver ? "Drivers" : role == mm::ModuleRole::Service ? "Services" : role == mm::ModuleRole::DeviceGroup ? "Devices" : role == mm::ModuleRole::Layer ? "Effects" : nullptr;
             const std::string path = parent ? std::string("{\"") + parent + "\":{\"X\":null}}" : "{\"Effects\":{\"Layer\":{\"X\":null}}}";
             applyDoc(s, path);
