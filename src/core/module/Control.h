@@ -177,6 +177,8 @@ struct ControlDescriptor {
     bool catalog : 1 = false;
     /// Whether a Select's options array holds its unit one entry past the last option, since `aux` already holds the array.
     bool optionsUnit : 1 = false;
+    /// Whether this is the device's own state rather than what a preset carries, so it is saved in the module's file and left out of every document shown or shared.
+    bool deviceState : 1 = false;
     /// What this surface control drives, one field because each kind drives exactly one thing.
     const char* surfaceTarget = nullptr;
     /// An optional check applied before every write, so the rule lives with the control.
@@ -334,6 +336,9 @@ public:
 
     /// Declare a control live state rather than configuration, so it is never written to flash.
     void setLive(uint8_t i, bool live = true);
+
+    /// Declare a control the device's own state, saved in the module's file and left out of a preset: which pad holds what, which preset is active.
+    void setDeviceState(uint8_t i);
 
 private:
     ControlDescriptor* controls_ = nullptr;

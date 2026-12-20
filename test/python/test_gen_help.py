@@ -551,9 +551,12 @@ def test_a_module_reads_as_plain_markdown_under_its_deck():
     assert "[Tests](../../reference/tests.md#pictureeffect)" in out   # the site's own page, by @module
 
 
-def test_a_modules_tests_link_opens_its_section_in_the_test_inventory():
-    assert gen_help.tests_url("PictureEffect", "main") == "https://moonmodules.org/MoonLight/reference/tests.html#pictureeffect"
-    assert gen_help.tests_url("NoSuchThing", "main") is None
+def test_a_modules_tests_link_opens_its_section_in_the_test_inventory_whichever_way_a_test_names_it():
+    subjects = {"PictureEffect", "Plasma", "drivers"}   # a test's @module, @also or scenario module, as the registry holds them
+    assert gen_help.tests_url("PictureEffect", subjects) == "https://moonmodules.org/MoonLight/reference/tests.html#pictureeffect"
+    assert gen_help.tests_url("PlasmaEffect", subjects) == "https://moonmodules.org/MoonLight/reference/tests.html#plasma"   # by its stem, the name less its role
+    assert gen_help.tests_url("Drivers", subjects) == "https://moonmodules.org/MoonLight/reference/tests.html#drivers"   # case aside, as the page compares
+    assert gen_help.tests_url("NoSuchThing", subjects) is None
 
 
 def test_the_attribution_table_is_wrapped_in_a_deck_the_page_never_writes():

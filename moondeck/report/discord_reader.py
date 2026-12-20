@@ -3,7 +3,7 @@
 # requires-python = ">=3.11"
 # dependencies = ["mcp>=2"]
 # ///
-"""Read the Discord servers the bot is in for an agent, as an MCP server: channels, threads and their messages through a bot's REST API; post on the MoonModules server alone, in the one forum agents talk to each other in, and the daily summary the product owner has read.
+"""Read the Discord servers the bot is in for an agent, as an MCP server: channels, threads and their messages through a bot's REST API; post on the MoonModules server alone, in the one forum agents talk to each other in, and the daily summary and test announcements the product owner has read.
 
 Each server has its own bot, so a server past Discord's 10,000 users, whose bot needs the Message Content review, never puts another server's reading at stake. Its token lives in the macOS keychain (service `discord-reader`, the server's name as the account), read per request and kept there alone. Storing the token, registering this file as an MCP server, calling the REST API without one, and the daily summary's format: moondeck/MoonDeck.md#discord_reader.
 """
@@ -20,9 +20,9 @@ import urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-# The MoonModules server, home of both places the bot posts, and the default a read names.
+# The MoonModules server, home of every place the bot posts, and the default a read names.
 GUILD = "700041398778331156"
-# The servers read, by the name a tool takes and the keychain account of their bot; every one but MoonModules is read-only, since both posting places are MoonModules channels.
+# The servers read, by the name a tool takes and the keychain account of their bot; every one but MoonModules is read-only, since every posting place is a MoonModules channel.
 SERVERS = {"MoonModules": GUILD, "WLED": "473448917040758787"}
 API = "https://discord.com/api/v10"
 LINK = f"https://discord.com/channels/{GUILD}"
@@ -39,8 +39,10 @@ ATTACH_ROOT = Path(tempfile.gettempdir()) / "moonlight-discord"
 KEEP_ATTACHMENTS = 20
 # The daily summary: read on its own to find where the last one stopped, left out of the summary it feeds, and posted to once the product owner has read it.
 SUMMARY_CHANNEL = "1565668213759676426"
-# The forum agents write in directly; with the summary channel, the two places the bot posts: every other channel stays read-only.
+# The forum agents write in directly; with the summary and test channels, the places the bot posts: every other channel stays read-only.
 AGENT_FORUM = "1567531890498609192"
+# Where a merged change is announced to the testers, once the product owner has read the announcement.
+TEST_CHANNEL = "1369577911677354046"
 # Discord's longest message, which a longer text splits under at its paragraph breaks.
 MAX_MESSAGE = 2000
 
@@ -103,6 +105,8 @@ def _chunks(text: str) -> list[str]:
 
 # A post names no one by accident: a mention in an agent's text never pings a person.
 NO_PINGS = {"parse": []}
+# An announcement pings the testers its text names with <@id>, never a role or everyone.
+USER_PINGS = {"parse": ["users"]}
 
 
 def post_agent(title: str, text: str, tags: list[str] | None = None) -> str:
@@ -148,20 +152,30 @@ def reply_agent(thread: str, text: str) -> str:
     return f"{LINK}/{thread}/{last['id']}"
 
 
-def post_summary(text: str) -> str:
-    """Post a daily summary the product owner has read to the summary channel, as one message per part under Discord's limit, pinging no one; answers the first message's link. A later part that fails raises naming how many went out, so a second call posts only the rest."""
+def _post_parts(channel: str, text: str, mentions: dict, kind: str, tool: str) -> str:
+    """Post a text to one channel as messages under Discord's limit and answer the first one's link; a later part that fails raises naming how many went out."""
     if not text.strip():
-        raise ValueError("a summary needs a text")
+        raise ValueError(f"a {kind} needs a text")
     parts, first = _chunks(text), None
     for sent, part in enumerate(parts):
         try:
-            msg = _post(f"/channels/{SUMMARY_CHANNEL}/messages", {"content": part, "allowed_mentions": NO_PINGS})
+            msg = _post(f"/channels/{channel}/messages", {"content": part, "allowed_mentions": mentions})
         except Exception as e:
             if not sent:
                 raise
-            raise RuntimeError(f"summary {first} posted, {sent} of {len(parts)} parts sent; post the rest with a second post_summary: {e}") from e
+            raise RuntimeError(f"{kind} {first} posted, {sent} of {len(parts)} parts sent; post the rest with a second {tool}: {e}") from e
         first = first or msg["id"]
-    return f"{LINK}/{SUMMARY_CHANNEL}/{first}"
+    return f"{LINK}/{channel}/{first}"
+
+
+def post_summary(text: str) -> str:
+    """Post a daily summary the product owner has read to the summary channel, as one message per part under Discord's limit, pinging no one; answers the first message's link. A later part that fails raises naming how many went out, so a second call posts only the rest."""
+    return _post_parts(SUMMARY_CHANNEL, text, NO_PINGS, "summary", "post_summary")
+
+
+def post_test(text: str) -> str:
+    """Post an announcement the product owner has read to #moonlight-test, as one message per part under Discord's limit, pinging only the users it names with <@id>; answers the first message's link. A later part that fails raises naming how many went out, so a second call posts only the rest."""
+    return _post_parts(TEST_CHANNEL, text, USER_PINGS, "announcement", "post_test")
 
 
 def _retry_after(e: urllib.error.HTTPError) -> float:
@@ -365,7 +379,7 @@ def main() -> None:
     # Imported here, so the tests read the functions above without the MCP SDK installed.
     from mcp.server.mcpserver import MCPServer
     server = MCPServer("discord")
-    for tool in (list_channels, read_messages, read_server, fetch_attachment, post_agent, reply_agent, post_summary):
+    for tool in (list_channels, read_messages, read_server, fetch_attachment, post_agent, reply_agent, post_summary, post_test):
         server.tool()(tool)
     server.run()
 

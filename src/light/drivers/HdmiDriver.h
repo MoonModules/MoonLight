@@ -25,19 +25,19 @@ namespace mm {
 ///
 /// ## Connect the monitor
 ///
-/// A monitor plugged in or woken later is picked up within a second. Set its input to HDMI, not automatic, which some monitors leave for another input. Noise after a cold start: reset the board.
+/// A monitor plugged in or woken is picked up within a second. Set its input to HDMI, not automatic. Noise after a cold start: reset the board.
 ///
-/// ## Who scales
+/// ## Giving the screen back
 ///
-/// On Linux the display controller scales the layer, and the log names which path runs.
+/// Esc on a covered screen switches the driver off; click a second screen first, so it has the keyboard.
 ///
 /// ## Status line
 ///
 /// | It says | It means |
 /// |---|---|
-/// | `no HDMI output on this board` | No bus for the bridge, or no HDMI port it may open |
+/// | `no HDMI output on this board` | No bridge bus, or no HDMI port it may open |
 /// | `output did not come up, retrying` | No bridge answers, or a desktop holds it |
-/// | `no monitor connected` | Plug one in, or set `ownScreen` |
+/// | `no monitor connected` | Plug one in, pick another `screen`, or set `ownScreen` |
 /// | `<w>x<h> on <mode>` | Live; orange when the display lacks that size |
 class HdmiDriver : public ScreenDriverBase {
 public:
@@ -60,31 +60,27 @@ public:
         controls_.addControl("fps", fps, 1, 60);
         controls_.addControl("ownScreen", ownScreen);
         controls_.setHidden(controls_.count() - 1, !platform::hasHdmiOwnScreen);   // a board or a Linux console has no desktop to cover
+        listScreens();
+        controls_.addSelect("screen", screen, screenOptions_, screenCount_);
+        controls_.setPersistLabel(controls_.count() - 1);   // by name, since the displays connected decide the list
+        controls_.setHidden(controls_.count() - 1, screenCount_ < 2);   // a board's one port, or no display, leaves no choice
         /// What the monitor says of itself in its EDID: name, preferred size, a mode it lacks.
         controls_.addReadOnly("monitor", monitorStr_, sizeof(monitorStr_));
         /// The bridge's synthesizer word against the one programmed, and the sync it measures.
-        /// @guide **DDS**, the bridge's clock read back, sits near the programmed value on a clean picture (5455 against 5555 at 1280x720) and further off in noise (571e). **Sync**'s second number is lines per frame: 741 at 1280x720.
+        /// @guide **DDS** sits near the programmed value on a clean picture, further off in noise. **Sync**'s second number is lines per frame, 741 at 1280x720.
         controls_.addReadOnly("bridge", bridgeStr_, sizeof(bridgeStr_));
         controls_.setHidden(controls_.count() - 1, !platform::hasHdmiBridge);   // a platform without a bridge has nothing to read back
     }
 
     /// A mode or screen change rebuilds the output; a geometry change resizes the frame.
     bool affectsPrepare(const char* name) const override {
-        return std::strcmp(name, "mode") == 0 || std::strcmp(name, "ownScreen") == 0 || isWindowControl(name) || isCorrectionControl(name);
+        return std::strcmp(name, "mode") == 0 || std::strcmp(name, "ownScreen") == 0 || std::strcmp(name, "screen") == 0 || isWindowControl(name) || isCorrectionControl(name);
     }
 
     /// Start the output in the chosen mode and size the staging for the geometry; a re-prepare in the same mode on the same screen keeps the output, since every tree sweep reaches here and a monitor takes seconds to lock onto a restarted signal.
     void prepare() override {
         if (!layer_) { release(); return; }
-        if (open_ && (openMode_ != mode || openOwnScreen_ != ownScreen)) { platform::hdmiClose(); open_ = false; }   // the output alone; the staging is resized below
-        if (!open_) {
-            if (claimBlocked(LedHwBlock::Dsi)) { setStatus(kBlockInUse, Severity::Error); return; }   // claimed again once the holder lets go
-            if (!platform::hdmiOpen(mode, ownScreen)) { refuseOpen(); return; }
-            open_ = true;   // set BEFORE the staging, so release owns the output from the moment it exists
-            openMode_ = mode;
-            openOwnScreen_ = ownScreen;
-            activeKnown_ = false;   // a new output reports its display's mode afresh
-        }
+        if (!openOutput()) return;
         // The window's lights, framed to where they sit, decide the frame's size, else the whole face.
         placeWindowed(picture_, *layer_, sourceBuffer_);   // a refused table keeps the raster order, and the status says why
         width_ = picture_.width();
@@ -96,6 +92,22 @@ public:
         }
         formatLiveLine();
         writeStatus();
+    }
+
+    /// Open the output in the mode, on the screen, that the controls name, keeping one already open so; false, with the status saying why, when it is refused.
+    bool openOutput() {
+        std::snprintf(wantedScreen_, sizeof(wantedScreen_), "%s", screen > 0 && screen < screenCount_ ? screenOptions_[screen] : "");
+        const bool sameScreen = std::strcmp(openScreen_, wantedScreen_) == 0;
+        if (open_ && (openMode_ != mode || openOwnScreen_ != ownScreen || !sameScreen)) { platform::hdmiClose(); open_ = false; }   // the output alone; the staging is resized after
+        if (open_) return true;
+        if (claimBlocked(LedHwBlock::Dsi)) { setStatus(kBlockInUse, Severity::Error); return false; }   // claimed again once the holder lets go
+        if (!platform::hdmiOpen(mode, ownScreen, wantedScreen_)) { refuseOpen(); return false; }
+        open_ = true;   // set BEFORE the staging, so release owns the output from the moment it exists
+        openMode_ = mode;
+        openOwnScreen_ = ownScreen;
+        std::memcpy(openScreen_, wantedScreen_, sizeof(openScreen_));
+        activeKnown_ = false;   // a new output reports its display's mode afresh
+        return true;
     }
 
     /// The live status line, formatted when the layer or the display's mode changes, so the tick that shows it only points at it: the mode the display runs, and the size chosen where the display lacks it.
@@ -141,12 +153,13 @@ public:
             }
             return;
         }
-        // Esc on the host's own screen switches the control off, so the card shows what the screen does.
-        if (platform::hdmiTakeDismiss() && ownScreen) {
-            ownScreen = false;
-            markDirty();
-            if (Scheduler* s = Scheduler::instance()) s->requestPrepare(this);
-        }
+        // Both rebuild the card, which a tick may not do, so they run at the frame boundary.
+        Scheduler* s = Scheduler::instance();
+        // A display plugged in or out lists the screens again; a call refused for want of a slot is asked again next second.
+        if (const uint32_t seen = platform::hdmiScreensRevision(); seen != screensSeen_ && s && s->callAtFrameBoundary(*this, &relistScreens))
+            screensSeen_ = seen;
+        // Esc on a covered screen switches the driver off, as its card's switch does, so the card shows what the screen does and a restart leaves the screen alone.
+        if (s && platform::hdmiTakeDismiss()) s->callAtFrameBoundary(*this, &switchOff);
         edid::Monitor m;
         const bool read = platform::hdmiMonitor(m);
         platform::HdmiMode a{};
@@ -185,8 +198,11 @@ public:
     uint8_t scaling = kScalingFit;
     /// Frame-rate ceiling; the screen refreshes on its own.
     uint8_t fps     = 30;
-    /// Cover the computer's only screen; Esc gives it back.
+    /// Cover the computer's only screen; Esc on it switches the driver off.
     bool ownScreen  = false;
+    /// The display to show on, by its system name; auto takes one beside the host's own.
+    /// @guide A named display is covered even when it is the host's own; the output waits while it is unplugged.
+    uint8_t screen  = 0;
 
 private:
     /// Say which output holds the PHY, or that this board has no HDMI output.
@@ -201,6 +217,20 @@ private:
     }
 
     static constexpr uint8_t kMaxModes = 9;
+
+    static void relistScreens(MoonModule& m) { m.rebuildControls(); }
+    static void switchOff(MoonModule& m) {
+        if (Scheduler* s = Scheduler::instance()) s->setControl(m.name(), "enabled", "{\"value\":false}");
+    }
+
+    /// The `screen` options from the platform, the chosen one listed while it is away, so a rebuild keeps the choice; `screen` follows its name.
+    void listScreens() {
+        if (screen < screenCount_) std::snprintf(wantedScreen_, sizeof(wantedScreen_), "%s", screen > 0 ? screenOptions_[screen] : "");   // the choice made since the output opened, auto included
+        screenCount_ = static_cast<uint8_t>(platform::hdmiScreens(wantedScreen_, &screenOptions_));
+        screen = 0;
+        for (uint8_t i = 1; wantedScreen_[0] && i < screenCount_; i++)
+            if (std::strcmp(screenOptions_[i], wantedScreen_) == 0) screen = i;
+    }
     static_assert(platform::hdmiDefaultMode < kMaxModes, "the platform's default mode is past the modes the driver lists");
     static constexpr uint8_t kRetrySeconds = 5;  // between tries to open a refused output
     static constexpr const char* kScalingOptions[kScalingCount] = {"fit", "stretch"};
@@ -271,6 +301,11 @@ private:
     uint8_t        modeCount_ = 0;
     char           modeNames_[kMaxModes][20]{};
     const char*    modeOptions_[kMaxModes]{};
+    const char* const* screenOptions_ = nullptr;   ///< the platform's list, valid until it lists again
+    uint8_t        screenCount_ = 0;
+    char           wantedScreen_[platform::hdmiScreenNameLen]{};   ///< the display `screen` names, "" for auto, kept across a rebuild
+    char           openScreen_[platform::hdmiScreenNameLen]{};     ///< the display the running output was opened on
+    uint32_t       screensSeen_ = 0;      ///< the platform's screen revision the list was built at
     char           statusBuf_[112]{};
     char           monitorStr_[64]{};
     char           bridgeStr_[48]{};

@@ -250,9 +250,7 @@ void audioMicDeinit(AudioMicHandle& h) {
 }
 
 // The pin-based I2S init cannot exist on a host; capture goes through audioCaptureInit. Kept failing (not asserting) so shared code degrades.
-bool audioMicInit(AudioMicHandle& /*h*/, uint16_t /*wsPin*/, uint16_t /*sdPin*/,
-                  uint16_t /*sckPin*/, int16_t /*mclkPin*/, uint32_t /*sampleRate*/,
-                  MicMode /*mode*/) {
+bool audioMicInit(AudioMicHandle& /*h*/, const MicSpec& /*spec*/) {
     return false;
 }
 

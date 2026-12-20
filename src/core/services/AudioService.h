@@ -34,15 +34,15 @@ namespace mm {
 /// The audio source the audio-reactive effects read: a level, sixteen bands, the 31 third octaves and the peak.
 /// @card AudioService.png
 ///
-/// Local analyzes a microphone, line-in or capture device here. Receive network follows a peer's audio, MoonLight's or WLED's, and Simulate synthesizes a song for demos. A local source can send its analysis on to other devices.
+/// Local analyzes a microphone, line-in or capture device here. Receive network follows a MoonLight or WLED peer, and Simulate synthesizes a song for demos. Local can send its analysis to other devices.
 ///
 /// @attribution softhack007, troyhacks, NetMindz, wladi
 ///
 /// @guide
 ///
-/// ## Choosing a source
+/// ## A local source
 ///
-/// Simulate needs nothing. Receive network needs a MoonLight or WLED sender. Local idles on an ESP32 until real GPIOs are entered, and captures the picked device at once on a host.
+/// Local idles on an ESP32 until its GPIOs are entered; a host captures the picked device at once.
 ///
 /// ## Wiring and capture
 ///
@@ -118,8 +118,13 @@ public:
     /// The microphone kinds `micMode` picks from, in its option order.
     enum Mic : uint8_t { kMicI2s, kMicPdm, kMicCount };
     /// Which kind of microphone is wired, I2S or two-wire PDM.
-    /// @guide PDM uses `wsPin` as its clock and `sdPin` as its data, as the QuinLED Dig-Next-2's onboard mic does.
+    /// @guide PDM: `wsPin` is the clock and `sdPin` the data, as on the QuinLED Dig-Next-2's onboard mic.
     uint8_t micMode = kMicI2s;
+    /// The channels `micChannel` picks from, in its option order.
+    enum MicChannel : uint8_t { kChannelLeft, kChannelRight, kChannelCount };
+    /// Which slot the microphone fills, as its L/R or SEL pin is wired.
+    /// @guide Left with the L/R (SEL) pin to ground, Right with it to 3.3 V; a silent mic is on the other one.
+    uint8_t micChannel = kChannelLeft;
     /// The bit clock GPIO, unset until entered.
     int8_t sckPin = -1;
     /// The word select GPIO, or the clock of a PDM mic.
@@ -214,6 +219,10 @@ public:
         static constexpr const char* kMicModeOptions[] = {"I2S", "PDM"};
         controls_.addSelect("micMode", micMode, kMicModeOptions, kMicCount);
         controls_.setHidden(controls_.count() - 1, !localMode);
+        static constexpr const char* kMicChannelOptions[] = {"Left", "Right"};
+        controls_.addSelect("micChannel", micChannel, kMicChannelOptions, kChannelCount);
+        controls_.setHidden(controls_.count() - 1, !localMode);
+        controls_.setAdvanced(controls_.count() - 1);   // left is the common wiring, so only a board wired right needs it
         const bool pdm = micMode == kMicPdm;
         controls_.addPin("sckPin", sckPin);        controls_.setHidden(controls_.count() - 1, !localMode || pdm);
         controls_.addPin("wsPin", wsPin);          controls_.setHidden(controls_.count() - 1, !localMode);
@@ -229,6 +238,32 @@ public:
         controls_.addControl("codecGain", codecGain, 0, 30);
         controls_.setUnit(controls_.count() - 1, "dB");
         controls_.setHidden(controls_.count() - 1, !localMode || pdm || codec == kCodecNone);
+    }
+
+    /// The readouts, in every source mode, each for its audience: the level and the beat for the show, what the analysis hears for tuning, its cost for the firmware.
+    void defineReadouts() {
+        /// The level, the room's floor and the window's top in dBFS, and the gate `squelch` tunes.
+        controls_.addReadOnly("dynamics", dynStr_, sizeof(dynStr_));
+        /// The beat the effects follow: its tempo, bar, source and confidence.
+        controls_.addReadOnly("beat", beatStr_, sizeof(beatStr_));
+        /// The drum hits heard per second, and the spectral flux.
+        controls_.addReadOnly("onsets", onsetStr_, sizeof(onsetStr_));
+        controls_.setAdvanced(controls_.count() - 1);
+        /// The dominant frequency of the audio driving the effects.
+        controls_.addReadOnly("peakFrequency", peakStr_, sizeof(peakStr_));
+        controls_.setAdvanced(controls_.count() - 1);
+        /// The bass, mids and treble on the bands' scale, as the effects read them.
+        controls_.addReadOnly("ranges", rangesStr_, sizeof(rangesStr_));
+        controls_.setAdvanced(controls_.count() - 1);
+        /// The three strongest pitch classes and the harmony's changes per second.
+        controls_.addReadOnly("notes", notesStr_, sizeof(notesStr_));
+        controls_.setAdvanced(controls_.count() - 1);
+        /// The key over the last 15 s, and how far the notes are tuned from A440.
+        controls_.addReadOnly("key", keyStr_, sizeof(keyStr_));
+        controls_.setAdvanced(controls_.count() - 1);
+        /// The share of one core the bands took last second, and the input's real rate.
+        controls_.addReadOnly("cpu", cpuStr_, sizeof(cpuStr_));
+        controls_.setDeveloper(controls_.count() - 1);
     }
 
     /// Declare the mode, then only the controls that mode needs.
@@ -287,32 +322,14 @@ public:
             controls_.addControl("syncPort", syncPort, 1, 65535);
             controls_.setHidden(controls_.count() - 1, !hasSocket);
         }
-        // These stay visible in every mode.
-        /// The level of the audio driving the effects, from any source.
-        controls_.addReadOnly("level RMS", levelStr_, sizeof(levelStr_));
-        /// The drum hits heard per second, and the spectral flux.
-        controls_.addReadOnly("onsets", onsetStr_, sizeof(onsetStr_));
-        /// The dominant frequency of the audio driving the effects.
-        controls_.addReadOnly("peakFrequency", peakStr_, sizeof(peakStr_));
-        /// The share of one core the bands took last second, and the input's real rate.
-        controls_.addReadOnly("cpu", cpuStr_, sizeof(cpuStr_));
-        /// The level, the room's floor, the window's top in dBFS, and the gate.
-        controls_.addReadOnly("dynamics", dynStr_, sizeof(dynStr_));
-        /// The three strongest pitch classes and the harmony's changes per second.
-        controls_.addReadOnly("notes", notesStr_, sizeof(notesStr_));
-        /// The key over the last 15 s, and how far the notes are tuned from A440.
-        controls_.addReadOnly("key", keyStr_, sizeof(keyStr_));
-        /// The bass, mids and treble on the bands' scale, as the effects read them.
-        controls_.addReadOnly("ranges", rangesStr_, sizeof(rangesStr_));
-        /// The beat the effects follow: its tempo, bar, source and confidence.
-        controls_.addReadOnly("beat", beatStr_, sizeof(beatStr_));
+        defineReadouts();
         MoonModule::defineControls();
     }
 
     /// Which changes rebuild the channel, rebind the socket, or re-toggle the rows.
     bool affectsPrepare(const char* name) const override {
-        // The pins, the kind of microphone and the device re-create the channel; the rate, the mode and the sync settings rebind, and the format decides whether sending needs the notes.
-        static constexpr const char* kPrepares[] = {"wsPin", "sdPin", "sckPin", "mclkPin", "micMode", "device", "sampleRate",
+        // The pins, the kind of microphone, its channel and the device re-create the channel; the rate, the mode and the sync settings rebind, and the format decides whether sending needs the notes.
+        static constexpr const char* kPrepares[] = {"wsPin", "sdPin", "sckPin", "mclkPin", "micMode", "micChannel", "device", "sampleRate",
                                                     "mode", "send audio", "syncFormat", "syncPort", "addressing", "receivers"};
         if (std::strncmp(name, "codec", 5) == 0) return true;   // the codec and its bus, which re-init it
         for (const char* p : kPrepares) if (std::strcmp(name, p) == 0) return true;
@@ -571,9 +588,6 @@ public:
 
         // Held when there is no real signal, so it does not wander in silence.
         if (peakMag > 8) { w.peakHz = peakHz; w.peakMag = peakMag; }
-
-        // The window's peak, since sampling the instantaneous value once a second lands in the gaps.
-        if (w.level > levelPeak_.load(std::memory_order_relaxed)) levelPeak_.store(static_cast<uint8_t>(w.level > 255 ? 255 : w.level), std::memory_order_relaxed);
     }
 
     /// One block while nothing reads the analysis: the level, its floor and the gate run and fill the frame's level, the bands, the onsets and the notes stay dark: @xref{the-analysis-runs-while-something-reads-it}.
@@ -596,7 +610,6 @@ public:
         floorDbX10_.store(static_cast<int16_t>(a.dyn.floorDb * 10.0f), std::memory_order_relaxed);
         topDbX10_.store(static_cast<int16_t>(a.dyn.topDb * 10.0f), std::memory_order_relaxed);   // the bands' top, held while they rest, as analyzeBlock shows it
         gateOpen_.store(a.dyn.gateOpen, std::memory_order_relaxed);
-        if (w.level > levelPeak_.load(std::memory_order_relaxed)) levelPeak_.store(static_cast<uint8_t>(w.level > 255 ? 255 : w.level), std::memory_order_relaxed);
     }
 
     /// Fill frame_ with a synthesized signal, on the wall clock that is its time.
@@ -608,8 +621,6 @@ public:
         frame_.seq++;
         smoothLevel(frame_);
         finishBands(frame_);
-        // Feed the same 1 s peak-hold the mic path uses, so the "level RMS" readout tracks the simulation too.
-        if (frame_.level > levelPeak_.load(std::memory_order_relaxed)) levelPeak_.store(static_cast<uint8_t>(frame_.level > 255 ? 255 : frame_.level), std::memory_order_relaxed);
     }
 
     /// The audio sync's port, sender or destinations, as AudioSync reports them.
@@ -630,7 +641,6 @@ public:
         const uint32_t micSamples = micSamples1s_.exchange(0, std::memory_order_relaxed);
         const uint32_t micNonzero = micNonzero1s_.exchange(0, std::memory_order_relaxed);
         const uint32_t bankUs = bankUs1s_.exchange(0, std::memory_order_relaxed);
-        mm::formatTo(levelStr_, sizeof(levelStr_), "%u", static_cast<unsigned>(levelPeak_.exchange(0, std::memory_order_relaxed)));
         mm::formatTo(onsetStr_, sizeof(onsetStr_), "%u/s, flux %u",
                       static_cast<unsigned>(onsetCount_.exchange(0, std::memory_order_relaxed)),
                       static_cast<unsigned>(fluxPeak_.exchange(0, std::memory_order_relaxed)));
@@ -661,23 +671,7 @@ public:
             mm::formatTo(cpuStr_, sizeof(cpuStr_), "paused, nothing reads it, %u Hz%s%s", static_cast<unsigned>(micSamples), *backend ? ", " : "", backend);
         sync_.refreshReceivers(unicastReceivers());
 
-        // Mic-health diagnosis from the 1 s tallies (see the read path).
-        const bool directMicLive = platform::hasI2sMic && inited_ && mode == kLocalMode
-                                   && codecType() == platform::CodecType::None;
-        if (directMicLive) {
-            if (micSamples == 0)
-                setStatus(micMode == kMicPdm ? "mic: no samples, check wsPin (PDM clock)"
-                                       : "mic: no samples, check sckPin / wsPin (I2S clocks)",
-                          Severity::Warning);
-            else if (micNonzero == 0)
-                setStatus("mic: data line silent, check sdPin (SD/DOUT) + mic power", Severity::Warning);
-            else if (micStatusStale_)
-                setStatus("", Severity::Status);   // data flowing again, clear a prior diagnosis
-            micStatusStale_ = (micSamples == 0 || micNonzero == 0);
-        } else if (mode != kLocalMode) {
-            // No mic to diagnose on this path (Receive or Simulate), so no diagnosis may be OUTSTANDING.
-            micStatusStale_ = false;
-        }
+        diagnoseMic(micSamples, micNonzero);
         if (!micStatusStale_) sync_.report(sync());   // the live sync state on the module's own status line, a mic diagnosis first
         MoonModule::tick1s();
     }
@@ -686,15 +680,29 @@ private:
     /// The one-active-mic election.
     ActiveInstance<AudioService> micSeat_{*this};
 
+    /// Diagnose a wired mic from the second's tallies (see the read path): no samples names the clocks, silent samples the data line and the channel.
+    void diagnoseMic(uint32_t micSamples, uint32_t micNonzero) {
+        if (mode != kLocalMode) { micStatusStale_ = false; return; }   // Receive or Simulate: no mic to diagnose, so no diagnosis outstanding
+        if (!platform::hasI2sMic || !inited_ || codecType() != platform::CodecType::None) return;   // a codec's silence is the codec's
+        if (micSamples == 0)
+            setStatus(micMode == kMicPdm ? "mic: no samples, check wsPin (PDM clock)" : "mic: no samples, check sckPin / wsPin (I2S clocks)",
+                      Severity::Warning);
+        else if (micNonzero == 0)
+            setStatus("mic: data line silent, check sdPin (SD/DOUT), mic power and micChannel", Severity::Warning);
+        else if (micStatusStale_)
+            setStatus("", Severity::Status);   // data flowing again, clear a prior diagnosis
+        micStatusStale_ = micSamples == 0 || micNonzero == 0;
+    }
+
     platform::AudioMicHandle mic_;
     bool inited_ = false;
     /// What the microphone is opened with, so a prepare that changed none of it keeps it open.
     struct MicConfig {
-        uint8_t device, micMode, sampleRateSel, codec, codecAddr, codecGain;
+        uint8_t device, micMode, micChannel, sampleRateSel, codec, codecAddr, codecGain;
         int8_t sck, ws, sd, mclk;
         bool operator==(const MicConfig&) const = default;
     };
-    MicConfig micConfig() const { return {device, micMode, sampleRateSel, codec, codecAddr, codecGain, sckPin, wsPin, sdPin, mclkPin}; }
+    MicConfig micConfig() const { return {device, micMode, micChannel, sampleRateSel, codec, codecAddr, codecGain, sckPin, wsPin, sdPin, mclkPin}; }
     MicConfig openedWith_{};
     /// What the sync socket is set up for, so a prepare that changed none of it keeps it bound.
     struct SyncConfig {
@@ -737,7 +745,6 @@ private:
 
     AudioFrame frame_;
 
-    char levelStr_[12] = {};
     char cpuStr_[56] = {};
     char dynStr_[48] = {};
     std::atomic<uint32_t> bankUs1s_{0};   ///< microseconds the bands took in the current second, added by the audio task (UI only)
@@ -749,7 +756,6 @@ private:
     char keyStr_[32] = {};
     char rangesStr_[32] = {};
     char beatStr_[48] = {};
-    std::atomic<uint8_t> levelPeak_{0};   // peak level across the current 1 s display window (UI only)
 
     /// Mic-health tallies over the 1 s window (see the read path and the tick1s diagnosis).
     std::atomic<uint32_t> micSamples1s_{0};
@@ -786,10 +792,13 @@ private:
         if (!deinit()) { reinitPending_ = true; return; }
         if (const char* missing = micNotReady()) { setStatus(missing, Severity::Status); return; }
         // Bring up the I2S channel FIRST.
-        inited_ = platform::audioMicInit(mic_, static_cast<uint16_t>(wsPin),
-                                         static_cast<uint16_t>(sdPin),
-                                         static_cast<uint16_t>(sckPin), mclkPin, sampleRate(),
-                                         static_cast<platform::MicMode>(micMode));
+        inited_ = platform::audioMicInit(mic_, {.wsPin = static_cast<uint16_t>(wsPin),
+                                                .sdPin = static_cast<uint16_t>(sdPin),
+                                                .sckPin = static_cast<uint16_t>(sckPin),
+                                                .mclkPin = mclkPin,
+                                                .sampleRate = sampleRate(),
+                                                .mode = static_cast<platform::MicMode>(micMode),
+                                                .slot = static_cast<platform::MicSlot>(micChannel)});
         if (!inited_) {
             setStatus(kInitFailMsg, Severity::Error);
             return;
@@ -936,9 +945,6 @@ private:
         if (smoothHere) finishBands(frame_);
         else deriveFromBands(frame_);              // the sender's smoothed bands kept, so every board shows the same frame
         frame_.seq = seq;
-        // Feed the peer level into the same 1 s peak window the local mic uses, so the "level RMS".
-        if (frame_.level > levelPeak_.load(std::memory_order_relaxed))
-            levelPeak_.store(static_cast<uint8_t>(frame_.level > 255 ? 255 : frame_.level), std::memory_order_relaxed);
         return true;
     }
 };

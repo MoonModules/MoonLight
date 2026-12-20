@@ -1,13 +1,23 @@
 /// @module AudioService
 /// @also I2cBusModule
 
-/// The codec in front of a microphone is runtime configuration: AudioService names it and its address, on the board's I2C bus.
+/// The wired microphone is runtime configuration: AudioService names the slot it fills, and the codec in front of it with its address on the board's I2C bus; its readouts show each to its audience.
 
 #include "doctest.h"
 #include "core/services/AudioService.h"
-#include "platform/platform_audio.h"   // CodecType
+#include "platform/platform_audio.h"   // CodecType, MicSlot
 
+#include <cstring>
 #include <string>
+
+// A mic's L/R pin tied to ground fills the left slot, the common wiring; one tied to 3.3 V fills the right, and the setting follows it live.
+TEST_CASE("the microphone channel defaults to left and a change re-initializes the microphone") {
+    mm::AudioService audio;
+    CHECK(audio.micChannel == mm::AudioService::kChannelLeft);
+    CHECK(audio.affectsPrepare("micChannel"));
+    CHECK(static_cast<mm::platform::MicSlot>(mm::AudioService::kChannelLeft) == mm::platform::MicSlot::Left);
+    CHECK(static_cast<mm::platform::MicSlot>(mm::AudioService::kChannelRight) == mm::platform::MicSlot::Right);
+}
 
 // A direct digital microphone is the default, so a board without a codec never touches a bus.
 TEST_CASE("a microphone asks for no codec until one is named") {
@@ -48,4 +58,19 @@ TEST_CASE("the codec is reported on the bus only while the local microphone uses
     CHECK(std::string(dev[0].role) == "ES7210");
     audio.mode = mm::AudioService::kSimMode;
     CHECK(audio.i2cDevices(dev, 2) == 0);   // a synthesized signal drives no chip
+}
+
+// The show reads the level and the beat; what the analysis hears is tuning, and what it costs is the firmware's.
+TEST_CASE("the audio readouts show the level and the beat to everyone, the analysis to experts and its cost to developers") {
+    mm::AudioService audio;
+    audio.defineControls();
+    const auto minModeOf = [&](const char* name) {
+        for (uint8_t i = 0; i < audio.controls().count(); i++)
+            if (std::strcmp(audio.controls()[i].name, name) == 0) return static_cast<int>(audio.controls()[i].minMode);
+        return -1;
+    };
+    for (const char* name : {"dynamics", "beat"}) CHECK(minModeOf(name) == mm::kModeUser);
+    for (const char* name : {"onsets", "peakFrequency", "ranges", "notes", "key"}) CHECK(minModeOf(name) == mm::kModeExpert);
+    CHECK(minModeOf("cpu") == mm::kModeDeveloper);
+    CHECK(minModeOf("level RMS") == -1);   // the level shows in dynamics, in dBFS against the floor and the gate
 }

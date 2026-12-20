@@ -250,6 +250,16 @@
   "number": null
  },
  {
+  "title": "Drop the old firmware names in v9.0.0",
+  "area": "Core",
+  "module": "",
+  "kind": "Restructure",
+  "status": "Backlog",
+  "process": "",
+  "card": "https://github.com/users/MoonModules/projects/5?pane=issue&itemId=341000665",
+  "number": null
+ },
+ {
   "title": "Effects and Drivers find their source one way, not two (2026-10-08)",
   "area": "Core",
   "module": "Scheduler",
@@ -390,14 +400,14 @@
   "number": null
  },
  {
-  "title": "Playlist in core: one sequencer for FSEQ, effects and DemoReel (2026-10-19)",
+  "title": "Playlist: presets on a timeline with transitions (2026-12-18)",
   "area": "Core",
   "module": "",
-  "kind": "Restructure",
+  "kind": "Feature",
   "status": "Backlog",
   "process": "",
   "card": "https://github.com/users/MoonModules/projects/5?pane=issue&itemId=287076772",
-  "number": null
+  "number": 296
  },
  {
   "title": "Preview and program: build the next look on a second device, then Take",
@@ -437,16 +447,6 @@
   "status": "Backlog",
   "process": "",
   "card": "https://github.com/users/MoonModules/projects/5?pane=issue&itemId=287075031",
-  "number": null
- },
- {
-  "title": "Remove the old firmware-name table once no device runs an old name",
-  "area": "Core",
-  "module": "",
-  "kind": "Restructure",
-  "status": "Backlog",
-  "process": "",
-  "card": "https://github.com/users/MoonModules/projects/5?pane=issue&itemId=341000665",
   "number": null
  },
  {
@@ -2307,6 +2307,16 @@
   "status": "Backlog",
   "process": "",
   "card": "https://github.com/users/MoonModules/projects/5?pane=issue&itemId=287087985",
+  "number": null
+ },
+ {
+  "title": "One bootloader per chip, set to the flash size at install",
+  "area": "Process and docs",
+  "module": "",
+  "kind": "Restructure",
+  "status": "Backlog",
+  "process": "",
+  "card": "https://github.com/users/MoonModules/projects/5?pane=issue&itemId=348204403",
   "number": null
  },
  {

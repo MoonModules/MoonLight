@@ -372,19 +372,68 @@ TEST_CASE("HdmiDriver leaves the computer's own screen alone until ownScreen is 
     CHECK(mm::platform::hdmiTestOpenMode() == 2);
 }
 
-TEST_CASE("HdmiDriver switches ownScreen off when Esc is pressed on the covered screen, so the desktop comes back") {
+TEST_CASE("HdmiDriver switches itself off when Esc is pressed on a screen it covers, so the screen comes back") {
     Bench b;
+    mm::Scheduler s;   // the switch goes through the scheduler, as a click on the card's switch does; destroyed first, it leaves the driver to the bench
+    b.driver.setName("HDMI");   // the scheduler finds a module by name
+    s.addModule(&b.driver);
+    s.setup();
     b.driver.ownScreen = true;
     b.driver.prepare();
     REQUIRE(mm::platform::hdmiTestOwnScreen());
     b.driver.tick1s();
-    CHECK(b.driver.ownScreen);   // no key, no change
+    CHECK(b.driver.enabledSetting());   // no key, no change
     mm::platform::setTestHdmiDismiss();
     b.driver.tick1s();
-    CHECK_FALSE(b.driver.ownScreen);
-    CHECK(b.driver.dirty());     // the switch is saved off, so a restart leaves the desktop alone
-    b.driver.prepare();          // the rebuild tick1s asked for
-    CHECK_FALSE(mm::platform::hdmiTestOwnScreen());
+    CHECK(b.driver.enabledSetting());   // the switch rebuilds the card, which waits for the frame boundary
+    s.preparePending();
+    CHECK_FALSE(b.driver.enabledSetting());
+    CHECK(b.driver.dirty());     // saved off, so a restart leaves the screen alone
+    CHECK(b.driver.ownScreen);   // switching the driver on again covers the same screen
+}
+
+TEST_CASE("HdmiDriver shows on the screen picked by name, and keeps that pick while the screen is unplugged") {
+    Bench b;
+    mm::Scheduler s;   // the list is rebuilt at the frame boundary; destroyed first, it leaves the driver to the bench
+    b.driver.setName("HDMI");
+    s.addModule(&b.driver);
+    const char* both[] = {"DISPLAY1", "DISPLAY2"};
+    mm::platform::setTestHdmiScreens(both, 2);
+    b.driver.defineControls();
+    const mm::ControlDescriptor* sel = control(b.driver, "screen");
+    REQUIRE(sel);
+    CHECK_FALSE(sel->hidden);
+    REQUIRE(sel->max == 3);
+    const auto options = reinterpret_cast<const char* const*>(sel->aux);
+    CHECK(std::string(options[0]) == "auto");
+    CHECK(std::string(options[2]) == "DISPLAY2");
+    b.driver.screen = 2;
+    b.driver.prepare();
+    CHECK(std::string(mm::platform::hdmiTestScreen()) == "DISPLAY2");
+
+    const char* one[] = {"DISPLAY1"};
+    mm::platform::setTestHdmiScreens(one, 1);   // DISPLAY2 unplugged
+    b.driver.tick1s();                          // the list moved, so the card lists the screens again
+    s.preparePending();
+    sel = control(b.driver, "screen");
+    REQUIRE(sel);
+    CHECK(std::string(reinterpret_cast<const char* const*>(sel->aux)[b.driver.screen]) == "DISPLAY2");   // the pick stays
+
+    b.driver.screen = 1;                        // DISPLAY1 picked while the output still runs on DISPLAY2
+    mm::platform::setTestHdmiScreens(both, 2);  // DISPLAY2 back
+    b.driver.tick1s();
+    s.preparePending();
+    sel = control(b.driver, "screen");
+    REQUIRE(sel);
+    CHECK(std::string(reinterpret_cast<const char* const*>(sel->aux)[b.driver.screen]) == "DISPLAY1");   // the newer pick survives the relist
+}
+
+TEST_CASE("HdmiDriver hides the screen pick where there is no display to choose") {
+    Bench b;
+    mm::platform::setTestHdmiScreens(nullptr, 0);
+    b.driver.defineControls();
+    REQUIRE(control(b.driver, "screen"));
+    CHECK(control(b.driver, "screen")->hidden);
 }
 
 TEST_CASE("HdmiDriver offers ownScreen only where a desktop can be covered") {

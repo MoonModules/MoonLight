@@ -43,7 +43,7 @@ Its shape is the module tree, not the schema `GET /api/state` returns.
 - What would fail at creation is found before anything changes: an unknown container or type, a role the parent refuses, a name the tree cannot hold.
 - Removals apply first, a re-typed module's children included, so a module can move branches under its name; the rest applies in order, and the tree rebuilds once.
 - A script declares its controls when it compiles, so they are set after the rebuild, counted as `deferred`; from 16 new or re-pointed modules on, an unknown script control is deferred too, and the log names it.
-- A root key starting with `$` is the file's own, such as a preset's `$slot`, so a preset file applies as it is.
+- Every root key names a top-level module.
 - `"$name": "<new>"` renames a module in place, keeping its controls, its children, its place and a control surface's binding. It takes a module you can remove, below the top level, and a free name of 1 to 15 characters. An older preset still naming the old one brings it back.
 
 The answer is `{"ok":true,"changes":N}`, or a 400 naming the first failure and where, such as `{"error":"no such control","at":"Effects.Layer.Swirl.nope","changes":2}`.

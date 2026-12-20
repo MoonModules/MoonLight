@@ -23,6 +23,7 @@ The plans being built, each counted from its own step markers by `moondeck/repor
 | [Passwords encrypted at rest](Plan-20261203%20-%20Passwords%20encrypted%20at%20rest.md) | 20261203 | 0 | 0 | 0 | 0 | 0 |
 | [Release v8.0.0](Plan-20261207%20-%20Release%20v8.0.0.md) | 20261207 | 0 | 0 | 0 | 9 | 9 |
 | [ESP-IDF v6.2](Plan-20261209%20-%20ESP-IDF%20v6.2.md) | 20261209 | 7 | 0 | 0 | 0 | 7 |
-| [v9, one architecture from the top down](Plan-20261214%20-%20v9%2C%20one%20architecture%20from%20the%20top%20down.md) | 20261214 | 33 | 7 | 0 | 1 | 41 |
+| [v9, one architecture from the top down](Plan-20261214%20-%20v9%2C%20one%20architecture%20from%20the%20top%20down.md) | 20261214 | 34 | 8 | 0 | 1 | 43 |
 | [A live sound-reactive show on a projection dome](Plan-20261216%20-%20A%20live%20sound-reactive%20show%20on%20a%20projection%20dome.md) | 20261216 | 8 | 0 | 0 | 1 | 9 |
 | [Computers announce themselves over mDNS](Plan-20261216%20-%20Computers%20announce%20themselves%20over%20mDNS.md) | 20261216 | 0 | 0 | 1 | 6 | 7 |
+| [Playlist](Plan-20261218%20-%20Playlist.md) | 20261218 | 7 | 0 | 0 | 3 | 10 |

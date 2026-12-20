@@ -328,6 +328,8 @@ struct Applier {
         }
         MoonModule* m = ModuleFactory::create(type);
         if (!m) { fail("unknown type"); return nullptr; }
+        // A module the user may not remove is one the firmware wires once, so a document adds none, and a stored one is skipped at boot.
+        if (!m->userEditable()) { delete m; fail("the firmware wires this module once"); return nullptr; }
         m->setName(name);
         if (!parent->acceptsRole(m->role())) { delete m; fail("a module of this role cannot go here"); return nullptr; }
         if (!parent->addChild(m)) { delete m; fail("the parent takes no more children"); return nullptr; }
@@ -623,7 +625,6 @@ struct Applier {
     bool runPass(int pass, const JsonNode* root) {
         if (pass == 0 && stored()) return true;
         for (const JsonNode* member = first(root); member; member = next(member)) {
-            if (reserved(member->key)) continue;   // a root `$` key is the file's own, such as a preset's `$slot`
             const size_t at = push(member->key);
             const bool ok = runTop(pass, member);
             if (!ok && !stored()) return false;
@@ -652,14 +653,14 @@ struct Applier {
 };
 
 
-// A secret stays on the device: a document is shown, copied and shared, and applying one without the key leaves the secret as it is.
-bool holdsSecret(const ControlDescriptor& c) {
-    if (c.type == ControlType::Password) return true;
+// A secret and the device's own state stay on the device: a document is shown, copied and shared, and applying one leaves them as they are.
+bool staysOnDevice(const ControlDescriptor& c) {
+    if (c.type == ControlType::Password || c.deviceState) return true;
     return c.type == ControlType::List && c.ptr && static_cast<const ListSource*>(c.ptr)->listHoldsSecrets();
 }
 
-// One module as a member, `"name":{...}`, which applied gives back exactly this subtree; `withType` for a module a document may create, `withSecrets` for the device's own file.
-void writeMember(JsonSink& sink, MoonModule& m, bool withType, bool withSecrets) {
+// One module as a member, `"name":{...}`, which applied gives back exactly this subtree; `withType` for a module a document may create, `ownFile` for the device's own file, which alone holds what stays on the device.
+void writeMember(JsonSink& sink, MoonModule& m, bool withType, bool ownFile) {
     sink.writeJsonString(m.name());
     sink.append(":{");
     if (withType) {
@@ -671,7 +672,7 @@ void writeMember(JsonSink& sink, MoonModule& m, bool withType, bool withSecrets)
     sink.append("\"$patch\":\"replace\"");
     auto& cs = m.controls();
     for (uint8_t i = 0; i < cs.count(); i++) {
-        if (!isPersistable(cs[i]) || (holdsSecret(cs[i]) && !withSecrets)) continue;
+        if (!isPersistable(cs[i]) || (staysOnDevice(cs[i]) && !ownFile)) continue;
         sink.append(",");
         sink.writeJsonString(cs[i].name);
         sink.append(":");
@@ -682,7 +683,7 @@ void writeMember(JsonSink& sink, MoonModule& m, bool withType, bool withSecrets)
         MoonModule* c = m.child(i);
         if (!c) continue;
         sink.append(",");
-        writeMember(sink, *c, true, withSecrets);
+        writeMember(sink, *c, true, ownFile);
     }
     sink.append("}");
 }
@@ -769,10 +770,10 @@ StateDocumentResult applyStateAt(Scheduler& scheduler, MoonModule& m, const char
     return applyStateDocument(scheduler, sink.data(), source);
 }
 
-void writeStateMember(JsonSink& sink, MoonModule& m, bool withSecrets) {
+void writeStateMember(JsonSink& sink, MoonModule& m, bool ownFile) {
     // Its ancestors are the path to it, written as plain names, so the member merges into what is around it.
     const uint8_t depth = openPath(sink, m.parent());
-    writeMember(sink, m, /*withType=*/depth > 0, withSecrets);   // a top-level module is wired in code, so its document omits the type
+    writeMember(sink, m, /*withType=*/depth > 0, ownFile);   // a top-level module is wired in code, so its document omits the type
     closePath(sink, depth);
 }
 

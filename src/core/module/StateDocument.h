@@ -33,7 +33,7 @@ struct StateDocumentResult {
     uint16_t skipped = 0;      ///< members this build cannot place, each logged: any a stored file names, and a compiled-out type in any document
 };
 
-/// Apply a state document to the tree; a request is checked whole before anything changes, a stored file member by member. A root `$` key, such as a preset's `$slot`, is the file's own.
+/// Apply a state document to the tree; a request is checked whole before anything changes, a stored file member by member. Every root key names a top-level module.
 StateDocumentResult applyStateDocument(Scheduler& scheduler, const char* text, StateSource source = StateSource::Request);
 
 /// Write what applying a document did as the API answers it: `ok` and `changes`, or the `error` and where it is, and how many controls wait for the rebuild.
@@ -42,8 +42,8 @@ void writeStateResult(JsonSink& sink, const StateDocumentResult& r);
 /// Apply `body`, the members of `m`'s own object, as a document reaching `m` from the top level, for a caller holding the module rather than its path.
 StateDocumentResult applyStateAt(Scheduler& scheduler, MoonModule& m, const char* body, StateSource source = StateSource::Request);
 
-/// Write `m` as one root member, its path from the top level around it, which applied gives back exactly this subtree; `withSecrets` for the device's own config file.
-void writeStateMember(JsonSink& sink, MoonModule& m, bool withSecrets = false);
+/// Write `m` as one root member, its path from the top level around it, which applied gives back exactly this subtree; `ownFile` for the device's own config file, which alone holds secrets and device state.
+void writeStateMember(JsonSink& sink, MoonModule& m, bool ownFile = false);
 
 /// Temporary until the release after 2026-10-08 (see MIGRATING): write an older build's flat config file as the state document of `top`, false when the text is not one.
 bool flatToStateDocument(const char* text, MoonModule& top, JsonSink& out);

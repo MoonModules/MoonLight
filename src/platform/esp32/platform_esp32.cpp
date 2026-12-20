@@ -1830,9 +1830,14 @@ static bool ensureMdnsStack() {
 
 static MdnsServices<6> mdnsServices_;
 
+// Remove a service only while the stack holds it, since removing an absent one logs an error.
+static void removeService(const char* type, const char* proto) {
+    if (mdns_service_exists(type, proto, nullptr)) mdns_service_remove(type, proto);
+}
+
 // Announce one service afresh, removing it first: @xref{advertising-needs-the-interface-registered-by-hand|why renaming does not announce}. The instance is the hostname, the device name.
 static esp_err_t announce(const MdnsService& e) {
-    mdns_service_remove(e.type, e.proto);
+    removeService(e.type, e.proto);
     char key[24];
     std::snprintf(key, sizeof(key), "%s", e.txt);
     char* eq = std::strchr(key, '=');
@@ -1852,7 +1857,7 @@ void mdnsAdvertise(const char* type, const char* proto, uint16_t port, const cha
 void mdnsWithdraw(const char* type, const char* proto) {
     MdnsService* e = mdnsServices_.find(type, proto);
     if (!e) return;
-    if (mdnsStackUp_) mdns_service_remove(e->type, e->proto);
+    if (mdnsStackUp_) removeService(e->type, e->proto);
     *e = MdnsService{};
 }
 
@@ -1905,7 +1910,7 @@ void mdnsStop() {
     NetHeapScope measured;   // what this call takes or gives back counts as the network's
     // Stop advertising but keep the stack up, so a re-init re-advertises cheaply; the release path frees it. Every service and the hostname go, matching the init, or a stale record survives an interface switch and confuses the next announcement.
     if (mdnsStackUp_) {
-        for (const auto& e : mdnsServices_.slots) if (e.port) mdns_service_remove(e.type, e.proto);
+        for (const auto& e : mdnsServices_.slots) if (e.port) removeService(e.type, e.proto);
         mdns_hostname_set("");
         ESP_LOGI(NET_TAG, "mDNS stopped advertising");
     }

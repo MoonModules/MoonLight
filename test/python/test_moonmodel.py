@@ -62,6 +62,26 @@ def test_the_view_carries_the_graph_inline_so_it_opens_without_a_server(tmp_path
     assert (tmp_path / "graph.json").exists()
 
 
+def test_a_rule_is_described_by_its_sections_first_paragraph():
+    page = "\n".join(["# Page", "", "## Hot path", "", "No allocation", "per frame.", "", "More prose.", "", "Needs: test"])
+    assert tr.rules_in(page, "moonmodule")[0]["about"] == "No allocation per frame."
+    listed = "\n".join(["# Page", "", "## Hot path", "", "- one", "- two", "", "No allocation.", "", "Needs: test"])
+    assert tr.rules_in(listed, "moonmodule")[0]["about"] == "No allocation."
+
+
+def test_a_base_class_is_described_by_its_class_doc_comment():
+    mapped = {"EffectBase": {"type": "", "chain": [], "files": ["src/e.h"], "names": [], "size": 1, "complexity": 1, "most_complex": "", "overrides": [], "additions": []}}
+    items, _ = tr.modules({}, mapped, {"src/e.h": "#pragma once\n/// What every effect shares.\nclass EffectBase {};\n"})
+    assert items[0]["about"] == "What every effect shares."
+    items, _ = tr.modules({}, mapped, {"src/e.h": "/// The file.\n#pragma once\n/// A template's own.\n\ntemplate <class D>\nclass EffectBase {};\n"})
+    assert items[0]["about"] == "A template's own."
+
+
+def test_a_script_is_described_by_its_docstrings_first_paragraph_and_one_that_does_not_parse_by_nothing():
+    items, _ = tr.processes({}, {"moondeck/a.py": '"""Build the host.\n\nUsage: a.py"""\n', "moondeck/b.py": "def (:"})
+    assert [i["about"] for i in items] == ["Build the host.", ""]
+
+
 def test_a_module_carries_its_help_and_functions_and_links_to_the_modules_it_names():
     mapped = {"A": {"type": "A", "chain": [], "files": ["src/a.h"], "names": ["B"], "size": 10, "complexity": 3, "most_complex": "tick", "overrides": ["tick"], "additions": []},
               "B": {"type": "B", "chain": [], "files": ["src/b.h"], "names": [], "size": 5, "complexity": 1, "most_complex": "", "overrides": [], "additions": []}}
@@ -118,7 +138,7 @@ processes:
 
 
 def test_a_process_contains_its_steps_and_a_step_runs_the_script_its_action_runs_and_names_the_ones_its_text_mentions():
-    items, links = tr.processes({"moonwalk/10-develop.yaml": STAGE}, ["moondeck/build/build_host.py", "moondeck/check/check_code.py"])
+    items, links = tr.processes({"moonwalk/10-develop.yaml": STAGE}, dict.fromkeys(["moondeck/build/build_host.py", "moondeck/check/check_code.py"], ""))
     step = next(i for i in items if i["id"] == "step:build/compile")
     assert step["title"] == "Compile." and step["line"] == 7
     assert {"from": "process:build", "to": "step:build/compile", "rel": "contains"} in links
@@ -127,7 +147,7 @@ def test_a_process_contains_its_steps_and_a_step_runs_the_script_its_action_runs
 
 
 def test_a_step_that_runs_a_script_that_is_gone_is_a_broken_link():
-    items, links = tr.processes({"moonwalk/10-develop.yaml": STAGE}, ["moondeck/build/build_host.py", "moondeck/check/check_code.py"])
+    items, links = tr.processes({"moonwalk/10-develop.yaml": STAGE}, dict.fromkeys(["moondeck/build/build_host.py", "moondeck/check/check_code.py"], ""))
     g = tr.build(items, {}, KINDS, links)
     assert g["broken"] == [{"from": "step:build/gone", "to": "script:moondeck/old_tool.py", "rel": "runs"}]
 
@@ -209,7 +229,7 @@ def test_a_standard_naming_a_section_that_states_no_rule_links_nothing_and_one_n
 def test_a_step_covers_the_rule_its_text_links_the_review_a_standards_rule_needs():
     stage = STAGE.replace("reads it.", "reads it, by [the defaults](contributing/coding-standards.md#defaults), [a note](contributing/coding-standards.md#static-checks)"
                           " and [a namesake page](reference/coding-standards.md#defaults).")
-    _, links = tr.processes({"moonwalk/10-develop.yaml": stage}, [], {"docs/contributing/coding-standards.md#defaults": "rule:coding-standards#defaults"})
+    _, links = tr.processes({"moonwalk/10-develop.yaml": stage}, {}, {"docs/contributing/coding-standards.md#defaults": "rule:coding-standards#defaults"})
     assert [l for l in links if l["rel"] == "covers"] == [{"from": "step:build/compile", "to": "rule:coding-standards#defaults", "rel": "covers"}]
 
 
@@ -235,13 +255,17 @@ def test_a_check_that_fails_to_load_shows_on_its_own_item(tmp_path, monkeypatch)
 
 def test_an_empty_stage_file_and_a_step_without_an_id_add_nothing():
     stage = "stage: Build\nprocesses:\n  - id: build\n    steps:\n      - say: Compile.\n"
-    items, _ = tr.processes({"moonwalk/empty.yaml": "", "moonwalk/10-develop.yaml": stage}, [])
+    items, _ = tr.processes({"moonwalk/empty.yaml": "", "moonwalk/10-develop.yaml": stage}, {})
     assert [i["id"] for i in items] == ["process:build"]
 
 
 def test_a_components_description_is_its_first_paragraph_up_to_a_tag_with_a_cross_reference_read_as_its_label():
     text = "/// Parses an H.264 stream, see @xref{nal-units|its units}.\n/// @technical\n/// ## NAL units\n#pragma once\nstruct Other {};\n"
     assert tr.described(text, "H264Bitstream") == "Parses an H.264 stream, see its units."
+
+
+def test_a_components_description_may_open_inside_its_namespace():
+    assert tr.described("#pragma once\nnamespace mm {\n/// The DDP layout.\n///\n/// More.\ninline constexpr int kPort = 4048;\n}\n", "DdpPacket") == "The DDP layout."
 
 
 def test_a_tag_above_a_python_test_takes_the_functions_name():
@@ -386,3 +410,69 @@ const localStorage = {{ getItem: () => {{ throw new Error("SecurityError"); }}, 
 console.log(changeScope);
 """, encoding="utf-8")
     assert subprocess.run([node, str(script)], capture_output=True, text=True, check=True).stdout.strip() == "all"
+
+
+def test_a_read_that_built_the_model_again_reloads_the_page_once_per_build(tmp_path):
+    """A page that could not be written keeps answering with the old build: the view reloads once, then stays."""
+    import json
+    import re
+    import subprocess
+    node, page = _node_and_view()
+    block = re.search(r"^let change = null.*?^function loadChange\(\) \{.*?^\}$", page, re.S | re.M).group(0)
+    script = tmp_path / "reload.js"
+    script.write_text(f"""const G = {{ built: "b1" }}, localStorage = {{ getItem: () => null }};
+let reloads = 0; const location = {{ protocol: "http:", reload: () => reloads++ }};
+const store = {{}}; const sessionStorage = {{ getItem: k => store[k] ?? null, setItem: (k, v) => store[k] = v }};
+const CHANGE = "change", OVERVIEW = "overview"; let selected = CHANGE;
+const summary = () => {{}}, list = () => {{}}, graph = () => {{}}, detail = () => {{}}, select = () => {{}};
+const fetch = () => Promise.resolve({{ json: () => ({{ scope: "all", files: [], built: "b2" }}) }});
+{block}
+(async () => {{
+  const tick = () => new Promise(r => setTimeout(r, 0));
+  loadChange(); await tick(); loadChange(); await tick();
+  console.log(JSON.stringify([reloads, change && change.built]));
+}})();
+""", encoding="utf-8")
+    out = subprocess.run([node, str(script)], capture_output=True, text=True, check=True).stdout
+    assert json.loads(out) == [1, "b2"]   # the second read lands in place instead of reloading again
+
+
+def _change_graph(tmp_path, tests: int, open_kinds: list[str]) -> str:
+    """The change graph's SVG for two changed components, a module linking to the first and `tests` tests linking to the second."""
+    import json
+    import re
+    import subprocess
+    node, page = _node_and_view()
+    fn = re.search(r"^function changeGraph\(svg, W, w\) \{.*?^\}$", page, re.S | re.M).group(0)
+    items = [{"id": "c:a", "kind": "component", "title": "a"}, {"id": "c:b", "kind": "component", "title": "b"},
+             {"id": "m:1", "kind": "module", "title": "zz module"}] + [{"id": f"t:{k}", "kind": "test", "title": f"test {k:02}"} for k in range(tests)]
+    links = [{"from": "m:1", "to": "c:a"}] + [{"from": f"t:{k}", "to": "c:b"} for k in range(tests)]
+    script = tmp_path / "graph.js"
+    script.write_text(f"""const items = {json.dumps(items)}, links = {json.dumps(links)};
+const byId = Object.fromEntries(items.map(i => [i.id, i])), linksOut = id => links.filter(l => l.from === id);
+const change = {{ changed: ["c:a", "c:b"], affected: items.slice(2).map(i => i.id) }};
+const byTitle = (a, b) => a.title.localeCompare(b.title), kindTitle = k => ({{ module: "Module", test: "Test" }})[k] || k;
+const plural = t => t + "s", COLOR = {{}}, esc = s => String(s), select = () => {{}}, keyboard = () => {{}}, graph = () => {{}}, keep = () => {{}};
+const openKinds = new Set({json.dumps(open_kinds)}), node = i => `<node ${{i.id}}>`;
+const svg = {{ style: {{}}, innerHTML: "", querySelectorAll: () => [], querySelector: () => null }};
+{fn}
+changeGraph(svg, 900, 260);
+console.log(svg.innerHTML);
+""", encoding="utf-8")
+    return subprocess.run([node, str(script)], capture_output=True, text=True, check=True).stdout
+
+
+def test_the_change_graph_shows_each_kind_of_dependent_as_one_row_with_its_count_ordered_to_cross_less(tmp_path):
+    import re
+    svg = _change_graph(tmp_path, tests=3, open_kinds=[])
+    assert "Tests (3)" in svg and "Modules (1)" in svg and "<node t:0>" not in svg   # a kind is one row until it is opened
+    assert svg.index("Modules (1)") < svg.index("Tests (3)")   # the module links to the first changed item, so its row comes first (barycenter)
+    widths = sorted(float(w) for w in re.findall(r'stroke-width="([\d.]+)"/>', svg))
+    assert widths == [2.0, 3.0]   # one edge per kind and changed item, as wide as the links it stands for: 1 and 3
+
+
+def test_an_opened_kind_lists_its_items_and_its_row_keeps_the_edges_of_the_items_past_the_shown_ones(tmp_path):
+    import math
+    svg = _change_graph(tmp_path, tests=26, open_kinds=["test"])
+    assert "Tests (26, 24 shown)" in svg and "<node t:0>" in svg and "<node t:23>" in svg and "<node t:24>" not in svg
+    assert f'stroke-width="{1 + math.log2(3)}"' in svg   # the two items past the 24 shown still link, through the kind's row

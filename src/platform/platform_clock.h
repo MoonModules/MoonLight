@@ -45,6 +45,20 @@ inline bool localTm(std::tm& out) {
 #endif
 }
 
+/// A clock past 2020-09-13 was set by a time source; a board with none counts from 1970 at boot.
+inline constexpr std::time_t kWallClockSet = 1600000000;
+/// The wall time a test sets, 0 to read the device clock.
+inline uint32_t testWallSeconds_ = 0;
+/// Drive `wallSeconds()` from a test; zero restores the device clock.
+inline void setTestWallSeconds(uint32_t s) { testWallSeconds_ = s; }
+
+/// Seconds since 1970 by the device's wall clock, or 0 while no time source has set it.
+inline uint32_t wallSeconds() {
+    if (testWallSeconds_) return testWallSeconds_;
+    const std::time_t t = std::time(nullptr);
+    return t >= kWallClockSet ? static_cast<uint32_t>(t) : 0;
+}
+
 /// Read the device clock into `civilReading_`. Called from the loop that ticks, not from a tick.
 inline void sampleCivilTime() {
     std::tm tm{};

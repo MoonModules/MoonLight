@@ -139,7 +139,22 @@ inline bool parseTarget(const char* target, uint8_t& type, uint8_t& number) {
     return false;
 }
 
-/// Fire the pad in a grid position, false when there is nothing there: @xref{a-pad-is-a-row-not-a-control|why through the list}.
+/// The id of the row on grid position `slot`, false when no row is there.
+inline bool padRowId(const ListSource& src, uint8_t slot, uint32_t& outId) {
+    for (ListRow row = 0; row < src.listRowCount(); row++) {
+        // A row's summary is where its slot is published, serialized per candidate at a press's human rate; it opens with the id and the slot, so 64 bytes hold both.
+        char buf[64];
+        JsonSink sink(buf, sizeof(buf));
+        src.writeListRow(sink, row);
+        // A row on no pad has no slot, and an absent key reads as pad 1.
+        if (!mm::json::hasKey(buf, "slot") || static_cast<int>(slot) != mm::json::parseInt(buf, "slot")) continue;
+        outId = static_cast<uint32_t>(mm::json::parseInt(buf, "id"));
+        return true;
+    }
+    return false;
+}
+
+/// Fire the pad in a grid position, false for an empty one: @xref{a-pad-is-a-row-not-a-control|why through the list}.
 inline bool firePadRow(MoonModule& mod, uint8_t slot, const char* label,
                        char* outStatus, size_t statusLen) {
     auto& cs = mod.controls();
@@ -147,19 +162,14 @@ inline bool firePadRow(MoonModule& mod, uint8_t slot, const char* label,
         if (cs[i].type != ControlType::List) continue;
         auto* src = static_cast<ListSource*>(cs[i].ptr);
         if (!src || !src->listAsPads()) continue;
-        for (ListRow row = 0; row < src->listRowCount(); row++) {
-            // The row's summary is the only place a slot is published, and a press is a human-rate event, so serializing one row per candidate costs nothing that matters.
-            char buf[256];
-            JsonSink sink(buf, sizeof(buf));
-            src->writeListRow(sink, row);
-            if (static_cast<int>(slot) != mm::json::parseInt(buf, "slot")) continue;
-            const auto id = static_cast<uint32_t>(mm::json::parseInt(buf, "id"));
-            const bool ok = src->applyListRow(id);
-            if (outStatus) std::snprintf(outStatus, statusLen, ok ? "%s fired" : "%s refused", label);
-            return ok;
+        uint32_t id = 0;
+        if (!padRowId(*src, slot, id)) {
+            if (outStatus) std::snprintf(outStatus, statusLen, "%s is empty", label);
+            return false;
         }
-        if (outStatus) std::snprintf(outStatus, statusLen, "%s is empty", label);
-        return false;
+        const bool ok = src->applyListRow(id);
+        if (outStatus) std::snprintf(outStatus, statusLen, ok ? "%s fired" : "%s refused", label);
+        return ok;
     }
     if (outStatus) std::snprintf(outStatus, statusLen, "%s has no pads", label);
     return false;

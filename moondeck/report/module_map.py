@@ -35,7 +35,7 @@ _ACCESS_RE = re.compile(r"^\s*(public|protected|private)\s*:")
 # A member function declaration: a return type, a name and its opening parenthesis, then no `override` before its end.
 _FUNCTION_RE = re.compile(r"^\s*(?:(?:static|virtual|inline|constexpr|explicit|\[\[nodiscard\]\])\s+)*[\w:<>,*& ]+?[\s*&]\b(\w+)\s*\(")
 _DESTRUCTOR_RE = re.compile(r"^\s*(?:virtual\s+)?(~\w+)\s*\(")   # a destructor has no return type for _FUNCTION_RE to read
-_DEFINES_RE = re.compile(r"\b(?:class|struct)\s+(\w+)\b[^;{]*\{")   # a class a header defines, not one it only declares
+_DEFINES_RE = re.compile(r"(?<!<)(?<!<\s)(?<!,)(?<!,\s)\b(?:class|struct)\s+(\w+)\b[^;{]*\{")   # a class a header defines with a body, its template parameters left out
 _MEMBER_DEF_RE = re.compile(r"^(?:[\w:<>,*&]+[ \t]+)*(\w+)::~?\w+\s*\(", re.M)   # a member defined at the start of its line, not a call inside a body
 _DERIVES_RE = re.compile(r"\b(?:class|struct)\s+(\w+)\s*(?:final\s*)?:\s*([^{;]*)\{")   # a class and its base list
 _TOP_RE = re.compile(r'\btop\("(\w+)"\)')   # main.cpp's top-level modules, in creation order

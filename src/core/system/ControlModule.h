@@ -9,7 +9,7 @@
 #include "core/module/StateDocument.h"   // a preset is a state document
 #include "core/util/JsonUtil.h"
 #include "core/util/InputMapping.h"   // kTargetTypeMaxNumber: the bank sizes an input row may name
-#include "platform/platform_clock.h"   // millis
+#include "platform/platform_clock.h"   // millis, micros
 #include "platform/platform_heap.h"   // free, alloc
 #include "platform/platform_fs.h"   // fsMkdir, fsRemove, fsList
 
@@ -74,7 +74,7 @@ public:
         pathFor(name, path, sizeof(path));
         return readFile(path);
     }
-    /// A preset file's pad, a root `$` key so the engine reads it as the file's own rather than a module.
+    /// The pad an older preset file names at its root, read once at scan, moved into this module's file and dropped from the preset's: see MIGRATING.
     static constexpr const char* kSlotKey = "$slot";
     /// The surface is a fixed grid, so a pad has a POSITION rather than a place in a list:
     static constexpr uint8_t kGridCols = 8;
@@ -87,9 +87,9 @@ public:
     /// What each surface control drives, as "Module.control", empty when unassigned.
     static constexpr uint8_t kTargetLen = 40;
     /// The top-level subtrees a preset can carry: @xref{what-a-preset-holds}.
-    static constexpr const char* kCapturable[] = {"Layouts", "Effects", "Drivers", "Services"};
+    static constexpr const char* kCapturable[] = {"Layouts", "Effects", "Drivers", "Services", "Playlist"};
     /// What each capturable subtree covers, named after the CONTAINER rather than after a module.
-    static constexpr const char* kCaptureRole[] = {"layout", "effects", "driver", "service"};
+    static constexpr const char* kCaptureRole[] = {"layout", "effects", "driver", "service", "playlist"};
     static constexpr uint8_t kCaptureCount = sizeof(kCapturable) / sizeof(kCapturable[0]);
     static_assert(sizeof(kCapturable) / sizeof(kCapturable[0]) ==
                   sizeof(kCaptureRole) / sizeof(kCaptureRole[0]),
@@ -102,6 +102,9 @@ public:
     static constexpr uint8_t kDriversRole = 2;
     static_assert(kCapturable[kDriversRole][0] == 'D' && kCapturable[kDriversRole][1] == 'r',
                   "kDriversRole must index Drivers");
+    /// The control holding each container's active preset, index-aligned with kCapturable.
+    static constexpr const char* kActiveNames[] = {"activeLayouts", "activeEffects", "activeDrivers", "activeServices", "activePlaylist"};
+    static_assert(sizeof(kActiveNames) / sizeof(kActiveNames[0]) == kCaptureCount, "kActiveNames and kCapturable are index-aligned");
 
     /// How many faders the bank shows.
     static constexpr uint8_t kFaderCount = 8;
@@ -337,9 +340,17 @@ public:
         }
         /// Click a pad to apply it, right-click or hold to edit it, drag to move it.
         /// @field name The preset's name, shown on its pad.
-        /// @field captures Which containers the preset sets: Layouts, Effects, Drivers or Services.
-        /// @guide Kinds: Effects (violet), the look, any board; Layouts (blue), geometry; Drivers (green), pins; Services (amber). Right-click an empty pad to save; a card's `{}` saves one module; a palette alone is a file in `/.config/presets/`.
+        /// @field captures Which containers the preset sets: Layouts, Effects, Drivers, Services or Playlist.
+        /// @guide Kinds: Effects (violet), any board; Layouts (blue), geometry; Drivers (green), pins; Services (amber); Playlist (pink). Right-click an empty pad to save; a card's `{}` saves one module; a palette alone is a file in `/.config/presets/`.
         controls_.addList("presets", *this);
+        // Which pad holds what is the device's own: saved here, left out of a preset, so applying a preset of Control leaves the pads where they are.
+        controls_.setDeviceState(controls_.count() - 1);
+        // The preset each container last applied, so the pads light the same after a reboot.
+        for (uint8_t i = 0; i < kCaptureCount; i++) {
+            controls_.addText(kActiveNames[i], current_[i], kMaxNameLen);
+            controls_.setHidden(controls_.count() - 1, true);
+            controls_.setDeviceState(controls_.count() - 1);
+        }
         // The save form: input for the next save rather than configuration, so none of it is written to flash.
         controls_.addText("name", name_, sizeof(name_), validPresetName);
         controls_.setHidden(controls_.count() - 1, true);
@@ -382,18 +393,22 @@ public:
         return true;
     }
 
-    /// Take the surface seat, ensure the folder, and scan what is already in it.
+    /// Take the surface seat, and scan the folder unless restoring the pads already did; a file with no pads list puts each preset on a free pad, as a build before that list did at every scan.
     void setup() override {
         // Take the seat before anything looks for us:
         seat_.claim();
-        platform::fsMkdir(kPresetDir);
-        rescan();
+        if (!scanned_) {
+            rescan();
+            placeOnFreePads();
+        }
+        dropStaleActive();   // the active names a boot restored, for files removed since
         MoonModule::setup();
     }
 
     /// `save` writes the current state; a fader drives whatever it targets; the rest is an assignment.
     void onControlChanged(const char* controlName) override {
         if (std::strcmp(controlName, "save") == 0) { savePreset(); return; }
+        if (std::strncmp(controlName, "active", 6) == 0) { padsRevision_++; return; }   // another pad lights
         // An ASSIGNMENT changed:
         if (std::strstr(controlName, "Target") != nullptr) {
             rebuildControls();
@@ -401,6 +416,11 @@ public:
             resendEncoders();
             return;
         }
+        driveNamed(controlName);
+    }
+
+    /// The switch, encoder or fader called `controlName` drives its target and reaches the surfaces.
+    void driveNamed(const char* controlName) {
         for (uint8_t i = 0; i < kFaderCount; i++) {
             if (std::strcmp(controlName, kFaderNames[i]) != 0) continue;
             // Every writer reaches the surfaces, so nothing is marked sent beforehand; a touched control is held back only on the surface touching it.
@@ -434,31 +454,20 @@ public:
     void writeListRow(JsonSink& sink, ListRow row) const override {
         if (row >= presetCount_) return;
         const Preset& p = presets_[row];
-        // The name is written through writeJsonString, not raw:
-        sink.appendf("{\"id\":%lu,\"slot\":%u,\"name\":",
-                     static_cast<unsigned long>(p.id), static_cast<unsigned>(p.slot));
+        // The name is written through writeJsonString, not raw; a preset on no pad has no slot.
+        sink.appendf("{\"id\":%lu,", static_cast<unsigned long>(p.id));
+        if (p.slot < kMaxPresets) sink.appendf("\"slot\":%u,", static_cast<unsigned>(p.slot));
+        sink.append("\"name\":");
         sink.writeJsonString(p.name);
         sink.append(",\"captures\":");
         writeCaptured(sink, p);
-        // The roles this preset covers, as role NAMES:
-        sink.append(",\"roles\":[");
-        bool firstRole = true;
-        for (uint8_t i = 0; i < kCaptureCount; i++) {
-            if (!(p.roles & (1u << i))) continue;
-            sink.appendf("%s\"%s\"", firstRole ? "" : ",", kCaptureRole[i]);
-            firstRole = false;
-        }
-        sink.append("]");
-        // Which pad is lit, and for WHICH roles.
-        sink.append(",\"activeRoles\":[");
-        bool firstActive = true;
-        for (uint8_t i = 0; i < kCaptureCount; i++) {
-            if (!p.name[0] || std::strcmp(p.name, current_[i]) != 0) continue;
-            sink.appendf("%s\"%s\"", firstActive ? "" : ",", kCaptureRole[i]);
-            firstActive = false;
-        }
-        sink.append("]");
-        if (!firstActive) sink.append(",\"active\":true");
+        // The roles this preset covers, and which of them it holds now, as role NAMES:
+        sink.append(",\"roles\":");
+        writeRoleNames(sink, p.roles);
+        const uint8_t active = activeRolesOf(p);
+        sink.append(",\"activeRoles\":");
+        writeRoleNames(sink, active);
+        if (active) sink.append(",\"active\":true");
         // How much it holds: the layers it sets in Effects, and the effects and modifiers inside them.
         sink.appendf(",\"counts\":[%u,%u]", static_cast<unsigned>(p.counts[0]), static_cast<unsigned>(p.counts[1]));
         sink.append("}");
@@ -507,13 +516,13 @@ public:
     /// Monotonic revision of the preset SET, bumped by every save, delete, rename and rescan.
     uint32_t presetsRevision() const { return presetsRevision_; }
 
-    /// Apply a LOOK by name.
-    bool applyLookByName(const char* name) {
+    /// Apply a LOOK by name, false for any other preset; a live apply, a playlist's step, leaves what it changes unmarked for saving.
+    bool applyLookByName(const char* name, StateSource source = StateSource::Request) {
         if (!name || !name[0]) return false;
         for (uint8_t i = 0; i < presetCount_; i++) {
             if (std::strcmp(presets_[i].name, name) != 0) continue;
             if (!isLookOnly(i)) return false;
-            return applyPreset(presets_[i].name);
+            return applyPreset(presets_[i].name, source);
         }
         return false;
     }
@@ -523,8 +532,39 @@ public:
 
     /// Editable, since a pad is renamed and deleted from the surface.
     bool isEditableList() const override { return true; }
-    /// The folder is the state, read at setup, so the rows are never written to a config file.
-    bool persistsList() const override { return false; }
+    /// The file keeps the pads: the presets on one, in pad order, which the rows already are.
+    ListRow listSavedRowCount() const override {
+        ListRow n = 0;
+        while (n < presetCount_ && presets_[n].slot < kMaxPresets) n++;
+        return n;
+    }
+
+    /// A pad as the file keeps it: the preset it holds, by name, since the name is the preset's key.
+    void writeListRowSaved(JsonSink& sink, ListRow row) const override {
+        if (row >= presetCount_) return;
+        sink.append("{\"name\":");
+        sink.writeJsonString(presets_[row].name);
+        sink.appendf(",\"slot\":%u}", static_cast<unsigned>(presets_[row].slot));
+    }
+
+    /// Put each saved preset back on its pad; one whose file is gone, or whose pad another holds, stays off the grid.
+    bool restoreList(const char* json, const char* key) override {
+        if (!scanned_) syncFolder();   // a boot restores the pads before setup scans
+        for (uint8_t i = 0; i < presetCount_; i++) presets_[i].slot = kNoSlot;
+        const bool ok = json::forEachListElement(json, key, [&](const json::JsonDoc& doc, const json::JsonNode* el) {
+            char name[kMaxNameLen] = {};
+            json::readString(json::member(doc, el, "name"), name, sizeof(name));
+            const json::JsonNode* at = json::member(doc, el, "slot");
+            const int slot = at ? static_cast<int>(json::readInt(at)) : -1;   // a row with no slot is on no pad, not on the first
+            Preset* p = presetNamed(name);
+            if (p && slot >= 0 && slot < kMaxPresets && !padHolder(static_cast<uint8_t>(slot))) p->slot = static_cast<uint8_t>(slot);
+        });
+        adoptFileSlots();
+        sortBySlot();
+        presetsRevision_++;
+        padsRevision_++;
+        return ok;
+    }
 
     /// Presets are triggered far more than they are edited, so the rows render as a grid of pads:
     bool listAsPads() const override { return true; }
@@ -544,7 +584,7 @@ public:
             char goneName[kMaxNameLen];
             std::snprintf(goneName, sizeof(goneName), "%s", presets_[i].name);
             const bool ok = platform::fsRemove(path);
-            if (ok) setSurfaceStatusf("deleted %s", goneName);
+            if (ok) writeStrip("deleted %s", goneName);
             else    setStatusf(Severity::Error, "could not delete %s", goneName);
             refreshPreset(goneName);
             return ok;
@@ -845,20 +885,10 @@ public:
         for (uint8_t i = 0; i < presetCount_; i++)
             if (presets_[i].slot == to && presets_[i].id != id) { occupant = &presets_[i]; break; }
 
-        const uint8_t from = moving->slot;
+        // Swap rather than overwrite: an occupant takes the moving preset's pad, or leaves the grid when it had none.
+        if (occupant) occupant->slot = moving->slot;
         moving->slot = to;
-        if (occupant) occupant->slot = from;    // swap rather than overwrite
-        // Only the one or two presets whose slot changed get rewritten:
-        const bool movedOk = writeSlot(*moving);
-        const bool occupantOk = !occupant || writeSlot(*occupant);
-        if (!movedOk || !occupantOk) {
-            moving->slot = from;
-            if (occupant) occupant->slot = to;
-            if (movedOk) writeSlot(*moving);            // undo the half that did land
-            setStatusf(Severity::Error, "could not save the new pad order");
-            sortBySlot();
-            return false;
-        }
+        markDirty();          // the pads are this module's file
         presetsRevision_++;   // the surface changed: consumers caching the list must re-read
         padsRevision_++;
         sortBySlot();
@@ -899,30 +929,76 @@ private:
         char name[kMaxNameLen] = {};
         uint8_t roles = 0;        // bit i: the document sets kCapturable[i]
         bool older = false;       // written in the flat format before presets were documents
-        uint8_t slot = 0;         // position on the grid (0..kMaxPresets-1), persisted in the file
-        bool hasSlot = false;     // false for a file with no stored slot: assignFreeSlots places it
+        uint8_t slot = kNoSlot;   // its pad (0..kMaxPresets-1), kNoSlot when it is on none
+        uint8_t fileSlot = kNoSlot;   // the pad an older file names at its root, until adoptFileSlots moves it here
+        bool seen = false;        // found by the folder walk syncFolder is running
         uint8_t counts[2] = {};   // the layers it sets in Effects, and the effects and modifiers inside them
     };
 
     /// A stored preset's pad: applied when it is the current preset of any role.
-    PadState padStateOf(const Preset& p) const {
+    PadState padStateOf(const Preset& p) const { return activeRolesOf(p) ? kPadActive : kPadStored; }
+
+    /// The roles `p` holds now, bit i for kCapturable[i].
+    uint8_t activeRolesOf(const Preset& p) const {
+        uint8_t mask = 0;
         for (uint8_t i = 0; i < kCaptureCount; i++)
-            if (p.name[0] && std::strcmp(p.name, current_[i]) == 0) return kPadActive;
-        return kPadStored;
+            if (p.name[0] && std::strcmp(p.name, current_[i]) == 0) mask |= 1u << i;
+        return mask;
+    }
+
+    /// The roles in `mask` as a JSON array of role names.
+    static void writeRoleNames(JsonSink& sink, uint8_t mask) {
+        sink.append("[");
+        bool first = true;
+        for (uint8_t i = 0; i < kCaptureCount; i++) {
+            if (!(mask & (1u << i))) continue;
+            sink.appendf("%s\"%s\"", first ? "" : ",", kCaptureRole[i]);
+            first = false;
+        }
+        sink.append("]");
     }
 
     /// Re-read the folder.
     void rescan() {
         presetsRevision_++;   // consumers caching the list re-read it
         padsRevision_++;
-        presetCount_ = 0;
-        platform::fsList(kPresetDir, &onEntry, this);
-        for (uint8_t i = 0; i < presetCount_; i++) readHeader(presets_[i]);
-        // A file removed from outside no longer holds its pad.
-        for (auto& held : current_)
-            if (held[0] && !presetNamed(held)) held[0] = '\0';
-        assignFreeSlots();
+        syncFolder();
+        dropStaleActive();
+        adoptFileSlots();
         sortBySlot();
+    }
+
+    /// A file removed from outside no longer holds its role.
+    void dropStaleActive() {
+        for (auto& held : current_)
+            if (held[0] && !presetNamed(held)) { held[0] = '\0'; markDirty(); }
+    }
+
+    /// Each preset on no pad takes the first free one, in folder order, while pads are free.
+    void placeOnFreePads() {
+        uint8_t pad = 0;
+        for (uint8_t i = 0; i < presetCount_; i++) {
+            if (presets_[i].slot != kNoSlot) continue;
+            while (pad < kMaxPresets && padHolder(pad)) pad++;
+            if (pad == kMaxPresets) break;
+            presets_[i].slot = pad;
+            markDirty();
+        }
+        sortBySlot();
+    }
+
+    /// Make the rows the folder's files, each preset keeping its row, and so its id and its pad, by name.
+    void syncFolder() {
+        platform::fsMkdir(kPresetDir);
+        for (uint8_t i = 0; i < presetCount_; i++) presets_[i].seen = false;
+        platform::fsList(kPresetDir, &onEntry, this);
+        uint8_t kept = 0;
+        for (uint8_t i = 0; i < presetCount_; i++)
+            if (presets_[i].seen) presets_[kept++] = presets_[i];
+        if (kept != presetCount_) markDirty();   // a file gone takes its pad with it
+        presetCount_ = kept;
+        for (uint8_t i = 0; i < presetCount_; i++) readHeader(presets_[i]);
+        scanned_ = true;
     }
 
     /// Re-read one preset after its file changed, which costs one file where a folder walk on an ESP32 costs tens of milliseconds per preset.
@@ -935,38 +1011,45 @@ private:
         pathFor(name, path, sizeof(path));
         if (platform::fsSize(path) < 0) {   // gone: its row and any pad it held
             if (at < presetCount_) {
+                if (presets_[at].slot < kMaxPresets) markDirty();   // its pad comes free
                 for (uint8_t i = at; i + 1 < presetCount_; i++) presets_[i] = presets_[i + 1];
                 presetCount_--;
             }
             clearCurrentIfNamed(name);
             return;
         }
-        if (at == presetCount_) {
+        if (at == presetCount_) {   // a new file arrives on no pad
             if (presetCount_ >= kMaxPresets) return;
-            presets_[presetCount_++].id = ++nextId_;
+            Preset& added = presets_[presetCount_++];
+            added = Preset{};
+            added.id = ++nextId_;
+            std::snprintf(added.name, sizeof(added.name), "%s", name);
         }
-        Preset& p = presets_[at];
-        const uint32_t id = p.id;   // the row keeps its id, so the UI keeps it open
-        p = Preset{};
-        p.id = id;
-        std::snprintf(p.name, sizeof(p.name), "%s", name);
-        readHeader(p);
-        assignFreeSlots();
+        readHeader(presets_[at]);   // the row keeps its id, so the UI keeps it open, and its pad
+        adoptFileSlots();
         sortBySlot();
     }
 
-    /// A preset with no stored slot (saved before slots existed, or copied in by hand) takes the first free pad.
-    void assignFreeSlots() {
-        bool taken[kMaxPresets] = {};
-        for (uint8_t i = 0; i < presetCount_; i++)
-            if (presets_[i].hasSlot) taken[presets_[i].slot] = true;
+    /// The first pad nobody holds, or kNoSlot when the grid is full.
+    uint8_t firstFreePad() const {
+        for (uint8_t s = 0; s < kMaxPresets; s++)
+            if (!padHolder(s)) return s;
+        return kNoSlot;
+    }
+
+    /// Move the pad an older file names into this module's file: the preset takes it when it is on no pad and the pad is free, and the file loses the key.
+    void adoptFileSlots() {
         for (uint8_t i = 0; i < presetCount_; i++) {
-            if (presets_[i].hasSlot) continue;
-            for (uint8_t s = 0; s < kMaxPresets; s++)
-                if (!taken[s]) { presets_[i].slot = s; taken[s] = true; break; }
+            Preset& p = presets_[i];
+            if (p.fileSlot == kNoSlot) continue;
+            if (p.slot == kNoSlot && p.fileSlot < kMaxPresets && !padHolder(p.fileSlot)) p.slot = p.fileSlot;
+            p.fileSlot = kNoSlot;
+            if (!stripFileSlot(p)) setStatusf(Severity::Error, "could not move the pad out of %s", p.name);
+            markDirty();
         }
     }
 
+    /// Pad order, the presets on no pad last, so the saved rows are the first ones.
     void sortBySlot() {
         for (uint8_t i = 1; i < presetCount_; i++) {
             Preset key = presets_[i];
@@ -984,18 +1067,22 @@ private:
         // Skip a name too long to hold, rather than truncating it:
         const size_t stem = len - 5;
         if (stem >= sizeof(Preset::name)) return;
+        char stemName[kMaxNameLen];
+        std::memcpy(stemName, name, stem);
+        stemName[stem] = '\0';
+        if (Preset* known = self->presetNamed(stemName)) { known->seen = true; return; }
         Preset& p = self->presets_[self->presetCount_];
-        p = Preset{};   // the row is reused across scans, and the header fields accumulate
-        std::memcpy(p.name, name, stem);
-        p.name[stem] = '\0';
+        p = Preset{};   // the row is reused across scans
+        std::memcpy(p.name, stemName, stem + 1);
         p.id = ++self->nextId_;
+        p.seen = true;
         self->presetCount_++;
     }
 
     /// Drop any active-role claim held by `name`, called when its file goes away.
     void clearCurrentIfNamed(const char* name) {
         for (uint8_t i = 0; i < kCaptureCount; i++)
-            if (std::strcmp(current_[i], name) == 0) current_[i][0] = '\0';
+            if (std::strcmp(current_[i], name) == 0) { current_[i][0] = '\0'; markDirty(); }
         padsRevision_++;
     }
 
@@ -1004,6 +1091,7 @@ private:
         for (uint8_t i = 0; i < kCaptureCount; i++)
             if (std::strcmp(current_[i], from) == 0)
                 std::snprintf(current_[i], sizeof(current_[i]), "%s", to);
+        markDirty();
         padsRevision_++;
     }
 
@@ -1020,8 +1108,12 @@ private:
         return true;
     }
 
-    /// Read what a preset sets, from the document's top-level keys, and where its pad is.
+    /// Read what a preset sets, from the document's top-level keys, and the pad an older file names.
     void readHeader(Preset& p) {
+        p.roles = 0;
+        p.older = false;
+        p.counts[0] = p.counts[1] = 0;
+        p.fileSlot = kNoSlot;
         char path[128];
         pathFor(p.name, path, sizeof(path));
         char* body = readFile(path);
@@ -1038,10 +1130,8 @@ private:
     /// What one root key says about a preset: the flat format's header, its pad, or a container it sets.
     static void readRootKey(Preset& p, const json::JsonDoc& doc, const json::JsonNode& m) {
         if (std::strcmp(m.key, "captures") == 0) p.older = true;
-        if (std::strcmp(m.key, kSlotKey) == 0 && m.type == json::JsonType::Int) {
-            p.hasSlot = m.intValue >= 0 && m.intValue < kMaxPresets;
-            p.slot = p.hasSlot ? static_cast<uint8_t>(m.intValue) : 0;
-        }
+        if (std::strcmp(m.key, kSlotKey) == 0 && m.type == json::JsonType::Int)
+            p.fileSlot = m.intValue >= 0 && m.intValue < kMaxPresets ? static_cast<uint8_t>(m.intValue) : kMaxPresets;   // out of range: stripped, on no pad
         for (uint8_t r = 0; m.type == json::JsonType::Object && r < kCaptureCount; r++)
             if (std::strcmp(m.key, kCapturable[r]) == 0) {
                 p.roles |= 1u << r;
@@ -1096,38 +1186,39 @@ private:
             if (std::strcmp(presets_[i].name, name) == 0) return &presets_[i];
         return nullptr;
     }
+    Preset* presetNamed(const char* name) {
+        return const_cast<Preset*>(static_cast<const ControlModule*>(this)->presetNamed(name));
+    }
 
-    /// Persist the pad order by stamping each file with its position.
-    bool writeSlot(const Preset& p) {
+    /// Rewrite an older preset file without the pad at its root.
+    bool stripFileSlot(const Preset& p) {
         char path[128];
         pathFor(p.name, path, sizeof(path));
         char* body = readFile(path);
         if (!body) return false;
         JsonSink sink;
-        restampSlot(sink, body, p.slot);
+        withoutSlot(sink, body);
         platform::free(body);
         return sink.size() > 0 && !sink.overflowed() && platform::fsWriteAtomic(path, sink.data(), sink.size());
     }
 
-    /// A preset file's text with its pad set to `slot`, written ahead of the document in place of any earlier one.
-    static void restampSlot(JsonSink& sink, const char* body, uint8_t slot) {
-        const char* rest = std::strchr(body, '{');
-        if (!rest) return;
-        rest = json::skipJsonSpace(rest + 1);
-        // An earlier pad leading the object is dropped, however it is spaced, so repeated reorders never stack pads.
-        char prior[16];
-        const int priorLen = std::snprintf(prior, sizeof(prior), "\"%s\"", kSlotKey);
-        if (std::strncmp(rest, prior, static_cast<size_t>(priorLen)) == 0) {
-            const char* p = json::skipJsonSpace(rest + priorLen);
-            if (*p == ':') {
-                p = json::skipJsonSpace(p + 1);
-                while (*p == '-' || (*p >= '0' && *p <= '9')) p++;
-                p = json::skipJsonSpace(p);
-                rest = *p == ',' ? json::skipJsonSpace(p + 1) : p;
-            }
+    /// A preset file's text without the pad at its root, wherever the member stands: parsed, and written back with every other member.
+    static void withoutSlot(JsonSink& sink, const char* body) {
+        json::JsonDoc doc;
+        if (!json::parse(body, doc)) return;
+        const json::JsonNode* root = doc.rootNode();
+        if (!root || root->type != json::JsonType::Object) return;
+        sink.append("{");
+        bool first = true;
+        for (const json::JsonNode* m = doc.node(root->firstChild); m; m = doc.node(m->next)) {
+            if (std::strcmp(m->key, kSlotKey) == 0) continue;
+            if (!first) sink.append(",");
+            first = false;
+            sink.writeJsonString(m->key);
+            sink.append(":");
+            json::write(sink, doc, m);
         }
-        sink.appendf("{\"%s\":%u%s", kSlotKey, static_cast<unsigned>(slot), *rest == '}' ? "" : ",");
-        sink.append(rest);
+        sink.append("}");
     }
 
     static void pathFor(const char* name, char* out, size_t n) {
@@ -1145,9 +1236,10 @@ private:
             setStatusf(Severity::Warning, "pad %u is taken by %s", static_cast<unsigned>(saveSlot_ + 1), holder->name);
             return;
         }
-        // The file carries the chosen pad; with none chosen, the pad of the preset it overwrites, else the first free one.
+        // The chosen pad; with none chosen, the pad of the preset it overwrites, else the first free one.
         const Preset* same = presetNamed(name_);
-        storePreset(*m, saveSlot_ < kMaxPresets ? saveSlot_ : same ? same->slot : kNoSlot);
+        const uint8_t held = same ? same->slot : kNoSlot;
+        storePreset(*m, saveSlot_ < kMaxPresets ? saveSlot_ : held < kMaxPresets ? held : firstFreePad());
     }
 
     /// The module a save writes, or null with the reason shown.
@@ -1162,12 +1254,17 @@ private:
     /// Write `m` as the preset called name_, on pad `slot` when it names one.
     void storePreset(MoonModule& m, uint8_t slot) {
         JsonSink sink;
-        if (!writePresetFile(sink, m, slot)) return;
+        if (!writePresetFile(sink, m)) return;
         char path[128];
         pathFor(name_, path, sizeof(path));
         const bool ok = platform::fsWriteAtomic(path, sink.data(), sink.size());
         setStatusf(ok ? Severity::Status : Severity::Error, ok ? "saved %s" : "could not save %s", name_);
-        refreshPreset(name_);   // the file carries its slot, so this places it on the clicked pad
+        refreshPreset(name_);
+        Preset* p = presetNamed(name_);
+        if (!ok || !p || slot >= kMaxPresets || p->slot == slot) return;
+        p->slot = slot;
+        markDirty();
+        sortBySlot();
     }
 
     /// The preset on pad `slot`, or null when it is free or no pad is named.
@@ -1177,10 +1274,9 @@ private:
         return nullptr;
     }
 
-    /// A preset file's text: the pad when one is given, then `m` as a document; false, with the reason shown, when it does not fit.
-    bool writePresetFile(JsonSink& sink, MoonModule& m, uint8_t slot) {
+    /// A preset file's text, `m` as a document; false, with the reason shown, when it does not fit.
+    bool writePresetFile(JsonSink& sink, MoonModule& m) {
         sink.append("{");
-        if (slot < kMaxPresets) sink.appendf("\"%s\":%u,", kSlotKey, static_cast<unsigned>(slot));
         writeStateMember(sink, m);
         sink.append("}");
         if (sink.overflowed()) { setStatusf(Severity::Error, "out of memory saving"); return false; }
@@ -1188,8 +1284,8 @@ private:
         return true;
     }
 
-    /// Put the device into a preset's state, by applying its document; a look also goes to this device's groups: @xref{a-device-group}.
-    bool applyPreset(const char* presetName) {
+    /// Put the device into a preset's state, by applying its document; a look also goes to this device's groups: @xref{a-device-group}. A live apply leaves what it changes unmarked for saving.
+    bool applyPreset(const char* presetName, StateSource source = StateSource::Request) {
         auto* sched = Scheduler::instance();
         if (!sched) return false;
         const Preset* p = presetNamed(presetName);
@@ -1199,22 +1295,33 @@ private:
         }
         char path[128];
         pathFor(presetName, path, sizeof(path));
+        // Each part timed, so the status names where an apply spends its time: reading the file, changing the tree, rebuilding it.
+        const uint32_t readAt = platform::micros();
         char* body = readFile(path);
         if (!body) { setStatusf(Severity::Error, "could not read %s", presetName); return false; }
-        const StateDocumentResult r = applyStateDocument(*sched, body);
+        const uint32_t applyAt = platform::micros();
+        const StateDocumentResult r = applyStateDocument(*sched, body, source);
         platform::free(body);
         if (!r.ok) {
             setStatusf(Severity::Error, "%s: %s%s%s", presetName, r.error, r.where[0] ? " at " : "", r.where);
             return false;
         }
+        const uint32_t prepareAt = platform::micros();
         sched->prepareTree();
+        const uint32_t doneAt = platform::micros();
+        const uint32_t partUs[4] = {doneAt - readAt, applyAt - readAt, prepareAt - applyAt, doneAt - prepareAt};
+        char partMs[4][12];   // milliseconds to a tenth, so a computer's sub-millisecond parts read too
+        for (uint8_t i = 0; i < 4; i++)
+            mm::formatTo(partMs[i], sizeof(partMs[i]), "%u.%u", static_cast<unsigned>(partUs[i] / 1000), static_cast<unsigned>(partUs[i] / 100 % 10));
+        setStatusf(Severity::Status, "applied %s in %s ms: read %s, apply %s, prepare %s", presetName, partMs[0], partMs[1], partMs[2], partMs[3]);
         // The preset now holds each role it sets; the others keep whoever held them, so a look and a layout stay active together.
         for (uint8_t i = 0; p && i < kCaptureCount; i++)
             if (p->roles & (1u << i)) std::snprintf(current_[i], sizeof(current_[i]), "%s", presetName);
+        if (source != StateSource::Live) markDirty();   // the active presets are this module's file, so the pads light the same after a reboot
         padsRevision_++;
         if (p && isLookOnly(static_cast<uint8_t>(p - presets_)))   // only a look leaves the board: the rule Home Assistant follows
             for (uint8_t s = 0; s < surfaceCount_; s++) surfaces_[s]->lookApplied(presetName);
-        setSurfaceStatusf("applied %s", presetName);
+        writeStrip("applied %s", presetName);
         return true;
     }
 
@@ -1235,6 +1342,8 @@ private:
         if (!buf) return false;
         const int n = platform::fsRead(src, buf, static_cast<size_t>(size) + 1);
         bool ok = false;
+        const Preset* was = presetNamed(from);
+        const uint8_t pad = was ? was->slot : kNoSlot;   // the pad follows the name
         if (n > 0 && platform::fsWriteAtomic(dst, buf, static_cast<size_t>(n))) {
             // The destination now exists; the rename is only complete once the source is gone.
             if (platform::fsRemove(src)) {
@@ -1247,6 +1356,10 @@ private:
         platform::free(buf);
         refreshPreset(from);
         refreshPreset(to);
+        if (Preset* renamed = presetNamed(to); ok && renamed && pad < kMaxPresets && !padHolder(pad)) {
+            renamed->slot = pad;
+            sortBySlot();
+        }
         return ok;
     }
 
@@ -1257,16 +1370,6 @@ private:
         std::vsnprintf(statusBuf_, sizeof(statusBuf_), fmt, ap);
         va_end(ap);
         setStatus(statusBuf_, sev);
-    }
-
-    /// Report a SURFACE action:
-    void setSurfaceStatusf(const char* fmt, ...) {
-        va_list ap;
-        va_start(ap, fmt);
-        std::vsnprintf(statusBuf_, sizeof(statusBuf_), fmt, ap);
-        va_end(ap);
-        // The STRIP only, not the status row:
-        writeStrip("%s", statusBuf_);
     }
 
     /// Fader names are their position, so a surface binds to "fader1" rather than to a label a user may change.
@@ -1387,6 +1490,8 @@ private:
     bool switches_[kSwitchCount] = {};
     /// Which pad the next save fills, set by the surface popup.
     static constexpr uint8_t kNoSlot = 0xFF;
+    /// Whether the folder was walked, by setup or by a boot restoring the pads first.
+    bool scanned_ = false;
     /// The pad the next save lands on.
     /// @guide Unset, a save takes the pad its preset already holds, else the first free pad.
     uint8_t saveSlot_ = kNoSlot;

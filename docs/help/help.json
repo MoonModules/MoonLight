@@ -50,7 +50,8 @@
    "tags": "💫",
    "dim": 0,
    "doc": "light/supporting.md#layouts",
-   "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/layouts/Layouts.h"
+   "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/layouts/Layouts.h",
+   "tests": "https://moonmodules.org/MoonLight/reference/tests.html#layouts"
   },
   "Effects": {
    "line": "The container holding every rendering layer, which `Drivers` composites into one output.",
@@ -59,7 +60,8 @@
    "role": "generic",
    "dim": 0,
    "doc": "light/supporting.md#effects",
-   "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/layers/Effects.h"
+   "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/layers/Effects.h",
+   "tests": "https://moonmodules.org/MoonLight/reference/tests.html#effects"
   },
   "Layer": {
    "line": "One rendering layer: a buffer, a mapping onto physical lights, and the effects that fill it.",
@@ -99,7 +101,8 @@
    "role": "layer",
    "dim": 0,
    "doc": "light/supporting.md#layer",
-   "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/layers/Layer.h"
+   "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/layers/Layer.h",
+   "tests": "https://moonmodules.org/MoonLight/reference/tests.html#layer"
   },
   "Drivers": {
    "line": "The container of driver modules, owning the shared buffer and the per-light output correction every driver applies before sending.",
@@ -179,7 +182,8 @@
    "role": "generic",
    "dim": 0,
    "doc": "light/supporting.md#drivers",
-   "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/drivers/Drivers.h"
+   "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/drivers/Drivers.h",
+   "tests": "https://moonmodules.org/MoonLight/reference/tests.html#drivers"
   },
   "FixtureProfilesModule": {
    "line": "The named channel wirings drivers reference: which channel carries Red, Green, Blue, White, or a fixture role such as Pan and Tilt.",
@@ -364,7 +368,8 @@
    "tags": "💫",
    "dim": 2,
    "doc": "light/layouts.md#carlights",
-   "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/layouts/CarLightsLayout.h"
+   "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/layouts/CarLightsLayout.h",
+   "tests": "https://moonmodules.org/MoonLight/reference/tests.html#carlightslayout"
   },
   "CubeLayout": {
    "line": "A solid 3D cube of lights, wired through the volume in the axis order you choose.",
@@ -574,7 +579,8 @@
    "tags": "💫",
    "dim": 2,
    "doc": "light/layouts.md#panels",
-   "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/layouts/PanelsLayout.h"
+   "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/layouts/PanelsLayout.h",
+   "tests": "https://moonmodules.org/MoonLight/reference/tests.html#panelslayout"
   },
   "TorontoBarGourdsLayout": {
    "line": "A bar's installation of 24 decorative gourds, each lit at one of three granularities: one light per gourd, per side, or per LED.",
@@ -782,7 +788,8 @@
    "tags": "💫",
    "dim": 2,
    "doc": "light/layouts.md#panel",
-   "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/layouts/PanelLayout.h"
+   "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/layouts/PanelLayout.h",
+   "tests": "https://moonmodules.org/MoonLight/reference/tests.html#panellayout"
   },
   "RingLayout": {
    "line": "A ring of lights evenly spaced around a circle, or an arc of one.",
@@ -831,7 +838,8 @@
    "tags": "💫",
    "dim": 2,
    "doc": "light/layouts.md#ring",
-   "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/layouts/RingLayout.h"
+   "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/layouts/RingLayout.h",
+   "tests": "https://moonmodules.org/MoonLight/reference/tests.html#ringlayout"
   },
   "Rings241Layout": {
    "line": "The classic 241-light disc: nine concentric rings of 1, 8, 12, 16, 24, 32, 40, 48 and 60 lights sharing a center.",
@@ -1052,7 +1060,8 @@
    "tags": "💫",
    "dim": 2,
    "doc": "light/layouts.md#tubes",
-   "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/layouts/TubesLayout.h"
+   "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/layouts/TubesLayout.h",
+   "tests": "https://moonmodules.org/MoonLight/reference/tests.html#tubeslayout"
   },
   "WheelLayout": {
    "line": "A bicycle wheel: spokes radiating from a center hub, each a straight row of lights.",
@@ -1157,7 +1166,8 @@
    "tags": "💫🎶🖌️🎡",
    "dim": 3,
    "doc": "light/effects.md#radialspectrum",
-   "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/effects/RadialSpectrumEffect.h"
+   "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/effects/RadialSpectrumEffect.h",
+   "tests": "https://moonmodules.org/MoonLight/reference/tests.html#radialspectrumeffect"
   },
   "VuMetersEffect": {
    "line": "Sixteen needles, one per band, each with real mass.",
@@ -1182,7 +1192,8 @@
    "tags": "💫🎶🖌️",
    "dim": 3,
    "doc": "light/effects.md#vumeters",
-   "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/effects/VuMetersEffect.h"
+   "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/effects/VuMetersEffect.h",
+   "tests": "https://moonmodules.org/MoonLight/reference/tests.html#vumeterseffect"
   },
   "BeatRipplesEffect": {
    "line": "Every beat is a stone dropped in water.",
@@ -2007,7 +2018,8 @@
    "tags": "💫🦅",
    "dim": 2,
    "doc": "light/effects.md#lavalamp",
-   "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/effects/LavaLampEffect.h"
+   "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/effects/LavaLampEffect.h",
+   "tests": "https://moonmodules.org/MoonLight/reference/tests.html#lavalampeffect"
   },
   "LinesEffect": {
    "line": "Axis-aligned planes sweep in sync, where red, green and blue name the x, y and z axis.",
@@ -2034,7 +2046,8 @@
    "tags": "💫🧩",
    "dim": 3,
    "doc": "light/effects.md#lines",
-   "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/effects/LinesEffect.h"
+   "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/effects/LinesEffect.h",
+   "tests": "https://moonmodules.org/MoonLight/reference/tests.html#lineseffect"
   },
   "LissajousEffect": {
    "line": "A Lissajous curve traced across the grid, palette-colored along its length, with a fading trail.",
@@ -2099,7 +2112,8 @@
    "tags": "📝",
    "dim": 0,
    "doc": "light/effects.md#moonlive",
-   "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/moonlive/MoonLiveEffect.h"
+   "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/moonlive/MoonLiveEffect.h",
+   "tests": "https://moonmodules.org/MoonLight/reference/tests.html#moonliveeffect"
   },
   "NetworkReceiveEffect": {
    "line": "Receives lights over UDP into the layer, from Resolume, Madrix, xLights and LedFx.",
@@ -2379,7 +2393,8 @@
    "tags": "💫🎶",
    "dim": 3,
    "doc": "light/effects.md#pulse",
-   "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/effects/PulseEffect.h"
+   "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/effects/PulseEffect.h",
+   "tests": "https://moonmodules.org/MoonLight/reference/tests.html#pulseeffect"
   },
   "PlanesEffect": {
    "line": "A thin plane of light sweeping through the picture along an axis, or spinning around it.",
@@ -2501,7 +2516,8 @@
    "tags": "💫🦅🖌️🎡",
    "dim": 2,
    "doc": "light/effects.md#rings",
-   "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/effects/RingsEffect.h"
+   "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/effects/RingsEffect.h",
+   "tests": "https://moonmodules.org/MoonLight/reference/tests.html#ringseffect"
   },
   "RipplesEffect": {
    "line": "Distance from the center sets a per-column wave phase, so the lit surface ripples like water.",
@@ -2520,7 +2536,8 @@
    "tags": "💫🦅🧩",
    "dim": 3,
    "doc": "light/effects.md#ripples",
-   "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/effects/RipplesEffect.h"
+   "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/effects/RipplesEffect.h",
+   "tests": "https://moonmodules.org/MoonLight/reference/tests.html#rippleseffect"
   },
   "RubiksCubeEffect": {
    "line": "A 3D Rubik's Cube projected onto the volume: it scrambles, then plays its solution back one turn at a time, the six faces in their standard colors.",
@@ -2739,7 +2756,8 @@
    "tags": "💫🖌️🌫️🎡",
    "dim": 3,
    "doc": "light/effects.md#polarnoise",
-   "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/effects/PolarNoiseEffect.h"
+   "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/effects/PolarNoiseEffect.h",
+   "tests": "https://moonmodules.org/MoonLight/reference/tests.html#polarnoiseeffect"
   },
   "WaterRippleEffect": {
    "line": "A propagating wave simulation: drops land, their rings spread outward, reflect off the edges and interfere where they cross.",
@@ -2773,7 +2791,8 @@
    "tags": "💫🧬",
    "dim": 2,
    "doc": "light/effects.md#waterripple",
-   "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/effects/WaterRippleEffect.h"
+   "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/effects/WaterRippleEffect.h",
+   "tests": "https://moonmodules.org/MoonLight/reference/tests.html#waterrippleeffect"
   },
   "WaterfallEffect": {
    "line": "A spectrogram scrolling down the grid: each band a column, the newest moment on top, its color and brightness from the band's magnitude.",
@@ -2839,7 +2858,7 @@
    "dim": 3,
    "doc": "light/effects.md#fluid",
    "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/effects/FluidEffect.h",
-   "tests": "https://moonmodules.org/MoonLight/reference/tests.html#fluid"
+   "tests": "https://moonmodules.org/MoonLight/reference/tests.html#fluideffect"
   },
   "NebulaEffect": {
    "line": "A noise field decides where light is born, a curl flow decides where it goes, and the cloud keeps folding into itself.",
@@ -2885,7 +2904,8 @@
    "tags": "💫🖌️💨🌫️",
    "dim": 3,
    "doc": "light/effects.md#nebula",
-   "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/effects/NebulaEffect.h"
+   "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/effects/NebulaEffect.h",
+   "tests": "https://moonmodules.org/MoonLight/reference/tests.html#nebulaeffect"
   },
   "TrailsEffect": {
    "line": "Dots thrown into a moving medium, leaving tails the flow carries and bends.",
@@ -3041,7 +3061,8 @@
    "tags": "💫🖌️🌫️🎡",
    "dim": 3,
    "doc": "light/effects.md#tunnel",
-   "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/effects/TunnelEffect.h"
+   "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/effects/TunnelEffect.h",
+   "tests": "https://moonmodules.org/MoonLight/reference/tests.html#tunneleffect"
   },
   "EchoEffect": {
    "line": "The previous frame fed back through a zoom and rotation, dimmed, with a bright source drawn on top.",
@@ -3157,7 +3178,8 @@
    "tags": "💫✨",
    "dim": 2,
    "doc": "light/effects.md#fireworks",
-   "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/effects/FireworksEffect.h"
+   "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/effects/FireworksEffect.h",
+   "tests": "https://moonmodules.org/MoonLight/reference/tests.html#fireworkseffect"
   },
   "FishTankEffect": {
    "line": "An aquarium on a light wall: fish of three shapes swim across a dark tank, each in its own color from the active palette, tails beating.",
@@ -3215,7 +3237,8 @@
    "tags": "💫🎶✨👾",
    "dim": 2,
    "doc": "light/effects.md#moonman",
-   "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/effects/MoonManEffect.h"
+   "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/effects/MoonManEffect.h",
+   "tests": "https://moonmodules.org/MoonLight/reference/tests.html#moonmaneffect"
   },
   "FixedPointEffect": {
    "line": "Shapes placed between pixels rather than on them.",
@@ -3395,7 +3418,8 @@
    "tags": "💫🎶✨👾",
    "dim": 2,
    "doc": "light/effects.md#spritefountain",
-   "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/effects/SpriteFountainEffect.h"
+   "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/effects/SpriteFountainEffect.h",
+   "tests": "https://moonmodules.org/MoonLight/reference/tests.html#spritefountaineffect"
   },
   "PongEffect": {
    "line": "Two paddles rally a ball, the attract mode of the 1972 original where both players are the machine.",
@@ -3533,7 +3557,8 @@
    "tags": "💫🧩🖌️",
    "dim": 2,
    "doc": "light/effects.md#truchet",
-   "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/effects/TruchetEffect.h"
+   "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/effects/TruchetEffect.h",
+   "tests": "https://moonmodules.org/MoonLight/reference/tests.html#trucheteffect"
   },
   "VectorBallsEffect": {
    "line": "A rotating 3D object drawn as shaded spheres, the demoscene classic that named the technique.",
@@ -3595,7 +3620,8 @@
    "tags": "💫🧩🖌️",
    "dim": 2,
    "doc": "light/effects.md#raymarch",
-   "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/effects/RaymarchEffect.h"
+   "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/effects/RaymarchEffect.h",
+   "tests": "https://moonmodules.org/MoonLight/reference/tests.html#raymarcheffect"
   },
   "SphereMoveEffect": {
    "line": "A hollow spherical shell that bounces through the 3D volume, its surface colored from the palette, leaving no trail.",
@@ -3633,7 +3659,8 @@
    "tags": "💫🦅🖌️🎡",
    "dim": 2,
    "doc": "light/effects.md#spiral",
-   "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/effects/SpiralEffect.h"
+   "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/effects/SpiralEffect.h",
+   "tests": "https://moonmodules.org/MoonLight/reference/tests.html#spiraleffect"
   },
   "StarFieldEffect": {
    "line": "A perspective starfield: stars approach the viewer from a vanishing point, brightening as they near, then respawn at depth.",
@@ -4229,7 +4256,8 @@
    "role": "driver",
    "dim": 0,
    "doc": "light/drivers.md#networksend",
-   "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/drivers/NetworkSendDriver.h"
+   "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/drivers/NetworkSendDriver.h",
+   "tests": "https://moonmodules.org/MoonLight/reference/tests.html#networksenddriver"
   },
   "PreviewDriver": {
    "line": "Streams a true-shape 3D preview of the layer to the web UI.",
@@ -4451,15 +4479,15 @@
    "guide": [
     {
      "title": "Connect the monitor",
-     "text": "A monitor plugged in or woken later is picked up within a second. Set its input to HDMI, not automatic, which some monitors leave for another input. Noise after a cold start: reset the board."
+     "text": "A monitor plugged in or woken is picked up within a second. Set its input to HDMI, not automatic. Noise after a cold start: reset the board."
     },
     {
-     "title": "Who scales",
-     "text": "On Linux the display controller scales the layer, and the log names which path runs."
+     "title": "Giving the screen back",
+     "text": "Esc on a covered screen switches the driver off; click a second screen first, so it has the keyboard."
     },
     {
      "title": "Status line",
-     "text": "| It says | It means |\n|---|---|\n| `no HDMI output on this board` | No bus for the bridge, or no HDMI port it may open |\n| `output did not come up, retrying` | No bridge answers, or a desktop holds it |\n| `no monitor connected` | Plug one in, or set `ownScreen` |\n| `<w>x<h> on <mode>` | Live; orange when the display lacks that size |"
+     "text": "| It says | It means |\n|---|---|\n| `no HDMI output on this board` | No bridge bus, or no HDMI port it may open |\n| `output did not come up, retrying` | No bridge answers, or a desktop holds it |\n| `no monitor connected` | Plug one in, pick another `screen`, or set `ownScreen` |\n| `<w>x<h> on <mode>` | Live; orange when the display lacks that size |"
     }
    ],
    "image": "https://moonmodules.org/MoonLight/assets/light/drivers/HdmiDriver.png",
@@ -4500,7 +4528,11 @@
      "line": "Frame-rate ceiling; the screen refreshes on its own."
     },
     "ownScreen": {
-     "line": "Cover the computer's only screen; Esc gives it back."
+     "line": "Cover the computer's only screen; Esc on it switches the driver off."
+    },
+    "screen": {
+     "line": "The display to show on, by its system name; auto takes one beside the host's own.",
+     "more": "A named display is covered even when it is the host's own; the output waits while it is unplugged."
     },
     "monitor": {
      "line": "What the monitor says of itself in its EDID: name, preferred size, a mode it lacks.",
@@ -4513,7 +4545,7 @@
     },
     "bridge": {
      "line": "The bridge's synthesizer word against the one programmed, and the sync it measures.",
-     "more": "**DDS**, the bridge's clock read back, sits near the programmed value on a clean picture (5455 against 5555 at 1280x720) and further off in noise (571e). **Sync**'s second number is lines per frame: 741 at 1280x720."
+     "more": "**DDS** sits near the programmed value on a clean picture, further off in noise. **Sync**'s second number is lines per frame, 741 at 1280x720."
     }
    },
    "role": "driver",
@@ -4752,7 +4784,8 @@
    "role": "driver",
    "dim": 0,
    "doc": "light/drivers.md#hub75",
-   "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/drivers/Hub75Driver.h"
+   "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/drivers/Hub75Driver.h",
+   "tests": "https://moonmodules.org/MoonLight/reference/tests.html#hub75driver"
   },
   "RmtLedDriver": {
    "line": "Addressable WS2812B-class LEDs on a handful of strands, clocked by the chip's RMT peripheral.",
@@ -4824,7 +4857,8 @@
    "role": "driver",
    "dim": 0,
    "doc": "light/drivers.md#rmtled",
-   "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/drivers/RmtLedDriver.h"
+   "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/drivers/RmtLedDriver.h",
+   "tests": "https://moonmodules.org/MoonLight/reference/tests.html#rmtleddriver"
   },
   "PwmLightDriver": {
    "line": "Lights whose channels are each a pin, pulsed by the chip's PWM: a bulb, an analog RGB, RGBW or RGBCCT strip, a QuinLED An-Penta controller, on any ESP32's LEDC.",
@@ -5001,7 +5035,8 @@
    "role": "driver",
    "dim": 0,
    "doc": "light/drivers.md#parallelled",
-   "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/drivers/ParallelLedDriver.h"
+   "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/drivers/ParallelLedDriver.h",
+   "tests": "https://moonmodules.org/MoonLight/reference/tests.html#parallelleddriver"
   },
   "HttpServerModule": {
    "line": "The embedded HTTP server and WebSocket: it serves the web UI and the REST API behind it.",
@@ -5017,7 +5052,8 @@
    "role": "generic",
    "dim": 0,
    "doc": "core/system.md#httpserver",
-   "source": "https://github.com/MoonModules/MoonLight/blob/main/src/core/system/HttpServerModule.h"
+   "source": "https://github.com/MoonModules/MoonLight/blob/main/src/core/system/HttpServerModule.h",
+   "tests": "https://moonmodules.org/MoonLight/reference/tests.html#httpservermodule"
   },
   "SystemModule": {
    "line": "The device's identity and vitals: its name, how long it has run, and the memory and tick it renders at.",
@@ -5158,15 +5194,18 @@
     },
     "presets": {
      "line": "Click a pad to apply it, right-click or hold to edit it, drag to move it.",
-     "more": "Kinds: Effects (violet), the look, any board; Layouts (blue), geometry; Drivers (green), pins; Services (amber). Right-click an empty pad to save; a card's `{}` saves one module; a palette alone is a file in `/.config/presets/`.",
+     "more": "Kinds: Effects (violet), any board; Layouts (blue), geometry; Drivers (green), pins; Services (amber); Playlist (pink). Right-click an empty pad to save; a card's `{}` saves one module; a palette alone is a file in `/.config/presets/`.",
      "fields": {
       "name": {
        "line": "The preset's name, shown on its pad."
       },
       "captures": {
-       "line": "Which containers the preset sets: Layouts, Effects, Drivers or Services."
+       "line": "Which containers the preset sets: Layouts, Effects, Drivers, Services or Playlist."
       }
      }
+    },
+    "current": {
+     "line": "Which preset currently holds each capturable role, index-aligned with kCapturable."
     },
     "name": {
      "line": "The name the next save gives its preset.",
@@ -5190,6 +5229,70 @@
    "source": "https://github.com/MoonModules/MoonLight/blob/main/src/core/system/ControlModule.h",
    "tests": "https://moonmodules.org/MoonLight/reference/tests.html#controlmodule"
   },
+  "PlaylistModule": {
+   "line": "Presets on a timeline: a list of items, each an effects preset played for its duration, in order or shuffled, once or repeating.",
+   "summary": "The cue list of a lighting console (QLC+'s Chaser), with WLED's playlist as the device-side precedent: it knows preset names and time, and the light domain stays its own.",
+   "guide": [
+    {
+     "title": "Playing",
+     "text": "Add items, each an effects preset and how many seconds it plays. `playing` starts and pauses, `next` and `previous` step, `stop` goes back to the first item. Applying a playlist preset loads it here and starts it."
+    },
+    {
+     "title": "Shuffle and repeat",
+     "text": "Shuffle plays every item once per pass, in a fresh order each pass. Repeat `off` stops after the last item, `one` keeps the item playing, `all` starts the next pass."
+    },
+    {
+     "title": "Saving a playlist",
+     "text": "The card's `{}` saves the playlist as a preset, which a pad starts. Play state stays on the device and out of the preset."
+    }
+   ],
+   "image": "https://moonmodules.org/MoonLight/assets/core/PlaylistModule.png",
+   "controls": {
+    "items": {
+     "line": "The presets in play order, each with how long it plays.",
+     "fields": {
+      "preset": {
+       "line": "The effects preset this item applies."
+      },
+      "duration": {
+       "line": "How many seconds the item plays."
+      }
+     }
+    },
+    "shuffle": {
+     "line": "Plays every item once per pass, in a fresh order each pass."
+    },
+    "repeat": {
+     "line": "After an item: stop at the end (off), play it again (one), or start the next pass (all)."
+    },
+    "playing": {
+     "line": "Starts and pauses the playlist."
+    },
+    "stop": {
+     "line": "Back to the first item, the lights left as they are."
+    },
+    "previous": {
+     "line": "The item before this one."
+    },
+    "next": {
+     "line": "The item after this one."
+    },
+    "nowPlaying": {
+     "line": "The item playing and the time it has left, or why the player is idle."
+    },
+    "startItem": {
+     "line": "The item playback started from, so a reboot resumes it: @xref{resuming-after-a-reboot}."
+    },
+    "startedAt": {
+     "line": "wall-clock seconds, 0 when unknown"
+    }
+   },
+   "role": "generic",
+   "dim": 0,
+   "doc": "core/system.md#playlist",
+   "source": "https://github.com/MoonModules/MoonLight/blob/main/src/core/system/PlaylistModule.h",
+   "tests": "https://moonmodules.org/MoonLight/reference/tests.html#playlistmodule"
+  },
   "Services": {
    "line": "The container for the user-added Service modules, the capability bridges a device provides or consumes.",
    "summary": "A service is added and removed at runtime, the core twin of the light domain's Effects and Drivers. Fixed device infrastructure, such as identity and network, lives under System.",
@@ -5201,12 +5304,12 @@
   },
   "AudioService": {
    "line": "The audio source the audio-reactive effects read: a level, sixteen bands, the 31 third octaves and the peak.",
-   "summary": "Local analyzes a microphone, line-in or capture device here. Receive network follows a peer's audio, MoonLight's or WLED's, and Simulate synthesizes a song for demos. A local source can send its analysis on to other devices.",
+   "summary": "Local analyzes a microphone, line-in or capture device here. Receive network follows a MoonLight or WLED peer, and Simulate synthesizes a song for demos. Local can send its analysis to other devices.",
    "attribution": "[softhack007](https://moonmodules.org/MoonLight/reference/attributions.html#frank), [troyhacks](https://moonmodules.org/MoonLight/reference/attributions.html#troyhacks), [NetMindz](https://moonmodules.org/MoonLight/reference/attributions.html#netmindz), [wladi](https://moonmodules.org/MoonLight/reference/attributions.html#wladi)",
    "guide": [
     {
-     "title": "Choosing a source",
-     "text": "Simulate needs nothing. Receive network needs a MoonLight or WLED sender. Local idles on an ESP32 until real GPIOs are entered, and captures the picked device at once on a host."
+     "title": "A local source",
+     "text": "Local idles on an ESP32 until its GPIOs are entered; a host captures the picked device at once."
     },
     {
      "title": "Wiring and capture",
@@ -5226,7 +5329,11 @@
     },
     "micMode": {
      "line": "Which kind of microphone is wired, I2S or two-wire PDM.",
-     "more": "PDM uses `wsPin` as its clock and `sdPin` as its data, as the QuinLED Dig-Next-2's onboard mic does."
+     "more": "PDM: `wsPin` is the clock and `sdPin` the data, as on the QuinLED Dig-Next-2's onboard mic."
+    },
+    "micChannel": {
+     "line": "Which slot the microphone fills, as its L/R or SEL pin is wired.",
+     "more": "Left with the L/R (SEL) pin to ground, Right with it to 3.3 V; a silent mic is on the other one."
     },
     "sckPin": {
      "line": "The bit clock GPIO, unset until entered."
@@ -5300,8 +5407,11 @@
      "line": "The UDP port both directions use, matching on both ends.",
      "more": "WLED listens on 11988, so another port is not WLED-compatible."
     },
-    "level RMS": {
-     "line": "The level of the audio driving the effects, from any source."
+    "dynamics": {
+     "line": "The level, the room's floor and the window's top in dBFS, and the gate `squelch` tunes."
+    },
+    "beat": {
+     "line": "The beat the effects follow: its tempo, bar, source and confidence."
     },
     "onsets": {
      "line": "The drum hits heard per second, and the spectral flux."
@@ -5309,11 +5419,8 @@
     "peakFrequency": {
      "line": "The dominant frequency of the audio driving the effects."
     },
-    "cpu": {
-     "line": "The share of one core the bands took last second, and the input's real rate."
-    },
-    "dynamics": {
-     "line": "The level, the room's floor, the window's top in dBFS, and the gate."
+    "ranges": {
+     "line": "The bass, mids and treble on the bands' scale, as the effects read them."
     },
     "notes": {
      "line": "The three strongest pitch classes and the harmony's changes per second."
@@ -5321,11 +5428,8 @@
     "key": {
      "line": "The key over the last 15 s, and how far the notes are tuned from A440."
     },
-    "ranges": {
-     "line": "The bass, mids and treble on the bands' scale, as the effects read them."
-    },
-    "beat": {
-     "line": "The beat the effects follow: its tempo, bar, source and confidence."
+    "cpu": {
+     "line": "The share of one core the bands took last second, and the input's real rate."
     }
    },
    "role": "service",
@@ -6159,7 +6263,8 @@
    "role": "generic",
    "dim": 0,
    "doc": "core/devices.md#discovery",
-   "source": "https://github.com/MoonModules/MoonLight/blob/main/src/core/system/DevicesModule.h"
+   "source": "https://github.com/MoonModules/MoonLight/blob/main/src/core/system/DevicesModule.h",
+   "tests": "https://moonmodules.org/MoonLight/reference/tests.html#devicesmodule"
   },
   "DeviceGroup": {
    "line": "Devices that act as one, picked from Discovery and kept by their MAC, so a rename or a new address keeps the group.",
@@ -6321,7 +6426,8 @@
    "role": "generic",
    "dim": 0,
    "doc": "core/system.md#ethernet",
-   "source": "https://github.com/MoonModules/MoonLight/blob/main/src/core/system/EthernetModule.h"
+   "source": "https://github.com/MoonModules/MoonLight/blob/main/src/core/system/EthernetModule.h",
+   "tests": "https://moonmodules.org/MoonLight/reference/tests.html#ethernetmodule"
   },
   "WiFiModule": {
    "line": "The WiFi station: the networks the device knows, in the order it prefers them, and the radio's settings.",
@@ -6479,7 +6585,8 @@
    "role": "generic",
    "dim": 0,
    "doc": "core/system.md#filesystem",
-   "source": "https://github.com/MoonModules/MoonLight/blob/main/src/core/system/FilesystemModule.h"
+   "source": "https://github.com/MoonModules/MoonLight/blob/main/src/core/system/FilesystemModule.h",
+   "tests": "https://moonmodules.org/MoonLight/reference/tests.html#filesystemmodule"
   }
  },
  "catalogs": {

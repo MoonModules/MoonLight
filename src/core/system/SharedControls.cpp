@@ -73,14 +73,14 @@ bool lookMember(const json::JsonDoc& doc, const json::JsonNode& n) {
     return std::strcmp(n.key, ControlModule::kCapturable[ControlModule::kDriversRole]) != 0 || scalarsOnly(doc, n);   // a driver of the card brings its pins
 }
 
-/// Whether a received look's document sets only what an effects preset does, the trust boundary's rule for every member it names, beside the file's own `$` keys.
+/// Whether a received look's document sets only what an effects preset does, the trust boundary's rule for every member it names.
 bool effectsOnly(const char* text) {
     json::JsonDoc doc;
     if (!json::parse(text, doc)) return false;
     const json::JsonNode* root = doc.rootNode();
     if (!root || root->type != json::JsonType::Object) return false;
     for (const json::JsonNode* n = doc.node(root->firstChild); n; n = doc.node(n->next))
-        if (!(n->key && n->key[0] == '$') && !lookMember(doc, *n)) return false;
+        if (!lookMember(doc, *n)) return false;
     return true;
 }
 

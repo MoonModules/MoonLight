@@ -94,6 +94,14 @@ struct Tree {
     ~Tree() { s.release(); }
     mm::StateDocumentResult apply(const char* json) { return mm::applyStateDocument(s, json); }
     mm::MoonModule* find(const char* name) { return s.firstByName(name); }
+    /// A module the firmware wires, added in code as createTopLevel does, since a document adds none.
+    mm::MoonModule* wireFixed(const char* name) {
+        auto* f = new SdFixed();
+        f->setName(name);
+        effects->addChild(f);
+        f->markWiredByCode();
+        return f;
+    }
     std::string children(mm::MoonModule* m) {
         std::string out;
         for (uint8_t i = 0; i < m->childCount(); i++) out += std::string(i ? "," : "") + m->child(i)->name();
@@ -227,7 +235,8 @@ TEST_CASE("a state document keeps the tree's rules: roles, unique names, name le
 // A clash found halfway would leave a replaced container half rebuilt, so every rule the apply pass enforces is checked before anything changes.
 TEST_CASE("a state document that breaks a tree rule anywhere changes nothing") {
     Tree t;
-    REQUIRE(t.apply(R"({"Effects": {"Old": {"type": "SdFixed", "Knob": {"type": "SdKnob"}}}})").ok);
+    t.wireFixed("Old");
+    REQUIRE(t.apply(R"({"Effects": {"Old": {"Knob": {"type": "SdKnob"}}}})").ok);
 
     auto r = t.apply(R"({"Effects": {"$patch": "replace", "A": {"type": "SdBox", "Area": {"type": "SdKnob"}}, "B": {"type": "SdBox", "Area": {"type": "SdKnob"}}}})");
     CHECK(std::string(r.error) == "that name is used twice in the document");
@@ -245,6 +254,16 @@ TEST_CASE("a state document that breaks a tree rule anywhere changes nothing") {
     r = t.apply(R"({"Effects": {"Old": {"type": "SdKnob"}}})");
     CHECK(std::string(r.error) == "this module cannot be replaced");
     CHECK(t.children(t.find("Old")) == "Knob");
+}
+
+// A module the user may not remove is one the firmware wires once: an add from the picker or a document is refused, and a stored second one is skipped at boot.
+TEST_CASE("a document adds no module of a type the firmware wires once") {
+    Tree t;
+    t.wireFixed("Fixed");
+    auto r = t.apply(R"({"Effects": {"Fixed2": {"type": "SdFixed"}}})");
+    CHECK_FALSE(r.ok);
+    CHECK(std::string(r.error) == "the firmware wires this module once");
+    CHECK(t.children(t.effects) == "Fixed");
 }
 
 TEST_CASE("a name the same document frees, by removal or a re-typed parent, can be created elsewhere") {
@@ -360,11 +379,11 @@ TEST_CASE("a document that fails leaves no write waiting for the rebuild") {
     CHECK(static_cast<SdScript*>(t.find("Script"))->late == 1);
 }
 
-TEST_CASE("a root $ key is the file's own, so a preset file applies as it is") {
+TEST_CASE("every root key names a top-level module, so a document carrying a $ key at its root is refused, naming it") {
     Tree t;
     auto r = t.apply(R"({"$slot": 3, "Effects": {"Knob": {"type": "SdKnob", "value": 9}}})");
-    REQUIRE(r.ok);
-    CHECK(valueOf(t.find("Knob")) == 9);
+    CHECK_FALSE(r.ok);
+    CHECK(std::string(r.where).find("$slot") != std::string::npos);
 }
 
 TEST_CASE("the answer to a document names the failure, escaped, and what waits for the rebuild") {
@@ -657,7 +676,7 @@ TEST_CASE("a rename is refused for a taken name, a name too long, a top-level mo
     CHECK(std::string(r.error) == "a top-level module keeps its name");
     CHECK(t.find("Effects") == t.effects);
 
-    REQUIRE(t.apply(R"({"Effects": {"Fixed": {"type": "SdFixed"}}})").ok);
+    t.wireFixed("Fixed");
     r = t.apply(R"({"Effects": {"Fixed": {"$name": "Moved"}}})");
     CHECK(std::string(r.error) == "this module keeps its name");
     CHECK(t.find("Fixed") != nullptr);

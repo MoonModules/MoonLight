@@ -16,7 +16,9 @@
 ///
 /// The output is a display beside the one the host runs on, as a sending card or a projector is: a borderless window covers it, its mode changed and the display kept awake for as long as the output runs, both given back when it stops.
 ///
-/// With one display only there is no monitor to show on, unless the output was opened with `ownScreen`: the window then covers the host's own display, and the desktop is back when the output stops or Esc is pressed on it, which the driver answers by switching `ownScreen` off. A second display, plugged in, takes the output from it.
+/// With one display only there is no monitor to show on, unless the output was opened with `ownScreen`: the window then covers the host's own display. A second display, plugged in, takes the output from it.
+///
+/// Esc on a covered display gives it back, which the driver answers by switching itself off: on the host's own display a hot key catches it, since the keyboard stays with what had it; on a second display a click on the window first gives it the keyboard.
 ///
 /// The EDID comes from where each system keeps it: Windows in the monitor device's registry key, macOS in the I/O registry on the display's port. A built-in panel has none.
 ///
@@ -66,6 +68,10 @@ constexpr HdmiMode kStandInOwnMode = {1920, 1080, 60};   // what the stand-in's 
 bool hdmiStandIn_ = false;   // set by the first test hook: @xref{the-tests-run-on-the-stand-in|the tests}
 int hdmiOpenMode_ = -1;
 bool hdmiOwnScreen_ = false;
+char hdmiScreen_[screen::kNameLen] = {};   // the display the stand-in was opened on, "" for any
+screen::Display hdmiTestScreens_[4] = {};  // the displays a test connects
+size_t hdmiTestScreenCount_ = 0;
+uint32_t hdmiTestScreensRev_ = 0;
 bool hdmiDismissed_ = false;
 HdmiLink hdmiLink_ = HdmiLink::NoMonitor;
 edid::Monitor hdmiMonitor_;
@@ -84,6 +90,9 @@ const uint8_t* hdmiFrame_ = nullptr;
 struct Output {
     uint8_t modeIndex = 0;   // the driver's choice in kHdmiModes
     bool ownScreen = false;  // whether the host's own display may be covered
+    char screen[screen::kNameLen] = {};   // the display the driver names, "" to let pick choose
+    std::atomic<uint32_t> screensRev{0};  // a hash of the connected displays' names, moved by a plug or an unplug
+    screen::Display listed[16] = {};      // the output thread's listing for that hash, a member so its stack does not hold it
     std::thread thread;
     std::atomic<bool> run{false};
     std::atomic<uint8_t> link{static_cast<uint8_t>(HdmiLink::NoMonitor)};
@@ -118,9 +127,19 @@ void releaseDisplay() {
     o.active.store(0, std::memory_order_relaxed);
 }
 
+// A hash of the connected displays' names, FNV-1a, so the driver hears a plug or an unplug and lists them again.
+uint32_t screensHash() {
+    const size_t n = screen::list(o.listed, sizeof(o.listed) / sizeof(o.listed[0]));
+    uint32_t hash = 2166136261u;
+    for (size_t i = 0; i < n; i++)
+        for (const char* c = o.listed[i].name; ; c++) { hash = (hash ^ static_cast<uint8_t>(*c)) * 16777619u; if (!*c) break; }
+    return hash;
+}
+
 // Once a second: follow the display coming, going or changing.
 void pollDisplay() {
-    const uint32_t id = screen::find(o.up ? o.display : 0, o.ownScreen);
+    o.screensRev.store(screensHash(), std::memory_order_relaxed);
+    const uint32_t id = screen::find(o.up ? o.display : 0, o.ownScreen, o.screen);
     if (!id) {
         releaseDisplay();
         publishMonitor(edid::Monitor{}, false);
@@ -218,13 +237,14 @@ void outputClose() {
     o.link.store(static_cast<uint8_t>(HdmiLink::NoMonitor));
 }
 
-bool outputOpen(uint8_t index, bool ownScreen) {
+bool outputOpen(uint8_t index, bool ownScreen, const char* wanted) {
     outputClose();
     if (!screen::open()) return false;
     static bool atExitRegistered = false;   // a reboot exits with the thread running, which would otherwise end the process in std::terminate
     if (!atExitRegistered) atExitRegistered = std::atexit(outputClose) == 0;
     o.modeIndex = index;
     o.ownScreen = ownScreen;
+    std::snprintf(o.screen, sizeof(o.screen), "%s", wanted ? wanted : "");
     o.dismissed.store(false);
     o.frameWant.store(0);
     o.slot.release();
@@ -266,13 +286,27 @@ void useStandIn() {
 // --- Which display, the one rule every desktop backend asks ---
 
 namespace screen {
-uint32_t pick(const Display* list, size_t n, uint32_t current, bool own) {
+namespace {
+// The display called `wanted` among `list`, 0 while it is away.
+uint32_t named(const Display* list, size_t n, const char* wanted) {
+    for (size_t i = 0; i < n; i++)
+        if (std::strcmp(list[i].name, wanted) == 0) return list[i].id;
+    return 0;
+}
+
+// With none named: one beside the host's own, the one shown kept, the host's own only when asked and alone.
+uint32_t automatic(const Display* list, size_t n, uint32_t current, bool own) {
     uint32_t other = 0, self = 0;
     for (size_t i = 0; i < n; i++) {
         if (list[i].own) { self = list[i].id; continue; }
         if (!other || list[i].id == current) other = list[i].id;
     }
     return other ? other : own ? self : 0;
+}
+}  // namespace
+
+uint32_t pick(const Display* list, size_t n, uint32_t current, bool own, const char* wanted) {
+    return wanted && wanted[0] ? named(list, n, wanted) : automatic(list, n, current, own);   // a display named is the one shown, the host's own included
 }
 }  // namespace screen
 
@@ -296,7 +330,7 @@ struct Win {
     bool own = false;               // the device is the host's own display
     char found[CCHDEVICENAME] = {};    // the display find() last picked, which up() takes
     bool foundOwn = false;
-    bool dismissed = false;         // Esc pressed on it, until the loop takes it
+    bool dismissed = false;         // Esc or the system's close on it, until the loop takes it
     bool escHeld = false;           // Esc is registered as a hot key
 };
 Win w;
@@ -313,7 +347,8 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     if (msg == WM_ERASEBKGND) return 1;   // the frame covers it all
-    if (msg == WM_CLOSE) { w.dismissed = w.own; return 0; }   // the system's close (Alt+F4) asks for the desktop back, as Esc does; the window stays until the driver stops the output
+    if (msg == WM_KEYDOWN && wp == VK_ESCAPE) { w.dismissed = true; return 0; }   // Esc on a window with the keyboard, which a click on a second screen gives it
+    if (msg == WM_CLOSE) { w.dismissed = true; return 0; }   // the system's close (Alt+F4) asks for the screen back, as Esc does; the window stays until the driver stops the output
     return DefWindowProcA(hwnd, msg, wp, lp);
 }
 
@@ -336,7 +371,10 @@ BOOL CALLBACK listMonitor(HMONITOR monitor, HDC, LPRECT, LPARAM user) {
     MONITORINFOEXA info{};
     info.cbSize = sizeof(info);
     if (l.count == sizeof(l.display) / sizeof(l.display[0]) || !GetMonitorInfoA(monitor, &info)) return TRUE;
-    l.display[l.count] = {displayId(info.szDevice), (info.dwFlags & MONITORINFOF_PRIMARY) != 0};
+    Display& d = l.display[l.count];
+    d = {displayId(info.szDevice), (info.dwFlags & MONITORINFOF_PRIMARY) != 0, {}};
+    const char* shortName = std::strncmp(info.szDevice, "\\\\.\\", 4) == 0 ? info.szDevice + 4 : info.szDevice;   // \\.\DISPLAY2 reads DISPLAY2
+    std::snprintf(d.name, sizeof(d.name), "%s", shortName);
     std::snprintf(l.device[l.count], sizeof(l.device[0]), "%s", info.szDevice);
     l.count++;
     return TRUE;
@@ -388,10 +426,18 @@ bool open() {
 
 void close() {}
 
-uint32_t find(uint32_t current, bool own) {
+size_t list(Display* out, size_t max) {
     Listing l;
     EnumDisplayMonitors(nullptr, nullptr, listMonitor, reinterpret_cast<LPARAM>(&l));
-    const uint32_t id = pick(l.display, l.count, current, own);
+    const size_t n = l.count < max ? l.count : max;
+    for (size_t i = 0; i < n; i++) out[i] = l.display[i];
+    return n;
+}
+
+uint32_t find(uint32_t current, bool own, const char* wanted) {
+    Listing l;
+    EnumDisplayMonitors(nullptr, nullptr, listMonitor, reinterpret_cast<LPARAM>(&l));
+    const uint32_t id = pick(l.display, l.count, current, own, wanted);
     for (size_t i = 0; id && i < l.count; i++) {
         if (l.display[i].id != id) continue;
         std::memcpy(w.found, l.device[i], sizeof(w.found));
@@ -508,7 +554,7 @@ void down() {
 void pump() {
     MSG msg;
     while (PeekMessageA(&msg, nullptr, 0, 0, PM_REMOVE)) {
-        if (msg.message == WM_HOTKEY && static_cast<int>(msg.wParam) == kEscHotKey) { w.dismissed = w.own; continue; }   // posted to this thread, which registered it
+        if (msg.message == WM_HOTKEY && static_cast<int>(msg.wParam) == kEscHotKey) { w.dismissed = true; continue; }   // posted to this thread, which registered it
         TranslateMessage(&msg);
         DispatchMessageA(&msg);
     }
@@ -531,7 +577,8 @@ bool presentScaled(const uint8_t*, uint16_t, uint16_t, uint16_t, uint16_t, uint1
 namespace screen {
 bool open() { return false; }
 void close() {}
-uint32_t find(uint32_t, bool) { return 0; }
+size_t list(Display*, size_t) { return 0; }
+uint32_t find(uint32_t, bool, const char*) { return 0; }
 bool readEdid(uint32_t, const edid::Size*, size_t, edid::Monitor&) { return false; }
 bool up(uint32_t, const HdmiMode&, HdmiMode&) { return false; }
 Surface back() { return {}; }
@@ -550,12 +597,12 @@ size_t hdmiModes(const HdmiMode** out) MM_NONBLOCKING {
     return kModeCount;
 }
 
-bool hdmiOpen(uint8_t index, bool ownScreen) {
+bool hdmiOpen(uint8_t index, bool ownScreen, const char* screenName) {
     if (index >= kModeCount) return false;
     if (!dsiBusClaim(kHdmiOwner)) return false;   // a panel holds the one PHY
     bool ok = true;
-    if (!hdmiStandIn_) ok = outputOpen(index, ownScreen);
-    else { hdmiOpenMode_ = index; hdmiOwnScreen_ = ownScreen; }
+    if (!hdmiStandIn_) ok = outputOpen(index, ownScreen, screenName);
+    else { hdmiOpenMode_ = index; hdmiOwnScreen_ = ownScreen; std::snprintf(hdmiScreen_, sizeof(hdmiScreen_), "%s", screenName ? screenName : ""); }
     if (!ok) dsiBusRelease(kHdmiOwner);
     return ok;
 }
@@ -600,6 +647,30 @@ bool hdmiMonitor(edid::Monitor& out) MM_NONBLOCKING {
     return true;
 }
 
+size_t hdmiScreens(const char* keep, const char* const** out) {
+    constexpr size_t kMax = 8;   // displays listed: a desk has a few
+    static char names[kMax + 2][hdmiScreenNameLen];
+    static const char* options[kMax + 2];
+    screen::Display found[kMax];
+    const size_t listed = hdmiStandIn_ ? hdmiTestScreenCount_ : screen::list(found, kMax);
+    const screen::Display* from = hdmiStandIn_ ? hdmiTestScreens_ : found;
+    std::snprintf(names[0], sizeof(names[0]), "auto");
+    size_t n = 1;
+    bool kept = !keep || !keep[0];
+    for (size_t i = 0; i < listed && n <= kMax; i++, n++) {
+        std::snprintf(names[n], sizeof(names[n]), "%s", from[i].name);
+        kept = kept || std::strcmp(names[n], keep) == 0;
+    }
+    if (!kept) std::snprintf(names[n++], sizeof(names[0]), "%s", keep);   // away, still listed, so the choice holds
+    for (size_t i = 0; i < n; i++) options[i] = names[i];
+    if (out) *out = options;
+    return n;
+}
+
+uint32_t hdmiScreensRevision() MM_NONBLOCKING {
+    return hdmiStandIn_ ? hdmiTestScreensRev_ : o.screensRev.load(std::memory_order_relaxed);
+}
+
 bool hdmiTakeDismiss() MM_NONBLOCKING {
     if (!hdmiStandIn_) return o.dismissed.exchange(false, std::memory_order_relaxed);
     const bool was = hdmiDismissed_;
@@ -620,6 +691,16 @@ void setTestHdmiMonitor(const edid::Monitor& monitor) { useStandIn(); hdmiMonito
 void setTestHdmiActiveMode(const HdmiMode& mode) { useStandIn(); hdmiActive_ = mode; }
 int hdmiTestOpenMode() { return hdmiOpenMode_; }
 bool hdmiTestOwnScreen() { return hdmiOwnScreen_; }
+const char* hdmiTestScreen() { return hdmiScreen_; }
+void setTestHdmiScreens(const char* const* names, size_t n) {
+    useStandIn();
+    hdmiTestScreenCount_ = n < 4 ? n : 4;
+    for (size_t i = 0; i < hdmiTestScreenCount_; i++) {
+        hdmiTestScreens_[i] = {static_cast<uint32_t>(i + 1), i == 0, {}};
+        std::snprintf(hdmiTestScreens_[i].name, sizeof(hdmiTestScreens_[i].name), "%s", names[i]);
+    }
+    hdmiTestScreensRev_++;
+}
 void setTestHdmiDismiss() { useStandIn(); hdmiDismissed_ = true; }
 size_t hdmiTestFrameCount() { return hdmiFrames_; }
 uint16_t hdmiTestFrameWidth() { return hdmiW_; }
@@ -628,7 +709,7 @@ bool hdmiTestFrameFit() { return hdmiFit_; }
 const uint8_t* hdmiTestFrameData() { return hdmiFrame_; }
 void hdmiTestClear() {
     useStandIn();
-    hdmiFrames_ = 0; hdmiFrame_ = nullptr; hdmiW_ = hdmiH_ = 0; hdmiOpenMode_ = -1; hdmiOwnScreen_ = false; hdmiDismissed_ = false; hdmiLink_ = HdmiLink::NoMonitor; hdmiMonitorRead_ = false; hdmiBridgeRead_ = false; hdmiActive_ = {};
+    hdmiFrames_ = 0; hdmiFrame_ = nullptr; hdmiW_ = hdmiH_ = 0; hdmiOpenMode_ = -1; hdmiOwnScreen_ = false; hdmiScreen_[0] = '\0'; hdmiTestScreenCount_ = 0; hdmiDismissed_ = false; hdmiLink_ = HdmiLink::NoMonitor; hdmiMonitorRead_ = false; hdmiBridgeRead_ = false; hdmiActive_ = {};
     dsiBusRelease(kHdmiOwner);   // a closed stand-in holds no PHY, so the next case finds the bus free
 }
 

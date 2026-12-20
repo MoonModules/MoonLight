@@ -32,7 +32,7 @@ struct PipelineTree {
         s.setup();
         applyStateDocument(s, R"({"Layouts":{"Grid":{"type":"GridLayout","width":8,"height":4}}})");
         applyStateDocument(s, R"({"Effects":{"A":{"type":"Layer","E1":{"type":"PulseEffect"},"M1":{"type":"CheckerboardModifier"}},"B":{"type":"Layer","E2":{"type":"PulseEffect"}}}})");
-        applyStateDocument(s, R"({"Drivers":{"D1":{"type":"PreviewDriver"}}})");
+        applyStateDocument(s, R"({"Drivers":{"D1":{"type":"NetworkSendDriver"}}})");
         s.prepareTree();
     }
     ~PipelineTree() { s.release(); }
@@ -232,7 +232,8 @@ TEST_CASE("MoonShineModule: the memory bar's network part is what the network's 
 
 TEST_CASE("MoonShineModule: an output carries its pace, a node its longest tick, and a module that sends nothing no pace") {
     PipelineTree t;
-    const std::string d1 = t.named("D1");
+    const std::string d1 = t.named(ModuleFactory::defaultNameOf("PreviewDriver"));   // the preview the firmware wires into Drivers
+    REQUIRE(!d1.empty());
     CHECK(field(d1, "fps") >= 0);                   // the preview keeps no count, so its pace is the render rate
     CHECK_FALSE(has(d1, "\"dropped\""));           // and it counts no drops
     CHECK_FALSE(has(d1, "\"dma\""));               // and holds no DMA buffers

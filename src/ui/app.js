@@ -982,7 +982,7 @@ async function rebootDevice() {
 // GROUPS, not one flat list: the nav draws a rule between them, so the grouping has to be the
 // data rather than an index the renderer counts to.
 const NAV_GROUPS = [
-    ["Control"],
+    ["Control", "Playlist"],
     ["Layouts", "Effects", "Drivers"],                          // the light pipeline, in pipeline order
     ["System", "File Manager", "Network", "Devices", "Services", "Firmware"],
 ];
@@ -1159,6 +1159,8 @@ function uiMode() {
 // the cards of hardware it has none of in developer mode alone. The one rule for a card in the tree
 // and a row in the picker, so the two cannot disagree.
 function typeShown(t) { return ((t && t.minMode) | 0) <= uiMode(); }
+// A type the picker offers: shown at this level, and one the user may remove, since a module the firmware wires is there once.
+function typeAddable(t) { return typeShown(t) && t.userEditable !== false; }
 function shownChildren(mod) {
     return (mod.children || []).filter(c => typeShown(availableTypes.find(t => t.name === c.type)));
 }
@@ -3670,7 +3672,7 @@ function uniquePresetName(name) {
 
 /// Whether saving under `name` may go ahead: a name another pad holds replaces that preset, so the user confirms it.
 function confirmPresetName(name) {
-    return !presetNames().includes(name) || window.confirm(`A preset named "${name}" is on another pad. Replace it?`);
+    return !presetNames().includes(name) || window.confirm(`A preset named "${name}" exists. Replace it?`);
 }
 
 /// Show `name` in the save form's name field and set the device's `name` control to it, which the field mirrors: a state push then keeps it.
@@ -4217,11 +4219,15 @@ function buildListPads(container, rows, opts) {
     // On a FIXED surface every cell is rendered, occupied or not: an empty cell is a position you
     // can drop a pad onto, which is what makes the grid a surface rather than a wrapped list.
     const cells = fixed ? new Array(cols * gridRows).fill(null) : rows.slice();
+    // A preset on no pad has no slot: it waits below the grid, applied by a click and placed by a drag.
+    const loose = [];
     if (fixed) for (const r of rows) {
-        const s = (r && r.slot) | 0;
-        if (s >= 0 && s < cells.length) cells[s] = r;
+        if (r && Number.isInteger(r.slot) && r.slot >= 0 && r.slot < cells.length) cells[r.slot] = r;
+        else if (r) loose.push(r);
     }
-    cells.forEach((item, i) => {
+    const padSlot = (item) => item && Number.isInteger(item.slot) ? item.slot : undefined;
+    // One cell into `into`: `i` is its pad on a fixed grid, its row on a flowing one, -1 below the grid.
+    const addCell = (into) => (item, i) => {
         if (fixed && item == null) {
             // An empty cell: a drop target and nothing else. It carries the slot index so a drop
             // knows where it landed.
@@ -4249,7 +4255,7 @@ function buildListPads(container, rows, opts) {
                 const draggedId = parseInt(e.dataTransfer.getData("text/plain"));
                 if (!Number.isNaN(draggedId)) listMoveRow(moduleName, ctrlName, draggedId, i);
             });
-            grid.appendChild(hole);
+            into.appendChild(hole);
             return;
         }
         const pad = document.createElement("button");
@@ -4264,18 +4270,19 @@ function buildListPads(container, rows, opts) {
         if (hue) pad.style.setProperty("--pad-hue", hue);
         const label = String((item && item.name) ?? "");
         // Role emoji through the SAME table the module cards use, so 🥞 means the same thing on a pad
-        // as on a card. A row that carries no roles simply gets no emoji.
+        // as on a card. A row that carries no roles gets no emoji. It opens the name's first
+        // line rather than a line of its own, so a two-line name and what the preset holds both fit.
         const roles = Array.isArray(item && item.roles) ? item.roles : [];
         const emoji = roles.map(r => ROLE_EMOJI[r] || "").join("");
+        const nameEl = document.createElement("span");
+        nameEl.className = "list-pad-name";
         if (emoji) {
             const em = document.createElement("span");
             em.className = "list-pad-emoji";
             em.textContent = emoji;
-            pad.appendChild(em);
+            nameEl.appendChild(em);
         }
-        const nameEl = document.createElement("span");
-        nameEl.className = "list-pad-name";
-        nameEl.textContent = label;
+        nameEl.append(label);
         pad.appendChild(nameEl);
         // What an effects preset holds, derived from the file rather than written into its name: "2 layers · 5".
         const holds = presetHolds(item);
@@ -4301,11 +4308,11 @@ function buildListPads(container, rows, opts) {
         // configure, not in a form at the bottom of the card that cannot say which pad it means.
         pad.addEventListener("contextmenu", (e) => {
             e.preventDefault();
-            openPadEditor(pad, moduleName, ctrlName, item, (item && item.slot) | 0);
+            openPadEditor(pad, moduleName, ctrlName, item, padSlot(item));
         });
         // Touch has no right button, so a long press opens the same editor. Canceled by movement so
         // a drag to reorder is not mistaken for a press-and-hold.
-        attachLongPress(pad, () => openPadEditor(pad, moduleName, ctrlName, item, (item && item.slot) | 0));
+        attachLongPress(pad, () => openPadEditor(pad, moduleName, ctrlName, item, padSlot(item)));
         // Drag to reorder, so a grid can be arranged to match a physical control surface. Same
         // mechanism the list rows use (listMoveRow by stable id), and the same reason the ids are
         // stable: a reorder must not change what a pad refers to.
@@ -4318,8 +4325,11 @@ function buildListPads(container, rows, opts) {
             });
             pad.addEventListener("dragend", () => {
                 pad.classList.remove("list-dragging");
-                grid.querySelectorAll(".list-drop-target").forEach(el => el.classList.remove("list-drop-target"));
+                container.querySelectorAll(".list-drop-target").forEach(el => el.classList.remove("list-drop-target"));
             });
+        }
+        // A pad below the grid is no place to drop onto.
+        if (editable && item && item.id != null && i >= 0) {
             pad.addEventListener("dragover", (e) => {
                 e.preventDefault();
                 e.dataTransfer.dropEffect = "move";
@@ -4336,8 +4346,17 @@ function buildListPads(container, rows, opts) {
                 }
             });
         }
-        grid.appendChild(pad);
-    });
+        into.appendChild(pad);
+    };
+    cells.forEach(addCell(grid));
+    if (!loose.length) return;
+    // The grid's own columns and pad shape, so a pad below it is the size it takes on the grid.
+    const offGrid = document.createElement("div");
+    offGrid.className = "list-pads list-pads-fixed list-pads-loose";
+    offGrid.style.gridTemplateColumns = grid.style.gridTemplateColumns;
+    offGrid.title = "on no pad: drag one onto the grid";
+    container.appendChild(offGrid);
+    loose.forEach(item => addCell(offGrid)(item, -1));
 }
 
 // What the device map (devicemap.js) asks of the app: the node popup (devicepopup.js) with its detail drawn by the list's own
@@ -5373,7 +5392,7 @@ function paletteGradientCss(colors) {
     return stops.length ? `linear-gradient(to right, ${stops.join(",")})` : "none";
 }
 
-// Role → hue, the color half of the same vocabulary ROLE_EMOJI carries. Four capturable roles get a
+// Role → hue, the color half of the same vocabulary ROLE_EMOJI carries. Each capturable role gets a
 // distinct hue so a preset pad says what it covers before its name is read. Hues (not full colors) so
 // one value drives the face, the border and the glow at different mixes, and so several roles can be
 // averaged into one tint.
@@ -5382,6 +5401,7 @@ const ROLE_HUE = {
     effects:  280,   // violet
     driver:   150,   // green
     service:   35,   // amber
+    playlist: 330,   // pink
 };
 
 /// The tint for a preset's role. A preset carries exactly one role, so this is a lookup: a file
@@ -5504,7 +5524,7 @@ function openTypePicker(parentMod, anchorEl) {
     // "+" on Effects just adds a Layer. (Same filter openPicker uses, so the two can't disagree about
     // what the candidates are.) Counted over the TYPES alone: the scripts arrive asynchronously, and
     // a role with one type but many scripts is still a real choice, which the await below sees.
-    const candidates = availableTypes.filter(t => roles.includes(t.role) && typeShown(t));
+    const candidates = availableTypes.filter(t => roles.includes(t.role) && typeAddable(t));
     mlScriptItems(roles).then((scripts) => {
         if (candidates.length === 1 && !scripts.length) {
             addModule(candidates[0].name, parentMod.name);
@@ -5527,7 +5547,7 @@ function openReplacePicker(targetMod, anchorEl) {
     // other makes the distinction visible again exactly where it should not be.
     mlScriptItems(roles).then((scripts) => {
         openPicker(anchorEl, {
-            items: [...availableTypes.filter(t => roles.includes(t.role) && typeShown(t)), ...scripts],
+            items: [...availableTypes.filter(t => roles.includes(t.role) && typeAddable(t)), ...scripts],
             currentType: targetMod.type,
             stickyRoles: roles,
             commit: (name, item) => replacePickedType(targetMod, item),
@@ -5588,7 +5608,7 @@ function openPicker(anchorEl, opts) {
     // Sorting stays here so every picker is ordered the same way, and stays alphabetical by display
     // name so the list is scannable regardless of registration order (localeCompare:
     // case-insensitive, locale-aware).
-    const source = opts.items || availableTypes.filter(t => opts.roles.includes(t.role) && typeShown(t));
+    const source = opts.items || availableTypes.filter(t => opts.roles.includes(t.role) && typeAddable(t));
     // Sorted on the NAME, not on any marker in front of it: a row prefixed with the cloud glyph is
     // still that script alphabetically, and prefixed rows would otherwise collect in a block of
     // their own instead of sitting where the reader looks for them.
@@ -6822,7 +6842,7 @@ let galleryStatus = "";    // the last outcome, kept across the re-render an ins
 /// A preset that applies without asking: a look (Effects), a palette (Drivers setting its palette and nothing else), or a look with its palette, since pins and geometry belong to one rig.
 function galleryAppliesUnasked(doc) {
     if (!doc || typeof doc !== "object" || Array.isArray(doc)) return false;
-    const keys = Object.keys(doc).filter(k => !k.startsWith("$"));   // a `$` key is the file's own, such as its pad
+    const keys = Object.keys(doc).filter(k => k !== "$slot");   // the pad an entry from an older build names, dropped at install
     if (!keys.length || !keys.every(k => k === "Effects" || k === "Drivers")) return false;
     if (!keys.includes("Drivers")) return true;
     const set = Object.keys(doc.Drivers || {});
@@ -6891,8 +6911,8 @@ async function galleryFetchScripts(doc, index) {
     }
 }
 
-/// Install one entry from its text: a preset onto a free pad with the scripts it needs, a script into /moonlive unless one of its name is there.
-async function galleryInstall(entry, index, text) {
+/// Install one entry from its text: a preset with the scripts it needs, onto pad `pad` when it names one, a script into /moonlive unless one of its name is there.
+async function galleryInstall(entry, index, text, pad = -1) {
     if (entry.kind !== "Preset") {
         const name = galleryFileName(entry);
         if ((await deviceScriptNames()).has(name.toLowerCase())) throw new Error(`${name} is already on the device`);
@@ -6901,9 +6921,11 @@ async function galleryInstall(entry, index, text) {
     }
     const doc = JSON.parse(text);
     await galleryFetchScripts(doc, index);
-    // The pad is this device's to choose: a slot from the author's device could land on one already taken.
+    // A file arrives on no pad, and the pad is this device's to choose: an entry from an older build names its author's pad at its root, dropped here.
     const { $slot, ...rest } = doc;
-    await writeDeviceFile("/.config/presets", galleryPresetName(entry) + ".json", $slot === undefined ? text : JSON.stringify(rest));
+    const name = galleryPresetName(entry);
+    await writeDeviceFile("/.config/presets", name + ".json", $slot === undefined ? text : JSON.stringify(rest));
+    if (pad >= 0) await listMoveRow("Control", "presets", encodeURIComponent(name), pad);
 }
 
 const GALLERY_PER_PAGE = 12;
@@ -6972,9 +6994,12 @@ function renderGallery(host, mod) {
     host.appendChild(box);
 
     const presetsCtrl = () => (findModule(mod.name)?.controls || []).find(c => c.name === "presets");
-    const freePads = () => {
+    // The first pad no preset holds, -1 when the grid is full; a preset on no pad has no slot.
+    const freePad = () => {
         const c = presetsCtrl();
-        return (c?.gridCols || 8) * (c?.gridRows || 8) - (c?.value || []).length;
+        const held = new Set((c?.value || []).filter(r => Number.isInteger(r.slot)).map(r => r.slot));
+        for (let s = 0; s < (c?.gridCols || 8) * (c?.gridRows || 8); s++) if (!held.has(s)) return s;
+        return -1;
     };
     const button = (text, onClick, cls = "surface-popup-primary") => {
         const b = document.createElement("button");
@@ -7006,11 +7031,11 @@ function renderGallery(host, mod) {
                 if (newer(e) && !confirm(`${e.name} was made on ${e.firmware}, newer than this device's ${running}. Install it anyway?`)) return;
                 if (e.kind === "Preset") {
                     // A pad holds one preset: refuse rather than overwrite a preset of the same name or write one no pad can show.
-                    if (presetNames().includes(galleryPresetName(e))) { say(`a preset named ${galleryPresetName(e)} is already on a pad`); return; }
-                    if (freePads() <= 0) { say("no free pad"); return; }
+                    if (presetNames().includes(galleryPresetName(e))) { say(`a preset named ${galleryPresetName(e)} is already on this device`); return; }
+                    if (freePad() < 0) { say("no free pad"); return; }
                 }
                 try {
-                    await galleryInstall(e, index, await galleryFetch(e.file));
+                    await galleryInstall(e, index, await galleryFetch(e.file), e.kind === "Preset" ? freePad() : -1);
                     say(`installed ${e.name}`);
                     refetchState();
                 } catch (err) { say(err.message); }

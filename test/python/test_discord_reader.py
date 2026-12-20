@@ -319,6 +319,17 @@ def test_a_summary_part_that_fails_names_how_many_went_out(monkeypatch):
         dr.post_summary("  ")
 
 
+def test_an_announcement_goes_to_the_test_channel_and_pings_only_the_users_it_names(monkeypatch):
+    posts = []
+    monkeypatch.setattr(dr, "_post", lambda path, body: posts.append((path, body)) or {"id": str(len(posts))})
+    link = dr.post_test("\n\n".join(["<@1> a" + "a" * 1500] * 2))
+    assert [p for p, _ in posts] == [f"/channels/{dr.TEST_CHANNEL}/messages"] * 2
+    assert all(b["allowed_mentions"] == {"parse": ["users"]} for _, b in posts)   # the testers it names, not a role or everyone
+    assert link.endswith(f"/{dr.TEST_CHANNEL}/1")
+    with pytest.raises(ValueError):
+        dr.post_test("  ")
+
+
 def test_a_long_text_splits_at_paragraph_breaks_each_part_under_the_limit():
     text = "\n\n".join(["a" * 900] * 5)
     parts = dr._chunks(text)

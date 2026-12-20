@@ -96,7 +96,16 @@ public:
     bool applyAtFrameBoundary(char* text, BoundaryDone done = nullptr, uintptr_t tag = 0, StateSource source = StateSource::Live);
     /// Apply the documents queued for the frame boundary, in the order they came.
     void applyPendingAtBoundary();
-
+    /// Work a module's tick asks for and may not do itself.
+    using BoundaryCall = void (*)(MoonModule& m);
+    /// Run `fn(m)` at the next frame boundary, where blocking work is allowed, as an event loop runs a posted task; from the loop's own task, false when every slot is taken. A module gone from the tree by then is skipped.
+    bool callAtFrameBoundary(MoonModule& m, BoundaryCall fn) MM_NONBLOCKING {
+        for (auto& c : callsAtBoundary_)
+            if (!c.fn) { c = {fn, &m}; return true; }
+        return false;
+    }
+    /// Run the calls asked for since the last frame, in slot order.
+    void runCallsAtBoundary();
 
     /// Average microseconds per tick over the last second, which is the primary performance metric.
     uint32_t tickTimeUs() const { return tickTimeUs_; }
@@ -187,6 +196,9 @@ private:
     /// Documents waiting for the frame boundary, from the loop's own task only: a show builds a look in one or two, a group member takes one.
     struct PendingAtBoundary { char* text = nullptr; BoundaryDone done = nullptr; uintptr_t tag = 0; StateSource source = StateSource::Live; };
     std::array<PendingAtBoundary, 4> pendingAtBoundary_{};
+    /// Calls waiting for the frame boundary, from the loop's own task only.
+    struct CallAtBoundary { BoundaryCall fn = nullptr; MoonModule* m = nullptr; };
+    std::array<CallAtBoundary, 4> callsAtBoundary_{};
     LoadAllFn loadAllHook_ = nullptr;
     uint32_t startTime_ = 0;
     uint32_t lastLoop20ms_ = 0;

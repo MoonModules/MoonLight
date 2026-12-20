@@ -200,6 +200,7 @@
 #include "core/system/HttpServerModule.h"
 #include "core/system/SystemModule.h"
 #include "core/system/ControlModule.h"
+#include "core/system/PlaylistModule.h"
 #include "core/services/Services.h"
 #include "core/services/AudioService.h"
 #include "core/services/PictureService.h"
@@ -407,6 +408,7 @@ void mm::registerModuleTypes() {
     mm::ModuleFactory::registerType<mm::HttpServerModule>("HttpServerModule", "core/system.md#httpserver");
     mm::ModuleFactory::registerType<mm::SystemModule>("SystemModule", "core/system.md#system");
     mm::ModuleFactory::registerType<mm::ControlModule>("ControlModule", "core/system.md#control");
+    mm::ModuleFactory::registerType<mm::PlaylistModule>("PlaylistModule", "core/system.md#playlist");
     mm::ModuleFactory::registerType<mm::Services>("Services", "core/services.md");
     mm::ModuleFactory::registerType<mm::AudioService>("AudioService", "core/services.md#audio");
     mm::ModuleFactory::registerType<mm::PictureService>("PictureService", "core/services.md#picture");

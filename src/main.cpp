@@ -79,6 +79,7 @@
 #include "core/system/HttpServerModule.h"
 #include "core/system/SystemModule.h"
 #include "core/system/ControlModule.h"
+#include "core/system/PlaylistModule.h"
 #include "core/services/Services.h"
 #include "core/services/AudioService.h"
 #include "core/system/I2cBusModule.h"
@@ -171,6 +172,8 @@ void mm_main(const std::atomic<bool>& keepRunning, uint16_t httpPort) {
 
     // ControlModule puts the device into a named state, top-level because a preset reaches ACROSS Layouts, Effects, Drivers and Services: @xref{why-the-device-wide-tools-are-boot-wired}.
     auto* controlModule = static_cast<mm::ControlModule*>(top("ControlModule"));
+    // The playlist plays presets on a timeline, top-level beside the presets it names.
+    auto* playlistModule = top("PlaylistModule");
 
     // The device identity is SystemModule's own pair of controls rather than a separate module. Tooling injects the model like any catalog default, over HTTP or serial, both routed through the state document engine and the control's validator.
 
@@ -233,6 +236,7 @@ void mm_main(const std::atomic<bool>& keepRunning, uint16_t httpPort) {
     scheduler.addModule(devicesContainer);
     scheduler.addModule(servicesModule);
     scheduler.addModule(controlModule);
+    scheduler.addModule(playlistModule);
     scheduler.addModule(layouts);
     scheduler.addModule(effectsContainer);
     scheduler.addModule(drivers);

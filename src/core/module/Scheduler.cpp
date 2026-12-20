@@ -139,6 +139,7 @@ void Scheduler::release() {
     }
     moduleCount_ = 0;
     instance_ = nullptr;
+    callsAtBoundary_ = {};   // a call still waiting goes with the tree it was meant for
     // A document never applied goes with the tree it was meant for, and is answered as refused, so whoever queued it stops waiting.
     for (auto& slot : pendingAtBoundary_) {
         if (!slot.text) continue;
@@ -161,6 +162,7 @@ uint32_t Scheduler::elapsed() const {
 void Scheduler::preparePending() {
     // A queued document first, so the rebuild it asks for runs in this same frame.
     applyPendingAtBoundary();
+    runCallsAtBoundary();
     MoonModule* scopes[kPendingScopes];
     uint8_t scopeCount = 0;
     for (auto& slot : preparePending_)
@@ -172,6 +174,14 @@ void Scheduler::preparePending() {
         if (m && inTree(m) && m->effectivelyEnabled()) m->prepare();   // a module gone since the request is skipped
     }
     settleDemands();   // last, so the demands these prepares changed settle in this same frame
+}
+
+void Scheduler::runCallsAtBoundary() {
+    for (auto& slot : callsAtBoundary_) {
+        const CallAtBoundary call = slot;
+        slot = {};   // free before the call, so it may ask for the next one
+        if (call.fn && inTree(call.m)) call.fn(*call.m);   // a module deleted since the call was asked for is skipped
+    }
 }
 
 bool Scheduler::applyAtFrameBoundary(char* text, BoundaryDone done, uintptr_t tag, StateSource source) {

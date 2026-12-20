@@ -31,6 +31,7 @@
   th { color:var(--muted); font-weight:normal; } h2 { font-size:15px; margin:18px 0 4px; }
   a { color:var(--test); } .bad { color:var(--bad); } .ok { color:var(--ok); } .muted { color:var(--muted); }
   .pill { display:inline-block; padding:1px 8px; margin:2px 4px 2px 0; border-radius:10px; background:var(--card); cursor:pointer; }
+  .swatch { display:inline-block; width:9px; height:9px; border-radius:2px; margin-right:6px; vertical-align:0; }   /* the kind, square beside the round status dot */
   .pill.fn { cursor:default; font-family:ui-monospace, monospace; font-size:12px; } .pill.hot { color:var(--bad); }
   .help { max-width:820px; } .help p { margin:4px 0 8px; } code { font-family:ui-monospace, monospace; font-size:12px; background:var(--card); padding:0 3px; border-radius:3px; }
   details { margin:2px 0; } summary { cursor:pointer; } .cases { margin:2px 0 6px 18px; font-size:13px; }
@@ -40,6 +41,8 @@
   .switch button.on { color:var(--fg); border-color:var(--fg); }
   :focus-visible { outline:2px solid var(--test); outline-offset:1px; } .row .n { margin-left:auto; color:var(--muted); font-size:12px; }
   .shot { float:right; max-width:420px; max-height:260px; margin:0 0 8px 16px; border-radius:8px; }
+  .nav button { font-size:16px; line-height:1; padding:2px 8px; border:1px solid var(--line); border-radius:8px; background:var(--bg); color:var(--fg); cursor:pointer; }
+  .nav button:disabled { color:var(--muted); cursor:default; }
   .bar { height:10px; background:var(--card); border-radius:5px; overflow:hidden; width:320px; } .bar > div { height:100%; background:var(--ok); }
 </style>
 </head>
@@ -49,6 +52,8 @@
   <aside><input id="filter" placeholder="Filter items"><div id="list"></div></aside>
   <main>
     <svg id="graph"></svg>
+    <p id="legend" class="muted">An outline's color is the item's kind. The dot: <span class="ok">●</span> tested, a rule covered, or a check rule linked to its rule;
+      <span class="bad">●</span> no test, or a rule uncovered; ● no status of its own.</p>
     <div id="detail"></div>
   </main>
 </div>
@@ -65,7 +70,7 @@ const outOf = id => linksOut(id).map(l => byId[l.to]).filter(Boolean);
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 // The help's own markdown, its inline marks only: code, bold and links, a link only to the web or this server.
 const md = s => esc(s).replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
-  .replace(/\[([^\]]+)\]\(((?:https?:\/\/|\/|#)[^)\s]*)\)/g, (_, a, h) => `<a href="${h}" target="_blank">${a}</a>`);
+  .replace(/\[([^\]]+)\]\(((?:https?:\/\/|\/|#|\.\.\/)[^)\s]*)\)/g, (_, a, h) => `<a href="${h}" target="_blank">${a}</a>`);
 // A block of help text: paragraphs, and a paragraph of `|` rows as a table, its separator row dropped.
 const mdBlock = s => String(s ?? "").split("\n\n").map(p => p.trim().startsWith("|")
   ? "<table>" + p.trim().split("\n").filter(r => !/^\|[\s:|-]+\|$/.test(r.trim())).map(r =>
@@ -98,7 +103,16 @@ document.addEventListener("click", ev => { const a = ev.target.closest?.('a[href
 const where = i => i.kind === "rule"
   ? `<a href="${esc(docHref(i.file.replace(/^docs\//, "") + "#" + i.id.split("#")[1]))}">${esc(i.file)}</a>`
   : `<a href="${vscode(i.file, i.line)}">${esc(i.file)}${i.line > 1 ? ":" + i.line : ""}</a>`;
-const pill = i => `<span class="pill" data-id="${esc(i.id)}" style="border-left:3px solid ${COLOR[i.kind]}">${esc(i.title)}</span>`;
+// A docs page's relative link, read from where the page lives, as the docs page it names wherever the view opens.
+const docLinks = (text, file) => !file.startsWith("docs/") ? text : text.replace(/\]\((?!https?:|\/|#)([^)\s]+)\)/g, (_, rel) => {
+  const u = new URL(rel, "https://d/" + file);
+  return u.pathname.startsWith("/docs/") && u.pathname.endsWith(".md") ? `](${docHref(u.pathname.slice(6) + u.hash)})` : `](${rel})`;
+});
+// What an item is, below its name: its own description, or where to write one, so a gap shows.
+const about = i => (i.help && i.help.line) || i.about ? `<div class="help">${mdBlock(docLinks((i.help && i.help.line) || i.about, i.file || ""))}</div>`
+  : `<p class="muted">No description yet: write one at ${where(i)}.</p>`;
+const swatch = kind => `<span class="swatch" style="background:${COLOR[kind] || "var(--line)"}"></span>`;
+const pill = i => `<span class="pill" data-id="${esc(i.id)}">${swatch(i.kind)}${esc(i.title)}</span>`;
 const byTitle = (a, b) => a.title.localeCompare(b.title);
 const kindTitle = k => (G.kinds[k] || {}).title || k;
 const plural = title => title + (title.endsWith("s") ? "es" : "s");
@@ -113,6 +127,13 @@ let change = null, changeOpened = false, changeError = "", changeRequest = 0;   
 const SCOPES = [["all", "All"], ["staged", "Staged"], ["unstaged", "Unstaged"]];   // git's areas: the index, the working tree, both
 let changeScope = "all";
 try { changeScope = localStorage.getItem("moonmodel.changeScope") || "all"; } catch { /* storage blocked: the default */ }
+// What the reader opened in the change, kept for the tab's session, so a read's redraw and the reload onto a new build keep it.
+const session = {
+  get(k) { try { return sessionStorage.getItem(k); } catch { return null; } },
+  set(k, v) { try { sessionStorage.setItem(k, v); } catch { /* storage blocked: kept for this page only */ } } };
+const kept = k => new Set(JSON.parse(session.get(k) || "[]"));
+const keep = (k, set) => session.set(k, JSON.stringify([...set]));
+const openKinds = kept("moonmodel.openKinds"), openBecause = kept("moonmodel.openBecause");   // the kinds of dependent shown item by item, the gates whose files are listed
 const SERVED = /^https?:$/.test(location.protocol) && !G.site;
 function loadChange() {
   if (!SERVED) return;
@@ -121,9 +142,13 @@ function loadChange() {
   fetch("/api/change?scope=" + changeScope).then(r => r.json()).then(j => {
     if (mine !== changeRequest) return;
     if (j.error) return failed(j.error);
+    // The read built the model again: the page takes the new build, its address keeping the pick, once per build, so a page that
+    // could not be written leaves this one in place rather than reloading without end.
+    if (j.built && G.built && j.built !== G.built && session.get("moonmodel.reloadedFor") !== j.built) {
+      session.set("moonmodel.reloadedFor", j.built); return location.reload(); }
     change = j; changeError = "";
     summary();
-    if (change && !changeOpened && selected === OVERVIEW && change.files.length) return select(CHANGE);   // a change opens the view on it, once
+    if (change && !changeOpened && selected === OVERVIEW && change.files.length) return select(CHANGE, "replace");   // a change opens the view on it, once, in place of the Overview's entry
     list();
     if (selected === CHANGE) { graph(); detail(); }
   }, e => failed(String(e.message || e)));
@@ -144,11 +169,14 @@ function summary() {
   if (change) { const need = change.gates.filter(g => g.triggered && !g.fresh).length;
     chips.unshift([`Change: ${change.files.length} files, ${need} gates to run`, need ? "bad" : "ok", CHANGE]); }
   const el = document.getElementById("summary");
-  el.innerHTML = "<h1>MoonModel</h1>" + chips.map(([t, c, to]) => to
+  el.innerHTML = `<span class="nav"><button id="nav-back" title="Back">‹</button> <button id="nav-forward" title="Forward">›</button></span><h1>MoonModel</h1>` + chips.map(([t, c, to]) => to
     ? `<a class="chip ${c}" href="#${to}" data-to="${to}">${esc(t)}</a>` : `<span class="chip ${c}">${esc(t)}</span>`).join("");
   el.querySelectorAll("a[data-to]").forEach(a => a.onclick = ev => { ev.preventDefault();
     if (a.dataset.to === CHANGE) return select(CHANGE);
     select(OVERVIEW); document.getElementById(a.dataset.to).scrollIntoView(); });
+  el.querySelector("#nav-back").onclick = () => history.back();
+  el.querySelector("#nav-forward").onclick = () => history.forward();
+  navButtons();
 }
 
 // The left pane: each group a tree of nodes, an item or a heading over items, folded until opened, so it starts at the top level.
@@ -237,7 +265,7 @@ function nodeRows(n, depth, f) {
 }
 
 function list() {
-  const f = document.getElementById("filter").value.toLowerCase();
+  const f = document.getElementById("filter").value.toLowerCase(), revealing = reveal;
   let html = "";
   for (const [kind, { title }] of Object.entries(G.kinds)) {
     if (kind === "base" || kind === "step") continue;   // the base classes are the class tree's branches, the steps their process's
@@ -267,6 +295,7 @@ function list() {
   el.querySelectorAll("button[data-tree]").forEach(b => b.onclick = ev => { ev.stopPropagation(); moduleTree = b.dataset.tree; reveal = true; list(); });
   keyboard(el, ".row, h3");
   if (focusKey) el.querySelector(focusKey)?.focus();
+  if (revealing) el.querySelector(".row.sel")?.scrollIntoView({ block: "nearest" });   // the tree follows the selection, wherever it was picked
 }
 
 // A clickable that is no button or link takes the keyboard too: Tab reaches it, Enter or Space clicks it.
@@ -289,8 +318,9 @@ function node(i, x, y, w) {
 
 function graph() {
   const svg = document.getElementById("graph"), W = svg.clientWidth || 900, w = Math.min(260, W / 3.4);
-  if (selected === CHANGE && change) { svg.style.display = ""; return changeGraph(svg, W, w); }
-  const me = byId[selected]; svg.style.display = me ? "" : "none"; if (!me) return;
+  const legend = document.getElementById("legend");
+  if (selected === CHANGE && change) { svg.style.display = legend.style.display = ""; return changeGraph(svg, W, w); }
+  const me = byId[selected]; svg.style.display = legend.style.display = me ? "" : "none"; if (!me) return;
   const MAX = 24;   // a base class has dozens of subclasses: the rest are counted, and listed in the tree
   const first = i => i.kind === "test" ? 0 : 1;   // a class's tests before its subclasses, which the tree lists anyway
   const allLeft = into(selected).sort((a, b) => first(a) - first(b) || a.kind.localeCompare(b.kind) || byTitle(a, b)), allRight = outOf(selected).sort(byTitle);
@@ -315,38 +345,72 @@ function graph() {
   keyboard(svg, ".node");
 }
 
-// The change's impact: the items linking to it on the left, its own items on the right, an edge for each link between them.
+// The change's impact: the items linking to it on the left, a row per kind with its count until a click opens it to its items, so a
+// change under a widely included header stays readable; its own items on the right; an edge for each link between them, as wide as the
+// links it stands for. The rows are ordered by Sugiyama's two-layer crossing reduction: each side by the mean place of what it links to
+// on the other, swept twice.
 function changeGraph(svg, W, w) {
-  const MAX = 24, mine = new Set(change.changed);
-  const allLeft = change.affected.map(id => byId[id]).filter(Boolean).sort((a, b) => a.kind.localeCompare(b.kind) || byTitle(a, b));
+  const MAX = 24, mine = new Set(change.changed), LAST = 1e9;   // LAST: a row linking to nothing shown keeps its place at the end
   const allRight = change.changed.map(id => byId[id]).filter(Boolean).sort((a, b) => a.kind.localeCompare(b.kind) || byTitle(a, b));
-  const left = allLeft.slice(0, MAX), right = allRight.slice(0, MAX);
-  const foot = Math.max(allLeft.length, allRight.length) > MAX ? 24 : 0;
+  const right = allRight.slice(0, MAX);
+  const targets = i => linksOut(i.id).filter(l => mine.has(l.to)).map(l => l.to);
+  const kinds = {};
+  change.affected.map(id => byId[id]).filter(Boolean).sort(byTitle).forEach(i => (kinds[i.kind] ||= []).push(i));
+  // A closed kind's row carries every edge of its items; an open kind's, the edges of the items past the first MAX it lists.
+  const blocks = Object.entries(kinds).map(([kind, items]) => {
+    const open = openKinds.has(kind);
+    return { kind, n: items.length, to: items.flatMap(targets), own: (open ? items.slice(MAX) : items).flatMap(targets),
+      rows: open ? items.slice(0, MAX).map(i => ({ item: i, to: targets(i) })) : [] }; });
+  const mean = ks => ks && ks.length ? ks.reduce((s, k) => s + k, 0) / ks.length : LAST;
+  const leftRows = () => blocks.flatMap(b => [b, ...b.rows]);
+  for (let sweep = 0; sweep < 2; sweep++) {
+    const ra = Object.fromEntries(right.map((i, k) => [i.id, k])), at = to => mean(to.map(id => ra[id]).filter(k => k !== undefined));
+    blocks.forEach(b => { b.rows.forEach(r => r.c = at(r.to)); b.rows.sort((x, y) => x.c - y.c); b.c = at(b.to); });
+    blocks.sort((x, y) => x.c - y.c);
+    const la = {};
+    leftRows().forEach((r, k) => (r.item ? r.to : r.own).forEach(id => (la[id] ||= []).push(k)));
+    right.sort((x, y) => mean(la[x.id]) - mean(la[y.id]));
+  }
+  const left = leftRows(), foot = allRight.length > MAX ? 24 : 0;
   const H = Math.max(200, 34 * Math.max(left.length, right.length, 1) + 50 + foot);
   svg.style.height = H + "px";
   const ys = n => Array.from({ length: n }, (_, k) => 40 + ((H - 50 - foot) / Math.max(n, 1)) * (k + 0.5));
   const lx = w / 2 + 10, rx = W - w / 2 - 10, ly = ys(left.length), ry = ys(right.length);
   const at = Object.fromEntries(right.map((i, k) => [i.id, ry[k]]));
+  const group = (b, y) => {
+    const open = openKinds.has(b.kind), name = plural(kindTitle(b.kind));
+    return `<g class="node" data-kind="${esc(b.kind)}" transform="translate(${lx - w / 2},${y - 14})">
+      <rect width="${w}" height="28" rx="7" fill="var(--card)" stroke-width="1.5" style="stroke:${COLOR[b.kind] || "var(--line)"}"></rect>
+      <text x="10" y="18">${open ? "▾" : "▸"} ${esc(name)} (${b.n}${open && b.n > MAX ? `, ${MAX} shown` : ""})</text><title>${open ? "Close" : "Open"} the ${esc(name.toLowerCase())}</title></g>`;
+  };
   let edges = "", nodes = "";
-  left.forEach((i, k) => {
-    nodes += node(i, lx, ly[k], w);
-    linksOut(i.id).filter(l => mine.has(l.to) && at[l.to] !== undefined).forEach(l =>
-      edges += `<path d="M${lx + w / 2},${ly[k]} C${W / 2},${ly[k]} ${W / 2},${at[l.to]} ${rx - w / 2},${at[l.to]}" fill="none" stroke="var(--line)" stroke-width="1.5"/>`);
+  left.forEach((r, k) => {
+    nodes += r.item ? node(r.item, lx, ly[k], w) : group(r, ly[k]);
+    const counts = {};
+    (r.item ? r.to : r.own).forEach(id => counts[id] = (counts[id] || 0) + 1);
+    Object.entries(counts).filter(([id]) => at[id] !== undefined).forEach(([id, n]) =>
+      edges += `<path d="M${lx + w / 2},${ly[k]} C${W / 2},${ly[k]} ${W / 2},${at[id]} ${rx - w / 2},${at[id]}" fill="none" stroke="var(--line)" stroke-width="${Math.min(6, 1 + Math.log2(n + 1))}"/>`);
   });
   right.forEach((i, k) => nodes += node(i, rx, ry[k], w));
-  const more = (n, x, anchor) => n > MAX ? `<text x="${x}" y="${H - 8}" text-anchor="${anchor}" class="muted">+${n - MAX} more</text>` : "";
-  svg.innerHTML = `<text x="12" y="22">${left.length ? "← linking to the change" : ""}</text><text x="${W - 12}" y="22" text-anchor="end">changed →</text>` +
-    more(allLeft.length, 12, "start") + more(allRight.length, W - 12, "end") + edges + nodes;
-  svg.querySelectorAll(".node").forEach(n => n.onclick = () => select(n.dataset.id));
+  const more = allRight.length > MAX ? `<text x="${W - 12}" y="${H - 8}" text-anchor="end" class="muted">+${allRight.length - MAX} more</text>` : "";
+  svg.innerHTML = `<text x="12" y="22">${left.length ? "← linking to the change" : ""}</text><text x="${W - 12}" y="22" text-anchor="end">changed →</text>` + more + edges + nodes;
+  svg.querySelectorAll(".node[data-id]").forEach(n => n.onclick = () => select(n.dataset.id));
+  svg.querySelectorAll(".node[data-kind]").forEach(n => n.onclick = () => {
+    const k = n.dataset.kind;
+    openKinds.has(k) ? openKinds.delete(k) : openKinds.add(k);
+    keep("moonmodel.openKinds", openKinds);
+    graph();
+    svg.querySelector(`.node[data-kind="${CSS.escape(k)}"]`)?.focus(); });   // the redraw keeps the keyboard on the row it toggled
   keyboard(svg, ".node");
 }
 
 // The change's page: the gates it needs first, as that is what a commit waits on, then its items and its files.
 function changeDetail() {
-  const time = s => s < 60 ? `${Math.round(s)} s` : `${Math.floor(s / 60)} min ${Math.round(s % 60)} s`;
+  const time = t => { const s = Math.round(t); return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60} s`; };   // rounded first, so 119.6 s reads 2 min 0 s
   const gates = change.gates, need = gates.filter(g => g.triggered && !g.fresh), held = gates.filter(g => g.triggered && g.fresh), idle = gates.filter(g => !g.triggered);
   const secs = need.reduce((s, g) => s + (g.seconds || 0), 0), untimed = need.filter(g => g.seconds == null).length;
-  const because = g => g.because.length ? esc(g.because.slice(0, 3).join(", ")) + (g.because.length > 3 ? ` +${g.because.length - 3}` : "") : "every change";
+  const because = g => g.because.length === 1 ? esc(g.because[0]) : g.because.length
+    ? `<details data-gate="${esc(g.id)}"${openBecause.has(g.id) ? " open" : ""}><summary>${g.because.length} files</summary>${g.because.map(esc).join("<br>")}</details>` : "every change";
   const row = g => `<tr><td>${esc(g.id)}</td><td><code>${esc(g.script.replace(/^moondeck\//, ""))}${g.args ? " " + esc(g.args) : ""}</code></td>
     <td>${g.seconds == null ? '<span class="muted">not timed</span>' : time(g.seconds)}</td><td class="muted">${because(g)}</td></tr>`;
   const table = list => `<table><tr><th>Gate</th><th>Runs</th><th>Takes</th><th>Because of</th></tr>${list.map(row).join("")}</table>`;
@@ -357,7 +421,8 @@ function changeDetail() {
     : change.scope !== changeScope ? `<p class="muted">Reading the ${esc(changeScope)} part…</p>` : "";
   return `<h2>The change against ${esc(change.base)} ${scopes} <a href="#" id="change-reload" class="chip">Read again</a></h2>${stale}
     <p>${change.files.length} files change ${change.changed.length} items of the model, and ${change.affected.length} items link to those.
-    <span class="muted">The model as built ${esc(change.built || "never: run the MoonModel card")}; a file whose items are newer shows outside it until the next build.</span></p>
+    <span class="muted">The model as built ${esc(change.built || "never: run the MoonModel card")}, again on a read when a changed file is newer.</span></p>
+    ${change.trace_error ? `<p class="bad">Building the model again failed (${esc(change.trace_error)}): these items are the last build's.</p>` : ""}
     <h2>Gates to run (${need.length})</h2><p>${need.length ? `${time(secs)} as last timed${untimed ? `, ${untimed} not timed yet` : ""}.` : "None: every triggered gate's pass still holds."}</p>${need.length ? table(need) : ""}
     ${held.length ? `<h2>Passes that still hold (${held.length})</h2>${table(held)}` : ""}
     ${idle.length ? `<h2>Not triggered (${idle.length})</h2><p class="muted">${idle.map(g => esc(g.id)).join(", ")}</p>` : ""}
@@ -379,7 +444,7 @@ function moduleDetail(i) {
   const chainItems = (i.chain || []).map(c => byId["base:" + c] || byId["module:" + c]).filter(Boolean), kids = children(i.id);
   let html = `<h2>${esc(i.title)} <span class="muted">${esc(i.kind === "base" ? "base class" : i.role)}</span></h2><div class="help">`;
   if (h.image) html += `<img class="shot" src="${esc(imageSrc(h.image))}" alt="${esc(i.title)}">`;
-  if (h.line) html += `<p><strong>${md(h.line)}</strong></p>`;
+  html += h.line ? `<p><strong>${md(h.line)}</strong></p>` : about(i);
   if (h.summary) html += mdBlock(h.summary);
   for (const g of h.guide || []) html += `<h3>${md(g.title)}</h3>${mdBlock(g.text)}`;
   const controls = Object.entries(h.controls || {});
@@ -400,7 +465,7 @@ function moduleDetail(i) {
 }
 
 function testDetail(i) {
-  return `<h2>${esc(i.title)}</h2><p>${md(i.about)}</p><table><tr><th>Where</th><td>${where(i)}</td></tr>
+  return `<h2>${esc(i.title)}</h2>${about(i)}<table><tr><th>Where</th><td>${where(i)}</td></tr>
     <tr><th>Covers</th><td>${outOf(i.id).map(pill).join("") || "none"}</td></tr>
     ${(i.subjects || []).length ? `<tr><th>Also about</th><td>${i.subjects.map(s => `<code>${esc(s)}</code>`).join(" ")} <span class="muted">(no registered module type)</span></td></tr>` : ""}</table>
     <h2>${i.file.startsWith("test/scenarios") ? "Steps" : "Cases"}</h2>${testList([i]).replace(/<details>/, "<details open>")}`;
@@ -431,7 +496,7 @@ function detail() {
     }
     if (i.needs) rows += `<tr><th>Needs</th><td>${i.needs.map(k => `<span class="${u && u.missing.includes(k) ? "bad" : "ok"}">${esc(k)}</span>`).join(", ")}</td></tr>`;
     if (u) rows += `<tr><th>Missing</th><td class="bad">${esc(u.missing.join(", "))}${u.unknown.length ? ` (no such kind: ${esc(u.unknown.join(", "))})` : ""}</td></tr>`;
-    html = `<h2>${esc(i.title)}</h2>${i.about ? `<div class="help">${mdBlock(i.about)}</div>` : ""}<table>${rows}</table>`;
+    html = `<h2>${esc(i.title)}</h2>${about(i)}<table>${rows}</table>`;
   }
   const el = document.getElementById("detail");
   el.innerHTML = html;
@@ -442,6 +507,9 @@ function detail() {
     try { localStorage.setItem("moonmodel.changeScope", changeScope); } catch { /* kept for this visit only */ }
     loadChange(); detail(); });
   el.querySelectorAll(".pill[data-id]").forEach(p => p.onclick = ev => { ev.preventDefault(); select(p.dataset.id); });
+  el.querySelectorAll("details[data-gate]").forEach(d => d.ontoggle = () => {
+    d.open ? openBecause.add(d.dataset.gate) : openBecause.delete(d.dataset.gate);
+    keep("moonmodel.openBecause", openBecause); });
   el.querySelectorAll(".pill[data-kind]").forEach(p => p.onclick = () => showKind(p.dataset.kind));
   keyboard(el, ".pill[data-id], .pill[data-kind]");
 }
@@ -526,11 +594,11 @@ function metamodel() {
 
 // A kind selected, the zoom from the metamodel: its list the one open in the left pane, the others folded (an accordion), and its page
 // on the right. A base class opens the class tree, a step its process's tree.
-function showKind(k) {
+function showKind(k, how) {
   const top = UNDER[k] || k;
   if (k === "base") moduleTree = "extends";
   Object.keys(G.kinds).forEach(o => o === top ? closed.delete(o) : closed.add(o));
-  select("kind:" + k);
+  select("kind:" + k, how);
   const h = document.querySelector(`#list h3[data-kind="${top}"]`);
   if (h) h.scrollIntoView({ block: "nearest" });
 }
@@ -538,7 +606,7 @@ function showKind(k) {
 // A kind's page: what it is, its items and their coverage, and the relations it takes part in with their links.
 function kindDetail(k) {
   const n = count(k), tested = G.items.filter(i => i.kind === k && testsOf(i.id).length).length;
-  const kindPill = o => `<span class="pill" data-kind="${esc(o)}" style="border-left:3px solid ${COLOR[o] || "var(--line)"}">${esc(plural(kindTitle(o)))}</span>`;
+  const kindPill = o => `<span class="pill" data-kind="${esc(o)}">${swatch(o)}${esc(plural(kindTitle(o)))}</span>`;
   const rels = (G.relations || []).filter(r => r.from === k || r.to === k);
   const undeclared = (G.undeclared || []).filter(l => byId[l.from].kind === k || byId[l.to].kind === k);
   const cover = k === "rule" ? `<tr><th>Covered</th><td class="${G.uncovered.length ? "bad" : "ok"}">${n - G.uncovered.length} of ${n}</td></tr>`
@@ -575,10 +643,36 @@ function overview() {
       <td class="${l.present ? "bad" : "ok"}">${l.present ? l.lines : "gone"}</td></tr>`).join("") + "</table>";
 }
 
-function select(id) { selected = id; reveal = true; list(); graph(); detail(); document.querySelector("main").scrollTop = 0; if (id === CHANGE) changeOpened = true; }
+// Back and forward, the History API's: each selection is an entry, its id the address's fragment, so the browser's buttons, a link
+// and a reload land on it. `how` is "push" for a click, "replace" for a selection standing in for the current one, "none" for one
+// the history itself restores. The view counts its own entries, so its buttons stay inside it when a page frames it.
+let position = (history.state && history.state.position) || 0, newest = position;
+function select(id, how = "push") {
+  if (how === "push" && id === selected && history.state) how = "replace";   // the same item again adds no entry
+  selected = id; reveal = true; list(); graph(); detail(); document.querySelector("main").scrollTop = 0; if (id === CHANGE) changeOpened = true;
+  if (how === "none") return navButtons();
+  if (how === "push") newest = ++position;
+  try { history[how === "push" ? "pushState" : "replaceState"]({ id, position }, "", "#" + encodeURIComponent(id)); }
+  catch { /* a sandboxed frame refuses the history: the view works on without it */ }
+  navButtons();
+}
+function navButtons() {
+  const back = document.getElementById("nav-back"), forward = document.getElementById("nav-forward");
+  if (back) { back.disabled = position <= 0; forward.disabled = position >= newest; }
+}
+// The item an address names: an item, a kind, the Overview, or the Change where MoonDeck serves it.
+const known = id => id === OVERVIEW || (id === CHANGE && SERVED) || !!byId[id] || (id.startsWith("kind:") && !!G.kinds[id.slice(5)]);
+const open = (id, how) => id.startsWith("kind:") ? showKind(id.slice(5), how) : select(id, how);
+window.addEventListener("popstate", ev => {
+  const id = (ev.state && ev.state.id) || decodeURIComponent(location.hash.slice(1));
+  if (!known(id)) return;   // a help text's own anchor
+  position = (ev.state && ev.state.position) || 0;
+  open(id, "none");
+});
 document.getElementById("filter").oninput = list;
 window.onresize = () => { graph(); if (selected === OVERVIEW) metamodel(); };
-summary(); select(selected); loadChange();
+const start = decodeURIComponent(location.hash.slice(1));
+summary(); open(known(start) ? start : OVERVIEW, "replace"); loadChange();
 window.addEventListener("focus", loadChange);   // back from the editor: the change as it is now
 </script>
 </body>

@@ -26,7 +26,7 @@
 ///
 /// A new frame size keeps the replaced buffers until one of the new size is on the plane, since removing the shown buffer turns the display off.
 ///
-/// A display that refuses the scaling is told by the plane's first set, gets the screen-sized buffer back and keeps the software scaler.
+/// A display that refuses the scaling is told by the plane's first set, gets the screen-sized buffer back and keeps the software scaler. The log names which path runs.
 
 #ifdef __linux__
 
@@ -312,6 +312,12 @@ void dropPlane() {
     pl = Plane{};
 }
 
+// The name the kernel gives a connector, as HDMI-A-1.
+void connectorName(const Connector& c, char (&out)[kNameLen]) {
+    std::snprintf(out, sizeof(out), "HDMI-%c-%u", c.info.connector_type == DRM_MODE_CONNECTOR_HDMIB ? 'B' : 'A',
+                  static_cast<unsigned>(c.info.connector_type_id));
+}
+
 bool hasHdmiConnector(int fd) {
     std::vector<uint32_t> crtcs, connectors;
     if (!resources(fd, crtcs, connectors)) return false;
@@ -322,19 +328,33 @@ bool hasHdmiConnector(int fd) {
     return false;
 }
 
-}  // namespace
-
-// The first card under /dev/dri with an HDMI connector.
-bool open() {
+// The first card under /dev/dri with an HDMI connector, opened; -1 for none.
+int openHdmiCard() {
     for (int i = 0; i < 16; i++) {
         char path[24];
         std::snprintf(path, sizeof(path), "/dev/dri/card%d", i);
         const int fd = ::open(path, O_RDWR | O_CLOEXEC);
         if (fd < 0) continue;
-        if (hasHdmiConnector(fd)) { k.fd = fd; return true; }
+        if (hasHdmiConnector(fd)) return fd;
         ::close(fd);
     }
-    return false;
+    return -1;
+}
+
+// A connected HDMI connector, and the one `wanted` names when it names one.
+bool connectedHdmi(int fd, uint32_t id, bool probe, const char* wanted, Connector& c) {
+    if (!readConnector(fd, id, probe, c) || !isHdmi(c) || c.info.connection != 1) return false;   // 1: connected
+    if (!wanted || !wanted[0]) return true;
+    char name[kNameLen];
+    connectorName(c, name);
+    return std::strcmp(name, wanted) == 0;
+}
+
+}  // namespace
+
+bool open() {
+    k.fd = openHdmiCard();
+    return k.fd >= 0;
 }
 
 void close() {
@@ -343,14 +363,31 @@ void close() {
 
 bool takeDismiss() { return false; }   // the console's screen has no desktop under it
 
-// The connected HDMI connector, the one shown kept first so a second monitor does not take its place.
-uint32_t find(uint32_t current, bool /*own*/) {   // the console's screen is the output already
+// The connected HDMI connectors, read from the card the output holds, or from one opened for the listing while none is.
+size_t list(Display* out, size_t max) {
+    const int fd = k.fd >= 0 ? k.fd : openHdmiCard();
+    if (fd < 0) return 0;
+    std::vector<uint32_t> crtcs, connectors;
+    size_t n = 0;
+    if (resources(fd, crtcs, connectors))
+        for (uint32_t id : connectors) {
+            Connector c;
+            if (n == max || !connectedHdmi(fd, id, false, nullptr, c)) continue;
+            out[n] = {id, false, {}};
+            connectorName(c, out[n++].name);
+        }
+    if (fd != k.fd) ::close(fd);
+    return n;
+}
+
+// The connected HDMI connector `wanted` names, else the first, the one shown kept so a second monitor does not take its place.
+uint32_t find(uint32_t current, bool /*own*/, const char* wanted) {   // the console's screen is the output already
     std::vector<uint32_t> crtcs, connectors;
     if (!resources(k.fd, crtcs, connectors)) return 0;
     uint32_t found = 0;
     for (uint32_t id : connectors) {
         Connector c;
-        if (!readConnector(k.fd, id, current == 0, c) || !isHdmi(c) || c.info.connection != 1) continue;   // 1: connected
+        if (!connectedHdmi(k.fd, id, current == 0, wanted, c)) continue;
         if (!found || id == current) { found = id; k.found = std::move(c); }
     }
     return found;

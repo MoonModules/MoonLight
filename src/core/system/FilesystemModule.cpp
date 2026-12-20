@@ -309,7 +309,7 @@ bool FilesystemModule::saveSubtree(MoonModule* m) {
     // The module's state document, secrets included since the file is the device's own; a growable sink with no ceiling, written atomically once complete.
     JsonSink sink;
     sink.append("{");
-    writeStateMember(sink, *m, /*withSecrets=*/true);
+    writeStateMember(sink, *m, /*ownFile=*/true);
     sink.append("}");
     if (sink.overflowed()) {
         std::printf("FilesystemModule: out of memory serializing %s\n", path);

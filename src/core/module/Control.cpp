@@ -219,6 +219,10 @@ void ControlList::setLive(uint8_t i, bool live) {
     if (i < count_) controls_[i].live = live;
 }
 
+void ControlList::setDeviceState(uint8_t i) {
+    if (i < count_) controls_[i].deviceState = true;
+}
+
 bool ControlList::grow(const char* name) {
     if (count_ < capacity_) return true;
     const uint8_t newCap = capacity_ == 0 ? 4 : capacity_ >= 128 ? 255 : static_cast<uint8_t>(capacity_ * 2);

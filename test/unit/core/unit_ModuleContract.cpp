@@ -104,6 +104,15 @@ size_t dynamicTotal(const mm::MoonModule& m) {
     return n;
 }
 
+// The first module of `type` in `m`'s subtree, or null.
+mm::MoonModule* firstOfType(mm::MoonModule* m, const char* type) {
+    if (!m) return nullptr;
+    if (std::strcmp(m->typeName(), type) == 0) return m;
+    for (uint8_t i = 0; i < m->childCount(); i++)
+        if (mm::MoonModule* f = firstOfType(m->child(i), type)) return f;
+    return nullptr;
+}
+
 void applyDoc(mm::Scheduler& s, const std::string& doc) {
     mm::applyStateDocument(s, doc.c_str());
     s.prepareTree();
@@ -148,6 +157,8 @@ Row place(uint8_t index) {
         case mm::ModuleRole::Generic:  break;
     }
     mm::MoonModule* m = role == mm::ModuleRole::Generic ? (standalone ? standalone : s.topOfType(type)) : s.firstByName("X");
+    // A type the firmware wires once is in its container already, which a document adds no second of.
+    for (uint8_t i = 0; !m && i < s.moduleCount(); i++) m = firstOfType(s.module(i), type);
     if (m) {
         row.placed = true;
         row.respects = m->respectsEnabled();
