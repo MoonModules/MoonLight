@@ -4,7 +4,7 @@
 
 namespace mm::moonlive {
 
-/// Where addLight sends each light, one call per light and nothing stored, since staging a 16k fixture needs 48 KB the classic lacks.
+/// Stream one light per call to save the 48 KB needed to stage a 16k fixture on the classic ESP32.
 using AddLightFn = void (*)(void* ctx, uint16_t x, uint16_t y, uint16_t z);
 /// Optional physical panel declarations and boundaries for a scripted layout.
 using BeginPanelFn = void (*)(void*, uint16_t, uint16_t);
@@ -16,7 +16,7 @@ struct AddLightSink {
     AddLightFn fn = nullptr;
     /// Opaque state shared by the layout callbacks.
     void* ctx = nullptr;
-    /// Reserve a wire slot without lighting it.
+    /// Reserve an unlit wire slot.
     AddLightFn gapFn = nullptr;
     /// Close the current physical panel.
     NextPanelFn panelFn = nullptr;
