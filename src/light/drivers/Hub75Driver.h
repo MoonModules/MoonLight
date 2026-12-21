@@ -151,8 +151,11 @@ public:
             setConfigErr(kBlockInUse);
             return;
         }
-        if (const char* why = output_->open(static_cast<uint16_t>(layer_->physicalWidth()),
-                                            static_cast<uint16_t>(layer_->physicalHeight()))) {
+        const char* why = output_->open(static_cast<uint16_t>(layer_->physicalWidth()),
+                                        static_cast<uint16_t>(layer_->physicalHeight()));
+        // Only the fitted LCD_CAM drive knows the pass length, including any hold words.
+        if (output_ == &busOutput_ && selectedBackend() == platform::Hub75Backend::LcdCam) rebuildControls();
+        if (why) {
             setStatus(why, Severity::Error);
             return;
         }

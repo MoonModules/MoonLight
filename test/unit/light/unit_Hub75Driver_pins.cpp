@@ -129,7 +129,7 @@ TEST_CASE("Hub75Driver keeps LCD_CAM blanking saved but hidden on Parlio") {
         REQUIRE(i >= 0);
         CHECK(mm::isVisible(d, name));
         CHECK(d.controls()[i].min == 0);
-        CHECK(d.controls()[i].max == 16);
+        CHECK(d.controls()[i].max == 255);   // before the layout supplies a pass length
         CHECK(d.affectsPrepare(name));
     }
     d.blankBefore = 8;

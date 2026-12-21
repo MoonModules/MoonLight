@@ -27,15 +27,15 @@
 
 namespace {
 
-// A driver on a 16-wide wall `height` high, wired as production wires it, on the heap since a driver and a layer outgrow a test's stack frame.
+// A driver wired as in production. The driver and layer together outgrow a test stack frame.
 struct WiredDriver {
     mm::Wall wall;
     mm::Buffer source;
     mm::Hub75Driver driver;
 
-    explicit WiredDriver(uint16_t height = 32) : wall(16, height) {
+    explicit WiredDriver(uint16_t height = 32, uint16_t width = 16) : wall(width, height) {
         driver.setMaxCurrentForTest(0);   // these tests read the driver's status, not the current limit's
-        REQUIRE(source.allocate(16 * height, 3));
+        REQUIRE(source.allocate(width * height, 3));
         driver.setLayer(&wall.layer);
         driver.setSourceBuffer(&source);
         driver.defineControls();   // the card first, as the module owner builds it, so the backends on offer are known
@@ -149,6 +149,33 @@ TEST_CASE("Hub75Driver's status names the geometry, the scan, the depth and the 
     auto w = std::make_unique<WiredDriver>();
     CHECK(w->driver.severity() == mm::MoonModule::Severity::Status);
     CHECK(std::string(w->driver.status()) == "16x32, 1/16 scan, 6-bit, 11,160 Hz, 54% duty (LCD_CAM)");
+}
+
+TEST_CASE("LCD_CAM blanking sliders reserve the opposite interval, the latch and one lit clock") {
+    mm::PortGuard guard;
+    for (const int width : {16, 128, 512}) {
+        auto w = std::make_unique<WiredDriver>(32, width);
+        auto& d = w->driver;
+        auto limit = [&](const char* name) {
+            const int i = mm::controlIndex(d, name);
+            REQUIRE(i >= 0);
+            return d.controls()[i].max;
+        };
+        d.blankBefore = 8;
+        d.blankAfter = 2;
+        d.prepare();
+        CHECK(limit("blankBefore") == std::min(255, width - 4));
+        CHECK(limit("blankAfter") == std::min(255, width - 10));
+        d.blankBefore = limit("blankBefore");
+        d.prepare();
+        CHECK(limit("blankAfter") == (width == 512 ? 255 : 2));
+        if (width == 16) {
+            d.blankBefore = 255;
+            d.prepare();
+            CHECK(limit("blankAfter") == 0);
+            CHECK(limit("blankBefore") == 12);
+        }
+    }
 }
 
 TEST_CASE("LCD_CAM blanking updates reported duty and keeps the current budget conservative") {
