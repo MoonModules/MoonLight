@@ -173,7 +173,7 @@ struct Show {
     bool padActive(const char* name) const {
         uint32_t id = 0;
         REQUIRE(control->listRowNamed(name, id));
-        for (uint8_t i = 0; i < control->listRowCount(); i++) {
+        for (mm::ListRow i = 0; i < control->listRowCount(); i++) {
             mm::JsonSink sink;
             control->writeListRow(sink, i);
             const std::string row(sink.data(), sink.size());
@@ -382,6 +382,19 @@ TEST_CASE("Playlist lights no pad of its own once a look is applied by hand") {
     CHECK(s.padActive("noise"));
     CHECK_FALSE(s.padActive("rainbow"));
     CHECK(s.controlText("activeEffects") == "noise");
+}
+
+TEST_CASE("Playlist keeps the pad of the look it plays when a saved preset sets only another role") {
+    Show s;
+    s.save("wiring", "Drivers");
+    s.load(kTwoLooks);
+    s.advance(2000);
+    REQUIRE(s.padActive("rainbow"));
+    uint32_t id = 0;
+    REQUIRE(s.control->listRowNamed("wiring", id));
+    REQUIRE(s.control->applyListRow(id));
+    CHECK(s.padActive("rainbow"));
+    CHECK(s.padActive("wiring"));
 }
 
 // The playlist names its presets, so a renamed preset moves every item that played it, and the next step applies it by the new name.

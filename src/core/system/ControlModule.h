@@ -1351,7 +1351,7 @@ private:
         if (source == StateSource::Live) {
             if (roles & (1u << kEffectsRole)) std::snprintf(liveLook_, sizeof(liveLook_), "%s", presetName);
         } else {
-            liveLook_[0] = '\0';
+            if (roles & (1u << kEffectsRole)) liveLook_[0] = '\0';
             for (uint8_t i = 0; i < kCaptureCount; i++)
                 if (roles & (1u << i)) std::snprintf(current_[i], sizeof(current_[i]), "%s", presetName);
             markDirty();   // the active presets are this module's file, so the pads light the same after a reboot
