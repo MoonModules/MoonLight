@@ -110,7 +110,7 @@ def _chunks(text: str) -> list[str]:
 
 # A post names no one by accident: a mention in an agent's text never pings a person.
 NO_PINGS = {"parse": []}
-# An announcement pings the testers its text names with <@id>, never a role or everyone.
+# An announcement pings only the users its text names with <@id>; a role or everyone mention stays plain text.
 USER_PINGS = {"parse": ["users"]}
 
 

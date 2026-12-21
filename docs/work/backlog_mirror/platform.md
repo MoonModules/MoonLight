@@ -572,6 +572,6 @@ The v8.0.0 release shipped with these bench rows untested, the bench lacking the
 - ESP32-S31: the Function-CoreBoard, web installer, octal PSRAM boot.
 - Raspberry Pi 5: the arm64 `.deb` with HDMI output and HUB75 on RP1 PIO (a HUB75 adapter is needed).
 - Container: a ColorLight PanelCard driven from inside the published image (NanoPi R28S).
-- Android: the APK and its self-update to the next `latest`.
+- Android: the APK and its self-update to the next `latest`; its mDNS announcement through NsdManager: `dns-sd -L` from a Mac resolves `_http` with `mm=1` and `_wled` with `mac=` on 8080, MoonLightning lists the phone, and a refused registration shows on the Network card.
 
 HUB75 on a P4's LCD_CAM has its own card. Done when each row is tested on its hardware, or carried into a release test plan.

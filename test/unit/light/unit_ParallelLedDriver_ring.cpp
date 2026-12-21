@@ -54,7 +54,10 @@ public:
     uint8_t* busBuffer(uint8_t i) override { return (i == 0 && !buf_.empty()) ? buf_.data() : nullptr; }
     size_t busCapacity() const override { return cap_; }
     bool busTransmit(uint8_t, size_t) override { return true; }
-    bool busWait(uint8_t, uint32_t) override { return true; }
+    bool busWait(uint8_t, uint32_t ms) override { lastWaitMs = ms; return true; }
+    uint32_t busFrameMs() const override { return frameMs; }
+    uint32_t frameMs = 0;      // the ring's real frame time the mock reports, pad included
+    uint32_t lastWaitMs = 0;   // the budget the driver handed the last busWait
     uint32_t busLastTransmitUs() const override { return 0; }
     void busDeinit() override { cap_ = 0; buf_.clear(); ringActive_ = false; }
     mm::platform::RmtLoopbackResult busLoopback(const uint8_t*, size_t, size_t, uint8_t) override { return {}; }
@@ -810,6 +813,7 @@ TEST_CASE("MoonI80 ring: ringSnapshot control is hidden unless the ring is activ
 }
 
 // 9. QUIESCE BEFORE THE FREE: with ringSnapshot off the refill interrupt reads the layer's own buffer, so every change that frees or moves it drains the wire first, from the structural path and from the prepare walk alike.
+// @covers rule:moonmodule#event-triggering-between-modules
 TEST_CASE("MoonI80 ring: a layer or Effects switched off and a layout resize drain the wire before the source frees") {
     mm::Scheduler scheduler;
     auto* layouts = new mm::Layouts();
@@ -856,4 +860,22 @@ TEST_CASE("MoonI80 ring: a layer or Effects switched off and a layout resize dra
 
     mm::MoonModule::setQuiesceRenderHook(nullptr);
     scheduler.release();
+}
+
+// The drain waits out the ring's real frame, pad included: a budget shorter than a padded frame would give up with the DMA and refill still reading the source the walk frees next.
+// @covers rule:moonmodule#event-triggering-between-modules
+TEST_CASE("MoonI80 ring: the drain budget covers a padded frame longer than the modeled wire time") {
+    MockRingPeripheral peripheral;   // declared first, so it outlives the driver that borrows it
+    MockRingDriver d;
+    d.setPeripheralForTest(&peripheral);
+
+    peripheral.frameMs = 0;   // a backend that reports no frame time: the modeled budget stays, 20 ms floor
+    d.armDrainProbe();
+    d.drainSource();
+    CHECK(peripheral.lastWaitMs == 20);
+
+    peripheral.frameMs = 300;   // a ring with a long pad: 300 ms on the wire, well past the 100 ms cap
+    d.armDrainProbe();
+    d.drainSource();
+    CHECK(peripheral.lastWaitMs == 385);   // the frame, a quarter of it and 10 ms of margin
 }

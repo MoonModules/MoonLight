@@ -166,11 +166,13 @@ void FilesystemModule::flushPending() {
 }
 
 void FilesystemModule::saveWaiting() {
-    if (!instance_ || !instance_->mounted_) return;
-    // A save younger than the debounce window bounds the flash writes of a script pushing live documents; the live value lands in the pending save.
-    if (instance_->everSaved_ && platform::millis() - instance_->lastSaveMs_ < DEBOUNCE_MS) return;
+    if (!instance_ || !instance_->mounted_ || !instance_->dirtyPending_) return;   // a save and its window only when an edit waits
+    // A live document's own save opens a debounce window that bounds a script's flash writes, the live value landing in the pending save; an ordinary save opens none, so an edit after it saves first.
+    if (instance_->liveSaved_ && platform::millis() - instance_->lastLiveSaveMs_ < DEBOUNCE_MS) return;
     // After the save every file is clean, so the one stamp holds for every root the document names.
     instance_->flush();
+    instance_->liveSaved_ = true;
+    instance_->lastLiveSaveMs_ = platform::millis();
 }
 
 bool FilesystemModule::saveIfDirty(MoonModule* m) {

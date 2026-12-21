@@ -66,6 +66,8 @@ public:
     virtual bool busAbandon(uint8_t /*i*/) { return true; }
     /// The most recent DMA transfer's wire time (µs): the WS2812 output floor.
     virtual uint32_t busLastTransmitUs() const = 0;
+    /// The whole frame's time on the wire in ms, pad included, when the backend knows it before the frame ends; 0 leaves the driver to model the wire itself.
+    virtual uint32_t busFrameMs() const { return 0; }
     /// Whether this backend has a loopback self-test; false makes the driver say so rather than run one.
     virtual bool hasBusLoopback() const { return true; }
     /// Run the loopback self-test on this peripheral (each builds its own bus, per loopbackFullWidth).

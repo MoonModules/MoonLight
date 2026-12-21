@@ -504,6 +504,21 @@ TEST_CASE("a stored file re-typing a module to a type the firmware wires once, o
     }
 }
 
+// A child the stored file fails to re-type keeps its old name too: the file's `$name` belongs to the module it describes, not to the one that stayed.
+TEST_CASE("a stored file re-typing a module to a refused type keeps its name as well") {
+    for (const char* type : {"SdFixed", "SdNowhere"}) {
+        CAPTURE(type);
+        Tree t;
+        REQUIRE(t.apply(R"({"Effects": {"Box": {"type": "SdBox"}}})").ok);
+        const std::string doc = std::string(R"({"Effects": {"Box": {"type": ")") + type + R"(", "$name": "Renamed"}}})";
+        const auto r = mm::applyStateDocument(t.s, doc.c_str(), mm::StateSource::Stored);
+        CHECK(r.skipped == 1);
+        CHECK(t.find("Renamed") == nullptr);
+        REQUIRE(t.find("Box") != nullptr);
+        CHECK(std::string(t.find("Box")->typeName()) == "SdBox");
+    }
+}
+
 // The names a left-out re-type keeps are still taken, so a document creating one of them elsewhere is refused before anything changes.
 TEST_CASE("a left-out re-type keeps its children's names taken") {
     Tree t;

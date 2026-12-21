@@ -140,8 +140,7 @@ static void openLocalUi(uint16_t port) {
 }
 
 int main(int argc, char** argv) {
-    // --port N: the HTTP port. Defaults to 8080 because ports below 1024 need root on POSIX, but
-    // Home Assistant's WLED integration hardcodes port 80 with no way to specify another, so testing that path on host needs `sudo MoonLight --port 80`.
+    // --port N: the HTTP port, 8080 by default, leaving 80 to the other web servers a computer hosts; the WLED clients connect on 80 only, which takes `--port 80`, as root on Linux (docs/reference/home-automation.md).
     uint16_t httpPort = 8080;
     bool openBrowser = true;
     for (int i = 1; i < argc; i++) {

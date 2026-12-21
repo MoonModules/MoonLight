@@ -591,7 +591,7 @@ TEST_CASE("a live document a hub sends saves the configured edit still waiting f
     CHECK(b.fileKeepsConfigured());
 }
 
-// A script pushing live documents while a slider on the same root is dragged would write flash on every push: a save within the debounce window already took the file, and the live value lands in the pending save.
+// A script pushing live documents while a slider on the same root is dragged would write flash on every push: a save an earlier live document triggered within the debounce window already took the file, and the live value lands in the pending save.
 TEST_CASE("two live documents within the debounce window write the root's file once") {
     KnobBench b("live_rate");
     const auto configure = [&](int level) {
@@ -603,12 +603,40 @@ TEST_CASE("two live documents within the debounce window write the root's file o
     CHECK(b.onDisk().find("\"level\":7") != std::string::npos);
     mm::platform::setTestNowMs(1000500);
     configure(9);
-    REQUIRE(b.sendLive());                                    // inside the window: the 9 waits for the debounced save
+    REQUIRE(b.sendLive());                                    // inside the window: the live value lands in the debounced save
     CHECK(b.onDisk().find("\"level\":7") != std::string::npos);
     mm::platform::setTestNowMs(1000000 + mm::FilesystemModule::DEBOUNCE_MS + 100);
     configure(11);
     REQUIRE(b.sendLive());                                    // the window has passed: saves again
     CHECK(b.onDisk().find("\"level\":11") != std::string::npos);
+    mm::platform::setTestNowMs(0);
+}
+
+// The window counts from the last save a live document triggered: a configured edit made after an ordinary save is still waiting when the next live document arrives, and goes to flash first.
+TEST_CASE("a live document right after an ordinary save still saves the configured edit made since") {
+    KnobBench b("live_after_ordinary");
+    mm::platform::setTestNowMs(1000000);
+    REQUIRE(b.scheduler.setControl("Knob", "level", "{\"value\":5}") == mm::Scheduler::SetControlResult::Ok);
+    mm::FilesystemModule::flushPending();                     // an ordinary save
+    CHECK(b.onDisk().find("\"level\":5") != std::string::npos);
+    mm::platform::setTestNowMs(1000500);
+    REQUIRE(b.configureLevel());                              // a configured 7 after it
+    REQUIRE(b.sendLive());                                    // inside two seconds of the ordinary save
+    CHECK(b.knob->level == 200);
+    CHECK(b.fileKeepsConfigured());
+    mm::platform::setTestNowMs(0);
+}
+
+// A live stream finding every file clean skips the save and its window, so an edit made during the stream is saved before the next live document overlays it.
+TEST_CASE("a live document finding every file clean leaves the save window closed") {
+    KnobBench b("live_nothing_waiting");
+    mm::platform::setTestNowMs(1000000);
+    REQUIRE(b.sendLive());                                    // every file clean: the save is skipped
+    mm::platform::setTestNowMs(1000500);
+    REQUIRE(b.configureLevel());                              // a configured 7 during the stream
+    REQUIRE(b.sendLive());
+    CHECK(b.knob->level == 200);
+    CHECK(b.fileKeepsConfigured());
     mm::platform::setTestNowMs(0);
 }
 

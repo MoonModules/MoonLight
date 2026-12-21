@@ -558,7 +558,7 @@ struct Applier {
         for (const JsonNode* member = first(obj); member; member = next(member)) {
             if (isReservedKey(member->key) || member->type != JsonType::Object) continue;
             MoonModule* child = childNamed(m, member->key);
-            if (leftOut(child, typeOf(doc, member))) continue;   // a skipped member keeps its name too
+            if (creates(child, typeOf(doc, member))) continue;   // a member the apply pass left out or could not re-type keeps its name too
             const size_t at = push(member->key);
             if (child && !rename(child, member) && !(stored() && skip())) return false;
             pop(at);

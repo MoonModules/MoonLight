@@ -47,9 +47,9 @@ Its shape is the module tree, not the schema `GET /api/state` returns.
 - `"$name": "<new>"` renames a module in place, keeping its controls, its children, its place and a control surface's binding. It takes a module you can remove, below the top level, and a free name of 1 to 15 characters. An older preset still naming the old one brings it back.
 
 The answer is `{"ok":true,"changes":N}`, or a 400 naming the first failure and where, such as `{"error":"no such control","at":"Effects.Layer.Swirl.nope","changes":2}`.
-A failure only writing finds, such as a value out of range, leaves what came before it applied.
-A document is at most 32 KB, a 413 past it. `POST /api/state` takes the same document, for a client that cannot send `PATCH`.
-`PATCH /api/state?live=1` applies a document that drives rather than configures, such as a show on another device: it schedules no save, a waiting configured change is saved first, except within a save's debounce window ([the save trigger](../explanation/architecture/moonmodule.md#persistence)), and a rename is refused.
+A failure found only while writing, such as a value out of range, keeps what came before it.
+A document is at most 32 KB, a 413 past it. `POST /api/state` takes the same document, for a client lacking `PATCH`.
+`PATCH /api/state?live=1` applies a document that drives, such as a show on another device: it schedules no save, a waiting configured change is saved first, except within the debounce window of an earlier live save ([the save trigger](../explanation/architecture/moonmodule.md#persistence)), and a rename is refused.
 `/api/modules` applies a one-member document, so the same rules hold there. `PATCH /api/modules/<name>` with `{"name":"<new>"}` renames, answering `{"ok":true,"name":"<new>"}`, or a 409 when the name is taken.
 
 `GET /api/modules/<name>/document` reads a module back as a document, as a card's `{ }` button shows.

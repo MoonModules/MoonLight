@@ -1203,7 +1203,7 @@ private:
         return const_cast<Preset*>(static_cast<const ControlModule*>(this)->presetNamed(name));
     }
 
-    /// Rewrite an older preset file without the pad at its root.
+    /// Rewrite an older preset file with the pad dropped from its root.
     bool stripFileSlot(const Preset& p) {
         char path[128];
         pathFor(p.name, path, sizeof(path));
@@ -1215,7 +1215,7 @@ private:
         return sink.size() > 0 && !sink.overflowed() && platform::fsWriteAtomic(path, sink.data(), sink.size());
     }
 
-    /// A preset file's text without the pad at its root, wherever the member stands: parsed, and written back with every other member.
+    /// A preset file's text with the pad dropped from its root, wherever the member stands: parsed, and written back with every other member.
     static void withoutSlot(JsonSink& sink, const char* body) {
         json::JsonDoc doc;
         if (!json::parse(body, doc)) return;
