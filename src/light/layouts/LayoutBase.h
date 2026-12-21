@@ -19,6 +19,8 @@ namespace mm {
 using CoordCallback = void(*)(void* ctx, nrOfLightsType idx, lengthType x, lengthType y, lengthType z);
 /// The panel-boundary marker a `CoordSink` carries, fired when the lights since the previous marker form one physical panel.
 using PanelCallback = void(*)(void* ctx);
+/// The panel-start marker a `CoordSink` carries, fired before a panel whose `cols` x `rows` slots follow in row-major wiring order.
+using BeginPanelCallback = void(*)(void* ctx, uint16_t cols, uint16_t rows);
 
 /// The sink a layout emits its positions into, with one named method per kind of light in the builder and visitor shape, avoiding a boolean parameter.
 struct CoordSink {
@@ -30,9 +32,10 @@ struct CoordSink {
     void* ctx;
     /// The panel-boundary handler, or null when the consumer does not track panels.
     PanelCallback panelCb = nullptr;
-    void (*beginCb)(void*, uint16_t, uint16_t) = nullptr;
+    /// The panel-start handler, or null when the consumer reads only boundaries.
+    BeginPanelCallback beginCb = nullptr;
 
-    /// Start a panel, forwarding only the boundary if the sink ignores dimensions.
+    /// Start a panel of `cols` x `rows` slots, a plain boundary for a consumer that reads only boundaries.
     void beginPanel(uint16_t cols, uint16_t rows) const {
         if (beginCb) beginCb(ctx, cols, rows);
         else nextPanel();

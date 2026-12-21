@@ -250,6 +250,7 @@ constexpr unsigned char kEffectCatalogFolder[] = {
 /// Every factory layout by file name, from `moonlive/` upstream.
 constexpr const char* kLayoutCatalog[] = {
     "backlight.mll",
+    "cube3x64.mll",
     "diagonal.mll",
     "grid.mll",
     "lattice.mll",
@@ -263,9 +264,10 @@ constexpr const char* kLayoutCatalog[] = {
     "stacked128_round.mll",
     "two-rows.mll",
 };
-constexpr size_t kLayoutCatalogCount = 13;
+constexpr size_t kLayoutCatalogCount = 14;
 /// What each layout above declares about itself, in the same order, 0 meaning it says nothing and the device decides.
 constexpr unsigned char kLayoutCatalogDim[] = {
+    2,
     2,
     2,
     2,
@@ -286,6 +288,7 @@ constexpr const char* kLayoutCatalogTags[] = {
     "💫",
     "💫",
     "💫",
+    "💫",
     "🚥",
     "💫",
     "💫",
@@ -298,6 +301,7 @@ constexpr const char* kLayoutCatalogTags[] = {
 };
 /// Where each layout above sits under `moonlive/`, as an index into kCatalogFolders.
 constexpr unsigned char kLayoutCatalogFolder[] = {
+    6,
     6,
     6,
     6,
@@ -427,6 +431,6 @@ constexpr unsigned char kPaletteCatalogFolder[] = {
     10,
 };
 
-constexpr size_t kCatalogCount = 82;   ///< every factory script, all roles
+constexpr size_t kCatalogCount = 83;   ///< every factory script, all roles
 
 } // namespace mm::moonlive

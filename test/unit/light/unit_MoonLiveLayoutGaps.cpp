@@ -196,6 +196,38 @@ TEST_CASE("the factory layouts stacked128.mll and stacked128_round.mll declare t
     }
 }
 
+TEST_CASE("the factory layout cube3x64.mll declares three 64x64 panels, and its viewing-angle correction keeps every light") {
+    const std::string src = readFactoryLayout("moonlive/layouts/cube3x64.mll");
+    MoonLiveLayout layout;
+    layout.defineControls();
+    layout.setScript(mmWriteScript(src.c_str()));
+    layout.prepare();   // binds the script's controls
+    for (const uint8_t correction : {uint8_t(0), uint8_t(15), uint8_t(31)}) {
+        CAPTURE(int(correction));
+        const auto& cs = layout.controls();
+        uint8_t found = 0;
+        for (uint8_t i = 0; i < cs.count(); i++)
+            if (cs[i].name && (std::strcmp(cs[i].name, "correctX") == 0 || std::strcmp(cs[i].name, "correctY") == 0)) {
+                *static_cast<uint8_t*>(cs[i].ptr) = correction;
+                found++;
+            }
+        REQUIRE(found == 2);
+        layout.prepare();
+        REQUIRE(layout.lightCount() == 12288);
+        Layouts group;
+        group.addChild(&layout);
+        group.prepare();
+        REQUIRE(group.panelCount() == 3);
+        for (size_t k = 0; k < 3; k++) {
+            CAPTURE(k);
+            CHECK(group.panel(k).rowLen == 64);
+            CHECK(group.panel(k).rows == 64);
+            CHECK(group.panel(k).plainRows);
+        }
+        group.removeChild(&layout);
+    }
+}
+
 TEST_CASE("MoonLiveLayout takes the same placement controls as every layout and places its rotated slots beside a Grid") {
     const char* src =
         "class Strip3x2 {\n"
@@ -337,6 +369,9 @@ TEST_CASE("MoonLive beginPanel keeps physical rows independent of projected posi
     CHECK(group.panel(0).plainRows);
     CHECK(group.panel(1).start == 4);
     CHECK(group.panel(1).rows == 0);  // incomplete declaration
+    CHECK(group.panel(1).declaredCols == 2);
+    CHECK(group.panel(1).declaredRows == 2);
+    CHECK(group.panel(2).declaredCols == 0);  // inferred
     CHECK(group.panel(2).rowLen == 2);
     CHECK(group.panel(2).rows == 1);  // inference resumes
 }

@@ -6,11 +6,12 @@ namespace mm::moonlive {
 
 /// Stream one light per call to save the 48 KB needed to stage a 16k fixture on the classic ESP32.
 using AddLightFn = void (*)(void* ctx, uint16_t x, uint16_t y, uint16_t z);
-/// Optional physical panel declarations and boundaries for a scripted layout.
-using BeginPanelFn = void (*)(void*, uint16_t, uint16_t);
+/// Where beginPanel(cols, rows) declares the physical panel a scripted layout emits next.
+using BeginPanelFn = void (*)(void* ctx, uint16_t cols, uint16_t rows);
+/// Where nextPanel() closes the physical panel emitted so far.
 using NextPanelFn = void (*)(void* ctx);
 
-/// The addLight sink for one thread, installed by the binding around each run and keyed on the task handle, since `thread_local` dies on an ESP32 task lacking TLS. `gapFn` takes addGap and `panelFn` takes nextPanel().
+/// The addLight sink for one thread, installed by the binding around each run and keyed on the task handle, since `thread_local` dies on an ESP32 task lacking TLS. `gapFn` takes addGap, `panelFn` nextPanel() and `beginFn` beginPanel().
 struct AddLightSink {
     /// Emit a light at its logical coordinates.
     AddLightFn fn = nullptr;

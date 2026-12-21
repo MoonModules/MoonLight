@@ -179,7 +179,7 @@ struct FlowSink {
     const uint32_t* frame = nullptr;   ///< the binding's frame counter, for fieldRate
     lengthType w = 0, h = 0, d = 0;    ///< the plane's extent
     uint32_t dtMs = 0;                 ///< milliseconds this frame covered
-    /// The plane currently holding the trail.
+    /// The plane holding the trail.
     uint16_t* live() const { return !front ? nullptr : (*front ? a : b); }
     /// The plane the next advect writes into.
     uint16_t* spare() const { return !front ? nullptr : (*front ? b : a); }

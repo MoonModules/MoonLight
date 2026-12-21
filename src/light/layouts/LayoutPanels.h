@@ -15,6 +15,8 @@ struct LayoutPanel {
     uint16_t rowLen = 0;        ///< physical columns, declared or inferred from the first run
     uint16_t rows = 0;          ///< rows: count / rowLen when rectangular, else 0
     bool plainRows = false;     ///< declared row-major or inferred from perpendicular unit steps
+    uint16_t declaredCols = 0;  ///< columns beginPanel() declared, 0 when inferred
+    uint16_t declaredRows = 0;  ///< rows beginPanel() declared, 0 when inferred
 };
 
 /// Single-pass recorder used by Layouts::prepare() to measure both the bounding box and every panel's geometry.
@@ -130,7 +132,9 @@ private:
         p.start = curStart_;
         p.count = static_cast<nrOfLightsType>(curCount_);
         if (declared_) {
-            // Leave a mismatched span invalid so a driver cannot clock a partial panel.
+            // A mismatched span keeps rows 0, so a driver clocks no partial panel and its message names the declared size.
+            p.declaredCols = colsDeclared_;
+            p.declaredRows = rowsDeclared_;
             if (uint32_t(colsDeclared_) * rowsDeclared_ == curCount_) {
                 p.rowLen = colsDeclared_;
                 p.rows = rowsDeclared_;
