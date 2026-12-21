@@ -107,6 +107,7 @@ The layout supplies the panel size and chain order, as it holds all geometry; th
 | Two panels stacked, U-looped on one ribbon | one Panels card with `rotateP` on |
 | Identical panels in a pattern | one Panels card, its panel walk [read off the wall](../../moonmodules/light/layouts.md#panels) |
 | A few panels at mixed rotations | one Panel layout per panel, each placed and rotated |
+| A projected cube | Call `beginPanel(64, 64)` before each 64×64 face. Emit 4,096 slots per face in physical row order, using projected coordinates for each light. Leave empty areas of the canvas unaddressed. |
 | A large irregular wall | one MoonLive layout, `nextPanel()` between panels |
 | A round or elliptical wall | the Layouts container's `shape`, or a script such as `stacked128_round.mll` |
 | A mirrored wall | the Layouts container's mirror |

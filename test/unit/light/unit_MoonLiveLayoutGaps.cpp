@@ -318,4 +318,27 @@ TEST_CASE("A leading MoonLive panel marker closes the previous layout's lights a
     CHECK(group.panel(1).rows == 8);
 }
 
+TEST_CASE("MoonLive beginPanel keeps physical rows independent of projected positions") {
+    MoonLiveLayout script;
+    script.defineControls();
+    script.setScript(mmWriteScript(
+        "class Projected { void placeLights() { "
+        "beginPanel(2, 2); addLight(0, 1, 0); addLight(1, 0, 0); "
+        "addLight(1, 2, 0); addGap(2, 1, 0); "
+        "beginPanel(2, 2); addLight(3, 0, 0); addLight(4, 0, 0); "
+        "nextPanel(); addLight(5, 0, 0); addLight(6, 0, 0); } }"));
+    script.prepare();
+    Layouts group;
+    group.addChild(&script);
+    group.prepare();
+    REQUIRE(group.panelCount() == 3);
+    CHECK(group.panel(0).rowLen == 2);
+    CHECK(group.panel(0).rows == 2);
+    CHECK(group.panel(0).plainRows);
+    CHECK(group.panel(1).start == 4);
+    CHECK(group.panel(1).rows == 0);  // incomplete declaration
+    CHECK(group.panel(2).rowLen == 2);
+    CHECK(group.panel(2).rows == 1);  // inference resumes
+}
+
 #endif  // MM_MOONLIVE_HAS_HOST_JIT

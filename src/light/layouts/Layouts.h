@@ -180,6 +180,8 @@ public:
             &relay,
             [](void* c) {
                 static_cast<WallRelay*>(c)->out->nextPanel();
+            }, [](void* c, uint16_t cols, uint16_t rows) {
+                static_cast<WallRelay*>(c)->out->beginPanel(cols, rows);
             }});
     }
 
@@ -221,6 +223,8 @@ public:
             nullptr, &record,
             [](void* ctx) {
                 static_cast<Record*>(ctx)->panels.onNextPanel();
+            }, [](void* ctx, uint16_t cols, uint16_t rows) {
+                static_cast<Record*>(ctx)->panels.onBeginPanel(cols, rows);
             }});
         rec.finish();
         panelCount_ = record.positionsValid ? rec.panelCount() : 0;

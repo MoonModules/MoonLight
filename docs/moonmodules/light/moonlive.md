@@ -234,6 +234,7 @@ The core owns the grammar and a generic call mechanism, and nothing else.
 | `fill(r, g, b)` | write every light |
 | `addLight(x, y, z)` | place the next light, for a layout |
 | `addGap(x, y, z)` | place the next slot as a gap, clocked by the driver and kept dark, for a layout |
+| `beginPanel(cols, rows)` | Start a physical panel in row-major wiring order. Emit exactly `cols * rows` lights or gaps before the next panel or end of the layout. Coordinates can form a projection. Omit this call for automatic geometry detection. |
 | `nextPanel()` | mark that the lights since the previous marker form one physical panel (no-op on an empty run), for a layout |
 | `line(x1, y1, x2, y2, r, g, b)` | a straight segment, via the shared `draw::line` |
 | `circle(cx, cy, radius, thickness, r, g, b)` | a circle outline of a given stroke width, via the shared `draw::ring` |

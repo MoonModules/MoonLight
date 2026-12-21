@@ -170,6 +170,9 @@ private:
         static_cast<LightEmitter*>(ctx)->addGap(static_cast<lengthType>(x), static_cast<lengthType>(y),
                                                static_cast<lengthType>(z));
     }
+    static void beginToSink(void* ctx, uint16_t cols, uint16_t rows) {
+        static_cast<LightEmitter*>(ctx)->beginPanel(cols, rows);
+    }
     static void panelToSink(void* ctx) {
         static_cast<LightEmitter*>(ctx)->nextPanel();   // the recorder ignores an empty run
     }
@@ -179,7 +182,7 @@ private:
         uint8_t scratch[3] = {0, 0, 0};
         // Checked before the sink is installed, which would otherwise point at a dead frame.
         if (!script_.engine().hasEntry(moonlive::kEntryPlaceLights)) return;
-        moonlive::setAddLightSink(fn, ctx, gapFn, panelFn);
+        moonlive::setAddLightSink(fn, ctx, gapFn, panelFn, panelFn ? &beginToSink : nullptr);
         script_.engine().run(scratch, 1, 3, 0, moonlive::kEntryPlaceLights);
         moonlive::setAddLightSink(nullptr, nullptr);
     }

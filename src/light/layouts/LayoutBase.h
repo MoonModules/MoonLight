@@ -30,6 +30,12 @@ struct CoordSink {
     void* ctx;
     /// The panel-boundary handler, or null when the consumer does not track panels.
     PanelCallback panelCb = nullptr;
+    void (*beginCb)(void*, uint16_t, uint16_t) = nullptr;
+
+    void beginPanel(uint16_t cols, uint16_t rows) const {
+        if (beginCb) beginCb(ctx, cols, rows);
+        else nextPanel();
+    }
 
     /// A normal light at physical index `idx`, position (x,y,z). What every layout calls.
     void addLight(nrOfLightsType idx, lengthType x, lengthType y, lengthType z) const {
@@ -69,7 +75,11 @@ struct LightEmitter {
         idx++;
         return true;
     }
-    /// Mark that the lights emitted since the last marker form one physical panel; the recorder ignores an empty run.
+    /// Declare the physical dimensions before emitting projected coordinates.
+    void beginPanel(uint16_t cols, uint16_t rows) {
+        if (sink) sink->beginPanel(cols, rows);
+    }
+    /// Close the preceding panel, ignoring an empty run.
     void nextPanel() {
         if (sink) sink->nextPanel();
     }
@@ -189,6 +199,8 @@ inline void LightEmitter::emitPart(const LayoutBase& part, const LayoutBox& box,
         &relay,
         [](void* c) {
             static_cast<Relay*>(c)->out->nextPanel();
+        }, [](void* c, uint16_t cols, uint16_t rows) {
+            static_cast<Relay*>(c)->out->beginPanel(cols, rows);
         }});
 }
 
