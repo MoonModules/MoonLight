@@ -47,6 +47,9 @@ public:
     /// Tell every module in the tree that a module was renamed, so one keeping the old name rewrites it.
     void notifyModuleRenamed(const char* from, const char* to);
 
+    /// Tell every module in the tree that a preset was renamed, so one keeping the old name rewrites it.
+    void notifyPresetRenamed(const char* from, const char* to);
+
     /// Register a top-level module, which the boot then walks in declared order; false, with a log line, when the array is full.
     bool addModule(MoonModule* mod);
     /// Run the boot phases over every registered module.

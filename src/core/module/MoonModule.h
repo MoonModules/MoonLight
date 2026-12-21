@@ -272,6 +272,9 @@ public:
     /// A module was renamed from `from` to `to`; a module that keeps another module's name, such as a control binding, rewrites it.
     virtual void onModuleRenamed(const char* /*from*/, const char* /*to*/) {}
 
+    /// A preset was renamed from `from` to `to`; a module that keeps a preset's name, such as a playlist item, rewrites it.
+    virtual void onPresetRenamed(const char* /*from*/, const char* /*to*/) {}
+
     /// Whether the user may delete or replace this module, which a load-bearing child declines.
     virtual bool userEditable() const { return true; }
 

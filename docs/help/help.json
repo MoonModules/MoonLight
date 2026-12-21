@@ -5243,7 +5243,7 @@
     },
     {
      "title": "Saving a playlist",
-     "text": "The card's `{}` saves the playlist as a preset, which a pad starts. Play state stays on the device and out of the preset."
+     "text": "The card's `{}` saves the playlist as a preset, which a pad starts. Play state stays on the device and out of the preset. A renamed preset moves the items of this playlist, and a playlist saved as a preset keeps the names it was saved with: an item naming a missing preset warns when it plays."
     }
    ],
    "image": "https://moonmodules.org/MoonLight/assets/core/PlaylistModule.png",

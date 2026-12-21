@@ -160,6 +160,35 @@ struct Show {
         for (uint8_t i = 0; i < m->childCount(); i++) clearAll(m->child(i));
     }
 
+    /// The preset a control of ControlModule names, such as activeEffects, as its file saves it.
+    std::string controlText(const char* name) const {
+        const auto& cs = control->controls();
+        for (uint8_t i = 0; i < cs.count(); i++)
+            if (std::strcmp(cs[i].name, name) == 0) return static_cast<const char*>(cs[i].ptr);
+        FAIL("no control named ", name);
+        return "";
+    }
+
+    /// Whether the pad row of preset `name` shows as the active one.
+    bool padActive(const char* name) const {
+        uint32_t id = 0;
+        REQUIRE(control->listRowNamed(name, id));
+        for (uint8_t i = 0; i < control->listRowCount(); i++) {
+            mm::JsonSink sink;
+            control->writeListRow(sink, i);
+            const std::string row(sink.data(), sink.size());
+            if (mm::json::parseInt(row.c_str(), "id") == static_cast<int>(id)) return row.find("\"active\":true") != std::string::npos;
+        }
+        return false;
+    }
+
+    /// Rename preset `from` as the pad editor does.
+    bool renamePreset(const char* from, const char* to) {
+        uint32_t id = 0;
+        REQUIRE(control->listRowNamed(from, id));
+        return control->setListRowField(id, "name", (std::string("{\"value\":\"") + to + "\"}").c_str());
+    }
+
     /// The playlist's own file, as the device writes it.
     std::string ownFile() const {
         mm::JsonSink sink;
@@ -330,6 +359,46 @@ TEST_CASE("Playlist saves a change by hand still waiting for its save before the
     mm::platform::free(text);
     CHECK(saved.find("NoiseEffect") != std::string::npos);
     CHECK(saved.find("RainbowEffect") == std::string::npos);
+}
+
+// A step is the playlist's look: it lights its pad while the configured look stays what ControlModule.json names, so a reboot with the playlist stopped lights the pad of the look that runs.
+TEST_CASE("Playlist lights the pad of the look it plays and leaves the saved active look as it was") {
+    Show s;
+    s.load(kTwoLooks);
+    const std::string configured = s.controlText("activeEffects");
+    s.advance(2000);   // item 1 applies, live
+    REQUIRE(std::strcmp(s.effectType(), "RainbowEffect") == 0);
+    CHECK(s.padActive("rainbow"));
+    CHECK_FALSE(s.padActive("noise"));
+    CHECK(s.controlText("activeEffects") == configured);
+}
+
+TEST_CASE("Playlist lights no pad of its own once a look is applied by hand") {
+    Show s;
+    s.load(kTwoLooks);
+    s.advance(2000);
+    REQUIRE(s.padActive("rainbow"));
+    REQUIRE(s.control->applyLookByName("noise"));
+    CHECK(s.padActive("noise"));
+    CHECK_FALSE(s.padActive("rainbow"));
+    CHECK(s.controlText("activeEffects") == "noise");
+}
+
+// The playlist names its presets, so a renamed preset moves every item that played it, and the next step applies it by the new name.
+TEST_CASE("Playlist follows a renamed preset in every item that names it") {
+    Show s;
+    s.load("[{\"preset\":\"noise\",\"duration\":2},{\"preset\":\"rainbow\",\"duration\":3},{\"preset\":\"noise\",\"duration\":2}]");
+    for (uint8_t i = 0; i < s.scheduler.moduleCount(); i++) Show::clearAll(s.scheduler.module(i));
+    REQUIRE(s.renamePreset("noise", "calm"));
+    CHECK(s.playlist->dirty());
+    const std::string file = s.ownFile();
+    CHECK(file.find("noise") == std::string::npos);
+    CHECK(file.find("\"calm\"") != std::string::npos);
+    s.advance(2000);   // rainbow
+    REQUIRE(std::strcmp(s.effectType(), "RainbowEffect") == 0);
+    s.advance(3000);   // the third item, which played noise
+    CHECK(std::strcmp(s.effectType(), "NoiseEffect") == 0);
+    CHECK(s.playlist->playingItem() == 2);
 }
 
 TEST_CASE("Playlist resumes after a reboot where the wall clock says, and at its start item with no clock") {

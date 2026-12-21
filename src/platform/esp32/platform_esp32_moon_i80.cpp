@@ -263,9 +263,12 @@ struct MoonI80State : platform::InternalRamObject {
     volatile uint32_t dbgLate = 0;
 };
 
-/// A ring frame's wire time in µs, its tail slice included: what the completion interrupt reports and what a drain waits out. Inlined, since the interrupt runs from IRAM.
+/// A ring frame's wire time in µs, each clocked slice at sliceNs (pad included): lapping, 0..nSlices + kTailBufs; primed whole, 0..termBuf, one slice past the data unless it fits exactly. Inlined for the IRAM interrupt.
 static inline __attribute__((always_inline)) uint32_t ringFrameUs(const MoonI80State* st) {
-    return static_cast<uint32_t>((static_cast<uint64_t>(st->nSlices + kTailBufs) * st->sliceNs) / 1000u);
+    const uint32_t clocked = st->nSlices > st->ringBufs ? st->nSlices + kTailBufs + 1u
+                           : st->nSlices < st->ringBufs ? st->nSlices + 1u
+                                                        : st->nSlices;
+    return static_cast<uint32_t>((static_cast<uint64_t>(clocked) * st->sliceNs) / 1000u);
 }
 
 // The descriptor-error callback, registered so a fetch fault is counted rather than ignored.

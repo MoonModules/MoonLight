@@ -528,7 +528,7 @@ public:
     }
 
     /// The look applied most recently, or "" when none is.
-    const char* currentLook() const { return current_[kEffectsRole]; }
+    const char* currentLook() const { return liveLook_[0] ? liveLook_ : current_[kEffectsRole]; }
 
     /// Editable, since a pad is renamed and deleted from the surface.
     bool isEditableList() const override { return true; }
@@ -948,9 +948,12 @@ private:
     uint8_t activeRolesOf(const Preset& p) const {
         uint8_t mask = 0;
         for (uint8_t i = 0; i < kCaptureCount; i++)
-            if (p.name[0] && std::strcmp(p.name, current_[i]) == 0) mask |= 1u << i;
+            if (p.name[0] && std::strcmp(p.name, heldBy(i)) == 0) mask |= 1u << i;
         return mask;
     }
+
+    /// The preset holding role `i` now: the playlist's live look while one runs, else the configured one.
+    const char* heldBy(uint8_t i) const { return i == kEffectsRole && liveLook_[0] ? liveLook_ : current_[i]; }
 
     /// The roles in `mask` as a JSON array of role names.
     static void writeRoleNames(JsonSink& sink, uint8_t mask) {
@@ -978,6 +981,7 @@ private:
     void dropStaleActive() {
         for (auto& held : current_)
             if (held[0] && !presetNamed(held)) { held[0] = '\0'; markDirty(); }
+        if (liveLook_[0] && !presetNamed(liveLook_)) liveLook_[0] = '\0';
     }
 
     /// Each preset on no pad takes the first free one, in folder order, while pads are free.
@@ -1008,9 +1012,14 @@ private:
             turnedAway_ = false;
             platform::fsList(kPresetDir, &onEntry, this);
         }
-        if (turnedAway_) setStatusf(Severity::Warning, "the device holds %u presets: a file in the folder is not listed", static_cast<unsigned>(kMaxPresets));
+        if (turnedAway_) warnTableFull();
         for (uint8_t i = 0; i < presetCount_; i++) readHeader(presets_[i]);
         scanned_ = true;
+    }
+
+    /// The status when a file in the folder has no row: the table holds kMaxPresets.
+    void warnTableFull() {
+        setStatusf(Severity::Warning, "the device holds %u presets: a file in the folder is not listed", static_cast<unsigned>(kMaxPresets));
     }
 
     /// Re-read one preset after its file changed, which costs one file where a folder walk on an ESP32 costs tens of milliseconds per preset.
@@ -1031,7 +1040,7 @@ private:
             return;
         }
         if (at == presetCount_) {   // a new file arrives on no pad
-            if (presetCount_ >= kMaxPresets) return;
+            if (presetCount_ >= kMaxPresets) { warnTableFull(); return; }   // the file is written and stays unlisted, which the status says
             Preset& added = presets_[presetCount_++];
             added = Preset{};
             added.id = ++nextId_;
@@ -1096,6 +1105,7 @@ private:
     void clearCurrentIfNamed(const char* name) {
         for (uint8_t i = 0; i < kCaptureCount; i++)
             if (std::strcmp(current_[i], name) == 0) { current_[i][0] = '\0'; markDirty(); }
+        if (std::strcmp(liveLook_, name) == 0) liveLook_[0] = '\0';
         padsRevision_++;
     }
 
@@ -1104,6 +1114,7 @@ private:
         for (uint8_t i = 0; i < kCaptureCount; i++)
             if (std::strcmp(current_[i], from) == 0)
                 std::snprintf(current_[i], sizeof(current_[i]), "%s", to);
+        if (std::strcmp(liveLook_, from) == 0) std::snprintf(liveLook_, sizeof(liveLook_), "%s", to);
         markDirty();
         padsRevision_++;
     }
@@ -1336,10 +1347,15 @@ private:
         sched->prepareTree();
         const uint32_t doneAt = platform::micros();
         reportApplied(presetName, {doneAt - readAt, applyAt - readAt, prepareAt - applyAt, doneAt - prepareAt});
-        // The preset now holds each role it sets; the others keep whoever held them, so a look and a layout stay active together.
-        for (uint8_t i = 0; i < kCaptureCount; i++)
-            if (roles & (1u << i)) std::snprintf(current_[i], sizeof(current_[i]), "%s", presetName);
-        if (source != StateSource::Live) markDirty();   // the active presets are this module's file, so the pads light the same after a reboot
+        // A live look lights its pad and stays out of the file; a saved apply holds each role it sets, the others keeping their holders.
+        if (source == StateSource::Live) {
+            if (roles & (1u << kEffectsRole)) std::snprintf(liveLook_, sizeof(liveLook_), "%s", presetName);
+        } else {
+            liveLook_[0] = '\0';
+            for (uint8_t i = 0; i < kCaptureCount; i++)
+                if (roles & (1u << i)) std::snprintf(current_[i], sizeof(current_[i]), "%s", presetName);
+            markDirty();   // the active presets are this module's file, so the pads light the same after a reboot
+        }
         padsRevision_++;
         // Only a look leaves the board, the rule Home Assistant follows, and only a saved one: a live step stays on this device.
         if (lookOnly && source != StateSource::Live)
@@ -1371,6 +1387,7 @@ private:
             // The destination now exists; the rename is only complete once the source is gone.
             if (platform::fsRemove(src)) {
                 renameCurrent(from, to);   // the active look follows its new name
+                if (auto* sched = Scheduler::instance()) sched->notifyPresetRenamed(from, to);   // a playlist item naming it follows
                 ok = true;
             } else {
                 platform::fsRemove(dst);   // roll back, so a half-rename never ships
@@ -1536,6 +1553,8 @@ private:
     char source_[16] = "Effects";
     /// Which preset currently holds each capturable role, index-aligned with kCapturable.
     char current_[kCaptureCount][kMaxNameLen] = {};
+    /// The look a live step applied, held in memory: it lights its pad and leaves current_, and so the file, naming the configured look.
+    char liveLook_[kMaxNameLen] = {};
     /// Backing store for the status text: setStatus borrows the pointer, so it must outlive the call; sized for a preset name, an error and its full path.
     char statusBuf_[kMaxNameLen + 128] = {};
 };

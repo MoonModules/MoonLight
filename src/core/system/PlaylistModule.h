@@ -34,7 +34,7 @@ namespace mm {
 ///
 /// ## Saving a playlist
 ///
-/// The card's `{}` saves the playlist as a preset, which a pad starts. Play state stays on the device and out of the preset.
+/// The card's `{}` saves the playlist as a preset, which a pad starts. Play state stays on the device and out of the preset. A renamed preset moves the items of this playlist, and a playlist saved as a preset keeps the names it was saved with: an item naming a missing preset warns when it plays.
 ///
 /// @technical
 ///
@@ -243,6 +243,16 @@ public:
         }
         edited(currentId(), preset && id == currentId());
         return true;
+    }
+
+    /// A renamed preset keeps its place in every item that played it.
+    void onPresetRenamed(const char* from, const char* to) override {
+        bool changed = false;
+        for (uint8_t i = 0; i < count_; i++)
+            if (std::strcmp(items_[i].preset, from) == 0) { copyName(items_[i].preset, to); changed = true; }
+        if (!changed) return;
+        markDirty();
+        showNowPlaying();
     }
 
     /// Load a playlist: before setup the one the file holds, after it a new one, which starts from its first item.

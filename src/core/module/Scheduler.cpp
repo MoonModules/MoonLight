@@ -170,9 +170,12 @@ void Scheduler::preparePending() {
         if (MoonModule* m = slot.exchange(nullptr, std::memory_order_relaxed)) scopes[scopeCount++] = m;
     if (prepareRequested_.exchange(false, std::memory_order_relaxed)) prepareTree();   // the tree covers every scope
     else if (scopeCount) prepareSubtrees(scopes, scopeCount);
+    bool quiesced = false;
     for (auto& slot : prepareSelfPending_) {
         MoonModule* m = slot.exchange(nullptr, std::memory_order_relaxed);
-        if (m && inTree(m) && m->effectivelyEnabled()) m->prepare();   // a module gone since the request is skipped
+        if (!m || !inTree(m) || !m->effectivelyEnabled()) continue;   // a module gone since the request is skipped
+        if (!quiesced) { quiesceTree(); quiesced = true; }   // as prepareTree does, so each buffer the prepare frees or moves has no reader left
+        m->prepare();
     }
     settleDemands();   // last, so the demands these prepares changed settle in this same frame
 }
@@ -277,6 +280,11 @@ void Scheduler::notifyListChanged(const MoonModule& owner) {
 void Scheduler::notifyModuleRenamed(const char* from, const char* to) {
     for (uint8_t i = 0; i < moduleCount_; i++)
         if (modules_[i]) forEachInTree(modules_[i], [from, to](MoonModule& m) { m.onModuleRenamed(from, to); });
+}
+
+void Scheduler::notifyPresetRenamed(const char* from, const char* to) {
+    for (uint8_t i = 0; i < moduleCount_; i++)
+        if (modules_[i]) forEachInTree(modules_[i], [from, to](MoonModule& m) { m.onPresetRenamed(from, to); });
 }
 
 void Scheduler::deleteTree(MoonModule* mod) {

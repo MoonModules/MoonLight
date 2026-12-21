@@ -140,7 +140,7 @@ static void openLocalUi(uint16_t port) {
 }
 
 int main(int argc, char** argv) {
-    // --port N: the HTTP port, 8080 by default, leaving 80 to the other web servers a computer hosts; the WLED clients connect on 80 only, which takes `--port 80`, as root on Linux (docs/reference/home-automation.md).
+    // --port N: the HTTP port, 8080 by default, leaving 80 to a computer's other web servers; discovered WLED clients connect on 80, which takes `--port 80`, as root on Linux (docs/reference/home-automation.md).
     uint16_t httpPort = 8080;
     bool openBrowser = true;
     for (int i = 1; i < argc; i++) {

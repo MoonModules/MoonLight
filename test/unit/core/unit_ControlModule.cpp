@@ -475,6 +475,21 @@ TEST_CASE("ControlModule says the device holds 64 presets when a file in the fol
     CHECK(std::string(d.status()).find("holds 64 presets: a file in the folder is not listed") != std::string::npos);
 }
 
+// A save into a full table writes the file, which stays unlisted, and the status says so where it would otherwise only say it saved.
+TEST_CASE("ControlModule says the table is full when a save finds no row for the new file") {
+    Device d;
+    auto* layer = d.add(d.layers, "Layer");
+    d.add(layer, "NoiseEffect");
+    for (int i = 0; i < mm::ControlModule::kMaxPresets; i++) d.writePreset(("p" + std::to_string(i)).c_str(), "{\"Effects\":{\"enabled\":true}}");
+    d.rescan();
+    REQUIRE(d.control->listRowCount() == mm::ControlModule::kMaxPresets);
+    d.setText("name", "extra");
+    d.press("save");
+    CHECK(d.control->listRowCount() == mm::ControlModule::kMaxPresets);
+    CHECK_FALSE(d.readPreset("extra").empty());
+    CHECK(std::string(d.status()).find("holds 64 presets: a file in the folder is not listed") != std::string::npos);
+}
+
 // The pad an older file names is moved out at scan; where that rewrite failed, the file keeps the key, and the look still applies.
 TEST_CASE("ControlModule applies a preset whose file still names its pad at the root, as one whose rewrite failed does") {
     Device d;
