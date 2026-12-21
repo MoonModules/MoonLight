@@ -118,6 +118,8 @@ constexpr bool hasRawEthernet = true;
 constexpr bool hasHdmiBridge = false;
 /// The HDMI driver's starting mode, its place in `hdmiModes`: the display's own, since a computer's screen already runs the mode it is best in.
 constexpr uint8_t hdmiDefaultMode = 8;
+/// The HDMI driver's `screen` options at most: auto, eight displays, which a desk does not outgrow, and one kept while it is away.
+constexpr uint8_t hdmiScreenSlots = 10;
 /// True on Windows and macOS, where the output is a window that can cover the one display a desktop runs on; false on Linux, whose output is the console's screen already.
 #if defined(_WIN32) || defined(__APPLE__)
 constexpr bool hasHdmiOwnScreen = true;

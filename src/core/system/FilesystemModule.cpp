@@ -99,6 +99,7 @@ void FilesystemModule::setScheduler(Scheduler* s) {
         s->setLoadAllHook(&loadAllHookTrampoline_);
         // Every MoonModule::markDirty() calls this, so a change made anywhere (a control write, IR, a module's own) schedules the same debounced save. noteDirty is a static. A plain function pointer suffices, no trampoline needed.
         MoonModule::setDirtyHook(&FilesystemModule::noteDirty);
+        MoonModule::setSaveHook(&FilesystemModule::saveWaiting);
     }
 }
 
@@ -154,17 +155,7 @@ void FilesystemModule::flush() {
     bool allSaved = true;
     for (uint8_t i = 0; i < scheduler_->moduleCount(); i++) {
         MoonModule* m = scheduler_->module(i);
-        if (!m || m == this) continue;
-        if (subtreeDirty(m)) {
-            // Only clear the dirty flag when the write actually succeeded, otherwise a failed write would silently drop the pending change.
-            if (saveSubtree(m)) {
-                clearSubtreeDirty(m);
-                lastSaveMs_ = platform::millis();
-                everSaved_ = true;
-            } else {
-                allSaved = false;
-            }
-        }
+        if (m && m != this && !saveIfDirty(m)) allSaved = false;
     }
     // Keep dirtyPending_ set if anything failed, so tick1s retries.
     dirtyPending_ = !allSaved;
@@ -172,6 +163,26 @@ void FilesystemModule::flush() {
 
 void FilesystemModule::flushPending() {
     if (instance_) instance_->flush();
+}
+
+void FilesystemModule::saveWaiting() {
+    if (!instance_ || !instance_->mounted_ || !instance_->dirtyPending_) return;   // a save and its window only when an edit waits
+    // A live document's own save opens a debounce window that bounds a script's flash writes, the live value landing in the pending save; an ordinary save opens none, so an edit after it saves first.
+    if (instance_->liveSaved_ && platform::millis() - instance_->lastLiveSaveMs_ < DEBOUNCE_MS) return;
+    // After the save every file is clean, so the one stamp holds for every root the document names.
+    instance_->flush();
+    instance_->liveSaved_ = true;
+    instance_->lastLiveSaveMs_ = platform::millis();
+}
+
+bool FilesystemModule::saveIfDirty(MoonModule* m) {
+    if (!subtreeDirty(m)) return true;
+    // The marks clear once the write succeeded, so a failed write keeps the change waiting for the next try.
+    if (!saveSubtree(m)) return false;
+    clearSubtreeDirty(m);
+    lastSaveMs_ = platform::millis();
+    everSaved_ = true;
+    return true;
 }
 
 void FilesystemModule::noteDirty() MM_NONBLOCKING {
@@ -309,7 +320,7 @@ bool FilesystemModule::saveSubtree(MoonModule* m) {
     // The module's state document, secrets included since the file is the device's own; a growable sink with no ceiling, written atomically once complete.
     JsonSink sink;
     sink.append("{");
-    writeStateMember(sink, *m, /*withSecrets=*/true);
+    writeStateMember(sink, *m, /*ownFile=*/true);
     sink.append("}");
     if (sink.overflowed()) {
         std::printf("FilesystemModule: out of memory serializing %s\n", path);

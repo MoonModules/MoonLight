@@ -878,6 +878,7 @@ components:
         acceptsChildRoles: { type: string }
         minMode: { type: integer, description: "The reader's mode the type's cards need: 0 user, 1 expert, 2 developer." }
         defaults: { type: object, description: Control name to default value. }
+        userEditable: { type: boolean, description: "Present and false for a type the firmware wires once, which a client offers no add for." }
     ScriptCatalog:
       type: object
       properties:

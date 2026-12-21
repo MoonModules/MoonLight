@@ -187,6 +187,8 @@ public:
     bool busWait(uint8_t i, uint32_t ms) override { return platform::moonI80Ws2812Wait(bus_, i, ms); }
     /// The measured wire time of the last frame, in µs.
     uint32_t busLastTransmitUs() const override { return platform::moonI80Ws2812LastTransmitUs(bus_); }
+    /// The ring's real frame time, pad included.
+    uint32_t busFrameMs() const override { return (platform::moonI80Ws2812FrameUs(bus_) + 999u) / 1000u; }
 
     /// Drive a frame and capture the wire back, so the self-test verifies what was emitted.
     platform::RmtLoopbackResult busLoopback(const uint8_t* frame, size_t frameBytes,

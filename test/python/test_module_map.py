@@ -33,6 +33,11 @@ def test_a_cpp_belongs_to_the_class_it_defines_members_of_not_one_it_calls():
     assert files["A"] == ["src/a.h", "src/a.cpp"] and files["B"] == ["src/b.h"]
 
 
+def test_a_template_class_belongs_to_its_header_and_its_parameter_is_no_class():
+    sources = {"src/l.h": "template <class Derived>\nclass LightEffectBase : public EffectBase {\n};\ntemplate <typename T, class U> struct Pair { };\n"}
+    assert module_files(["LightEffectBase", "Derived", "Pair", "U"], sources) == {"LightEffectBase": ["src/l.h"], "Pair": ["src/l.h"]}
+
+
 def test_a_module_names_another_in_its_code_and_a_comment_does_not_count(tmp_path):
     a, b = tmp_path / "a.h", tmp_path / "b.h"
     a.write_text("// B is mentioned here only\nclass A {\n  void f() { B::helper(); }\n};\n")

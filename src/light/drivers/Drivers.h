@@ -76,6 +76,7 @@ public:
     void quiesceRenderSplit() {
         stopEncodeTask();
         renderSplitActive_ = false;
+        drainDrivers();
     }
     /// Reach the live Drivers (the one that owns the encode worker) to quiesce it around a mutation.
     static Drivers* active() { return ActiveInstance<Drivers>::active(); }
@@ -359,7 +360,18 @@ public:
     void tickNonDriverChildren() { tickChildren(&MoonModule::tick, RoleFilter::Except, ModuleRole::Driver); }
 
     /// Bring core 1 to a stop, tearing the worker down if it will not come back; core calls it before every structural mutation, which makes a live delete safe.
-    void quiesce() override { if (!quiesceEncode()) stopEncodeTask(); }
+    void quiesce() override {
+        if (!quiesceEncode()) stopEncodeTask();
+        drainDrivers();
+    }
+
+    /// Drain each enabled driver, so no refill interrupt reads a buffer the caller frees or moves next.
+    void drainDrivers() {
+        for (uint8_t i = 0; i < childCount(); i++) {
+            MoonModule* c = child(i);
+            if (c && c->role() == ModuleRole::Driver && c->enabled()) static_cast<DriverBase*>(c)->drainSource();
+        }
+    }
 
 private:
     Effects* effects_ = nullptr;  // bound container; layer_ re-resolved from it at prepareTree

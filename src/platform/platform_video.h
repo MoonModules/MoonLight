@@ -66,8 +66,17 @@ struct HdmiMode {
 /// The modes this platform offers, in the order the driver's `mode` control lists them; 0 where it has none.
 size_t hdmiModes(const HdmiMode** out) MM_NONBLOCKING;
 
-/// Start the output in mode `index`, replacing a running one; false where the platform or board has none, such as no I2C bus open for the bridge. `ownScreen` lets a computer with one display show on it, where `hasHdmiOwnScreen`.
-bool hdmiOpen(uint8_t index, bool ownScreen);
+/// Start the output in mode `index`, replacing a running one; false where the platform or board has none. `ownScreen` lets a computer with one display show on it; `screen` names the display, empty to let the output choose.
+bool hdmiOpen(uint8_t index, bool ownScreen, const char* screen);
+
+/// The longest display name `hdmiScreens` gives, its terminator included.
+constexpr size_t hdmiScreenNameLen = 24;
+
+/// The driver's `screen` options, written into the caller's `names`: auto, the connected displays as the computer calls them (Windows DISPLAY2, Linux HDMI-A-1), and `keep` while it is away; the count, 1 on a board, whose one port has no choice.
+size_t hdmiScreens(const char* keep, char (&names)[hdmiScreenSlots][hdmiScreenNameLen]);
+
+/// Moves when a display is plugged in or out while the output runs, so the driver lists them again.
+uint32_t hdmiScreensRevision() MM_NONBLOCKING;
 
 /// Stop the output and free its framebuffer; safe when closed.
 void hdmiClose();
@@ -87,7 +96,7 @@ bool hdmiActiveMode(HdmiMode& out) MM_NONBLOCKING;
 /// The connected monitor's EDID, reduced to this platform's modes in `hdmiModes` order; false until one is read after the monitor connected, or where the monitor gives none.
 bool hdmiMonitor(edid::Monitor& out) MM_NONBLOCKING;
 
-/// Whether Esc was pressed on the host's own screen while the output covered it, once per press: the driver gives the desktop back.
+/// Whether Esc was pressed on a screen the output covers, once per press: the driver switches itself off and the screen is the desktop's again.
 bool hdmiTakeDismiss() MM_NONBLOCKING;
 
 /// The bridge's own view of the stream it sends.
@@ -114,6 +123,10 @@ void setTestHdmiActiveMode(const HdmiMode& mode);
 int hdmiTestOpenMode();
 /// Whether the output was opened with the host's own screen allowed.
 bool hdmiTestOwnScreen();
+/// The display the output was opened on, "" for any.
+const char* hdmiTestScreen();
+/// Connect `n` displays by name, the first the host's own.
+void setTestHdmiScreens(const char* const* names, size_t n);
 /// Report Esc pressed on the host's own screen.
 void setTestHdmiDismiss();
 /// How many frames were handed over since the last clear.

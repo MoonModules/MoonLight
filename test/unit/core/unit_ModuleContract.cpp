@@ -33,9 +33,6 @@ const std::vector<Known> kNotPlaced = {
 
 // Types still holding runtime memory after a disable.
 const std::vector<Known> kKeepsMemory = {
-    {"Effects", "its Layer keeps the pixel buffer while disabled"},
-    {"Layer", "its pixel buffer_ is a plain Buffer that release() does not free"},
-    {"Drivers", "outputBuffer_ is a plain Buffer that release() does not free"},
 };
 
 // Types whose enabled flag does not gate them, which the lifecycle then cannot switch off.
@@ -54,7 +51,6 @@ const std::vector<Known> kIgnoresEnabled = {
 
 // Types holding an allocation made outside a ScratchBuffer once disabled, beyond the module objects themselves.
 const std::vector<Known> kHoldsAllocation = {
-    {"Layer", "its pixel buffer_ is a plain Buffer that release() does not free"},
     {"RandomMapModifier", "the permutation is taken with a raw platform::alloc and freed only in the destructor"},
 };
 
@@ -70,6 +66,7 @@ const std::vector<Known> kTooBig = {
     {"NetworkSendDriver", "two 32-entry destination tables (dest and dest_) sit inline"},
     {"RtspDriver", "the request, SDP and reply buffers (512 and 1024 bytes) sit inline", false, mm::platform::hasRtsp},
     {"PanelCardDriver", "the packet_ frame buffer sits inline, sized to the largest card frame", false, mm::platform::hasRawEthernet},
+    {"HdmiDriver", "the screen names a computer lists sit inline, since the screen select binds them; a board keeps one", false, mm::platform::hasHdmi},
     {"ParallelLedDriver", "the pin and strand text fields and the in-flight state sit inline"},
     {"HttpServerModule", "the eight WebSocket client connections sit inline"},
     {"Hub75Driver", "the Pi 5's PIO output and the Pi 3/4's GPIO output sit inline beside the bus output, each with its 512-byte status text", true},
@@ -104,6 +101,15 @@ size_t dynamicTotal(const mm::MoonModule& m) {
     return n;
 }
 
+// The first module of `type` in `m`'s subtree, or null.
+mm::MoonModule* firstOfType(mm::MoonModule* m, const char* type) {
+    if (!m) return nullptr;
+    if (std::strcmp(m->typeName(), type) == 0) return m;
+    for (uint8_t i = 0; i < m->childCount(); i++)
+        if (mm::MoonModule* f = firstOfType(m->child(i), type)) return f;
+    return nullptr;
+}
+
 void applyDoc(mm::Scheduler& s, const std::string& doc) {
     mm::applyStateDocument(s, doc.c_str());
     s.prepareTree();
@@ -130,11 +136,19 @@ Row place(uint8_t index) {
         standalone = mm::createTopLevel(type);
         if (standalone) s.addModule(standalone);
     }
+    // A firmware-wired one has no add, so it starts disabled: its baseline then holds none of what its prepare takes, and it is switched on for the frames.
+    mm::MoonModule* wired = role == mm::ModuleRole::Generic ? (standalone ? nullptr : s.topOfType(type)) : nullptr;
+    for (uint8_t i = 0; !wired && role != mm::ModuleRole::Generic && i < s.moduleCount(); i++) wired = firstOfType(s.module(i), type);
+    if (wired) wired->setEnabled(false);
     s.setup();
     applyDoc(s, R"({"Layouts":{"Grid":{"type":"GridLayout","width":16,"height":16}}})");
     applyDoc(s, R"({"Effects":{"Layer":{"type":"Layer"}}})");
 
     beforeAdd = mm::platform::allocatedBytes();
+    if (wired) {
+        wired->setEnabled(true);
+        s.prepareTree();
+    }
     const bool byDocument = role != mm::ModuleRole::Generic;
     const std::string member = std::string("\"X\":{\"type\":\"") + type + "\"}";
     switch (role) {
@@ -148,6 +162,8 @@ Row place(uint8_t index) {
         case mm::ModuleRole::Generic:  break;
     }
     mm::MoonModule* m = role == mm::ModuleRole::Generic ? (standalone ? standalone : s.topOfType(type)) : s.firstByName("X");
+    // A type the firmware wires once is in its container already, which a document adds no second of.
+    for (uint8_t i = 0; !m && i < s.moduleCount(); i++) m = firstOfType(s.module(i), type);
     if (m) {
         row.placed = true;
         row.respects = m->respectsEnabled();
@@ -159,11 +175,12 @@ Row place(uint8_t index) {
         s.prepareTree();
         for (int i = 0; i < 3; i++) { mm::platform::setTestNowMs(now); s.tick(); now += 1100; }
         row.dynamicAfter = dynamicTotal(*m);
-        // Measured from before the add: a module added by document less its own objects, a standalone one, already in that baseline with its setup allocations, by what it holds beyond them. Others have no add.
-        if (byDocument || standalone)
-            row.heldAfterDisable = static_cast<long>(mm::platform::allocatedBytes()) - static_cast<long>(beforeAdd) - (byDocument ? static_cast<long>(objectBytes(*m)) : 0L);
+        // Measured from before the add: one added by document less its own objects, a standalone one by what it holds beyond its setup allocations, a firmware-wired one by what it holds beyond its disabled start.
+        const bool added = byDocument && s.firstByName("X") == m;
+        if (added || standalone || m == wired)
+            row.heldAfterDisable = static_cast<long>(mm::platform::allocatedBytes()) - static_cast<long>(beforeAdd) - (added ? static_cast<long>(objectBytes(*m)) : 0L);
         // Removed the way the API's DELETE removes it, a top-level module leaving with its tree; a module the API refuses to remove (PreviewDriver) is out of this check.
-        if (byDocument && m->userEditable()) {
+        if (added && m->userEditable()) {
             const char* parent = role == mm::ModuleRole::Layout ? "Layouts" : role == mm::ModuleRole::Driver ? "Drivers" : role == mm::ModuleRole::Service ? "Services" : role == mm::ModuleRole::DeviceGroup ? "Devices" : role == mm::ModuleRole::Layer ? "Effects" : nullptr;
             const std::string path = parent ? std::string("{\"") + parent + "\":{\"X\":null}}" : "{\"Effects\":{\"Layer\":{\"X\":null}}}";
             applyDoc(s, path);

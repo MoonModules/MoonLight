@@ -28,6 +28,8 @@ void Drivers::release() {
     MoonLivePalette::clearActiveInstance(&paletteScriptModule_);
     paletteScriptModule_.release();
     MoonModule::release();
+    // AFTER the children release: with ringSnapshot off a parallel driver's refill interrupt reads this buffer until its own release drains the wire, and the quiesce before every mutation drained it already.
+    allocateOutput({}, false);   // a switched-off Drivers holds no output; the next prepare sizes it again
 }
 
 void Drivers::writeOutputs(JsonSink& sink) const {
@@ -49,9 +51,7 @@ void Drivers::writeOutputs(JsonSink& sink) const {
 void Drivers::writeEffects(JsonSink& sink) const {
     if (!effects_) return;
     bool first = true;
-    for (uint8_t i = 0; i < effects_->childCount(); i++) {
-        const MoonModule* layer = effects_->child(i);
-        if (layer->role() != ModuleRole::Layer || !layer->enabled()) continue;
+    effects_->forEachEnabledLayer([&](Layer* layer, bool) {
         for (uint8_t j = 0; j < layer->childCount(); j++) {
             const MoonModule* e = layer->child(j);
             if (e->role() != ModuleRole::Effect || !e->enabled()) continue;
@@ -59,7 +59,7 @@ void Drivers::writeEffects(JsonSink& sink) const {
             sink.writeJsonString(e->name());
             first = false;
         }
-    }
+    });
 }
 
 void Drivers::publishFixtureChannels() {
@@ -373,8 +373,7 @@ void Drivers::prepare() {
     const bool sameConfig = splitWanted == splitWanted_ && shape == preparedShape_;   // a retry of the configuration the last prepare saw
     splitWanted_ = splitWanted;
 
-    // A wedged worker may still be READING the buffer, so tear the task down before freeing.
-    if (!quiesceEncode()) stopEncodeTask();
+    // The prepare walk quiesced before it began, so every reader is parked before allocateOutput frees the buffer.
     allocateOutput(shape, (needOutput && shape.lights > 0) || splitWanted);
     // Read before a failed worker gives an identity layer's buffer back, which a retry claims again; a configuration whose buffer fit keeps fitting through one refusal, so a passing shortage leaves the retry running.
     splitBufferFits_ = outputBuffer_.data() != nullptr || (sameConfig && splitBufferFits_);
@@ -412,6 +411,8 @@ bool Drivers::needsOutput(const SourceShape& shape) {
 }
 
 void Drivers::allocateOutput(const SourceShape& shape, bool want) {
+    static constexpr const char* kOutputShort = "output allocation failed: not enough memory";
+    if (status() == kOutputShort) clearStatus();   // each call judges afresh, so the error goes once the memory is there
     if (!want) {
         outputBuffer_.free();
     } else if (!outputBuffer_.allocate(shape.lights, shape.channels)) {
@@ -419,6 +420,7 @@ void Drivers::allocateOutput(const SourceShape& shape, bool want) {
         std::printf("  DEGRADE  Drivers::outputBuffer_ allocate failed for %u lights\n",
                     static_cast<unsigned>(shape.lights));
         outputBuffer_.free();   // leaves data_=nullptr, bytes()=0
+        setStatus(kOutputShort, Severity::Error);
     }
     setDynamicBytes(outputBuffer_.heap());
     wiredLast_ = false;   // a reallocated output holds no frame yet
@@ -543,7 +545,7 @@ void Drivers::passBufferToDrivers() {
         if (child(i)->role() != ModuleRole::Driver) continue;
         auto* drv = static_cast<DriverBase*>(child(i));
         drv->setSourceBuffer(buf);
-        // Geometry uses the fallback layer, so a preview keeps its coordinates while disabled.
+        // The fallback layer keeps every driver bound while all layers are off; its empty box gives the preview no table.
         drv->setLayer(layer_);
         // Each driver bakes global × its own brightness into its own LUT.
         drv->rebuildCorrection(effectiveBrightness());

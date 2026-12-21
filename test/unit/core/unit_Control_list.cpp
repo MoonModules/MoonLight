@@ -24,16 +24,12 @@ struct StubDevices : mm::ListSource {
         if (row == 0) s.append("{\"name\":\"self\",\"ip\":\"192.168.1.10\",\"type\":\"MoonLight\",\"self\":true}");
         else          s.append("{\"name\":\"WLED-1\",\"ip\":\"192.168.1.50\",\"type\":\"WLED\"}");
     }
-    // Restore: parse the persisted array with the recursive reader; record the count and the first row's name so a test can prove the round-trip took.
+    // Restore: read the parsed array core hands over; record the count and the first row's name so a test can prove the round-trip took.
     int restoredCount = -1;
     char firstName[24] = {};
-    bool restoreList(const char* json, const char* key) override {
-        mm::json::JsonDoc doc;
-        if (!mm::json::parse(json, doc)) return false;
-        const mm::json::JsonNode* arr = mm::json::member(doc, doc.rootNode(), key);
-        if (!arr || arr->type != mm::json::JsonType::Array) return false;
-        restoredCount = mm::json::arraySize(doc, arr);
-        const mm::json::JsonNode* first = mm::json::element(doc, arr, 0);
+    bool restoreList(const mm::json::JsonDoc& doc, const mm::json::JsonNode* rows) override {
+        restoredCount = mm::json::arraySize(doc, rows);
+        const mm::json::JsonNode* first = mm::json::element(doc, rows, 0);
         mm::json::readString(mm::json::member(doc, first, "name"), firstName, sizeof(firstName));
         return true;
     }

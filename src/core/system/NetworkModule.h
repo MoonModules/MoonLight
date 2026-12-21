@@ -739,8 +739,8 @@ private:
             std::printf("NetworkModule: Shutting down AP (%s)\n", connected ? "higher priority connected" : "it was for the first setup only");
             closeAp();
             if (state_ == State::AP) fallBack(now);   // never chosen while it was the fallback
-        } else if (ap_->sig(firstNetworkPassword()) != apSig_) {
-            // A new password or name applies now, which drops the phones on it to rejoin.
+        } else if (state_ != State::WaitingSta && ap_->sig(firstNetworkPassword()) != apSig_) {
+            // A new password or name applies once no join is under way, as opening waits for one, and drops the phones on it to rejoin.
             closeAp();
             openAp();
         }

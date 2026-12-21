@@ -30,17 +30,8 @@ void Layer::prepare() {
     // No layouts wired reads the same as every layout disabled: the layer ends up empty.
     const nrOfLightsType physicalCount = layouts_ ? layouts_->totalLightCount() : 0;
 
-    // Tear the old state down: a stale LUT beside a zero-byte buffer makes blendMap fault.
     if (physicalCount == 0) {
-        physicalWidth_ = physicalHeight_ = physicalDepth_ = 0;
-        width_ = height_ = depth_ = 0;
-        lut_.free();
-        buffer_.free();
-        setDynamicBytes({});
-        // Clear the status string AND the flag: a stale flag reports a LUT already freed.
-        lutSkipped_ = false;
-        masksSlots_ = false;
-        clearStatus();
+        freeFrame();
         return;   // applyState() recurses to the effects next
     }
 
@@ -86,6 +77,26 @@ void Layer::prepare() {
     // applyState() recurses to the effects next, which allocate against the LUT built here.
 }
 
+void Layer::release() {
+    freeFrame();   // a switched-off layer holds no pixels; the next prepare takes them again
+    MoonModule::release();
+}
+
+void Layer::freeFrame() {
+    // The box and the mapping go with the buffer: a stale LUT beside a zero-byte buffer makes blendMap fault.
+    physicalWidth_ = physicalHeight_ = physicalDepth_ = 0;
+    width_ = height_ = depth_ = 0;
+    lut_.free();
+    buffer_.free();
+    if (liveScratch_) { platform::free(liveScratch_); liveScratch_ = nullptr; }
+    liveScratchBytes_ = 0;
+    setDynamicBytes({});
+    // Clear the status string AND the flag: a stale flag reports a LUT already freed.
+    lutSkipped_ = false;
+    masksSlots_ = false;
+    clearStatus();
+}
+
 // Out of line, one call per layer per frame at about 0.05 us on an S3, so an edit here rebuilds one object.
 void Layer::applyPending() {
     if (rebuildPending_) {
@@ -101,9 +112,11 @@ void Layer::ensureLiveScratch() {
     if (bytes == liveScratchBytes_ && (bytes != 0) == (liveScratch_ != nullptr)) return;
     if (liveScratch_) { platform::free(liveScratch_); liveScratch_ = nullptr; }
     liveScratchBytes_ = 0;
-    if (bytes == 0) return;                       // no live modifier → no scratch held
-    liveScratch_ = static_cast<uint8_t*>(platform::alloc(bytes));
-    if (liveScratch_) liveScratchBytes_ = bytes;  // alloc-fail → applyLivePass no-ops, static frame shows
+    if (bytes != 0) {   // no live modifier → no scratch held
+        liveScratch_ = static_cast<uint8_t*>(platform::alloc(bytes));
+        if (liveScratch_) liveScratchBytes_ = bytes;  // alloc-fail → applyLivePass no-ops, static frame shows
+    }
+    setDynamicBytes(heldBytes());                  // the readout counts the snapshot beside the buffer and the mapping, after every change to it
 }
 
 /// One light of the live pass, inlined into applyLivePass's loop so it stays a step, not a call (coding-standards, "A function split out of a per-light loop").
@@ -395,7 +408,7 @@ void Layer::allocateBuffer(nrOfLightsType count) {
     while (exactCellCount({width_, height_, depth_}) > kMaxCells) { count = halveBox(); reduced = true; }
     while (count > 0) {
         if (tryAllocate(count)) {
-            setDynamicBytes(buffer_.heap() + lut_.heap());
+            setDynamicBytes(heldBytes());
             if (reduced) setStatus("buffer reduced: not enough memory", Severity::Warning);
             return;
         }
@@ -409,7 +422,7 @@ void Layer::allocateBuffer(nrOfLightsType count) {
     } else if (reduced) {
         setStatus("buffer reduced: not enough memory", Severity::Warning);
     }
-    setDynamicBytes(buffer_.heap() + lut_.heap());
+    setDynamicBytes(heldBytes());
 }
 
 }  // namespace mm

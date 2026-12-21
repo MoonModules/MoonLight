@@ -1905,7 +1905,9 @@ void HttpServerModule::writeTypeJson(JsonSink& sink, uint8_t i, bool first) {
                  static_cast<unsigned>(ModuleFactory::typeMinMode(i)),
                  childRoles ? childRoles : "");
     writeTypeDefaults(sink, name);
-    sink.append("}}");
+    sink.append("}");
+    if (!ModuleFactory::typeUserEditable(i)) sink.append(",\"userEditable\":false");   // the firmware wires it once, so the picker leaves it out
+    sink.append("}");
 }
 
 void HttpServerModule::writeTypeDefaults(JsonSink& sink, const char* typeName) {

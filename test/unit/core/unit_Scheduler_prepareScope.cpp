@@ -3,8 +3,11 @@
 #include "doctest.h"
 #include "core/module/Scheduler.h"
 #include "core/module/MoonModule.h"
+#include "platform/platform_heap.h"   // alloc: a document queued for the frame boundary
 
 #include <cstdio>
+#include <cstring>
+#include <string>
 
 // Pins how far a reshaping control change reaches. A show moving a modifier 50 times a second re-prepared the whole tree each time.
 
@@ -15,11 +18,13 @@ struct Node : public mm::MoonModule {
     explicit Node(const char* n, mm::PrepareScope s = mm::PrepareScope::Tree) : scope(s) { setName(n); }
     void defineControls() override { controls_.addControl("x", x); MoonModule::defineControls(); }
     void prepare() override { prepares++; }
+    void quiesce() override { quiesces++; }
     bool affectsPrepare(const char*) const override { return true; }
     mm::PrepareScope prepareScope() const override { return scope; }
     mm::PrepareScope scope;
     uint8_t x = 0;
     int prepares = 0;
+    int quiesces = 0;
 };
 
 // Containers under one top module, each holding a leaf that reshapes its container only.
@@ -36,7 +41,10 @@ struct Tree {
         top.defineControls();
         s.setup();
     }
-    void zero() { top.prepares = 0; for (int i = 0; i < kContainers; i++) box[i].prepares = leaf[i].prepares = 0; }
+    void zero() {
+        top.prepares = top.quiesces = 0;
+        for (int i = 0; i < kContainers; i++) box[i].prepares = leaf[i].prepares = box[i].quiesces = 0;
+    }
     void move(int i, int v = 5) {
         char name[4] = {'l', static_cast<char>('0' + i), 0, 0};
         char json[24];
@@ -133,6 +141,16 @@ TEST_CASE("a module asking for its own prepare is prepared at the frame boundary
     CHECK(t.box[2].prepares == 1);    // asked once, prepared once
 }
 
+TEST_CASE("a module prepared on its own request is quiesced first, with the rest of the tree") {
+    Tree t;
+    t.zero();
+    t.s.requestPrepareSelf(&t.box[1]);
+    t.s.preparePending();
+    CHECK(t.box[1].prepares == 1);
+    CHECK(t.box[1].quiesces == 1);   // its readers have parked before it frees or moves a buffer
+    CHECK(t.top.quiesces == 1);
+}
+
 TEST_CASE("a module removed after asking for its own prepare is left alone") {
     Tree t;
     t.zero();
@@ -140,4 +158,37 @@ TEST_CASE("a module removed after asking for its own prepare is left alone") {
     t.top.removeChild(&t.box[3]);
     t.s.preparePending();
     CHECK(t.box[3].prepares == 0);
+}
+
+// Applying a preset sets each control, which asks for its container's rebuild, then rebuilds the tree at once, which covers every rebuild those asked for.
+TEST_CASE("a rebuild of the whole tree covers the containers and modules asked for before it, so the next frame prepares none of them again") {
+    Tree t;
+    t.zero();
+    t.move(0);
+    t.s.requestPrepareSelf(&t.box[2]);
+    t.s.prepareTree();
+    CHECK(t.box[0].prepares == 1);
+    CHECK(t.box[2].prepares == 1);
+    t.s.preparePending();
+    CHECK(t.box[0].prepares == 1);
+    CHECK(t.leaf[0].prepares == 1);
+    CHECK(t.box[2].prepares == 1);
+}
+
+// A queued document may delete a module and build another at its address, which the tree check cannot tell apart, so the calls run against the tree they were asked for.
+TEST_CASE("Scheduler runs the calls asked for at the frame boundary before a queued document, so a call reaches the module it was asked for") {
+    Tree t;
+    static int runs = 0;
+    runs = 0;
+    auto* doomed = new Node("doomed");   // on the heap: the document deletes it
+    t.top.addChild(doomed);
+    REQUIRE(t.s.callAtFrameBoundary(*doomed, [](mm::MoonModule&) { runs++; }));
+    const std::string doc = R"({"top":{"doomed":null}})";
+    char* text = static_cast<char*>(mm::platform::alloc(doc.size() + 1));
+    REQUIRE(text != nullptr);
+    std::memcpy(text, doc.c_str(), doc.size() + 1);
+    REQUIRE(t.s.applyAtFrameBoundary(text, nullptr, 0, mm::StateSource::Request));
+    t.s.preparePending();
+    CHECK(runs == 1);
+    CHECK(t.s.firstByName("doomed") == nullptr);   // and the document removed it after
 }

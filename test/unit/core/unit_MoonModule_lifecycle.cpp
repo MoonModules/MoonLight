@@ -217,6 +217,7 @@ public:
 } // namespace
 
 // A worker on another core may be in the module's tick, and onEnabled may release what it uses, so a switch parks the workers first.
+// @covers rule:moonmodule#event-triggering-between-modules
 TEST_CASE("switching a module parks its workers first, and setting the same flag parks nothing") {
     Parking m;
     m.setEnabled(true);

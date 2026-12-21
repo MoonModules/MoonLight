@@ -211,6 +211,8 @@ bool moonI80Ws2812Transmit(MoonI80Ws2812Handle& h, uint8_t buffer, size_t bytes)
 bool moonI80Ws2812Wait(MoonI80Ws2812Handle& h, uint8_t buffer, uint32_t timeoutMs);
 /// How long the last completed transfer took; 0 before the first.
 uint32_t moonI80Ws2812LastTransmitUs(const MoonI80Ws2812Handle& h);
+/// The ring's whole frame on the wire in µs, its inter-buffer pad and tail included; 0 on a whole-frame handle.
+uint32_t moonI80Ws2812FrameUs(const MoonI80Ws2812Handle& h);
 
 /// What the ring has been doing, for a read-only control; every field is 0 on a whole-frame handle.
 ///

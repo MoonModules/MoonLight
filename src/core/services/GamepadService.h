@@ -167,12 +167,12 @@ public:
     }
 
     /// Rebuild the rows from the persisted list; an empty list stays empty rather than re-seeding.
-    bool restoreList(const char* json, const char* key) override {
+    bool restoreList(const mm::json::JsonDoc& doc, const mm::json::JsonNode* rows) override {
         count_ = 0;
         restored_ = true;
         unsigned dropped = 0;
-        const bool ok = mm::json::forEachListElement(json, key,
-            [&](const mm::json::JsonDoc& doc, const mm::json::JsonNode* el) {
+        mm::json::forEachObject(doc, rows,
+            [&](const mm::json::JsonNode* el) {
                 if (count_ >= kMaxRows) return;
                 Row& r = rows_[count_++];
                 r = Row{};
@@ -184,7 +184,7 @@ public:
                 if (!readInputAction(doc, el, r.action)) dropped++;
             });
         reportOffSurface(*this, statusBuf_, sizeof(statusBuf_), dropped);
-        return ok;
+        return true;
     }
 
     /// Where an input's name sits in the standard layout, or -1 for a name it does not have.

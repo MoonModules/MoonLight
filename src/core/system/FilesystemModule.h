@@ -75,6 +75,9 @@ public:
     /// Force the pending saves through from a static context, as the reboot handler does.
     static void flushPending();
 
+    /// Write every file whose change waits for its save, unless a save an earlier live document triggered is younger than the debounce window; the save hook core calls once before a live document applies.
+    static void saveWaiting();
+
     /// Delete `path` and everything under it, `depth` bounding the walk.
     static bool removeTree(const char* path, uint8_t depth = 0);
 
@@ -107,6 +110,8 @@ private:
     uint32_t lastDirtyMs_ = 0;     ///< when the most recent mark arrived, which the debounce measures from
     /// When the pending save first became dirty, stamped by the first mark after a flush.
     uint32_t firstDirtyMs_ = 0;
+    bool liveSaved_ = false;       ///< a live document has triggered a save
+    uint32_t lastLiveSaveMs_ = 0;  ///< when a live document last triggered a save, which the save-first window counts from
     uint32_t lastSaveMs_ = 0;      ///< when the last save landed, which the status string ages from
     char lastSaveStr_[24] = "never";  ///< the status string FileManagerModule reads
     char* skippedStr_ = nullptr;      ///< what skippedAtBoot() reads, allocated by the first boot load that skips
@@ -126,6 +131,8 @@ private:
     void loadSubtree(Scheduler& s, MoonModule* m);
     /// Serialize one subtree to its own file, atomically.
     bool saveSubtree(MoonModule* m);
+    /// Save one top-level subtree when it is dirty, clearing its marks once the file is written; false when the write failed and the change still waits.
+    bool saveIfDirty(MoonModule* m);
     /// Whether anything in this subtree is marked dirty.
     static bool subtreeDirty(MoonModule* m);
     /// Clear the dirty mark across a subtree, once its write has succeeded.

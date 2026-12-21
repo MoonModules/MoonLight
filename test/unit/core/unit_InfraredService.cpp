@@ -191,7 +191,7 @@ TEST_CASE("a saved row off the surface is still reported once the receiver is re
     // The restore runs before prepare, whose "ready" would otherwise replace the warning within a tick.
     Rig rig;
     REQUIRE(rig.scheduler.setControl("Ir", "pin", "{\"value\":4}") == Scheduler::SetControlResult::Ok);
-    REQUIRE(rig.ir->restoreList("{\"codes\":[{\"code\":\"0x10\",\"target\":\"Drivers.on\"}]}", "codes"));
+    REQUIRE(rig.ir->loadList("{\"codes\":[{\"code\":\"0x10\",\"target\":\"Drivers.on\"}]}", "codes"));
     rig.ir->prepare();
     REQUIRE(rig.ir->status() != nullptr);
     CHECK(std::strstr(rig.ir->status(), "1 row unassigned") != nullptr);

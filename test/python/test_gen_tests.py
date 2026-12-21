@@ -138,6 +138,14 @@ def test_a_step_is_tested_by_the_scenarios_that_set_or_expect_the_control_it_set
         "p/expect": [{"title": "B", "href": "reference/tests.html#layer:scenario:scenario_B"}]}
 
 
+def test_a_unit_files_description_is_its_first_paragraph_under_the_tags_and_a_first_cases_comment_stays_that_cases(tmp_path):
+    f = tmp_path / "unit_X.cpp"
+    f.write_text("/// @module X\n/// What X does,\n/// in two lines.\n///\n/// More.\n\n#include <x>\n", encoding="utf-8")
+    assert _test_metadata.parse_unit_file(f)["file_description"] == "What X does, in two lines."
+    f.write_text('/// @module X\n\n// It says what the case is for.\nTEST_CASE("one") {}\n', encoding="utf-8")
+    assert _test_metadata.parse_unit_file(f)["file_description"] is None
+
+
 def test_a_step_tag_above_a_case_names_the_process_steps_it_proves_without_joining_its_description(tmp_path):
     f = tmp_path / "unit_X.cpp"
     f.write_text('/// @module X\n\n// It says what the case is for.\n// @step first-script/errors, http-api/set\nTEST_CASE("one") {}\n\nTEST_CASE("two") {}\n', encoding="utf-8")

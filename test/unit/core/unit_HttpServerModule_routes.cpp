@@ -14,6 +14,7 @@
 #include "platform/platform_net.h"   // TcpConnection
 #include "platform/platform_ota.h"   // updateMode, UpdateMode
 #include "http_loopback.h"
+#include "filesystem_fixture.h"   // KnobBench: a module whose file a live write must leave configured
 
 #include <algorithm>
 #include <cstring>
@@ -284,6 +285,20 @@ TEST_CASE("PATCH /api/state?live=1 applies without marking the tree to save, and
         CHECK(request(http, withBody(path, another)).rfind("HTTP/1.1 200", 0) == 0);
         CHECK(rack->dirty());   // an ordinary request: saved
     }
+}
+
+// A show driving this device over `?live=1` meets a configured edit still waiting for its save: that edit goes to flash first, so the file keeps it.
+TEST_CASE("PATCH /api/state?live=1 saves the configured edit still waiting first, so the file keeps the configured value") {
+    KnobBench b("live_http");
+    mm::HttpServerModule http;
+    http.port = kTestPort;
+    http.setScheduler(&b.scheduler);
+    http.setup();
+    REQUIRE(b.configureLevel());
+    CHECK(request(http, withBody("PATCH /api/state?live=1", KnobBench::kLiveLevel)).rfind("HTTP/1.1 200", 0) == 0);
+    CHECK(b.knob->level == 200);
+    CHECK(b.fileKeepsConfigured());
+    http.release();
 }
 
 // An ESP32 pushing a look sends its headers, then holds the small body back for the delayed ACK, and a lost segment comes a resend later. Every push once answered 400, then the eye froze waiting on the render loop.

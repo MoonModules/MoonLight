@@ -387,49 +387,38 @@ TEST_CASE("a member holding a look answers a request for its chunks at its offse
     }
 }
 
+namespace {
+// The note a member writes for a look sent whole in one chunk, "" when it writes none.
+std::string noteForLook(Member& m, const char* name, const std::string& doc, uint32_t digest = 0) {
+    RecordingSync sync(*m.devices);
+    sync.tick(*m.devices, m.saved, sizeof(m.saved));
+    const auto c = lookChunk(m.id(), name, uint64_t{5000} << 16, doc, 0, digest);
+    sync.handle(*m.devices, c.data(), c.size());
+    settleLook(sync, m);
+    const std::string note = sync.sharedNote() ? sync.sharedNote() : "";
+    sync.close();
+    return note;
+}
+}  // namespace
+
 TEST_CASE("a look whose document does not match its digest is refused, said so, and asked for again") {
     Member m;
-    {
-        RecordingSync sync(*m.devices);
-        sync.tick(*m.devices, m.saved, sizeof(m.saved));
-        const auto c = lookChunk(m.id(), "bad", uint64_t{5000} << 16, speedDoc(), 0, 0x12345678u);
-        sync.handle(*m.devices, c.data(), c.size());
-        settleLook(sync, m);
-        CHECK(m.lamp->speed == 1);
-        REQUIRE(sync.sharedNote() != nullptr);
-        CHECK(std::string(sync.sharedNote()) == "look bad damaged");
-        sync.close();
-    }
+    CHECK(noteForLook(m, "bad", speedDoc(), 0x12345678u) == "look bad damaged");
+    CHECK(m.lamp->speed == 1);
 }
 
 TEST_CASE("a look reaching past the effects is refused whole, said so, so membership sets no network setting on a member") {
     Member m;
-    {
-        RecordingSync sync(*m.devices);
-        sync.tick(*m.devices, m.saved, sizeof(m.saved));
-        const std::string doc = R"({"$slot":3,"Lamp":{"speed":33},"WiFi":{"channel":11}})";
-        const auto c = lookChunk(m.id(), "sneaky", uint64_t{5000} << 16, doc, 0);
-        sync.handle(*m.devices, c.data(), c.size());
-        settleLook(sync, m);
-        CHECK(m.radio->channel == 6);
-        CHECK(m.lamp->speed == 1);   // the whole look stays out, the effect's part included
-        REQUIRE(sync.sharedNote() != nullptr);
-        CHECK(std::string(sync.sharedNote()) == "look sneaky sets more than effects");
-        sync.close();
-    }
+    CHECK(noteForLook(m, "sneaky", R"({"Lamp":{"speed":33},"WiFi":{"channel":11}})") == "look sneaky sets more than effects");
+    CHECK(m.radio->channel == 6);
+    CHECK(m.lamp->speed == 1);   // the whole look stays out, the effect's part included
 }
 
-TEST_CASE("a look with the file's own pad and a look module's controls applies, as a preset applied here does") {
+// A member on an older build sends a look with the pad its file names; a root key starting with $ is the document's own and ignored, so the look applies as it does on the device that holds it.
+TEST_CASE("a look carrying a root $slot applies and leaves no note") {
     Member m;
-    {
-        RecordingSync sync(*m.devices);
-        sync.tick(*m.devices, m.saved, sizeof(m.saved));
-        const auto c = lookChunk(m.id(), "padded", uint64_t{5000} << 16, R"({"$slot":3,"Lamp":{"speed":33}})", 0);
-        sync.handle(*m.devices, c.data(), c.size());
-        settleLook(sync, m);
-        CHECK(m.lamp->speed == 33);
-        sync.close();
-    }
+    CHECK(noteForLook(m, "padded", R"({"$slot":3,"Lamp":{"speed":33}})").empty());
+    CHECK(m.lamp->speed == 33);
 }
 
 // The Reviewer's case: a large look on a board without room for it, its next chunk writing through a null document.

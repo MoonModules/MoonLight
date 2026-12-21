@@ -107,6 +107,9 @@ public:
     /// React cheaply to one control changing, which runs on every change.
     virtual void onControlChanged(const char* /*controlName*/) {}
 
+    /// A loaded Select named an option it lists no more, a display unplugged at boot, say: the value stays, and a module that keeps the label lists it again so the next save writes it. Runs inside the load, so it rebuilds no controls.
+    virtual void onUnlistedLabel(const char* /*controlName*/, const char* /*label*/) {}
+
     /// Whether this control's change reshapes dimensions, and so triggers the build sweep.
     virtual bool affectsPrepare(const char* /*controlName*/) const { return false; }
     /// How far that build sweep reaches: the whole tree unless this module knows its change stays closer, a reader of what changed re-preparing itself in onTreePrepared.
@@ -159,6 +162,13 @@ public:
     using DirtyFn = void (*)() MM_NONBLOCKING;
     /// Install the hook that schedules the debounced save, which markDirty() calls.
     static void setDirtyHook(DirtyFn fn) { hooks_.dirty = fn; }
+
+    /// The save hook's type, the same decoupling from persistence: write every file whose change waits for its save, unless a save an earlier live document triggered is younger than the debounce window.
+    using SaveFn = void (*)();
+    /// Install the hook that saves the waiting changes at once.
+    static void setSaveHook(SaveFn fn) { hooks_.save = fn; }
+    /// Save the waiting changes now, as a live document does once before it replaces the configured values; when no change waits it costs a flag read.
+    static void saveWaiting() { if (hooks_.save) hooks_.save(); }
 
     /// Stop the render worker directly, for a mutation that frees memory outside the child array.
     static void notifyQuiesceRender() { if (hooks_.quiesceRender) hooks_.quiesceRender(); }
@@ -261,6 +271,9 @@ public:
 
     /// A module was renamed from `from` to `to`; a module that keeps another module's name, such as a control binding, rewrites it.
     virtual void onModuleRenamed(const char* /*from*/, const char* /*to*/) {}
+
+    /// A preset was renamed from `from` to `to`; a module that keeps a preset's name, such as a playlist item, rewrites it.
+    virtual void onPresetRenamed(const char* /*from*/, const char* /*to*/) {}
 
     /// Whether the user may delete or replace this module, which a load-bearing child declines.
     virtual bool userEditable() const { return true; }
@@ -428,6 +441,7 @@ private:
         ValuesChangedFn valuesChanged;
         QuiesceRenderFn quiesceRender;
         DirtyFn dirty;
+        SaveFn save;
     };
     static inline Hooks hooks_{};   // value-initialized: every hook starts null
 };

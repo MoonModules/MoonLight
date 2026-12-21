@@ -2,7 +2,7 @@
 
 The log of **breaking changes**, what changed between versions, and the action to take.
 
-The firmware ships **no migration code**, with two temporary exceptions, each because a device that loses its config cannot be reached to fix anything else: it moves 6.0's network settings onto the Ethernet and WiFi cards at the first boot (see the WiFi entry), and it converts config files from before they were state documents (see that entry).
+The firmware ships **no migration code**, with three temporary exceptions: it moves 6.0's network settings onto the Ethernet and WiFi cards at the first boot (see the WiFi entry) and converts config files from before they were state documents (see that entry), since a device that loses its config cannot be reached to fix anything else, and it moves each preset's pad out of the preset's file (see the pads entry), since a pad lost is a show rearranged by hand.
 Its persistence layer is robust by default: an absent key keeps the control's default, a stale value clamps to the new bounds, and an unknown key is ignored.
 That absorbs almost all schema drift, and the rare change a robust reader *cannot* absorb is **documented here instead of migrated**.
 
@@ -15,7 +15,7 @@ The bundle carries the WiFi credentials, so the device comes back on your networ
 For a device still on old firmware (no Backup button yet), the [installer page](https://moonmodules.org/MoonLight/install/) offers the same backup as a bookmarklet.
 
 **From v9.0.0, an upgrade goes one major release at a time.** A device or a backup reaches vX.0.0 from v(X-1).0.0, so a device on v7 or older updates to v8.0.0 before it moves on to v9, and a backup from v7 or older is restored on v8.0.0 first.
-v9.0.0 drops the firmware's two temporary migrations and the migrate.js entries older than v8.0.0.
+v9.0.0 drops the network settings move, the config file conversion and the migrate.js entries older than v8.0.0; v10.0.0 drops the pad move, which a v8 file reaching v9 still needs.
 
 **Read this when upgrading a device that already holds persisted state.** Entries are newest first. Each says what changed and what to do; most need nothing at all, because the lost value re-populates on next use.
 
@@ -33,6 +33,12 @@ v9.0.0 drops the firmware's two temporary migrations and the migrate.js entries 
 ---
 
 ## v8.1.0
+
+### A preset's pad lives in the Control module's file
+
+**Action: *none*.**
+
+A preset file holds the document alone; which pad holds which preset, by name, and the preset each container applied last are the Control module's own, in `/.config/ControlModule.json`. The first scan after the update moves the `"$slot"` each file names there and rewrites the file to hold the document alone, and puts each preset left off the grid, its file naming no pad or one another holds, on a free one, as the older build did at every scan. A preset copied in from the File Manager arrives on no pad the same way; the gallery puts its own on the first free pad. An older build reads each pad from the preset's own file, which now holds the document alone, so going back to an older build takes a backup made before the update to bring the layout back.
 
 ### The container runs as an ordinary user
 

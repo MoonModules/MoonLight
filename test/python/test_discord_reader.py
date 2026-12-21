@@ -319,6 +319,17 @@ def test_a_summary_part_that_fails_names_how_many_went_out(monkeypatch):
         dr.post_summary("  ")
 
 
+def test_an_announcement_goes_to_the_test_channel_and_pings_only_the_users_it_names(monkeypatch):
+    posts = []
+    monkeypatch.setattr(dr, "_post", lambda path, body: posts.append((path, body)) or {"id": str(len(posts))})
+    link = dr.post_test("\n\n".join(["<@1> a" + "a" * 1500] * 2))
+    assert [p for p, _ in posts] == [f"/channels/{dr.TEST_CHANNEL}/messages"] * 2
+    assert all(b["allowed_mentions"] == {"parse": ["users"]} for _, b in posts)   # the testers it names, not a role or everyone
+    assert link.endswith(f"/{dr.TEST_CHANNEL}/1")
+    with pytest.raises(ValueError):
+        dr.post_test("  ")
+
+
 def test_a_long_text_splits_at_paragraph_breaks_each_part_under_the_limit():
     text = "\n\n".join(["a" * 900] * 5)
     parts = dr._chunks(text)
@@ -326,6 +337,24 @@ def test_a_long_text_splits_at_paragraph_breaks_each_part_under_the_limit():
     assert all(len(p) <= dr.MAX_MESSAGE for p in parts)
     assert "".join(p.replace("\n", "") for p in parts) == "a" * 4500
     assert dr._chunks("b" * 4100) == ["b" * 2000, "b" * 2000, "b" * 100]   # one paragraph past the limit splits hard
+
+
+def test_a_paragraph_without_line_breaks_splits_between_words_so_a_mention_stays_whole():
+    mention = "<@123456789012345678>"
+    parts = dr._chunks("word " * 398 + "abcdef " + mention + " please test")
+    assert all(len(p) <= dr.MAX_MESSAGE for p in parts)
+    assert sum(p.count(mention) for p in parts) == 1
+
+
+def test_a_text_that_fits_exactly_stays_one_part():
+    text = "a " * 989 + "x" + "<@123456789012345678>"
+    assert len(text) == dr.MAX_MESSAGE and dr._chunks(text) == [text]
+
+
+def test_a_mention_at_the_limit_of_a_text_without_spaces_moves_whole_to_the_next_part():
+    mention = "<@123456789012345678>"
+    parts = dr._chunks("a" * 1999 + mention)
+    assert [p for p in parts if mention in p] == [mention] and all(len(p) <= dr.MAX_MESSAGE for p in parts)
 
 
 def test_a_post_carries_its_tags_by_name_and_an_unknown_tag_is_refused(monkeypatch):

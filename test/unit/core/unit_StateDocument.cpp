@@ -48,6 +48,17 @@ struct SdScript : public mm::MoonModule {
         rebuildControls();
     }
 };
+// A by-name pick, as a screen is, that hears a saved label missing from its options.
+struct SdPick : public mm::MoonModule {
+    static constexpr const char* kOptions[] = {"auto", "one"};
+    uint8_t pick = 0;
+    std::string unlisted;
+    void defineControls() override {
+        controls_.addSelect("pick", pick, kOptions, 2);
+        controls_.setPersistLabel(controls_.count() - 1);
+    }
+    void onUnlistedLabel(const char* control, const char* label) override { unlisted = std::string(control) + "=" + label; }
+};
 struct SdCount : public mm::MoonModule {
     int prepares = 0;
     void prepare() override { prepares++; }
@@ -78,6 +89,7 @@ void registerTypes() {
     mm::ModuleFactory::registerType<SdBox>("SdBox");
     mm::ModuleFactory::registerType<SdDriver>("SdDriver");
     mm::ModuleFactory::registerType<SdFixed>("SdFixed");
+    mm::ModuleFactory::registerType<SdPick>("SdPick");
     mm::ModuleFactory::registerCompiledOut("SdLeftOut");   // a type this build leaves out, as a -lite firmware does SdCardService
     done = true;
 }
@@ -94,6 +106,14 @@ struct Tree {
     ~Tree() { s.release(); }
     mm::StateDocumentResult apply(const char* json) { return mm::applyStateDocument(s, json); }
     mm::MoonModule* find(const char* name) { return s.firstByName(name); }
+    /// A module the firmware wires, added in code as createTopLevel does, since a document adds none.
+    mm::MoonModule* wireFixed(const char* name) {
+        auto* f = new SdFixed();
+        f->setName(name);
+        effects->addChild(f);
+        f->markWiredByCode();
+        return f;
+    }
     std::string children(mm::MoonModule* m) {
         std::string out;
         for (uint8_t i = 0; i < m->childCount(); i++) out += std::string(i ? "," : "") + m->child(i)->name();
@@ -227,7 +247,8 @@ TEST_CASE("a state document keeps the tree's rules: roles, unique names, name le
 // A clash found halfway would leave a replaced container half rebuilt, so every rule the apply pass enforces is checked before anything changes.
 TEST_CASE("a state document that breaks a tree rule anywhere changes nothing") {
     Tree t;
-    REQUIRE(t.apply(R"({"Effects": {"Old": {"type": "SdFixed", "Knob": {"type": "SdKnob"}}}})").ok);
+    t.wireFixed("Old");
+    REQUIRE(t.apply(R"({"Effects": {"Old": {"Knob": {"type": "SdKnob"}}}})").ok);
 
     auto r = t.apply(R"({"Effects": {"$patch": "replace", "A": {"type": "SdBox", "Area": {"type": "SdKnob"}}, "B": {"type": "SdBox", "Area": {"type": "SdKnob"}}}})");
     CHECK(std::string(r.error) == "that name is used twice in the document");
@@ -245,6 +266,52 @@ TEST_CASE("a state document that breaks a tree rule anywhere changes nothing") {
     r = t.apply(R"({"Effects": {"Old": {"type": "SdKnob"}}})");
     CHECK(std::string(r.error) == "this module cannot be replaced");
     CHECK(t.children(t.find("Old")) == "Knob");
+}
+
+// A module the user may not remove is one the firmware wires once: an add from the picker or a document is refused, and a stored second one is skipped at boot.
+TEST_CASE("a document adds no module of a type the firmware wires once") {
+    Tree t;
+    t.wireFixed("Fixed");
+    auto r = t.apply(R"({"Effects": {"Fixed2": {"type": "SdFixed"}}})");
+    CHECK_FALSE(r.ok);
+    CHECK(std::string(r.error) == "the firmware wires this module once");
+    CHECK(t.children(t.effects) == "Fixed");
+
+    // Refused before the prune pass, so a replacing document that would add one keeps every sibling it leaves out.
+    REQUIRE(t.apply(R"({"Effects": {"Knob": {"type": "SdKnob"}}})").ok);
+    r = t.apply(R"({"Effects": {"$patch": "replace", "Extra": {"type": "SdFixed"}}})");
+    CHECK_FALSE(r.ok);
+    CHECK(std::string(r.error) == "the firmware wires this module once");
+    CHECK(r.changes == 0);
+    CHECK(t.children(t.effects) == "Fixed,Knob");
+}
+
+// Re-typing is adding too: a module the user owns does not become one the firmware wires once.
+TEST_CASE("a document re-types no module to a type the firmware wires once") {
+    Tree t;
+    REQUIRE(t.apply(R"({"Effects": {"Knob": {"type": "SdKnob"}}})").ok);
+    const auto r = t.apply(R"({"Effects": {"Knob": {"type": "SdFixed"}}})");
+    CHECK_FALSE(r.ok);
+    CHECK(std::string(r.error) == "the firmware wires this module once");
+    CHECK(std::string(t.find("Knob")->typeName()) == "SdKnob");
+}
+
+// A saved label missing from the options, a display unplugged at boot, keeps the value and goes to the module, which may list it again.
+TEST_CASE("a stored label that names no option keeps the value and is handed to the module") {
+    Tree t;
+    REQUIRE(t.apply(R"({"Effects": {"Pick": {"type": "SdPick"}}})").ok);
+    auto* pick = static_cast<SdPick*>(t.find("Pick"));
+    for (const auto source : {mm::StateSource::Stored, mm::StateSource::Boot}) {   // a file the device wrote; a request names an option it lists
+        pick->unlisted.clear();
+        const auto r = mm::applyStateDocument(t.s, R"({"Effects": {"Pick": {"pick": "two"}}})", source);
+        REQUIRE_MESSAGE(r.ok, std::string(r.error), " at ", std::string(r.where));
+        CHECK(pick->pick == 0);
+        CHECK(pick->unlisted == "pick=two");
+    }
+    pick->unlisted.clear();
+    REQUIRE(t.apply(R"({"Effects": {"Pick": {"pick": "one"}}})").ok);
+    CHECK(pick->pick == 1);
+    CHECK(pick->unlisted.empty());
 }
 
 TEST_CASE("a name the same document frees, by removal or a re-typed parent, can be created elsewhere") {
@@ -360,11 +427,12 @@ TEST_CASE("a document that fails leaves no write waiting for the rebuild") {
     CHECK(static_cast<SdScript*>(t.find("Script"))->late == 1);
 }
 
-TEST_CASE("a root $ key is the file's own, so a preset file applies as it is") {
+TEST_CASE("a $ key at the root of a document is ignored, as at every level, and the rest applies") {
     Tree t;
     auto r = t.apply(R"({"$slot": 3, "Effects": {"Knob": {"type": "SdKnob", "value": 9}}})");
-    REQUIRE(r.ok);
-    CHECK(valueOf(t.find("Knob")) == 9);
+    CHECK(r.ok);
+    CHECK(r.skipped == 0);
+    CHECK(static_cast<SdKnob*>(t.find("Knob"))->value == 9);
 }
 
 TEST_CASE("the answer to a document names the failure, escaped, and what waits for the rebuild") {
@@ -417,6 +485,38 @@ TEST_CASE("a re-type to a left-out type keeps the module, its children and its n
     REQUIRE(t.find("Box") != nullptr);
     CHECK(t.children(t.find("Box")) == "K");
     CHECK(valueOf(t.find("K")) == 3);
+}
+
+// A stored file skips the validate pass, so the prune pass itself keeps what is under a module the file re-types to a type no document builds.
+TEST_CASE("a stored file re-typing a module to a type the firmware wires once, or to an unknown one, keeps the module and its children") {
+    for (const char* type : {"SdFixed", "SdNowhere"}) {
+        CAPTURE(type);
+        Tree t;
+        REQUIRE(t.apply(R"({"Effects": {"Box": {"type": "SdBox", "K": {"type": "SdKnob", "value": 3}}}})").ok);
+        const std::string doc = std::string(R"({"Effects": {"Box": {"type": ")") + type + R"("}}})";
+        const auto r = mm::applyStateDocument(t.s, doc.c_str(), mm::StateSource::Stored);
+        CHECK(r.skipped == 1);
+        REQUIRE(t.find("Box") != nullptr);
+        CHECK(std::string(t.find("Box")->typeName()) == "SdBox");
+        CHECK(t.children(t.find("Box")) == "K");
+        REQUIRE(t.find("K") != nullptr);
+        CHECK(valueOf(t.find("K")) == 3);
+    }
+}
+
+// A child the stored file fails to re-type keeps its old name too: the file's `$name` belongs to the module it describes, not to the one that stayed.
+TEST_CASE("a stored file re-typing a module to a refused type keeps its name as well") {
+    for (const char* type : {"SdFixed", "SdNowhere"}) {
+        CAPTURE(type);
+        Tree t;
+        REQUIRE(t.apply(R"({"Effects": {"Box": {"type": "SdBox"}}})").ok);
+        const std::string doc = std::string(R"({"Effects": {"Box": {"type": ")") + type + R"(", "$name": "Renamed"}}})";
+        const auto r = mm::applyStateDocument(t.s, doc.c_str(), mm::StateSource::Stored);
+        CHECK(r.skipped == 1);
+        CHECK(t.find("Renamed") == nullptr);
+        REQUIRE(t.find("Box") != nullptr);
+        CHECK(std::string(t.find("Box")->typeName()) == "SdBox");
+    }
 }
 
 // The names a left-out re-type keeps are still taken, so a document creating one of them elsewhere is refused before anything changes.
@@ -657,7 +757,7 @@ TEST_CASE("a rename is refused for a taken name, a name too long, a top-level mo
     CHECK(std::string(r.error) == "a top-level module keeps its name");
     CHECK(t.find("Effects") == t.effects);
 
-    REQUIRE(t.apply(R"({"Effects": {"Fixed": {"type": "SdFixed"}}})").ok);
+    t.wireFixed("Fixed");
     r = t.apply(R"({"Effects": {"Fixed": {"$name": "Moved"}}})");
     CHECK(std::string(r.error) == "this module keeps its name");
     CHECK(t.find("Fixed") != nullptr);

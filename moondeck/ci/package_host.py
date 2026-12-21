@@ -412,6 +412,7 @@ def make_app_bundle(binary: Path, version: str, dest: Path) -> Path:
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>LSMinimumSystemVersion</key><string>11.0</string>
   <key>NSMicrophoneUsageDescription</key><string>Audio-reactive effects can follow a microphone or loopback input you pick in the Audio module.</string>
+  <key>NSLocalNetworkUsageDescription</key><string>MoonLight finds the lights, controllers and devices on your network and sends them light data.</string>
 </dict>
 </plist>
 """, encoding="utf-8")

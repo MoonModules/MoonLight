@@ -315,6 +315,9 @@ public:
         if (frameBytes_ != before) reinit();   // rebuild only on a real frame-size change (see above)
     }
 
+    /// Wait out the transfer in flight, whose ring refill reads the source until the wire is done.
+    void drainSource() override { drainInFlight(); }
+
     /// Point the driver at the source frame buffer and re-parse the lane config.
     void setSourceBuffer(Buffer* buf) override { sourceBuffer_ = buf; parseConfig(); }
 
@@ -480,13 +483,16 @@ public:
         return true;
     }
 
-    /// How long a transfer gets before it counts as dead: four times the wire time, floored at 20 ms and capped at 100 ms, derived from the frame.
+    /// How long a transfer gets before it counts as dead: four times the frame's wire time, floored at 20 ms and capped at 100 ms, and at least the peripheral's own frame time plus a margin, so a long padded frame counts as healthy.
     uint32_t waitBudgetMs() const {
         constexpr uint32_t kSlotNs = 375;   // WS2812 wire slot; 3 per bit (ParallelSlots.h)
         const uint32_t bits = static_cast<uint32_t>(maxLaneLights_) * correction_.outChannels * 8u;
         const uint32_t wireMs = (bits * 3u * kSlotNs) / 1'000'000u;
         const uint32_t budget = wireMs * 4u;
-        return budget < 20u ? 20u : (budget > 100u ? 100u : budget);
+        const uint32_t modeled = budget < 20u ? 20u : (budget > 100u ? 100u : budget);
+        const uint32_t frameMs = peripheral_ ? peripheral_->busFrameMs() : 0u;
+        const uint32_t real = frameMs ? frameMs + frameMs / 4u + 10u : 0u;   // a quarter plus 10 ms of margin
+        return modeled > real ? modeled : real;
     }
 
     /// Block until nothing reads the DMA buffers or the snapshot: the barrier a live resize needs. It cannot skip on a timeout, since the teardown cancels the transfer.

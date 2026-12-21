@@ -201,7 +201,7 @@ Header annotations recognized by the parser:
 |-----|-----------|-------|
 | `// @module <Name>` | **yes** | Exactly one. CamelCase, must match a real module class. |
 | `// @also <A>, <B>, ...` | optional | Comma-separated peer modules this test also exercises. Surfaces as “Also touches” in the generated docs and lets the MoonDeck module filter include the test for either domain. |
-| `// @description <one-line>` | optional | Short file-level summary. Multiple `@description` lines concatenate. Use only when the tests don't speak for themselves, usually omit. |
+| `/// <paragraph>` | recommended | What the file tests, as the first paragraph under the tags: MoonModel shows it below the test's name. |
 
 Per-`TEST_CASE` description rules:
 

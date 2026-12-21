@@ -14,7 +14,6 @@ namespace mm {
 
 namespace osc { class Writer; class Reader; }
 class DevicesModule;
-namespace json { struct JsonDoc; struct JsonNode; }
 
 /// Devices that act as one, picked from Discovery and kept by their MAC, so a rename or a new address keeps the group.
 /// @card DeviceGroup.png
@@ -113,7 +112,7 @@ public:
     bool setListRowField(uint32_t id, const char* field, const char* valueJson) override;
 
     /// Rebuild the members from the saved list, their stamps observed so later edits are newer; a list that does not parse or fit leaves the members as they were.
-    bool restoreList(const char* json, const char* key) override;
+    bool restoreList(const json::JsonDoc& doc, const json::JsonNode* rows) override;
 
     // --- What Discovery, the map and DeviceGroupSync read ---------------------------------------
 

@@ -130,6 +130,7 @@ void Scheduler::notePeakFrame(uint32_t tickEnd) MM_NONBLOCKING {
 }
 
 void Scheduler::release() {
+    quiesceTree();   // a layer may free its buffer before the driver that reads it releases
     // Two passes: release every module first so a release can still observe its siblings, then delete the trees.
     for (uint8_t i = moduleCount_; i > 0; i--) {
         modules_[i - 1]->release();
@@ -139,6 +140,7 @@ void Scheduler::release() {
     }
     moduleCount_ = 0;
     instance_ = nullptr;
+    callsAtBoundary_ = {};   // a call still waiting goes with the tree it was meant for
     // A document never applied goes with the tree it was meant for, and is answered as refused, so whoever queued it stops waiting.
     for (auto& slot : pendingAtBoundary_) {
         if (!slot.text) continue;
@@ -159,7 +161,8 @@ uint32_t Scheduler::elapsed() const {
 }
 
 void Scheduler::preparePending() {
-    // A queued document first, so the rebuild it asks for runs in this same frame.
+    // The calls first, against the tree they were asked for: a queued document may delete a module and build another at its address. Both come before the rebuild, so what they ask for runs in this same frame.
+    runCallsAtBoundary();
     applyPendingAtBoundary();
     MoonModule* scopes[kPendingScopes];
     uint8_t scopeCount = 0;
@@ -167,11 +170,22 @@ void Scheduler::preparePending() {
         if (MoonModule* m = slot.exchange(nullptr, std::memory_order_relaxed)) scopes[scopeCount++] = m;
     if (prepareRequested_.exchange(false, std::memory_order_relaxed)) prepareTree();   // the tree covers every scope
     else if (scopeCount) prepareSubtrees(scopes, scopeCount);
+    bool quiesced = false;
     for (auto& slot : prepareSelfPending_) {
         MoonModule* m = slot.exchange(nullptr, std::memory_order_relaxed);
-        if (m && inTree(m) && m->effectivelyEnabled()) m->prepare();   // a module gone since the request is skipped
+        if (!m || !inTree(m) || !m->effectivelyEnabled()) continue;   // a module gone since the request is skipped
+        if (!quiesced) { quiesceTree(); quiesced = true; }   // as prepareTree does, so each buffer the prepare frees or moves has no reader left
+        m->prepare();
     }
     settleDemands();   // last, so the demands these prepares changed settle in this same frame
+}
+
+void Scheduler::runCallsAtBoundary() {
+    for (auto& slot : callsAtBoundary_) {
+        const CallAtBoundary call = slot;
+        slot = {};   // free before the call, so it may ask for the next one
+        if (call.fn && inTree(call.m)) call.fn(*call.m);   // a module deleted since the call was asked for is skipped
+    }
 }
 
 bool Scheduler::applyAtFrameBoundary(char* text, BoundaryDone done, uintptr_t tag, StateSource source) {
@@ -205,9 +219,17 @@ void forEachInTree(MoonModule* m, F&& f) {
 }
 }  // namespace
 
+void Scheduler::quiesceTree() {
+    for (uint8_t i = 0; i < moduleCount_; i++)
+        if (modules_[i]) forEachInTree(modules_[i], [](MoonModule& m) { m.quiesce(); });
+}
+
 void Scheduler::prepareTree() {
-    // This walk is the one a pending request asked for; a request made during it still stands.
+    quiesceTree();   // before the first applyState, so every buffer the walk frees or moves has no reader left
+    // This walk is the one a pending request asked for, and it covers every subtree and module asked for before it; a request made during it still stands.
     prepareRequested_.store(false, std::memory_order_relaxed);
+    for (auto& slot : preparePending_) slot.store(nullptr, std::memory_order_relaxed);
+    for (auto& slot : prepareSelfPending_) slot.store(nullptr, std::memory_order_relaxed);
     for (uint8_t i = 0; i < moduleCount_; i++) {
         modules_[i]->applyState();
     }
@@ -238,6 +260,7 @@ void Scheduler::prepareSubtrees(MoonModule* const* scopes, uint8_t count) {
     for (uint8_t s = 0; s < count; s++) {
         if (!inTree(scopes[s])) { prepareTree(); return; }   // gone since the request: the tree it changed is rebuilt whole
     }
+    quiesceTree();   // as prepareTree does, before the first applyState
     for (uint8_t s = 0; s < count; s++) scopes[s]->applyState();
     applyDeferredControls(*this);
     for (uint8_t i = 0; i < moduleCount_; i++)
@@ -257,6 +280,11 @@ void Scheduler::notifyListChanged(const MoonModule& owner) {
 void Scheduler::notifyModuleRenamed(const char* from, const char* to) {
     for (uint8_t i = 0; i < moduleCount_; i++)
         if (modules_[i]) forEachInTree(modules_[i], [from, to](MoonModule& m) { m.onModuleRenamed(from, to); });
+}
+
+void Scheduler::notifyPresetRenamed(const char* from, const char* to) {
+    for (uint8_t i = 0; i < moduleCount_; i++)
+        if (modules_[i]) forEachInTree(modules_[i], [from, to](MoonModule& m) { m.onPresetRenamed(from, to); });
 }
 
 void Scheduler::deleteTree(MoonModule* mod) {
@@ -386,7 +414,8 @@ Scheduler::SetControlResult Scheduler::setControl(const char* moduleName,
         // Per-type parse, validate and apply live in Control.cpp; a non-Ok result leaves the storage untouched.
         switch (applyControlValue(c, valueJson, "value")) {
             case ApplyResult::Ok:         break;
-            case ApplyResult::OutOfRange: return SetControlResult::OutOfRange;
+            case ApplyResult::OutOfRange:
+            case ApplyResult::Unlisted:   return SetControlResult::OutOfRange;   // Strict reports a label it lists no option for as out of range
             case ApplyResult::Malformed:  return SetControlResult::Malformed;
             case ApplyResult::ReadOnly:   return SetControlResult::ReadOnly;
         }

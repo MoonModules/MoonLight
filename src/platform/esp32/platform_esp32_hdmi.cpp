@@ -376,7 +376,13 @@ size_t hdmiModes(const HdmiMode** out) MM_NONBLOCKING {
 
 bool hdmiTakeDismiss() MM_NONBLOCKING { return false; }   // no desktop, so nobody to ask for it back
 
-bool hdmiOpen(uint8_t index, bool /*ownScreen*/) {   // the port carries no desktop
+size_t hdmiScreens(const char* /*keep*/, char (&names)[hdmiScreenSlots][hdmiScreenNameLen]) {   // one port, no choice
+    std::memcpy(names[0], "auto", sizeof("auto"));
+    return 1;
+}
+uint32_t hdmiScreensRevision() MM_NONBLOCKING { return 0; }
+
+bool hdmiOpen(uint8_t index, bool /*ownScreen*/, const char* /*screen*/) {   // the port carries no desktop
     hdmiClose();
     if (!g.exited.load()) return false;   // the task is still inside a bring-up: a second task on one bridge is worse than no output this time
     if (index >= hdmiModes(nullptr) || !i2cBusHandle()) return false;

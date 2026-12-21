@@ -55,6 +55,7 @@ enum class ProgressUnit : uint8_t {
 };
 
 class JsonSink;   // forward-declared so the descriptor can hold a pointer
+namespace json { struct JsonDoc; struct JsonNode; }   // a list restore reads the parsed rows, which Control.cpp parses
 
 /// Emits a palette control's options, which the light domain owns and core calls.
 using PaletteOptionsFn = void (*)(JsonSink& sink);
@@ -82,8 +83,10 @@ struct ListSource {
     }
     /// Append option sets shared across rows, so a repeated select is serialized once.
     virtual void writeListOptionSets(JsonSink& /*sink*/) const {}
-    /// Repopulate the rows from persisted JSON, the model owning its own deserialization.
-    virtual bool restoreList(const char* /*json*/, const char* /*key*/) { return false; }
+    /// Repopulate the rows from the parsed array `rows` of `doc`, the model owning its own deserialization; `loadList` parses and checks the value first.
+    virtual bool restoreList(const json::JsonDoc& /*doc*/, const json::JsonNode* /*rows*/) { return false; }
+    /// Parse the array under `key` in `text` once and restore the rows from it; a value that is no array is refused before any row changes. The parse is freed on return.
+    bool loadList(const char* text, const char* key);
 
     /// Whether these rows are written to flash, which a derived list, rebuilt at setup and never restored, declines.
     virtual bool persistsList() const { return true; }
@@ -99,6 +102,8 @@ struct ListSource {
 
     /// Render the rows as a grid of pads, for rows triggered far more often than edited.
     virtual bool listAsPads() const { return false; }
+    /// The id of the row on grid position `slot`, for a list drawn as pads; false when no row is there.
+    virtual bool listRowAtPad(uint8_t /*slot*/, uint32_t& /*outId*/) const { return false; }
 
     /// Draw the rows as a graph: a row is a node keyed by `ip` or else `name`, colored by `type`, marked by `self`; its `edges` array of `{to, label}` is the adjacency list.
     virtual bool listAsGraph() const { return false; }
@@ -177,6 +182,8 @@ struct ControlDescriptor {
     bool catalog : 1 = false;
     /// Whether a Select's options array holds its unit one entry past the last option, since `aux` already holds the array.
     bool optionsUnit : 1 = false;
+    /// Whether this is the device's own state rather than what a preset carries, so it is saved in the module's file and left out of every document shown or shared.
+    bool deviceState : 1 = false;
     /// What this surface control drives, one field because each kind drives exactly one thing.
     const char* surfaceTarget = nullptr;
     /// An optional check applied before every write, so the rule lives with the control.
@@ -335,6 +342,9 @@ public:
     /// Declare a control live state rather than configuration, so it is never written to flash.
     void setLive(uint8_t i, bool live = true);
 
+    /// Declare a control the device's own state, saved in the module's file and left out of a preset: which pad holds what, which preset is active.
+    void setDeviceState(uint8_t i);
+
 private:
     ControlDescriptor* controls_ = nullptr;
     uint8_t count_ = 0;
@@ -386,12 +396,16 @@ bool writtenInPieces(const ControlDescriptor& c);
 /// Append the next piece of what writeControlValue then writeControlMetadata write whole, false once the last is out. One piece is a row or an option, so no piece needs a large buffer.
 bool writeControlPiece(JsonSink& sink, const ControlDescriptor& c, ControlCursor& at);
 
+/// The longest option or palette name a value is saved and matched by; a parsed value longer than this was truncated, so it matches no option.
+inline constexpr size_t kMaxLabel = 63;
+
 /// What an apply did, which each caller maps onto its own reporting.
 enum class ApplyResult : uint8_t {
     Ok,            ///< value parsed and applied.
     OutOfRange,    ///< numeric value outside the descriptor's bounds (Strict only).
     Malformed,     ///< the value didn't parse (e.g. a bad IPv4 string).
     ReadOnly,      ///< tried to write a display-only control.
+    Unlisted,      ///< a Select's label that names no option listed now, the storage left alone (Clamp only); the caller tells the module: MoonModule::onUnlistedLabel.
 };
 
 /// What an out-of-range write does, since an API rejects where a load tolerates.

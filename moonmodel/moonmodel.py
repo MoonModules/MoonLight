@@ -27,6 +27,7 @@ import posixpath
 import re
 import subprocess
 import sys
+from datetime import datetime
 from pathlib import Path
 
 import yaml
@@ -34,6 +35,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "moondeck" / "docs"))   # _test_metadata, the one parser of the test files, and _anchor, a heading's id
 from _anchor import heading_id  # noqa: E402
+import walk_status  # noqa: E402  the working tree as one git tree id, the stamp a change read compares
 sys.path.insert(0, str(ROOT / "moondeck" / "report"))   # module_map, the modules' functions and dependencies
 METAMODEL = Path(__file__).with_name("metamodel.yaml")
 VIEW = Path(__file__).with_name("view.html")
@@ -45,26 +47,33 @@ NEEDS = re.compile(r"^Needs:\s*(.+?)\.?\s*$")
 QUOTED = re.compile(r'"((?:[^"\\]|\\.)+)"')
 INCLUDE = re.compile(r'^\s*#\s*include\s+"([^"]+)"', re.M)
 DOC_BLOCK = re.compile(r"(?:^[ \t]*///.*\n)+", re.M)   # a run of `///` lines, a header's description the first that is no tag
-DECLARATION = re.compile(r"^\s*(?:namespace|class|struct|template|inline|enum|using|constexpr)\b", re.M)   # where a header's code starts
+DECLARATION = re.compile(r"^\s*(?:class|struct|template|inline|enum|using|constexpr)\b", re.M)   # where a header's code starts, its namespace only the wrapper
 DEFINES = re.compile(r"^\s*(?:class|struct)\s+(\w+)\b(?!\s*;)", re.M)   # a class or struct defined here, a forward declaration left out
 XREF = re.compile(r"@xref\{([^|}]*)\|?([^}]*)\}")   # @xref{anchor|label}, read as its label
+NOT_PROSE = re.compile(r"\s|(?:[-*+]|\d+[.)])\s|[|>]|```")   # a paragraph opening indented (a list item's continuation), as a list item (marker, then a space), a table, a quote or code
 RULE_LINK = re.compile(r"([\w./-]+\.md)#([\w-]+)")   # a link to a page's section, a rule when that section states one
 SCRIPT = re.compile(r"(?<![\w/])((?:moondeck|moonmodel)/[\w./-]+\.py)\b")   # a MoonDeck script, by its path from the repository root
 
 
 def rules_in(text: str, page: str) -> list[dict]:
-    """The rules one architecture page declares: each section that closes with a `Needs:` line, with the page's title and, for a
-    subsection, the section it stands in."""
-    rules, heading, line_of, outer, level = [], None, 0, None, 0
+    """The rules one architecture page declares: each section that closes with a `Needs:` line, with the page's title, the section's
+    first prose paragraph as its description (a list, a table or code is no description) and, for a subsection, the section it stands in."""
+    rules, heading, line_of, outer, level, para, ended = [], None, 0, None, 0, [], False
     title = next((line[2:].strip() for line in text.splitlines() if line.startswith("# ")), page)
     for n, line in enumerate(text.splitlines(), 1):
         if m := HEADING.match(line):
-            level, heading, line_of = len(m.group(1)), m.group(2), n
+            level, heading, line_of, para, ended = len(m.group(1)), m.group(2), n, [], False
             outer = heading if level == 2 else outer
         elif (m := NEEDS.match(line)) and heading:
             rules.append({"id": f"rule:{page}#{heading_id(heading)}", "kind": "rule", "title": heading, "line": line_of,
-                          "page": page, "page_title": title, "section": outer if level > 2 else None,
+                          "page": page, "page_title": title, "section": outer if level > 2 else None, "about": " ".join(p.strip() for p in para),
                           "needs": [k.strip() for k in m.group(1).split(",") if k.strip()]})
+        elif line.strip() and not ended:
+            para.append(line.rstrip() if not para else line.strip())   # the first line keeps its indent for NOT_PROSE
+        else:
+            ended = ended or bool(para)
+            if para and NOT_PROSE.match(para[0]):
+                para, ended = [], False   # the next paragraph may be prose
     return rules
 
 
@@ -157,15 +166,17 @@ def class_id(cls: str, m: dict) -> str:
     return f"module:{cls}" if m["type"] else f"base:{cls}"
 
 
-def modules(help_modules: dict, mapped: dict) -> tuple[list, list]:
-    """The module and base class items: a module's help from help.json, each one's functions and size from the module map, the modules it
-    names, and the base it extends, so the items form the class tree from MoonModule down."""
+def modules(help_modules: dict, mapped: dict, sources: dict[str, str] | None = None) -> tuple[list, list]:
+    """The module and base class items: a module's help from help.json, each one's description from its class's doc comment in `sources`,
+    its functions and size from the module map, the modules it names, and the base it extends, so the items form the class tree from
+    MoonModule down."""
     items, links = [], []
     for cls, m in mapped.items():
         h = help_modules.get(cls, {})
         me = class_id(cls, m)
+        header = next((f for f in m["files"] if f.endswith(".h")), "")
         items.append({"id": me, "kind": me.split(":")[0], "title": cls, "role": m.get("role", ""), "line": 1, "chain": m["chain"], "top": m.get("top"),
-                      "file": next((f for f in m["files"] if f.endswith(".h")), ""),
+                      "file": header, "about": described((sources or {}).get(header, ""), cls),
                       "help": {k: h[k] for k in ("line", "summary", "guide", "controls", "image", "doc", "source") if k in h},
                       **{k: m[k] for k in ("size", "complexity", "most_complex", "overrides", "additions", "files")}})
         links += [{"from": me, "to": f"module:{o}", "rel": "names"} for o in m["names"]]
@@ -239,7 +250,7 @@ def described(text: str, stem: str) -> str:
     that opens the file, before its first declaration; with both missing, the description is empty."""
     first = DECLARATION.search(text)
     blocks = [b for b in DOC_BLOCK.finditer(text) if not b.group().lstrip("/ ").startswith("@")]
-    named = next((b for b in blocks if re.match(rf"\s*(?:class|struct)\s+{re.escape(stem)}\b", text[b.end():], re.I)), None)
+    named = next((b for b in blocks if re.match(rf"\s*(?:template\s*<[^>]*>\s*)?(?:class|struct)\s+{re.escape(stem)}\b", text[b.end():], re.I)), None)
     opening = next((b for b in blocks if not first or b.start() < first.start()), None)
     block = (named or opening).group() if named or opening else ""
     lines = [l.strip()[3:].strip() for l in block.split("\n///\n")[0].splitlines()]
@@ -279,12 +290,12 @@ def check_rules(checks: dict[str, str], rule_pages: list[str], anchors: dict[str
     return items, links
 
 
-def processes(stages: dict[str, str], scripts: list[str], rules: dict[str, str] | None = None) -> tuple[list, list]:
+def processes(stages: dict[str, str], scripts: dict[str, str], rules: dict[str, str] | None = None) -> tuple[list, list]:
     """The MoonWalk processes and their steps, and the scripts: a process contains its steps, a step runs the script its action runs and
     names the ones its text mentions, so a script that is gone shows as a broken link. A step covers each rule its text links, the review
     a standard's rule needs (`rules` maps a rule's <file>#<anchor> to its id, a link read from docs/ as the site resolves it). `stages`
-    maps a stage file to its text."""
-    items = [{"id": f"script:{s}", "kind": "script", "title": Path(s).name, "file": s, "line": 1} for s in scripts]
+    maps a stage file to its text, `scripts` a script to its text, whose docstring's first paragraph describes it."""
+    items = [{"id": f"script:{s}", "kind": "script", "title": Path(s).name, "file": s, "line": 1, "about": docstring(text)} for s, text in scripts.items()]
     links = []
     for order, (path, text) in enumerate(sorted(stages.items())):
         stage, lines = yaml.safe_load(text) or {}, text.splitlines()
@@ -307,6 +318,15 @@ def processes(stages: dict[str, str], scripts: list[str], rules: dict[str, str] 
                 cited = [(rules or {}).get(f"{posixpath.normpath('docs/' + page)}#{slug}") for page, slug in RULE_LINK.findall(text)]
                 links += [{"from": step, "to": r, "rel": "covers"} for r in dict.fromkeys(cited) if r]
     return items, links
+
+
+def docstring(text: str) -> str:
+    """A Python file's description: its docstring's first paragraph, empty for a file that has none or does not parse."""
+    try:
+        doc = ast.get_docstring(ast.parse(text)) or ""
+    except (SyntaxError, ValueError):
+        return ""
+    return " ".join(doc.split("\n\n")[0].split())
 
 
 def tracked(patterns: list[str]) -> list[str]:
@@ -352,10 +372,11 @@ def collect(model: dict) -> dict:
         known = {**found_components[2], **known}   # a test's subject: a module or base class by its class, else a component by a name it holds
         found_tests = tests(_test_metadata.collect_unit_files(), _test_metadata.collect_scenario_files(), known)
         stages = {path: (ROOT / path).read_text(encoding="utf-8") for path in tracked(["moonwalk/*.yaml"])}
-        walked = processes(stages, tracked(["moondeck/*.py", "moondeck/**/*.py", "moonmodel/*.py"]), {f"{r['file']}#{r['id'].partition('#')[2]}": r["id"] for r in rules})
+        scripts = {path: (ROOT / path).read_text(encoding="utf-8") for path in tracked(["moondeck/*.py", "moondeck/**/*.py", "moonmodel/*.py"])}
+        walked = processes(stages, scripts, {f"{r['file']}#{r['id'].partition('#')[2]}": r["id"] for r in rules})
         checks = {path: (ROOT / path).read_text(encoding="utf-8") for path in tracked(["moondeck/check/check_*.py"])}
         found_checks = check_rules(checks, rule_pages, anchors)
-        for found in (modules(help_modules, mapped), found_components[:2], found_tests, walked, found_checks):
+        for found in (modules(help_modules, mapped, sources), found_components[:2], found_tests, walked, found_checks):
             declared += found[0]
             declared_links += found[1]
     graph = build(declared, tagged, kinds, declared_links, model.get("relations", []))
@@ -389,14 +410,23 @@ def impact(graph: dict, files: list[str]) -> dict:
     return {"files": files_items, "changed": sorted(changed), "affected": affected}
 
 
+def trace() -> dict:
+    """The model as the tree holds it now: the metamodel read and the repository traced against it."""
+    tree = walk_status.tree_now()   # taken before the trace reads, so a file saved while it reads makes the next change read build again
+    graph = collect(yaml.safe_load(METAMODEL.read_text(encoding="utf-8")))
+    graph["built"] = datetime.now().isoformat(timespec="seconds")   # the build a page and the change it reads must share
+    graph["tree"] = tree   # the working tree this graph was traced from
+    return graph
+
+
 def write_view(graph: dict, out: Path = OUT, with_json: bool = True) -> Path:
     """The graph and its view: the view's page with the graph inlined, so it opens from MoonDeck or straight from disk; `graph.json` beside it for a script."""
     out.mkdir(parents=True, exist_ok=True)
     data = json.dumps(graph, ensure_ascii=False, indent=1)
+    page = VIEW.read_text(encoding="utf-8").replace("/*GRAPH*/null", data.replace("<", "\\u003c"))
+    _publish(out / "index.html", page)   # the page first: a change read sees the new graph only once its page is there to reload onto
     if with_json:
         _publish(out / "graph.json", data)
-    page = VIEW.read_text(encoding="utf-8").replace("/*GRAPH*/null", data.replace("<", "\\u003c"))
-    _publish(out / "index.html", page)
     return out / "index.html"
 
 
@@ -425,7 +455,7 @@ def main() -> int:
     ap.add_argument("--site", metavar="DIR", type=Path, help="write the view for the docs site into DIR, its files linked on GitHub")
     args = ap.parse_args()
     try:
-        graph = collect(yaml.safe_load(METAMODEL.read_text(encoding="utf-8")))
+        graph = trace()
     except RuntimeError as e:   # the last good view stays in place
         print(f"MoonModel: {e}", file=sys.stderr)
         return 1

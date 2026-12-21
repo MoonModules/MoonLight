@@ -2,6 +2,7 @@
 #include "core/system/SharedControls.h"
 
 #include "core/module/Scheduler.h"
+#include "core/module/StateDocument.h"   // isReservedKey: a look's root carries the document's own keys too
 #include "core/services/OscPacket.h"
 #include "core/system/ControlModule.h"   // splitTarget: a parameter named as a slot names it; readPreset: the document a look pushes
 #include "core/util/JsonUtil.h"   // effectsOnly: a received look's root members
@@ -73,14 +74,14 @@ bool lookMember(const json::JsonDoc& doc, const json::JsonNode& n) {
     return std::strcmp(n.key, ControlModule::kCapturable[ControlModule::kDriversRole]) != 0 || scalarsOnly(doc, n);   // a driver of the card brings its pins
 }
 
-/// Whether a received look's document sets only what an effects preset does, the trust boundary's rule for every member it names, beside the file's own `$` keys.
+/// Whether a received look's document sets only what an effects preset does, the trust boundary's rule for every member it names.
 bool effectsOnly(const char* text) {
     json::JsonDoc doc;
     if (!json::parse(text, doc)) return false;
     const json::JsonNode* root = doc.rootNode();
     if (!root || root->type != json::JsonType::Object) return false;
     for (const json::JsonNode* n = doc.node(root->firstChild); n; n = doc.node(n->next))
-        if (!(n->key && n->key[0] == '$') && !lookMember(doc, *n)) return false;
+        if (!(n->key && isReservedKey(n->key)) && !lookMember(doc, *n)) return false;   // a reserved root key is the document's own, ignored as applying a document ignores it
     return true;
 }
 

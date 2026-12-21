@@ -47,6 +47,9 @@ public:
     /// Tell every module in the tree that a module was renamed, so one keeping the old name rewrites it.
     void notifyModuleRenamed(const char* from, const char* to);
 
+    /// Tell every module in the tree that a preset was renamed, so one keeping the old name rewrites it.
+    void notifyPresetRenamed(const char* from, const char* to);
+
     /// Register a top-level module, which the boot then walks in declared order; false, with a log line, when the array is full.
     bool addModule(MoonModule* mod);
     /// Run the boot phases over every registered module.
@@ -58,6 +61,9 @@ public:
 
     /// Milliseconds since setup, which is the clock every effect animates against.
     uint32_t elapsed() const;
+
+    /// Ask every module to quiesce, which a rebuild walk and a teardown do first, so each buffer they free or move has no reader left; a module with no work in flight returns at once.
+    void quiesceTree();
 
     /// Rebuild derived state across the whole tree, immediately, on the calling thread: @xref{rebuilding-derived-state}.
     void prepareTree();
@@ -87,7 +93,7 @@ public:
     bool inTree(const MoonModule* m) const;
     /// The same for one subtree.
     void prepareSubtree(MoonModule* scope) { prepareSubtrees(&scope, 1); }
-    /// Run what was asked for since the last frame, at the frame boundary: the queued documents, then the rebuild of the tree or the subtrees.
+    /// Run what was asked for since the last frame, at the frame boundary: the calls, the queued documents, then the rebuild of the tree or the subtrees.
     void preparePending();
 
     /// What a document queued for the frame boundary reports, with the tag its caller gave.
@@ -96,7 +102,16 @@ public:
     bool applyAtFrameBoundary(char* text, BoundaryDone done = nullptr, uintptr_t tag = 0, StateSource source = StateSource::Live);
     /// Apply the documents queued for the frame boundary, in the order they came.
     void applyPendingAtBoundary();
-
+    /// Work a module's tick asks for and may not do itself.
+    using BoundaryCall = void (*)(MoonModule& m);
+    /// Run `fn(m)` at the next frame boundary, where blocking work is allowed, as an event loop runs a posted task; from the loop's own task, false when every slot is taken. A module gone from the tree by then is skipped.
+    bool callAtFrameBoundary(MoonModule& m, BoundaryCall fn) MM_NONBLOCKING {
+        for (auto& c : callsAtBoundary_)
+            if (!c.fn) { c = {fn, &m}; return true; }
+        return false;
+    }
+    /// Run the calls asked for since the last frame, in slot order.
+    void runCallsAtBoundary();
 
     /// Average microseconds per tick over the last second, which is the primary performance metric.
     uint32_t tickTimeUs() const { return tickTimeUs_; }
@@ -187,6 +202,9 @@ private:
     /// Documents waiting for the frame boundary, from the loop's own task only: a show builds a look in one or two, a group member takes one.
     struct PendingAtBoundary { char* text = nullptr; BoundaryDone done = nullptr; uintptr_t tag = 0; StateSource source = StateSource::Live; };
     std::array<PendingAtBoundary, 4> pendingAtBoundary_{};
+    /// Calls waiting for the frame boundary, from the loop's own task only.
+    struct CallAtBoundary { BoundaryCall fn = nullptr; MoonModule* m = nullptr; };
+    std::array<CallAtBoundary, 4> callsAtBoundary_{};
     LoadAllFn loadAllHook_ = nullptr;
     uint32_t startTime_ = 0;
     uint32_t lastLoop20ms_ = 0;

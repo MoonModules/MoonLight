@@ -25,7 +25,6 @@ ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT / "moondeck" / "check"))
 sys.path.insert(0, str(ROOT / "moondeck" / "docs"))
 
-from _test_metadata import parse_unit_file  # noqa: E402
 
 SITE = "https://moonmodules.org/MoonLight/"
 REPO = "https://github.com/MoonModules/MoonLight/blob/"
@@ -540,16 +539,13 @@ def heading_id(text: str) -> str:
     return re.sub(r"[\s-]+", "-", re.sub(r"[^\w\s-]", "", text.lower())).strip("-")
 
 
-def tests_url(cls_name: str, ref: str) -> str | None:
-    """The module's entry in the test registry, whose test names read as its behavior, when its test file names an `@module`; else the file on GitHub."""
+def tests_url(cls_name: str, subjects: set[str]) -> str | None:
+    """The module's entry in the test registry, whose test names read as its behavior: the subject a test names it by, through `@module`,
+    `@also` or a scenario's module, by its class name or its stem, the class name less its role's suffix. `subjects` are the registry's."""
     stem = re.sub(r"(Effect|Modifier|Layout|Driver|Service)$", "", cls_name)
-    for name in dict.fromkeys((cls_name, stem)):
-        # Compared by exact name: a glob matches case-insensitively on macOS and not on Linux, so the help would depend on the host.
-        hits = sorted(p for p in (ROOT / "test").rglob("unit_*.cpp") if p.name == f"unit_{name}.cpp")
-        if hits:
-            module = parse_unit_file(hits[0]).get("module")
-            return SITE + "reference/tests.html#" + heading_id(module) if module else REPO + ref + "/" + hits[0].relative_to(ROOT).as_posix()
-    return None
+    by_name = {s.lower(): s for s in subjects}   # the test page compares a subject case-insensitively too
+    found = next((by_name[n.lower()] for n in (cls_name, stem) if n.lower() in by_name), None)
+    return SITE + "reference/tests.html#" + heading_id(found) if found else None
 
 
 def header_help(cls) -> dict:
@@ -562,20 +558,22 @@ def header_help(cls) -> dict:
             "image": asset_url(image) if image else None, "alt": alt.strip(), "controls": controls}
 
 
-def module_help(cls, doc: str, ref: str) -> dict:
-    """One module's entry, read from its header, with its identity and its links."""
+def module_help(cls, doc: str, ref: str, subjects: set[str] = frozenset()) -> dict:
+    """One module's entry, read from its header, with its identity and its links; `subjects` are the test registry's, for its Tests link."""
     entry = header_help(cls)
     entry.update(identity(cls))
     entry["doc"] = doc
     entry["source"] = header_url(cls, ref)
-    entry["tests"] = tests_url(cls.spelling, ref)
+    entry["tests"] = tests_url(cls.spelling, subjects)
     return {k: v for k, v in entry.items() if v not in (None, "", [], {})}
 
 
 def generate(ref: str = "main") -> tuple[dict, dict]:
     """The help file, and a report: the controls with no line, the attributions the catalog lacks and the clips with no file."""
     import gen_tests
-    scenario_controls = gen_tests.by_control()
+    registry = gen_tests.registry()
+    scenario_controls = gen_tests.by_control(registry)
+    subjects = {s for e in registry.values() for s in e["subjects"]}
     ci, extra = load_clang()
     _CLANG[:] = [ci, extra]
     tu = ci.Index.create().parse(str(ROOT / REGISTRY), args=CLANG_ARGS + extra)
@@ -596,7 +594,7 @@ def generate(ref: str = "main") -> tuple[dict, dict]:
         return ref_link(name, registered, definition, ref, text)
 
     for type_name, cls, doc in regs:
-        entry = module_help(cls, doc, ref)
+        entry = module_help(cls, doc, ref, subjects)
         try:
             entry = resolve_refs(entry, link)
         except LookupError as e:

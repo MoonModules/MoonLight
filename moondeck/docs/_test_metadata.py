@@ -27,6 +27,8 @@ TEST_CASE_RE = re.compile(r'^TEST_CASE\s*\(\s*"((?:[^"\\]|\\.)*)"', re.MULTILINE
 def parse_unit_file(path: Path) -> dict:
     """Return {path, module, also, file_description, cases: [(name, description)]}.
 
+    The file's description is the first paragraph of its leading comment that is no tag, as a header's is.
+
     A case `description` is the single `//` comment line immediately above the
     TEST_CASE. Missing → None; callers decide how to fall back (the
     registry uses the TEST_CASE name itself, MoonDeck italicizes it).
@@ -37,12 +39,16 @@ def parse_unit_file(path: Path) -> dict:
     module: str | None = None
     also: list[str] = []
     file_description_lines: list[str] = []
+    described = False   # the description's paragraph has ended
     for line in lines:
         s = line.strip()
         if not s.startswith("//"):
             # Header annotations only live in the leading `//` block.
             if s.startswith("#") or s.startswith("namespace") or s.startswith("TEST_"):
+                if s.startswith("TEST_") and not described:
+                    file_description_lines = []   # the comment the first case sits under is that case's own
                 break
+            described = described or bool(file_description_lines)
             continue
         # `//` or `///`: a file lead is spelled with three slashes, and stripping exactly two
         # left `/ @module` behind, which matched nothing and put every file in "Uncategorized".
@@ -51,8 +57,10 @@ def parse_unit_file(path: Path) -> dict:
             module = body[len("@module "):].strip()
         elif body.startswith("@also "):
             also = [m.strip() for m in body[len("@also "):].split(",") if m.strip()]
-        elif body.startswith("@description "):
-            file_description_lines.append(body[len("@description "):].strip())
+        elif not body:
+            described = described or bool(file_description_lines)
+        elif not body.startswith("@") and not described:
+            file_description_lines.append(body)
 
     cases: list[tuple[str, str | None]] = []
     case_lines: list[int] = []   # the 1-based line of each TEST_CASE, in the order of `cases`

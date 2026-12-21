@@ -86,13 +86,15 @@ namespace {
 // Each non-empty string of the array under `key` in `body`, given to fn; false when the body holds no such array.
 template <typename Fn>
 bool forEachName(const char* body, const char* key, Fn&& fn) {
-    json::JsonDoc* doc = nullptr;
-    const json::JsonNode* arr = json::parseListArray(body, key, doc);
+    json::JsonDoc doc;   // freed on return
+    if (!json::parse(body, doc)) return false;
+    const json::JsonNode* arr = json::arrayMember(doc, key);
     if (!arr) return false;
-    const int n = json::arraySize(*doc, arr);
-    for (int i = 0; i < n; i++) {
-        const json::JsonNode* el = json::element(*doc, arr, i);
-        if (el && el->type == json::JsonType::String && el->str && el->str[0]) fn(el->str);
+    for (int i = arr->firstChild; i >= 0;) {
+        const json::JsonNode* el = doc.node(i);
+        if (!el) break;
+        if (el->type == json::JsonType::String && el->str && el->str[0]) fn(el->str);
+        i = el->next;
     }
     return true;
 }

@@ -385,7 +385,7 @@ struct PresetRig : Rig {
         std::snprintf(path, sizeof(path), "%s/%s.json", ControlModule::kPresetDir, name);
         const char* body = "{\"Effects\":{\"enabled\":true}}";
         REQUIRE(platform::fsWriteAtomic(path, body, std::strlen(body)));
-        control->setup();   // rescan picks it up and bumps the revision
+        control->onFileChanged(path);   // the new file's row, which bumps the revision
     }
 
     /// Bytes captured since `from`, as a string for content asserts.

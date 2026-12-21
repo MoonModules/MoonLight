@@ -918,7 +918,7 @@ void setTestIrBlockedByLedRefill(bool) {}
 size_t audioCaptureDevices(const char* const** optionsOut) { if (optionsOut) *optionsOut = nullptr; return 0; }
 const char* audioCaptureBackend() MM_NONBLOCKING { return "none"; }
 bool audioCaptureInit(AudioMicHandle&, uint8_t, uint32_t) { return false; }
-bool audioMicInit(AudioMicHandle&, uint16_t, uint16_t, uint16_t, int16_t, uint32_t, MicMode) { return false; }
+bool audioMicInit(AudioMicHandle&, const MicSpec&) { return false; }
 size_t audioMicRead(AudioMicHandle&, int32_t*, size_t, uint32_t) { return 0; }
 bool audioMicSharedBusFree(MicMode) { return true; }   // nothing shares a bus with a microphone here
 void audioMicDeinit(AudioMicHandle&) {}

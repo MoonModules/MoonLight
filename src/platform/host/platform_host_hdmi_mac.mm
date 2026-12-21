@@ -68,12 +68,12 @@ CGDisplayModeRef pickMode(CGDirectDisplayID display, const HdmiMode& want) {
 
 }  // namespace mm::platform
 
-/// The output's window: borderless, yet able to take the keyboard, so Esc on the Mac's own display reaches it.
+/// The output's window: borderless, yet able to take the keyboard, so Esc reaches it on the Mac's own display and, once clicked, on a second one.
 @interface MoonLightOutputWindow : NSWindow
 @end
 @implementation MoonLightOutputWindow
 - (BOOL)canBecomeKeyWindow { return YES; }
-- (void)cancelOperation:(id)sender { mm::platform::m.dismissed.store(mm::platform::m.own.load()); }   // Esc
+- (void)cancelOperation:(id)sender { mm::platform::m.dismissed.store(true); }   // Esc
 @end
 
 namespace mm::platform {
@@ -98,18 +98,27 @@ bool open() { return true; }
 
 void close() {}
 
-// The display `screen::pick` chooses among the active ones, a mirror left out.
-uint32_t find(uint32_t current, bool own) {
+// The active displays, a mirror left out, named as Core Graphics can from any thread: Built-in, else Display and its unit number.
+size_t list(Display* out, size_t max) {
     CGDirectDisplayID displays[16];
     uint32_t count = 0;
     if (CGGetActiveDisplayList(16, displays, &count) != kCGErrorSuccess) return 0;
-    Display list[16];
     size_t n = 0;
-    for (uint32_t i = 0; i < count; i++) {
+    for (uint32_t i = 0; i < count && n < max; i++) {
         if (CGDisplayMirrorsDisplay(displays[i]) != kCGNullDirectDisplay) continue;   // a mirror shows what another display does
-        list[n++] = {displays[i], CGDisplayIsMain(displays[i]) != 0};
+        Display& d = out[n++];
+        d = {displays[i], CGDisplayIsMain(displays[i]) != 0, {}};
+        if (CGDisplayIsBuiltin(displays[i])) std::snprintf(d.name, sizeof(d.name), "Built-in");
+        else std::snprintf(d.name, sizeof(d.name), "Display %u", static_cast<unsigned>(CGDisplayUnitNumber(displays[i])));
     }
-    const uint32_t id = pick(list, n, current, own);
+    return n;
+}
+
+// The display `screen::pick` chooses among the active ones.
+uint32_t find(uint32_t current, bool own, const char* wanted) {
+    Display found[16];
+    const size_t n = list(found, 16);
+    const uint32_t id = pick(found, n, current, own, wanted);
     m.own.store(id && CGDisplayIsMain(id));
     return id;
 }

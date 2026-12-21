@@ -373,11 +373,18 @@ Kind: Investigation · [Card](https://github.com/users/MoonModules/projects/5?pa
 
 A disabled module keeps its settings only ([coding-standards](../../contributing/coding-standards.md)), and deleting a module already releases everything, so the question is whether disable should release too or keep the module hot for an instant resume. The contract test (`unit_ModuleContract.cpp`) lists the modules that keep runtime memory while disabled, Layer and Drivers with their pixel buffers the largest, and fixing them would settle the answer, so they wait for it. The analysis weighs: presets and DemoReel switching many modules, where kept memory grows with what is added rather than what runs; a quick toggle, where hot means an instant resume; the measured re-enable cost of every module, its `prepare()` time, gathered with the contract test's placement; three shapes, release on disable, keep everything hot until delete, or keep the settings and what is slow to rebuild while releasing the large buffers; and how comparable systems treat a disabled or paused element. The product owner decides, and the rule in coding-standards, the contract's lists and the Layer and Drivers fix follow.
 
-### Playlist in core: one sequencer for FSEQ, effects and DemoReel (2026-10-19)
+### Playlist: presets on a timeline with transitions (2026-12-18)
 
-Kind: Restructure · [Card](https://github.com/users/MoonModules/projects/5?pane=issue&itemId=287076772)
+Kind: Feature · Issue: [#296](https://github.com/MoonModules/MoonLight/issues/296) · [Card](https://github.com/users/MoonModules/projects/5?pane=issue&itemId=287076772)
 
-A playlist is a list of items with an optional duration each, played in order or shuffled once per pass, repeated off, one or all, under play, pause, stop, previous and next: the media player's model. Two copies of that sequencing exist: `DemoReelEffect::advance()` cycles effects, and `FseqPlayerEffect` cycles files with its own cursor, shuffle pass and loop mode, written as the same shape. An effects playlist would be the third, so it starts by putting the model in core once, a `Playlist` over core's editable `ListSource` whose owner supplies how to play item *i* and when it ends: the FSEQ player's items are files that end with the track, an effects playlist's are presets applied through the state-document engine that end after their duration, as the presets plan foresees, and DemoReel becomes an effects playlist of effects. Preset looping, rotating between a first and last [preset](../../reference/presets.md) slot on a timer, is an effects playlist whose items are presets. The change that builds the effects playlist moves FSEQ's and DemoReel's sequencing into it.
+A playlist plays presets on a timeline: one track of looks and nested playlists, each a block with a duration or ending when its effect finishes (an FSEQ file), and a transition between two blocks, crossfade by default. Order or shuffle, repeat, and play, pause, next and previous, like a lighting console's cue list or WLED's playlist.
+
+- **A playlist is a preset.** A look is a preset of the `Effects` container, a playlist a preset of the `Playlist` container: one file in `/.config/presets/` each, so pads, renaming, the gallery and backups carry playlists as they carry looks, and an item names another playlist as easily as a look.
+- **A preset file is a pure state document.** Which preset sits on which pad, and which is active, is stored in `ControlModule.json`, where the pads are; a preset no pad names lives in the folder and a playlist can name it.
+- **`PlaylistModule`**, a top-level core module with its own card, plays the loaded playlist; the light domain does the transition as an A/B mix of the outgoing and incoming looks.
+- **A group plays in step**, and the WLED apps and Home Assistant start a playlist through WLED's API.
+
+The design, its diagrams and the steps live in the plan: [Plan-20261218 - Playlist](../Plan-20261218%20-%20Playlist.md).
 
 ### A device without a deviceModel is not told its catalog half is missing (bench, 2026-08-26)
 
@@ -612,11 +619,11 @@ Unlocks the File Manager's last-modified dates and anything scheduled.
 
 Raised on the WLED Discord (2026-12-13).
 
-### Remove the old firmware-name table once no device runs an old name
+### Drop the old firmware names in v9.0.0
 
 Kind: Restructure · [Card](https://github.com/users/MoonModules/projects/5?pane=issue&itemId=341000665)
 
-The firmware renames (16 to 12 firmwares) keep an old-name table so a board on `esp32-16mb`, `esp32s3-n16r8` and the rest finds its successor. Remove it once MoonCloud stats show no device on an old name.
+The firmware renames (16 to 12 firmwares) keep an old-name table, `OLD_NAMES` in `moondeck/build/firmwares.py`, so a board on `esp32-16mb`, `esp32s3-n16r8` and the rest finds its successor: each release carries 36 copies under the old names, 23 `firmware-<old name>` images and 13 manifests, of v8.0.0's 134 assets. In v9.0.0 they go: `OLD_NAMES`, `old_name_plan` in `moondeck/ci/release_stage.py` and the table in MIGRATING, with one MIGRATING line in their place: a device on v7 updates to v8 first, which runs it under its new name from then on. Linked from the v9 plan's subtractions.
 
 From the backlog of the finished plan "One firmware per chip and PSRAM mode" (2026-11-21), returned to the Project on 2026-12-14.
 
@@ -627,3 +634,15 @@ Kind: Bug · Platform: classic · [Card](https://github.com/users/MoonModules/pr
 Find and fix the free-heap regression at `scenario_GridLayout_resize`'s 128x128 step (mirror and LUT, 16,384 lights) on the classic without PSRAM; the floors stay. June's `esp32-eth-wifi` kept 95,528 free there, September's `esp32` 30,684 to 85,252, and `esp32-lite` on the Olimex on 2026-11-22 21,256 to 23,868, while the idle heap rose to 126 KB. Multicore off returns only about 5 KB. Bisect June to now with this step on the Olimex, about an hour.
 
 From the backlog of the finished plan "One firmware per chip and PSRAM mode" (2026-11-21), returned to the Project on 2026-12-14.
+
+### Scheduler: a module's pending calls are cancelled when it is deleted
+
+Kind: Restructure · [Card](https://github.com/users/MoonModules/projects/5?pane=issue&itemId=349868617)
+
+A pending scheduler call outlives its module when the module is deleted or replaced between the request and the frame boundary, and a new module at the same address passes the `inTree` check. Today the order "calls before documents" (Scheduler.cpp, runCallsAtBoundary) keeps the one reachable case safe, and no caller reaches the others: Playlist is top-level and a look never touches Drivers.
+
+The textbook rule is cancel on destroy: deleting a module clears its pending boundary calls and prepare entries where it is deleted, so no call reaches a freed or reused address whatever the order.
+
+Done when: deleting a module drops its pending calls, a test pins a call queued for a module deleted before the boundary, and the ordering comment in Scheduler.cpp states the rule rather than the order.
+
+Found by the branch review of PR #298 (2026-12-21).

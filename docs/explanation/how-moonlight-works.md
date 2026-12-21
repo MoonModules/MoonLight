@@ -159,7 +159,7 @@ Three come from what the module IS, and the interface adds them for you:
 
 | | |
 |---|---|
-| 🔥 effect · 💎 modifier · 🚥 layout · ☸️ driver · 🛰️ service · 🥞 layer · ⚙️ generic | what kind of card it is |
+| 🔥 effect · 💎 modifier · 🚥 layout · ☸️ driver · 🛰️ service · 🥞 layer · 🎞️ playlist · ⚙️ generic | what kind of card it is |
 | 📏 1D · 🟦 2D · 🧊 3D | the shape it works in: a line, a picture, a volume |
 
 The rest the module declares about itself:

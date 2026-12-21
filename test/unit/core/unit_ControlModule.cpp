@@ -17,11 +17,8 @@
 #include "core/system/HttpServerModule.h"   // applyWledState: the WLED app picks a preset by its slot
 #include "core/util/ModuleFactory.h"
 #include "core/module/Scheduler.h"
-#include "light/effects/NoiseEffect.h"
-#include "light/effects/RainbowEffect.h"
-#include "light/layers/Layer.h"
-#include "light/layers/Effects.h"
 #include "light/drivers/Drivers.h"
+#include "module_tree.h"   // registerLookTypes, addModule
 #include "platform/platform_fs.h"   // fsSetRoot, fsMkdir, fsWriteAtomic
 #include "platform/platform_net.h"   // mdnsAdvertisedPort
 #include "platform/platform_io.h"   // takeTestUsbMidiSent, setTestUsbMidiDesk, injectTestUsbMidi
@@ -49,10 +46,7 @@ struct Device {
         std::filesystem::remove_all(root_);
         mm::platform::fsSetRoot(root_.c_str());
 
-        mm::ModuleFactory::registerType<mm::Effects>("Effects");
-        mm::ModuleFactory::registerType<mm::Layer>("Layer");
-        mm::ModuleFactory::registerType<mm::NoiseEffect>("NoiseEffect");
-        mm::ModuleFactory::registerType<mm::RainbowEffect>("RainbowEffect");
+        mm::registerLookTypes();
         mm::ModuleFactory::registerType<mm::ControlModule>("ControlModule");
         mm::ModuleFactory::registerType<mm::Drivers>("Drivers");
 
@@ -72,14 +66,7 @@ struct Device {
     // Every seat is static: releasing and freeing the tree vacates them, or the first test's modules would answer active() for every later one.
     ~Device() { scheduler.release(); std::filesystem::remove_all(root_); }
 
-    mm::MoonModule* add(mm::MoonModule* parent, const char* type) {
-        auto* m = mm::ModuleFactory::create(type);
-        REQUIRE(m != nullptr);
-        parent->addChild(m);
-        m->defineControls();
-        m->setup();
-        return m;
-    }
+    mm::MoonModule* add(mm::MoonModule* parent, const char* type) { return mm::addModule(parent, type); }
 
     /// Set a control's text value without firing the change hook, which a test fires with press() as the UI does.
     void setText(const char* controlName, const char* value) {
@@ -108,13 +95,18 @@ struct Device {
         return "";
     }
 
-    /// Apply a preset by name, the way a pad click does.
-    void apply(const char* name) {
+    /// A preset's row id, by name, as the pad grid addresses it.
+    uint32_t idOf(const char* name) const {
         const std::string row = rowNamed(name);
         REQUIRE_MESSAGE(!row.empty(), "no preset named ", name);
-        const uint32_t id = static_cast<uint32_t>(std::stoul(row.substr(row.find("\"id\":") + 5)));
-        control->applyListRow(id);
+        return static_cast<uint32_t>(std::stoul(row.substr(row.find("\"id\":") + 5)));
     }
+
+    /// Apply a preset by name, the way a pad click does.
+    void apply(const char* name) { control->applyListRow(idOf(name)); }
+
+    /// Re-read the preset folder, as a folder changing from outside does.
+    void rescan() { control->onFileChanged(mm::ControlModule::kPresetDir); }
 
     /// Write a preset file by hand, as the File Manager or a restore does.
     static void writePreset(const char* name, const char* body) {
@@ -238,7 +230,7 @@ TEST_CASE("ControlModule lists an older flat preset and refuses to apply it") {
     d.add(layer, "NoiseEffect");
 
     d.writePreset("legacy", "{\"captures\":\"Effects\",\"Effects.enabled\":true,\"Effects.0.type\":\"Layer\",\"Effects.0.enabled\":true}");
-    d.control->setup();
+    d.rescan();
 
     REQUIRE(d.control->listRowCount() == 1);
     CHECK(d.rowNamed("legacy").find("an older format") != std::string::npos);
@@ -254,7 +246,7 @@ TEST_CASE("ControlModule refuses a preset setting a container this device does n
     d.add(layer, "NoiseEffect");
 
     d.writePreset("ghost", "{\"NoSuchModuleXyz\":{\"enabled\":true}}");
-    d.control->setup();
+    d.rescan();
     REQUIRE(d.control->listRowCount() == 1);
 
     CHECK_FALSE(d.control->applyListRow(d.firstRowId()));
@@ -269,7 +261,7 @@ TEST_CASE("ControlModule survives a corrupt preset file") {
     d.add(layer, "NoiseEffect");
 
     d.writePreset("broken", "{\"Effects\":{\"Layer\":{\"ty");
-    d.control->setup();
+    d.rescan();
     REQUIRE(d.control->listRowCount() == 1);                         // the file IS listed
     // Apply returns false: the row was attempted but nothing was usable. Asserting the return as well as the tree tells a rejected bad file from doing nothing.
     CHECK_FALSE(d.control->applyListRow(d.firstRowId()));
@@ -324,6 +316,23 @@ TEST_CASE("ControlModule marks the applied preset as the active pad") {
     CHECK(rowJson(1).find("\"active\":true") == std::string::npos);
 }
 
+// Applying a preset pauses the lights, so its status names how long it took and where: reading the file, changing the tree, rebuilding it.
+TEST_CASE("ControlModule reports how long applying a preset took, in its three parts") {
+    Device d;
+    auto* layer = d.add(d.layers, "Layer");
+    d.add(layer, "NoiseEffect");
+    d.setText("name", "timed");
+    d.press("save");
+    mm::JsonSink sink;
+    d.control->writeListRow(sink, 0);
+    const std::string row(sink.data(), sink.size());
+    REQUIRE(d.control->applyListRow(static_cast<uint32_t>(std::stoul(row.substr(row.find("\"id\":") + 5)))));
+    const std::string status = d.control->status() ? d.control->status() : "";
+    INFO("status: " << status);
+    CHECK(status.rfind("applied timed in ", 0) == 0);
+    for (const char* part : {" ms: read ", ", apply ", ", prepare "}) CHECK(status.find(part) != std::string::npos);
+}
+
 // A preset's name addresses its row, which is how `POST /api/list/Control/presets/<name>/apply` reaches it.
 TEST_CASE("ControlModule finds a preset's row by its name, and applying the row applies the preset") {
     Device d;
@@ -343,8 +352,8 @@ TEST_CASE("ControlModule finds a preset's row by its name, and applying the row 
     CHECK(std::strcmp(d.effectType(), "NoiseEffect") == 0);
 }
 
-// Pads can be dragged into the user's order, and that order survives a rescan because it lives in the files, not in the filesystem's order.
-TEST_CASE("ControlModule keeps the pad order the user arranged") {
+// Pads can be dragged into the user's order, and that order survives a reboot because it lives in the module's own file, by name.
+TEST_CASE("ControlModule keeps the pads the user arranged and the active preset in its own file, across a reboot") {
     Device d;
     d.add(d.layers, "Layer");
     for (const char* n : {"a", "b", "c"}) { d.setText("name", n); d.press("save"); }
@@ -369,9 +378,156 @@ TEST_CASE("ControlModule keeps the pad order the user arranged") {
     REQUIRE(d.control->moveListRow(idAt(2), 0));
     CHECK(nameAt(0) == last);
 
-    // And it is still first after a rescan, because the order lives in the files.
-    d.control->setup();
+    // A rescan keeps each preset's pad, by name.
+    d.rescan();
     CHECK(nameAt(0) == last);
+    d.apply(last.c_str());
+
+    // The value the module's file keeps: each preset on a pad by name, with no row id, and the active preset per container.
+    const auto controlNamed = [](mm::ControlModule& m, const char* name) -> const mm::ControlDescriptor& {
+        auto& cs = m.controls();
+        for (uint8_t i = 0; i < cs.count(); i++)
+            if (std::strcmp(cs[i].name, name) == 0) return cs[i];
+        FAIL("no control named ", name);
+        return cs[0];
+    };
+    const auto saved = [&](mm::ControlModule& m, const char* name) {
+        mm::JsonSink sink;
+        sink.appendf("{\"%s\":", name);
+        mm::writeControlValue(sink, controlNamed(m, name), /*saving=*/true);
+        sink.append("}");
+        return std::string(sink.data(), sink.size());
+    };
+    const std::string pads = saved(*d.control, "presets");
+    CHECK(pads.find("{\"name\":\"" + last + "\",\"slot\":0}") != std::string::npos);
+    CHECK(pads.find("\"id\"") == std::string::npos);
+    const std::string active = saved(*d.control, "activeEffects");
+    CHECK(active == "{\"activeEffects\":\"" + last + "\"}");
+
+    // A boot loads the file before setup, as a fresh module does here over the same folder.
+    mm::ControlModule rebooted;
+    rebooted.defineControls();
+    REQUIRE(mm::applyControlValue(controlNamed(rebooted, "presets"), pads.c_str(), "presets", mm::ApplyPolicy::Clamp) == mm::ApplyResult::Ok);
+    REQUIRE(mm::applyControlValue(controlNamed(rebooted, "activeEffects"), active.c_str(), "activeEffects", mm::ApplyPolicy::Clamp) == mm::ApplyResult::Ok);
+    rebooted.setup();
+    mm::JsonSink first;
+    rebooted.writeListRow(first, 0);
+    const std::string row(first.data(), first.size());
+    CHECK(row.find("\"name\":\"" + last + "\"") != std::string::npos);
+    CHECK(row.find("\"active\":true") != std::string::npos);
+}
+
+// A preset file arriving from outside, the File Manager or the gallery, is on no pad until one is chosen, and a pad press finds only presets on a pad.
+TEST_CASE("ControlModule lists a preset copied in from outside on no pad until it is moved onto one, and names the row on each pad") {
+    Device d;
+    d.writePreset("copied", "{\"Effects\":{\"enabled\":true}}");
+    d.rescan();
+    const std::string row = d.rowNamed("copied");
+    REQUIRE(!row.empty());
+    CHECK(row.find("\"slot\"") == std::string::npos);
+    uint8_t states[mm::ControlModule::kMaxPresets];
+    d.control->padStates(states);
+    CHECK(states[0] == mm::ControlModule::kPadEmpty);
+    CHECK_FALSE(d.control->pressPad(0));
+    uint32_t onPad = 0;
+    CHECK_FALSE(d.control->listRowAtPad(0, onPad));   // a preset on no pad is on none of them
+
+    const uint32_t id = static_cast<uint32_t>(std::stoul(row.substr(row.find("\"id\":") + 5)));
+    REQUIRE(d.control->moveListRow(id, 5));
+    CHECK(d.rowNamed("copied").find("\"slot\":5") != std::string::npos);
+    REQUIRE(d.control->listRowAtPad(5, onPad));
+    CHECK(onPad == id);
+    CHECK_FALSE(d.control->listRowAtPad(4, onPad));
+    CHECK(d.readPreset("copied") == "{\"Effects\":{\"enabled\":true}}");   // a move leaves the file as it is
+}
+
+// A full table still recognizes every file it holds a row for, so a rescan keeps the rows, their pads and the active names; a file replacing a gone one takes the room it left.
+TEST_CASE("ControlModule keeps every preset and the active one through a rescan of a full folder, and a new file takes the place of a gone one") {
+    Device d;
+    for (int i = 0; i < mm::ControlModule::kMaxPresets; i++) d.writePreset(("p" + std::to_string(i)).c_str(), "{\"Effects\":{\"enabled\":true}}");
+    d.rescan();
+    REQUIRE(d.control->listRowCount() == mm::ControlModule::kMaxPresets);
+    d.apply("p0");
+    REQUIRE(d.rowNamed("p0").find("\"active\":true") != std::string::npos);
+    d.rescan();
+    CHECK(d.control->listRowCount() == mm::ControlModule::kMaxPresets);
+    CHECK(d.rowNamed("p0").find("\"active\":true") != std::string::npos);
+
+    char gone[96];
+    std::snprintf(gone, sizeof(gone), "%s/p63.json", mm::ControlModule::kPresetDir);
+    REQUIRE(mm::platform::fsRemove(gone));
+    d.writePreset("fresh", "{\"Effects\":{\"enabled\":true}}");
+    d.rescan();
+    CHECK(d.control->listRowCount() == mm::ControlModule::kMaxPresets);
+    CHECK_FALSE(d.rowNamed("fresh").empty());
+    CHECK(d.rowNamed("p63").empty());
+}
+
+// A folder holding more files than the table has rows lists the first ones, and the status names the rest as unlisted, so a missing preset is explained.
+TEST_CASE("ControlModule says the device holds 64 presets when a file in the folder is not listed") {
+    Device d;
+    for (int i = 0; i < mm::ControlModule::kMaxPresets; i++) d.writePreset(("p" + std::to_string(i)).c_str(), "{\"Effects\":{\"enabled\":true}}");
+    d.rescan();
+    CHECK(std::string(d.status()).find("not listed") == std::string::npos);   // a folder that fits keeps its status quiet
+    d.writePreset("one more", "{\"Effects\":{\"enabled\":true}}");
+    d.rescan();
+    CHECK(d.control->listRowCount() == mm::ControlModule::kMaxPresets);
+    CHECK(std::string(d.status()).find("holds 64 presets: a file in the folder is not listed") != std::string::npos);
+}
+
+// A save into a full table writes the file, which stays unlisted, and the status says so where it would otherwise only say it saved.
+TEST_CASE("ControlModule says the table is full when a save finds no row for the new file") {
+    Device d;
+    auto* layer = d.add(d.layers, "Layer");
+    d.add(layer, "NoiseEffect");
+    for (int i = 0; i < mm::ControlModule::kMaxPresets; i++) d.writePreset(("p" + std::to_string(i)).c_str(), "{\"Effects\":{\"enabled\":true}}");
+    d.rescan();
+    REQUIRE(d.control->listRowCount() == mm::ControlModule::kMaxPresets);
+    d.setText("name", "extra");
+    d.press("save");
+    CHECK(d.control->listRowCount() == mm::ControlModule::kMaxPresets);
+    CHECK_FALSE(d.readPreset("extra").empty());
+    CHECK(std::string(d.status()).find("holds 64 presets: a file in the folder is not listed") != std::string::npos);
+}
+
+// The pad an older file names is moved out at scan; where that rewrite failed, the file keeps the key, and the look still applies.
+TEST_CASE("ControlModule applies a preset whose file still names its pad at the root, as one whose rewrite failed does") {
+    Device d;
+    d.writePreset("legacy", "{\"Effects\":{\"enabled\":true}}");
+    d.rescan();
+    Device::writePreset("legacy", "{\"$slot\":3,\"Effects\":{\"enabled\":false}}");   // behind the scan's back, as the failed rewrite leaves it
+    d.apply("legacy");
+    REQUIRE(d.control->status() != nullptr);
+    CHECK(std::strncmp(d.control->status(), "applied", 7) == 0);
+    CHECK_FALSE(d.layers->enabledSetting());
+}
+
+// A list restores by emptying itself first, so a value that is no array is refused before any row moves.
+TEST_CASE("ControlModule refuses a pads write that is no list and keeps every pad as it was") {
+    Device d;
+    d.writePreset("held", "{\"Effects\":{\"enabled\":true}}");
+    d.rescan();
+    REQUIRE(d.control->moveListRow(d.idOf("held"), 2));
+    REQUIRE(d.rowNamed("held").find("\"slot\":2") != std::string::npos);
+    CHECK(d.scheduler.setControl(d.control->name(), "presets", "{\"value\":false}") == mm::Scheduler::SetControlResult::Malformed);
+    CHECK(d.rowNamed("held").find("\"slot\":2") != std::string::npos);
+    CHECK(d.scheduler.setControl(d.control->name(), "presets", "{\"value\":[]}") == mm::Scheduler::SetControlResult::Ok);   // an empty list clears the pads
+    CHECK(d.rowNamed("held").find("\"slot\"") == std::string::npos);
+}
+
+// A preset on no pad dragged onto a taken pad takes it, and the one that held it leaves the grid rather than vanishing.
+TEST_CASE("ControlModule moves a preset on no pad onto a taken pad, and the one there leaves the grid") {
+    Device d;
+    d.add(d.layers, "Layer");
+    d.setText("name", "held");
+    d.press("save");   // pad 1
+    d.writePreset("copied", "{\"Effects\":{\"enabled\":true}}");
+    d.rescan();
+    const std::string row = d.rowNamed("copied");
+    REQUIRE(d.control->moveListRow(static_cast<uint32_t>(std::stoul(row.substr(row.find("\"id\":") + 5))), 0));
+    CHECK(d.rowNamed("copied").find("\"slot\":0") != std::string::npos);
+    CHECK(d.rowNamed("held").find("\"slot\"") == std::string::npos);
+    CHECK(d.control->listRowCount() == 2);
 }
 
 // A preset says which roles it covers, so a pad shows the matching emoji and a user can tell a portable look from a device snapshot.
@@ -393,7 +549,7 @@ TEST_CASE("ControlModule counts the layers a preset sets and the effects and mod
     Device::writePreset("two layers",
         R"({"Effects":{"$patch":"replace","Layer":{"type":"Layer","opacity":250,"Planes":{"type":"PlanesEffect","speed":60},"Mirror":{"type":"MirrorModifier"}},)"
         R"("Layer-2":{"type":"Layer","Rain":{"type":"RainEffect"}}}})");
-    d.control->setup();
+    d.rescan();
     const std::string row = d.rowNamed("two layers");
     CHECK(row.find("\"counts\":[2,3]") != std::string::npos);   // a control's value, `opacity` or `speed`, is no module
 }
@@ -404,7 +560,7 @@ TEST_CASE("ControlModule counts only the Effects container's layers, whatever el
     Device::writePreset("look and pins",
         R"({"Effects":{"Layer":{"type":"Layer","Rain":{"type":"RainEffect"}}},)"
         R"("Drivers":{"RmtLed":{"type":"RmtLedDriver"},"Preview":{"type":"PreviewDriver"}}})");
-    d.control->setup();
+    d.rescan();
     CHECK(d.rowNamed("look and pins").find("\"counts\":[1,1]") != std::string::npos);
 }
 
@@ -562,6 +718,38 @@ TEST_CASE("an applied effects preset is told to the surfaces as a look, and a dr
     d.control->removeSurface(&listener);
 }
 
+// A live apply, a playlist's step, is not saved here, so it is not handed to the group either: each peer would save it.
+TEST_CASE("a live look stays on this device and is not told to the surfaces") {
+    Device d;
+    d.add(d.layers, "Layer");
+    d.setSource("Effects");
+    d.setText("name", "look");
+    d.press("save");
+    LookListener listener;
+    d.control->addSurface(&listener, mm::ControlModule::Seed::None);
+    CHECK(d.control->applyLookByName("look", mm::StateSource::Live));
+    CHECK(std::string(d.control->currentLook()) == "look");
+    CHECK(listener.looks.empty());
+    d.control->removeSurface(&listener);
+}
+
+// A preset may hold the pads list itself, which re-sorts the presets while it applies, so the name the apply reports is the one it was asked for.
+TEST_CASE("a preset that moves the pads while it applies still reports its own name") {
+    Device d;
+    d.add(d.layers, "Layer");
+    d.writePreset("A", R"({"Control":{"presets":[{"name":"B","slot":0},{"name":"A","slot":1}]},"Effects":{"enabled":true}})");
+    d.writePreset("B", R"({"Effects":{"enabled":true}})");
+    d.rescan();
+    REQUIRE(d.control->moveListRow(d.idOf("A"), 0));
+    REQUIRE(d.control->moveListRow(d.idOf("B"), 1));
+    LookListener listener;
+    d.control->addSurface(&listener, mm::ControlModule::Seed::None);
+    REQUIRE(d.control->applyLookByName("A"));
+    CHECK(std::string(d.control->currentLook()) == "A");
+    CHECK(listener.looks == std::vector<std::string>{"A"});
+    d.control->removeSurface(&listener);
+}
+
 // Each role is held independently, so applying a look replaces the look and leaves the geometry alone. With one role per preset this is the whole supersede rule.
 TEST_CASE("ControlModule replaces only the role a preset carries") {
     Device d;
@@ -666,7 +854,7 @@ TEST_CASE("ControlModule shows a failing preset's full path") {
     Device d;
     d.add(d.layers, "Layer");
     d.writePreset("a-long-preset-name-of-thirty-1", "{\"Effects\":{\"Layer\":{\"Missing-module1\":{\"x\":1}}}}");
-    d.control->setup();
+    d.rescan();
     CHECK_FALSE(d.control->applyListRow(d.firstRowId()));
     CHECK(std::string(d.status()).find("at Effects.Layer.Missing-module1") != std::string::npos);
 }
@@ -676,16 +864,17 @@ TEST_CASE("ControlModule names the containers a pad saves") {
     Device d;
     mm::JsonSink sink;
     d.control->writeListOptionSets(sink);
-    CHECK(std::string(sink.data(), sink.size()) == R"("containers":["Layouts","Effects","Drivers","Services"])");
+    CHECK(std::string(sink.data(), sink.size()) == R"("containers":["Layouts","Effects","Drivers","Services","Playlist"])");
 }
 
 // A card saved under an existing preset's name overwrites it in place, keeping the pad the user put it on.
 TEST_CASE("ControlModule keeps a preset's pad when a card save overwrites it") {
     Device d;
     d.add(d.layers, "Layer");
-    d.writePreset("look", "{\"$slot\":12,\"Effects\":{\"enabled\":true}}");
-    d.control->setup();
-    REQUIRE(d.rowNamed("look").find("\"slot\":12") != std::string::npos);
+    d.writePreset("look", "{\"Effects\":{\"enabled\":true}}");
+    d.rescan();
+    const std::string before = d.rowNamed("look");
+    REQUIRE(d.control->moveListRow(static_cast<uint32_t>(std::stoul(before.substr(before.find("\"id\":") + 5))), 12));
     d.setSource("Layer");
     d.setText("name", "look");
     d.press("save");
@@ -693,26 +882,74 @@ TEST_CASE("ControlModule keeps a preset's pad when a card save overwrites it") {
     CHECK(d.readPreset("look").find("\"Layer\"") != std::string::npos);
 }
 
-// A pad move rewrites a file's pad however the file was spaced, and a file holding only its pad stays valid JSON.
-TEST_CASE("ControlModule moves a pad in a hand-spaced or pad-only preset file without stacking pads") {
+// An older build wrote a preset's pad into its file; a scan moves it into the module's file once, however the file was spaced, and a file holding only its pad stays valid JSON.
+TEST_CASE("ControlModule moves the pad an older preset file names into its own file, and the file loses it") {
     Device d;
     d.writePreset("pretty", "{\n  \"$slot\" : 3 ,\n  \"Effects\": {\"enabled\": true}\n}");
     d.writePreset("bare", "{\"$slot\":5}");
-    d.control->setup();
-    const auto idOf = [&](const char* name) {
-        const std::string row = d.rowNamed(name);
-        return static_cast<uint32_t>(std::stoul(row.substr(row.find("\"id\":") + 5)));
+    d.writePreset("clash", "{\"$slot\":5,\"Effects\":{\"enabled\":true}}");   // the pad another file names: one of the two is left on no pad
+    d.writePreset("far", "{\"$slot\":99,\"Effects\":{\"enabled\":true}}");   // past the grid: on no pad
+    d.rescan();
+    CHECK(d.rowNamed("pretty").find("\"slot\":3") != std::string::npos);
+    const bool bareOn5 = d.rowNamed("bare").find("\"slot\":5") != std::string::npos;
+    const bool clashOn5 = d.rowNamed("clash").find("\"slot\":5") != std::string::npos;
+    CHECK(bareOn5 != clashOn5);
+    CHECK(d.rowNamed("far").find("\"slot\"") == std::string::npos);
+    for (const char* name : {"pretty", "bare", "clash", "far"}) CHECK(d.readPreset(name).find("$slot") == std::string::npos);
+    CHECK(d.readPreset("pretty").find("\"Effects\"") != std::string::npos);
+    CHECK(d.readPreset("bare") == "{}");
+    d.rescan();   // the pads stay where the move put them
+    CHECK(d.rowNamed("pretty").find("\"slot\":3") != std::string::npos);
+}
+
+// A build before the pads list put each preset on a free pad at every scan; its file has no pads list, so the first boot of this one places them as that build did, and a pad an older file names moves wherever it stands.
+TEST_CASE("ControlModule puts each preset on a free pad on a boot whose file lists no pads, and a row naming no pad stays off the grid") {
+    Device d;
+    d.writePreset("one", "{\"Effects\":{\"enabled\":true}}");
+    d.writePreset("two", "{\"Effects\":{\"enabled\":true},\"$slot\":4}");
+    const auto rowOf = [](const mm::ControlModule& m, const char* name) {
+        for (mm::ListRow i = 0; i < m.listRowCount(); i++) {
+            mm::JsonSink sink;
+            m.writeListRow(sink, i);
+            const std::string row(sink.data(), sink.size());
+            if (row.find(std::string("\"name\":\"") + name + "\"") != std::string::npos) return row;
+        }
+        return std::string();
     };
-    REQUIRE(d.control->moveListRow(idOf("pretty"), 7));
-    REQUIRE(d.control->moveListRow(idOf("bare"), 9));
-    const std::string pretty = d.readPreset("pretty");
-    CHECK(pretty.find("$slot") == pretty.rfind("$slot"));   // exactly one pad
-    CHECK(pretty.rfind("{\"$slot\":7,", 0) == 0);
-    CHECK(pretty.find("\"Effects\"") != std::string::npos);
-    CHECK(d.readPreset("bare") == "{\"$slot\":9}");
-    d.control->setup();   // read back from the files
-    CHECK(d.rowNamed("pretty").find("\"slot\":7") != std::string::npos);
-    CHECK(d.rowNamed("bare").find("\"slot\":9") != std::string::npos);
+
+    mm::ControlModule updated;   // a boot over the same folder, its file holding no pads list
+    updated.defineControls();
+    updated.setup();
+    CHECK(rowOf(updated, "two").find("\"slot\":4") != std::string::npos);   // the older file's own pad, its member not leading
+    CHECK(rowOf(updated, "one").find("\"slot\":0") != std::string::npos);   // the first free pad
+    CHECK(Device::readPreset("two").find("$slot") == std::string::npos);
+    CHECK(Device::readPreset("two").find("\"Effects\"") != std::string::npos);
+
+    mm::ControlModule listed;   // a file whose pads list names a preset with no pad
+    listed.defineControls();
+    auto& cs = listed.controls();
+    for (uint8_t i = 0; i < cs.count(); i++)
+        if (std::strcmp(cs[i].name, "presets") == 0)
+            REQUIRE(mm::applyControlValue(cs[i], "{\"presets\":[{\"name\":\"one\"}]}", "presets", mm::ApplyPolicy::Clamp) == mm::ApplyResult::Ok);
+    listed.setup();
+    CHECK(rowOf(listed, "one").find("\"slot\"") == std::string::npos);
+}
+
+// Which pad holds what is the device's own: a preset of the Control card leaves it out, so applying one leaves the pads where they are.
+TEST_CASE("ControlModule leaves its pads and active presets out of a preset saved from its own card") {
+    Device d;
+    d.add(d.layers, "Layer");
+    d.setText("name", "look");
+    d.press("save");
+    d.apply("look");
+    d.setSource(d.control->name());
+    d.setText("name", "desk");
+    d.press("save");
+    const std::string desk = d.readPreset("desk");
+    REQUIRE(!desk.empty());
+    CHECK(desk.find("\"presets\"") == std::string::npos);
+    CHECK(desk.find("activeEffects") == std::string::npos);
+    CHECK(desk.find("fader1Target") != std::string::npos);   // the hand assignments a desk preset is for
 }
 
 // A refused pad save does not aim the next save: a card saved afterwards lands on the first free pad.
@@ -783,7 +1020,7 @@ TEST_CASE("ControlModule applies a palette-only preset over a running look and c
     d.setText("name", "look");
     d.press("save");
     d.writePreset("ocean", "{\"Drivers\":{\"palette\":\"Ocean\"}}");
-    d.control->setup();
+    d.rescan();
     d.apply("look");
 
     d.apply("ocean");

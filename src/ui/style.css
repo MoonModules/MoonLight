@@ -1288,6 +1288,12 @@ body.help-hidden .control-row.has-help { margin-bottom: 6px; }
     font-size: 10px;
 }
 .list-pads-fixed .list-pad-emoji { font-size: 9px; }
+/* Presets on no pad, below the grid, set apart by a dashed rule so they read as waiting to be placed. */
+.list-pads-loose {
+    margin-top: 6px;
+    padding-top: 6px;
+    border-top: 1px dashed var(--border);
+}
 /* On a small pad a single ellipsised line loses too much ("grid la..."), so wrap to two lines and
    clip there — two short lines identify a preset where one truncated line does not. The full name
    is still on the pad's title for a hover. */
@@ -1326,7 +1332,7 @@ body.help-hidden .control-row.has-help { margin-bottom: 6px; }
             color-mix(in srgb, var(--fg) 5%, transparent));
     border-color: color-mix(in srgb, var(--fg) 20%, transparent);
 }
-.list-pad-emoji { display: block; font-size: 11px; line-height: 1.2; }
+.list-pad-emoji { margin-right: 2px; font-size: 11px; }
 .list-pad-name  { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* What an effects preset holds, "2 layers · 5", quieter than its name. */
 .list-pad-holds { display: block; font-size: 10px; color: var(--fg-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

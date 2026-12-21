@@ -125,7 +125,7 @@
                 <pre id="log"></pre>
             </div>
             <div id="pane-model" class="pane-content">
-                <iframe id="model-frame" title="MoonModel" sandbox="allow-same-origin allow-scripts"></iframe>
+                <iframe id="model-frame" aria-label="MoonModel" sandbox="allow-same-origin allow-scripts"></iframe>
             </div>
             <div id="pane-map" class="pane-content">
                 <!-- The device map, the device UI's own (src/ui/devicemap.js); the status names the MoonLight whose Discovery list it draws. -->
@@ -137,7 +137,7 @@
                      File Manager's new-folder/new-file name prompt). Without this flag a sandboxed
                      frame silently blocks them ("Use of window.prompt is not allowed…"). It permits
                      modal dialogs only — it does NOT relax the origin/script isolation. -->
-                <iframe id="view-frame" title="Device UI preview" sandbox="allow-same-origin allow-scripts allow-forms allow-modals"></iframe>
+                <iframe id="view-frame" aria-label="Device UI preview" sandbox="allow-same-origin allow-scripts allow-forms allow-modals"></iframe>
             </div>
         </main>
     </div>

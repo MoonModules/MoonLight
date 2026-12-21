@@ -250,6 +250,16 @@
   "number": null
  },
  {
+  "title": "Drop the old firmware names in v9.0.0",
+  "area": "Core",
+  "module": "",
+  "kind": "Restructure",
+  "status": "Backlog",
+  "process": "",
+  "card": "https://github.com/users/MoonModules/projects/5?pane=issue&itemId=341000665",
+  "number": null
+ },
+ {
   "title": "Effects and Drivers find their source one way, not two (2026-10-08)",
   "area": "Core",
   "module": "Scheduler",
@@ -390,14 +400,14 @@
   "number": null
  },
  {
-  "title": "Playlist in core: one sequencer for FSEQ, effects and DemoReel (2026-10-19)",
+  "title": "Playlist: presets on a timeline with transitions (2026-12-18)",
   "area": "Core",
   "module": "",
-  "kind": "Restructure",
+  "kind": "Feature",
   "status": "Backlog",
   "process": "",
   "card": "https://github.com/users/MoonModules/projects/5?pane=issue&itemId=287076772",
-  "number": null
+  "number": 296
  },
  {
   "title": "Preview and program: build the next look on a second device, then Take",
@@ -440,16 +450,6 @@
   "number": null
  },
  {
-  "title": "Remove the old firmware-name table once no device runs an old name",
-  "area": "Core",
-  "module": "",
-  "kind": "Restructure",
-  "status": "Backlog",
-  "process": "",
-  "card": "https://github.com/users/MoonModules/projects/5?pane=issue&itemId=341000665",
-  "number": null
- },
- {
   "title": "Renames migrate on the first page load after an update, within a two-release window",
   "area": "Core",
   "module": "",
@@ -467,6 +467,16 @@
   "status": "Backlog",
   "process": "",
   "card": "https://github.com/users/MoonModules/projects/5?pane=issue&itemId=287077175",
+  "number": null
+ },
+ {
+  "title": "Scheduler: a module's pending calls are cancelled when it is deleted",
+  "area": "Core",
+  "module": "",
+  "kind": "Restructure",
+  "status": "Backlog",
+  "process": "",
+  "card": "https://github.com/users/MoonModules/projects/5?pane=issue&itemId=349868617",
   "number": null
  },
  {
@@ -1670,6 +1680,16 @@
   "number": null
  },
  {
+  "title": "Bench rows left open at v8.0.0: Ethernet-only ESP32, P4-PC HDMI, S31, Pi 5, ColorLight in a container, Android",
+  "area": "Platform",
+  "module": "",
+  "kind": "Investigation",
+  "status": "Backlog",
+  "process": "",
+  "card": "https://github.com/users/MoonModules/projects/5?pane=issue&itemId=350003392",
+  "number": null
+ },
+ {
   "title": "Bench-verified classic parallel setups, not yet in the catalog",
   "area": "Platform",
   "module": "",
@@ -2307,6 +2327,16 @@
   "status": "Backlog",
   "process": "",
   "card": "https://github.com/users/MoonModules/projects/5?pane=issue&itemId=287087985",
+  "number": null
+ },
+ {
+  "title": "One bootloader per chip, set to the flash size at install",
+  "area": "Process and docs",
+  "module": "",
+  "kind": "Restructure",
+  "status": "Backlog",
+  "process": "",
+  "card": "https://github.com/users/MoonModules/projects/5?pane=issue&itemId=348204403",
   "number": null
  },
  {

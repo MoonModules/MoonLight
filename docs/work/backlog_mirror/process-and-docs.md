@@ -483,3 +483,15 @@ Status: In progress · [Card](https://github.com/users/MoonModules/projects/5?pa
 What: `gen_help.py` takes 2 to 6 minutes per gate run (236, 284 and 366 s on 2026-11-30, a median near 118 s): it reads every module through one clang parse of `module_types.cpp`, all 160 headers, and parses each `.cpp` an out-of-line `defineControls` needs.
 Why: it runs first in every commit and pre-merge run whose sources changed, so its minutes are paid on every round, and longer on a loaded machine.
 What it takes: measure first, the big parse against the `.cpp` parses and the walk itself. Then the fitting textbook step: clang's saved translation unit reparsed incrementally (`TranslationUnit.save` and `reparse`) for the big parse, and the `.cpp` parses in parallel. A per-header cache gains nothing, since one parse covers every header. About an hour to measure and try, with no win guaranteed until measured.
+
+### One bootloader per chip, set to the flash size at install
+
+Kind: Restructure · [Card](https://github.com/users/MoonModules/projects/5?pane=issue&itemId=348204403)
+
+**What:** one bootloader per chip in the release, set to the board's flash size at install time, as WLED's web installer does in the browser ([attributions.md](../../reference/attributions.md)). It replaces the per-size files `moonlight-<firmware>-<version>-bootloader-4mb/8mb/16mb.bin`.
+
+**Why:** the flash size a board runs with lives in the bootloader's header, so the release carries a bootloader per flash size: 18 files with `16mb` in v8.0.0 alone. A user who downloads one and writes it by hand gets a board that does not boot (Discord #moonlight, 2026-12-19). One bootloader per chip makes the release smaller and the file names plain.
+
+**How:** the web installer, `flash_esp32.py` and the migration image already measure the flash; each rewrites the size field of the bootloader header and recomputes its SHA-256 digest before writing, as esptool's `--flash-size` does. The partition table stays per flash size, since the layouts differ ([build-system.md](../../reference/build-system.md#moonbase-and-the-partition-layout)).
+
+**Removes:** the per-size bootloader builds in `build_esp32.py` and their release assets.

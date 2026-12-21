@@ -19,10 +19,6 @@
 /// ## An absent key is not a zero
 ///
 /// The flat integer and boolean readers return 0 for both, so a load path asks whether the key is present first; otherwise an older or partial save resets a control's default on every reboot.
-///
-/// ## The shared document is a function-local static
-///
-/// A list restore parses into one shared document, since a stack local overflows a device task stack; its own non-template function keeps it one copy for every callback type. Sharing is safe because parsing is serial: a boot load or one control write.
 
 #include <cstdint>
 #include <cstdio>
@@ -484,6 +480,24 @@ inline const JsonNode* element(const JsonDoc& doc, const JsonNode* arr, int inde
     return nullptr;
 }
 
+/// The array under `key` at the top of a parsed document, or nullptr when the document names none.
+inline const JsonNode* arrayMember(const JsonDoc& doc, const char* key) {
+    const JsonNode* arr = member(doc, doc.rootNode(), key);
+    return arr && arr->type == JsonType::Array ? arr : nullptr;
+}
+
+/// Call `fn(element)` for each object element of an array, in one pass along the sibling links; any other element is skipped.
+template <typename Fn>
+inline void forEachObject(const JsonDoc& doc, const JsonNode* arr, Fn&& fn) {
+    if (!arr || arr->type != JsonType::Array) return;
+    for (int i = arr->firstChild; i >= 0;) {
+        const JsonNode* n = doc.node(i);
+        if (!n) break;
+        if (n->type == JsonType::Object) fn(n);
+        i = n->next;
+    }
+}
+
 /// Read a node as a string, always terminated and empty for a non-string or absent node; true when one was copied.
 inline bool readString(const JsonNode* n, char* out, size_t maxLen) {
     if (!out || maxLen == 0) return false;
@@ -540,28 +554,5 @@ namespace mm::json {
 
 /// Write a node and everything under it as JSON text, the whole document for its root; a parsed number is repeated as written.
 void write(JsonSink& out, const JsonDoc& doc, const JsonNode* n);
-
-/// Navigate to the array under a key, or nothing when the input names none: @xref{the-shared-document-is-a-function-local-static|why its own function}.
-inline const JsonNode* parseListArray(const char* json, const char* key, JsonDoc*& docOut) {
-    static JsonDoc doc;
-    docOut = &doc;
-    if (!parse(json, doc)) return nullptr;
-    const JsonNode* arr = member(doc, doc.rootNode(), key);
-    if (!arr || arr->type != JsonType::Array) return nullptr;
-    return arr;
-}
-
-template <typename Fn>
-inline bool forEachListElement(const char* json, const char* key, Fn&& fn) {
-    JsonDoc* doc = nullptr;
-    const JsonNode* arr = parseListArray(json, key, doc);
-    if (!arr) return false;
-    const int n = arraySize(*doc, arr);
-    for (int i = 0; i < n; i++) {
-        const JsonNode* el = element(*doc, arr, i);
-        if (el && el->type == JsonType::Object) fn(*doc, el);
-    }
-    return true;
-}
 
 } // namespace mm::json

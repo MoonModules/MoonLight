@@ -263,6 +263,14 @@ struct MoonI80State : platform::InternalRamObject {
     volatile uint32_t dbgLate = 0;
 };
 
+/// A ring frame's wire time in µs, each clocked slice at sliceNs (pad included): lapping, 0..nSlices + kTailBufs; primed whole, 0..termBuf, one slice past the data unless it fits exactly. Inlined for the IRAM interrupt.
+static inline __attribute__((always_inline)) uint32_t ringFrameUs(const MoonI80State* st) {
+    const uint32_t clocked = st->nSlices > st->ringBufs ? st->nSlices + kTailBufs + 1u
+                           : st->nSlices < st->ringBufs ? st->nSlices + 1u
+                                                        : st->nSlices;
+    return static_cast<uint32_t>((static_cast<uint64_t>(clocked) * st->sliceNs) / 1000u);
+}
+
 // The descriptor-error callback, registered so a fetch fault is counted rather than ignored.
 bool IRAM_ATTR moonI80DescErrCb(gdma_channel_handle_t, gdma_event_data_t*, void* user) {
     auto* st = static_cast<MoonI80State*>(user);
@@ -357,8 +365,7 @@ bool IRAM_ATTR moonI80EofCb(gdma_channel_handle_t, gdma_event_data_t*, void* use
                 st->dbgEncSumUs = 0;
                 st->dbgEncCount = 0;
                 // The wire finishes a whole frame's duration after the arm and the reset begins there, not at this earlier written moment; the next arm waits out the real tail, and the frame carries its flush slice too.
-                const uint32_t frameWireUs = static_cast<uint32_t>(
-                    (static_cast<uint64_t>(st->nSlices + kTailBufs) * st->sliceNs) / 1000u);
+                const uint32_t frameWireUs = ringFrameUs(st);
                 st->lastStopUs = st->armUs + frameWireUs;
                 st->lastTransmitUs = frameWireUs;
                 st->dbgDoneGiven = st->dbgDoneGiven + 1u;
@@ -939,6 +946,12 @@ uint32_t moonI80Ws2812LastTransmitUs(const MoonI80Ws2812Handle& h) {
     return st ? st->lastTransmitUs : 0;
 }
 
+uint32_t moonI80Ws2812FrameUs(const MoonI80Ws2812Handle& h) {
+    auto* st = static_cast<MoonI80State*>(h.impl);
+    if (!st || !st->isRing) return 0;
+    return ringFrameUs(st);
+}
+
 MoonI80RingStats moonI80Ws2812RingStats(const MoonI80Ws2812Handle& h) {
     MoonI80RingStats s;
     auto* st = static_cast<MoonI80State*>(h.impl);
@@ -1120,6 +1133,7 @@ size_t moonI80Ws2812HeapBytes(const MoonI80Ws2812Handle&) { return 0; }
 bool moonI80Ws2812Transmit(MoonI80Ws2812Handle&, uint8_t, size_t) { return false; }
 bool moonI80Ws2812Wait(MoonI80Ws2812Handle&, uint8_t, uint32_t) { return true; }
 uint32_t moonI80Ws2812LastTransmitUs(const MoonI80Ws2812Handle&) { return 0; }
+uint32_t moonI80Ws2812FrameUs(const MoonI80Ws2812Handle&) { return 0; }
 MoonI80RingStats moonI80Ws2812RingStats(const MoonI80Ws2812Handle&) { return {}; }
 void moonI80Ws2812Deinit(MoonI80Ws2812Handle&) {}
 RmtLoopbackResult moonI80Ws2812Loopback(const uint16_t*, uint8_t, uint16_t, uint16_t,

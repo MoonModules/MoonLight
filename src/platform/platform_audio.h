@@ -36,10 +36,29 @@ bool audioCaptureInit(AudioMicHandle& h, uint8_t deviceIndex, uint32_t sampleRat
 /// How the microphone speaks, which decides its pin count and how the peripheral is configured.
 enum class MicMode : uint8_t { I2sStd = 0, Pdm = 1 };
 
-/// Bring up an I2S channel reading the mic on these pins, as 24-bit mono samples.
-bool audioMicInit(AudioMicHandle& h, uint16_t wsPin, uint16_t sdPin,
-                  uint16_t sckPin, int16_t mclkPin, uint32_t sampleRate,
-                  MicMode mode = MicMode::I2sStd);
+/// Which slot of the frame a mono microphone fills, as its L/R (SEL) pin picks: left tied to ground, right tied to 3.3 V.
+enum class MicSlot : uint8_t { Left = 0, Right = 1 };
+
+/// How a microphone is wired and read: its pins, its rate, its kind and the slot it fills, `mclkPin` −1 for a self-clocked part.
+struct MicSpec {
+    /// The word select GPIO, or the clock of a PDM part.
+    uint16_t wsPin = 0;
+    /// The data GPIO.
+    uint16_t sdPin = 0;
+    /// The bit clock GPIO, unused by a PDM part.
+    uint16_t sckPin = 0;
+    /// The master clock GPIO a codec needs, −1 for none.
+    int16_t mclkPin = -1;
+    /// The samples per second read.
+    uint32_t sampleRate = 0;
+    /// How the part speaks, I2S or PDM.
+    MicMode mode = MicMode::I2sStd;
+    /// The slot the part fills.
+    MicSlot slot = MicSlot::Left;
+};
+
+/// Bring up an I2S channel reading the mic as `spec` wires it, as 24-bit mono samples.
+bool audioMicInit(AudioMicHandle& h, const MicSpec& spec);
 
 /// Read up to `maxSamples` samples, answering the count: at once with `waitMs` 0, as the render tick reads, or waiting up to `waitMs` for them, as an audio task reads.
 size_t audioMicRead(AudioMicHandle& h, int32_t* out, size_t maxSamples, uint32_t waitMs = 0);

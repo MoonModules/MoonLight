@@ -4,6 +4,9 @@
 /// The HDMI driver's frames and status, pinned without a bridge: the host platform records what the driver handed over (platform.h § HDMI). The bench then only has to confirm a monitor shows it.
 
 #include "doctest.h"
+#include "core/module/Control.h"   // ControlDescriptor, applyControlValue
+#include "core/module/Scheduler.h"
+#include "core/module/StateDocument.h"   // applyStateDocument: a saved screen arrives as the boot load brings it
 #include "light/drivers/HdmiDriver.h"
 #include "light/drivers/Correction.h"
 #include "correction_presets.h"
@@ -39,6 +42,15 @@ const mm::ControlDescriptor* control(mm::HdmiDriver& driver, const char* name) {
     for (uint8_t i = 0; i < driver.controls().count(); i++)
         if (std::strcmp(driver.controls()[i].name, name) == 0) return &driver.controls()[i];
     return nullptr;
+}
+
+// The driver named HDMI in `s`, on a computer with one display, DISPLAY1, its controls defined: a file loaded next names a screen that may be away.
+void onOneScreen(Bench& b, mm::Scheduler& s) {
+    b.driver.setName("HDMI");
+    s.addModule(&b.driver);
+    const char* one[] = {"DISPLAY1"};
+    mm::platform::setTestHdmiScreens(one, 1);
+    b.driver.defineControls();
 }
 
 }  // namespace
@@ -350,7 +362,7 @@ TEST_CASE("HdmiDriver saves its mode by name, so a size this platform lacks keep
     CHECK(mode->persistLabel);
     CHECK(mm::applyControlValue(*mode, "{\"mode\":\"1920x1080 60 Hz\"}", "mode", mm::ApplyPolicy::Clamp) == mm::ApplyResult::Ok);
     CHECK(b.driver.mode == 4);
-    CHECK(mm::applyControlValue(*mode, "{\"mode\":\"1920x1080 30 Hz\"}", "mode", mm::ApplyPolicy::Clamp) == mm::ApplyResult::Ok);   // an ESP32's name for its 1080p
+    CHECK(mm::applyControlValue(*mode, "{\"mode\":\"1920x1080 30 Hz\"}", "mode", mm::ApplyPolicy::Clamp) == mm::ApplyResult::Unlisted);   // an ESP32's name for its 1080p
     CHECK(b.driver.mode == 4);   // kept, rather than clamped onto another size
     CHECK(mm::applyControlValue(*mode, "{\"mode\":\"display's own\"}", "mode", mm::ApplyPolicy::Clamp) == mm::ApplyResult::Ok);
     CHECK(b.driver.mode == mm::platform::hdmiDefaultMode);
@@ -372,19 +384,129 @@ TEST_CASE("HdmiDriver leaves the computer's own screen alone until ownScreen is 
     CHECK(mm::platform::hdmiTestOpenMode() == 2);
 }
 
-TEST_CASE("HdmiDriver switches ownScreen off when Esc is pressed on the covered screen, so the desktop comes back") {
+TEST_CASE("HdmiDriver switches itself off when Esc is pressed on a screen it covers, so the screen comes back") {
     Bench b;
+    mm::Scheduler s;   // the switch goes through the scheduler, as a click on the card's switch does; destroyed first, it leaves the driver to the bench
+    b.driver.setName("HDMI");   // the scheduler finds a module by name
+    s.addModule(&b.driver);
+    s.setup();
     b.driver.ownScreen = true;
     b.driver.prepare();
     REQUIRE(mm::platform::hdmiTestOwnScreen());
     b.driver.tick1s();
-    CHECK(b.driver.ownScreen);   // no key, no change
+    CHECK(b.driver.enabledSetting());   // no key, no change
     mm::platform::setTestHdmiDismiss();
     b.driver.tick1s();
-    CHECK_FALSE(b.driver.ownScreen);
-    CHECK(b.driver.dirty());     // the switch is saved off, so a restart leaves the desktop alone
-    b.driver.prepare();          // the rebuild tick1s asked for
-    CHECK_FALSE(mm::platform::hdmiTestOwnScreen());
+    CHECK(b.driver.enabledSetting());   // the switch rebuilds the card, which waits for the frame boundary
+    s.preparePending();
+    CHECK_FALSE(b.driver.enabledSetting());
+    CHECK(b.driver.dirty());     // saved off, so a restart leaves the screen alone
+    CHECK(b.driver.ownScreen);   // switching the driver on again covers the same screen
+}
+
+// The platform hands the key over once, so a switch-off the boundary queue refuses waits for a free slot.
+TEST_CASE("HdmiDriver keeps an Esc whose switch-off finds the frame boundary full, and switches off a second later") {
+    Bench b;
+    mm::Scheduler s;   // destroyed first, it leaves the driver to the bench
+    b.driver.setName("HDMI");
+    s.addModule(&b.driver);
+    s.setup();
+    b.driver.ownScreen = true;
+    b.driver.prepare();
+    REQUIRE(mm::platform::hdmiTestOwnScreen());
+    while (s.callAtFrameBoundary(b.driver, [](mm::MoonModule&) {})) {}   // every slot taken
+    mm::platform::setTestHdmiDismiss();
+    b.driver.tick1s();
+    s.preparePending();
+    CHECK(b.driver.enabledSetting());   // refused for want of a slot
+    b.driver.tick1s();
+    s.preparePending();
+    CHECK_FALSE(b.driver.enabledSetting());
+}
+
+TEST_CASE("HdmiDriver shows on the screen picked by name, and keeps that pick while the screen is unplugged") {
+    Bench b;
+    mm::Scheduler s;   // the list is rebuilt at the frame boundary; destroyed first, it leaves the driver to the bench
+    b.driver.setName("HDMI");
+    s.addModule(&b.driver);
+    const char* both[] = {"DISPLAY1", "DISPLAY2"};
+    mm::platform::setTestHdmiScreens(both, 2);
+    s.setup();   // the live scheduler, which the tick asks for the relist
+    const mm::ControlDescriptor* sel = control(b.driver, "screen");
+    REQUIRE(sel);
+    CHECK_FALSE(sel->hidden);
+    REQUIRE(sel->max == 3);
+    const auto options = reinterpret_cast<const char* const*>(sel->aux);
+    CHECK(std::string(options[0]) == "auto");
+    CHECK(std::string(options[2]) == "DISPLAY2");
+    b.driver.screen = 2;
+    b.driver.prepare();
+    CHECK(std::string(mm::platform::hdmiTestScreen()) == "DISPLAY2");
+
+    const char* one[] = {"DISPLAY1"};
+    mm::platform::setTestHdmiScreens(one, 1);   // DISPLAY2 unplugged
+    b.driver.tick1s();                          // the list moved, so the card lists the screens again
+    s.preparePending();
+    sel = control(b.driver, "screen");
+    REQUIRE(sel);
+    CHECK(std::string(reinterpret_cast<const char* const*>(sel->aux)[b.driver.screen]) == "DISPLAY2");   // the pick stays
+
+    b.driver.screen = 1;                        // DISPLAY1 picked while the output still runs on DISPLAY2
+    mm::platform::setTestHdmiScreens(both, 2);  // DISPLAY2 back
+    b.driver.tick1s();
+    s.preparePending();
+    sel = control(b.driver, "screen");
+    REQUIRE(sel);
+    CHECK(std::string(reinterpret_cast<const char* const*>(sel->aux)[b.driver.screen]) == "DISPLAY1");   // the newer pick survives the relist
+
+    const char* second[] = {"DISPLAY2"};
+    mm::platform::setTestHdmiScreens(second, 1);   // DISPLAY1 unplugged
+    b.driver.tick1s();
+    s.preparePending();
+    sel = control(b.driver, "screen");
+    REQUIRE(sel);
+    CHECK(b.driver.screen == 2);   // listed after the screens there are: auto, DISPLAY2, DISPLAY1
+    CHECK(std::string(reinterpret_cast<const char* const*>(sel->aux)[b.driver.screen]) == "DISPLAY1");
+}
+
+// A display off at boot is a display plugged in later: the saved name stays the pick, so the output finds it and the next save writes it again.
+TEST_CASE("HdmiDriver keeps a screen saved by name that is away when the file loads") {
+    Bench b;
+    mm::Scheduler s;   // destroyed first, it leaves the driver to the bench
+    onOneScreen(b, s);
+    REQUIRE(mm::applyStateDocument(s, R"({"HDMI":{"screen":"DISPLAY2"}})", mm::StateSource::Boot).ok);
+    b.driver.rebuildControls();   // as the boot's phase 2b does, the loaded values in place
+    b.driver.prepare();
+    const mm::ControlDescriptor* sel = control(b.driver, "screen");
+    REQUIRE(sel);
+    CHECK(std::string(reinterpret_cast<const char* const*>(sel->aux)[b.driver.screen]) == "DISPLAY2");
+    CHECK(std::string(mm::platform::hdmiTestScreen()) == "DISPLAY2");
+}
+
+// Each driver lists the screens into its own names, so a second HDMI card listing them again leaves the first card's pick as it was.
+TEST_CASE("HdmiDriver keeps its screen pick when another HDMI driver lists the screens again") {
+    Bench x;
+    mm::HdmiDriver y;
+    const char* both[] = {"DISPLAY1", "DISPLAY2"};
+    mm::platform::setTestHdmiScreens(both, 2);
+    x.driver.defineControls();
+    x.driver.screen = 2;
+    x.driver.prepare();
+    const char* other[] = {"DISPLAY1", "DISPLAY3"};
+    mm::platform::setTestHdmiScreens(other, 2);
+    y.defineControls();
+    x.driver.rebuildControls();
+    const mm::ControlDescriptor* sel = control(x.driver, "screen");
+    REQUIRE(sel);
+    CHECK(std::string(reinterpret_cast<const char* const*>(sel->aux)[x.driver.screen]) == "DISPLAY2");
+}
+
+TEST_CASE("HdmiDriver hides the screen pick where there is no display to choose") {
+    Bench b;
+    mm::platform::setTestHdmiScreens(nullptr, 0);
+    b.driver.defineControls();
+    REQUIRE(control(b.driver, "screen"));
+    CHECK(control(b.driver, "screen")->hidden);
 }
 
 TEST_CASE("HdmiDriver offers ownScreen only where a desktop can be covered") {
@@ -438,4 +560,23 @@ TEST_CASE("HdmiDriver names the mode a display without the chosen size runs inst
     b.driver.tick1s();
     CHECK(std::string(b.driver.status()) == "4x2 on 1280x720");
     CHECK(b.driver.severity() == mm::MoonModule::Severity::Status);
+}
+
+// The driver lists a stored screen that is away in place of the one listed before, so the option count can stay while a name changes: the interface is told to read the options again.
+TEST_CASE("HdmiDriver keeps a stored screen that is away and tells the interface its screen options changed") {
+    Bench b;
+    mm::Scheduler s;   // destroyed first, it leaves the driver to the bench
+    onOneScreen(b, s);
+    REQUIRE(mm::applyStateDocument(s, R"({"HDMI":{"screen":"AWAY1"}})", mm::StateSource::Stored).ok);
+    static int resyncs = 0;
+    resyncs = 0;
+    struct Hook {
+        Hook() { mm::MoonModule::setSchemaChangedHook([] { resyncs++; }); }
+        ~Hook() { mm::MoonModule::setSchemaChangedHook(nullptr); }
+    } hook;
+    REQUIRE(mm::applyStateDocument(s, R"({"HDMI":{"screen":"AWAY2"}})", mm::StateSource::Stored).ok);
+    CHECK(resyncs >= 1);
+    const mm::ControlDescriptor* sel = control(b.driver, "screen");
+    REQUIRE(sel);
+    CHECK(std::string(reinterpret_cast<const char* const*>(sel->aux)[b.driver.screen]) == "AWAY2");
 }

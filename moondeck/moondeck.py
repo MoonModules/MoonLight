@@ -183,6 +183,8 @@ from gen_moonwalk import regenerate as regenerate_moonwalk  # noqa: E402  the on
 import walk_status  # noqa: E402  MoonWalk's rule for which steps a change needs and which passes hold
 sys.path.insert(0, str(ROOT / "moonmodel"))
 import moonmodel  # noqa: E402  the model the console sits on: its graph and what a change touches in it
+sys.path.insert(0, str(SCRIPTS_DIR / "check"))
+import run_gates  # noqa: E402  the gate runs' records, the time each gate takes in a round
 WALK_JSON = ROOT / "build" / "moonwalk" / "moonwalk.json"
 WALK_RUNS = walk_status.WALK_RUNS
 IN_CHECKOUT = walk_status.in_checkout()   # outside a git checkout a run counts for nothing on the map
@@ -233,11 +235,12 @@ def gates(base: str | None = None, every: bool = False, with_model: bool = False
     return {"processes": processes, **({"model": model} if with_model else {})}
 
 
-_graph = {}   # MoonModel's graph as its card last built it, with the build's time
+_graph = {}   # MoonModel's graph as last built, with its file's time
+_tracing = threading.Lock()   # one build at a time: two reads of a stale model wait on the one build
 
 
 def model_graph() -> dict | None:
-    """MoonModel's graph as its card last built it, read again once a newer build lands; None before the first build."""
+    """MoonModel's graph as last built, by its card or by a change read, read again once a newer build lands; None before the first build."""
     path = moonmodel.OUT / "graph.json"
     try:
         mtime = path.stat().st_mtime
@@ -248,22 +251,60 @@ def model_graph() -> dict | None:
     return _graph["graph"]
 
 
+def stale(graph: dict | None, tree: str) -> bool:
+    """Whether the graph was traced from another tree than `tree`, the working tree as one git tree id as walk_status judges a gate's pass: a restored or deleted file counts, and a graph with no tree stamp is stale."""
+    return not graph or graph.get("tree") != tree
+
+
+def current_graph(tree: str) -> tuple[dict | None, str | None]:
+    """The graph, built again first when it was traced from another working tree than `tree`, so the change view reads the tree as it is; the error of a
+    build that failed, the last good graph kept. The build is the MoonModel card's own call in a process of its own, so it traces with
+    the tracer and the check rules as they are on disk, not as this server imported them."""
+    graph = model_graph()
+    if not stale(graph, tree):
+        return graph, None
+    with _tracing:
+        graph = model_graph()
+        if not stale(graph, tree):
+            return graph, None   # another read built this tree while this one waited; one that built an older tree leaves it stale
+        try:
+            done = subprocess.run(["uv", "run", str(ROOT / "moonmodel" / "moonmodel.py")], cwd=ROOT, capture_output=True, text=True, timeout=300)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            return graph, str(e)
+        if done.returncode:
+            return graph, (done.stderr.strip().splitlines() or [f"exit {done.returncode}"])[-1]
+    graph = model_graph()
+    return graph, ("the tree changed while the model was traced" if stale(graph, tree) else None)   # the trace stamps its own tree, which a save during it moves
+
+
+def gate_seconds() -> dict:
+    """Each gate's time in its last passing gate run, by `process/step`: the time a gate takes as a round runs it, beside the others."""
+    out = {}
+    for record in run_gates.history():
+        gates_run = record.get("gates") if isinstance(record, dict) else None
+        out.update({g["id"]: g["seconds"] for g in gates_run or [] if isinstance(g, dict) and g.get("result") == "PASS" and g.get("seconds")})
+    return out
+
+
 def change(base: str | None = None, scope: str = "all") -> dict:
-    """The change as an item of the model, by lookups alone: the files it touches against HEAD (with `base`, against where the branch left it; `scope` its staged or unstaged part), their items and the items linking to them in the graph as last built, and the commit's gates (a merge's with `base`) that those files trigger, each with its reason and whether its pass still holds."""
+    """The change as an item of the model: the files it touches against HEAD (with `base`, against where the branch left it; `scope` its staged or unstaged part), their items and the items linking to them in the graph, built again first when the working tree is not the one it was traced from, and the commit's gates (a merge's with `base`) that those files trigger, each with its reason and whether its pass still holds."""
     if scope not in walk_status.SCOPES:
         return {"error": f"scope is one of {', '.join(walk_status.SCOPES)}"}
-    graph = model_graph()
     try:
-        now = walk_status.tree_index() if scope == "staged" else None   # the staged part is the index's: a pass holds against what the commit takes
+        tree = walk_status.tree_now()   # the working tree once: the model's freshness, the change and the passes are judged against it
+        now = walk_status.tree_index() if scope == "staged" else tree   # the staged part is the index's: a pass holds against what the commit takes
         files = walk_status.touched(base, now=now, scope=scope)   # read from that one tree, so the paths and the passes judged against them are one snapshot
     except subprocess.CalledProcessError as e:
         return {"error": f"git: {e.stderr.strip() or e}"}   # a base git does not know
     g = gates(base, change=files, now=now)
     if "error" in g:
         return g
-    return {"base": base or "HEAD", "scope": scope, "built": datetime.fromtimestamp(_graph["mtime"]).isoformat(timespec="seconds") if graph else None,
-            **moonmodel.impact(graph or {"items": [], "links": []}, files),
-            "gates": g["processes"].get("pre-merge" if base else "commit", [])}
+    graph, trace_error = current_graph(tree)
+    steps, timed = g["processes"].get("pre-merge" if base else "commit", []), gate_seconds()
+    for s in steps:
+        s["seconds"] = timed.get(f"{s.get('process')}/{s['id']}", s.get("seconds"))
+    return {"base": base or "HEAD", "scope": scope, "built": graph.get("built") if graph else None,
+            **({"trace_error": trace_error} if trace_error else {}), **moonmodel.impact(graph or {"items": [], "links": []}, files), "gates": steps}
 
 
 FIRMWARES = _load_firmwares()

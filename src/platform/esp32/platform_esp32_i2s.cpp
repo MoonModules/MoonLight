@@ -56,13 +56,55 @@ static i2s_chan_config_t micChannelConfig(uint32_t sampleRate) {
     return cfg;
 }
 
-bool audioMicInit(AudioMicHandle& h, uint16_t wsPin, uint16_t sdPin,
-                  uint16_t sckPin, int16_t mclkPin, uint32_t sampleRate, MicMode mode) {
+// A two-wire PDM part: `wsPin` carries the clock the ESP32 drives and `sdPin` the data, and the mic's SEL pin picks the clock edge it drives, read as the left or right slot.
+static bool initPdm(i2s_chan_handle_t rx, const MicSpec& spec) {
+#if SOC_I2S_SUPPORTS_PDM_RX
+    i2s_pdm_rx_slot_config_t slotCfg = I2S_PDM_RX_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_MONO);
+    slotCfg.slot_mask = spec.slot == MicSlot::Right ? I2S_PDM_SLOT_RIGHT : I2S_PDM_SLOT_LEFT;
+    i2s_pdm_rx_config_t pdmCfg = {
+        .clk_cfg = I2S_PDM_RX_CLK_DEFAULT_CONFIG(spec.sampleRate),
+        .slot_cfg = slotCfg,
+        .gpio_cfg = {
+            .clk = static_cast<gpio_num_t>(spec.wsPin),
+            .din = static_cast<gpio_num_t>(spec.sdPin),
+            .invert_flags = { .clk_inv = false },
+        },
+    };
+    return i2s_channel_init_pdm_rx_mode(rx, &pdmCfg) == ESP_OK;
+#else
+    // The chip has no PDM receiver. Fail rather than quietly configure a standard-mode channel on two pins, which would read noise and look like a wiring fault.
+    (void)rx; (void)spec;
+    ESP_LOGE("mm_i2s", "PDM microphone requested, but this chip has no PDM receiver");
+    return false;
+#endif
+}
+
+// Standard framing, mono: the part fills one slot, chosen by its L/R pin, and the receiver reads that one.
+static bool initStd(i2s_chan_handle_t rx, const MicSpec& spec) {
+    i2s_std_slot_config_t slotCfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_32BIT, I2S_SLOT_MODE_MONO);
+    slotCfg.slot_mask = spec.slot == MicSlot::Right ? I2S_STD_SLOT_RIGHT : I2S_STD_SLOT_LEFT;
+    i2s_std_config_t stdCfg = {
+        .clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(spec.sampleRate),
+        .slot_cfg = slotCfg,
+        .gpio_cfg = {
+            // MCLK: unused for a self-clocked MEMS mic (INMP441); driven on the given pin for a codec that needs a master clock (the ES8311). −1 = none.
+            .mclk = spec.mclkPin < 0 ? I2S_GPIO_UNUSED : static_cast<gpio_num_t>(spec.mclkPin),
+            .bclk = static_cast<gpio_num_t>(spec.sckPin),
+            .ws   = static_cast<gpio_num_t>(spec.wsPin),
+            .dout = I2S_GPIO_UNUSED,         // input only
+            .din  = static_cast<gpio_num_t>(spec.sdPin),
+            .invert_flags = { .mclk_inv = false, .bclk_inv = false, .ws_inv = false },
+        },
+    };
+    return i2s_channel_init_std_mode(rx, &stdCfg) == ESP_OK;
+}
+
+bool audioMicInit(AudioMicHandle& h, const MicSpec& spec) {
     s_micRefusedForContention = false;
     auto* st = new (std::nothrow) MicState();
     if (!st) return false;
 
-    i2s_chan_config_t chanCfg = micChannelConfig(sampleRate);
+    i2s_chan_config_t chanCfg = micChannelConfig(spec.sampleRate);
     if (i2s_new_channel(&chanCfg, nullptr, &st->rx) != ESP_OK) {
         // No free instance: something else (the parallel LED bus) holds it, and that can clear.
         s_micRefusedForContention = true;
@@ -70,62 +112,12 @@ bool audioMicInit(AudioMicHandle& h, uint16_t wsPin, uint16_t sdPin,
         return false;
     }
 
-    if (mode == MicMode::Pdm) {
-#if SOC_I2S_SUPPORTS_PDM_RX
-        // PDM has two wires: `wsPin` carries the clock the ESP32 drives (the mic's CLK) and `sdPin` the data; `sckPin` and `mclkPin` are unused.
-        i2s_pdm_rx_config_t pdmCfg = {
-            .clk_cfg = I2S_PDM_RX_CLK_DEFAULT_CONFIG(sampleRate),
-            .slot_cfg = I2S_PDM_RX_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT,
-                                                       I2S_SLOT_MODE_MONO),
-            .gpio_cfg = {
-                .clk = static_cast<gpio_num_t>(wsPin),
-                .din = static_cast<gpio_num_t>(sdPin),
-                .invert_flags = { .clk_inv = false },
-            },
-        };
-        if (i2s_channel_init_pdm_rx_mode(st->rx, &pdmCfg) != ESP_OK
-            || i2s_channel_enable(st->rx) != ESP_OK) {
-            i2s_del_channel(st->rx);
-            delete st;
-            return false;
-        }
-        // 16-bit samples, where the std path reads 32. audioMicRead widens them on the way out so the domain code sees one sample format whatever the part is.
-        st->pdm = true;
-        h.impl = st;
-        return true;
-#else
-        // The chip has no PDM receiver. Fail rather than quietly configure a standard-mode channel on two pins, which would read noise and look like a wiring fault.
-        ESP_LOGE("mm_i2s", "PDM microphone requested, but this chip has no PDM receiver");
+    st->pdm = spec.mode == MicMode::Pdm;   // 16-bit samples, where the std path reads 32; audioMicRead widens them so the domain code sees one sample format
+    if (!(st->pdm ? initPdm(st->rx, spec) : initStd(st->rx, spec)) || i2s_channel_enable(st->rx) != ESP_OK) {
         i2s_del_channel(st->rx);
         delete st;
         return false;
-#endif
     }
-
-    // Standard framing, mono: the part fills ONE slot, chosen by its select pin. Wired for the left slot here; silence with sound present means the other slot, so flip this.
-    i2s_std_slot_config_t slotCfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(
-        I2S_DATA_BIT_WIDTH_32BIT, I2S_SLOT_MODE_MONO);
-    slotCfg.slot_mask = I2S_STD_SLOT_LEFT;
-    i2s_std_config_t stdCfg = {
-        .clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(sampleRate),
-        .slot_cfg = slotCfg,
-        .gpio_cfg = {
-            // MCLK: unused for a self-clocked MEMS mic (INMP441); driven on the given pin for a codec that needs a master clock (the ES8311). −1 = none.
-            .mclk = mclkPin < 0 ? I2S_GPIO_UNUSED : static_cast<gpio_num_t>(mclkPin),
-            .bclk = static_cast<gpio_num_t>(sckPin),
-            .ws   = static_cast<gpio_num_t>(wsPin),
-            .dout = I2S_GPIO_UNUSED,         // input only
-            .din  = static_cast<gpio_num_t>(sdPin),
-            .invert_flags = { .mclk_inv = false, .bclk_inv = false, .ws_inv = false },
-        },
-    };
-    if (i2s_channel_init_std_mode(st->rx, &stdCfg) != ESP_OK
-        || i2s_channel_enable(st->rx) != ESP_OK) {
-        if (st->rx) i2s_del_channel(st->rx);
-        delete st;
-        return false;
-    }
-
     h.impl = st;
     return true;
 }
@@ -185,7 +177,7 @@ void audioMicDeinit(AudioMicHandle& h) {
 
 namespace mm::platform {
 
-bool audioMicInit(AudioMicHandle&, uint16_t, uint16_t, uint16_t, int16_t, uint32_t, MicMode) {
+bool audioMicInit(AudioMicHandle&, const MicSpec&) {
     return false;
 }
 size_t audioMicRead(AudioMicHandle&, int32_t*, size_t, uint32_t) { return 0; }

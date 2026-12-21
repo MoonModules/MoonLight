@@ -9,10 +9,7 @@
 #include "core/module/Scheduler.h"
 #include "core/module/StateDocument.h"
 #include "core/util/JsonSink.h"
-#include "light/effects/NoiseEffect.h"
-#include "light/effects/RainbowEffect.h"
-#include "light/layers/Layer.h"
-#include "light/layers/Effects.h"
+#include "module_tree.h"   // registerLookTypes, addModule
 #include "platform/platform_fs.h"   // fsSetRoot, fsWriteAtomic
 #include "unit/system_temp_dir.h"   // mm::systemTempDir: the system temp folder, which Android and Windows place elsewhere than /tmp
 
@@ -37,10 +34,7 @@ struct Tree {
         std::filesystem::remove_all(root_);
         mm::platform::fsSetRoot(root_.c_str());
 
-        mm::ModuleFactory::registerType<mm::Effects>("Effects");
-        mm::ModuleFactory::registerType<mm::Layer>("Layer");
-        mm::ModuleFactory::registerType<mm::NoiseEffect>("NoiseEffect");
-        mm::ModuleFactory::registerType<mm::RainbowEffect>("RainbowEffect");
+        mm::registerLookTypes();
 
         fs = new mm::FilesystemModule();
         fs->setTypeName("FilesystemModule");
@@ -55,14 +49,7 @@ struct Tree {
     ~Tree() { std::filesystem::remove_all(root_); }   // don't leave a directory per test behind
 
     /// Add a child at runtime, driving the lifecycle the caller owns (MoonModule.h's contract).
-    mm::MoonModule* add(mm::MoonModule* parent, const char* type) {
-        auto* m = mm::ModuleFactory::create(type);
-        REQUIRE(m != nullptr);
-        parent->addChild(m);
-        m->defineControls();
-        m->setup();
-        return m;
-    }
+    mm::MoonModule* add(mm::MoonModule* parent, const char* type) { return mm::addModule(parent, type); }
 
     // The effect type at Effects→Layer[0]→child[0], or "" when there is none.
     const char* effectType() const {

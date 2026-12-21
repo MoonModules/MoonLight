@@ -581,3 +581,85 @@ TEST_CASE("FilesystemModule Int16 controls round-trip preserves the saved value"
     std::filesystem::remove_all(tmpRoot);
     mm::platform::fsSetRoot(".");
 }
+
+// A hub's look arrives as a live document at the frame boundary; the configured edit still waiting for its save goes to flash first, so the file keeps it and the live value stays in memory alone.
+TEST_CASE("a live document a hub sends saves the configured edit still waiting first, so the file keeps the configured value") {
+    KnobBench b("live_hub");
+    REQUIRE(b.configureLevel());
+    REQUIRE(b.sendLive());
+    CHECK(b.knob->level == 200);
+    CHECK(b.fileKeepsConfigured());
+}
+
+// A script pushing live documents while a slider on the same root is dragged would write flash on every push: a save an earlier live document triggered within the debounce window already took the file, and the live value lands in the pending save.
+TEST_CASE("two live documents within the debounce window write the root's file once") {
+    KnobBench b("live_rate");
+    const auto configure = [&](int level) {
+        REQUIRE(b.scheduler.setControl("Knob", "level", ("{\"value\":" + std::to_string(level) + "}").c_str()) == mm::Scheduler::SetControlResult::Ok);
+    };
+    mm::platform::setTestNowMs(1000000);
+    configure(7);
+    REQUIRE(b.sendLive());                                    // saves the configured 7
+    CHECK(b.onDisk().find("\"level\":7") != std::string::npos);
+    mm::platform::setTestNowMs(1000500);
+    configure(9);
+    REQUIRE(b.sendLive());                                    // inside the window: the live value lands in the debounced save
+    CHECK(b.onDisk().find("\"level\":7") != std::string::npos);
+    mm::platform::setTestNowMs(1000000 + mm::FilesystemModule::DEBOUNCE_MS + 100);
+    configure(11);
+    REQUIRE(b.sendLive());                                    // the window has passed: saves again
+    CHECK(b.onDisk().find("\"level\":11") != std::string::npos);
+    mm::platform::setTestNowMs(0);
+}
+
+// The window counts from the last save a live document triggered: a configured edit made after an ordinary save is still waiting when the next live document arrives, and goes to flash first.
+TEST_CASE("a live document right after an ordinary save still saves the configured edit made since") {
+    KnobBench b("live_after_ordinary");
+    mm::platform::setTestNowMs(1000000);
+    REQUIRE(b.scheduler.setControl("Knob", "level", "{\"value\":5}") == mm::Scheduler::SetControlResult::Ok);
+    mm::FilesystemModule::flushPending();                     // an ordinary save
+    CHECK(b.onDisk().find("\"level\":5") != std::string::npos);
+    mm::platform::setTestNowMs(1000500);
+    REQUIRE(b.configureLevel());                              // a configured 7 after it
+    REQUIRE(b.sendLive());                                    // inside two seconds of the ordinary save
+    CHECK(b.knob->level == 200);
+    CHECK(b.fileKeepsConfigured());
+    mm::platform::setTestNowMs(0);
+}
+
+// A live stream finding every file clean skips the save and its window, so an edit made during the stream is saved before the next live document overlays it.
+TEST_CASE("a live document finding every file clean leaves the save window closed") {
+    KnobBench b("live_nothing_waiting");
+    mm::platform::setTestNowMs(1000000);
+    REQUIRE(b.sendLive());                                    // every file clean: the save is skipped
+    mm::platform::setTestNowMs(1000500);
+    REQUIRE(b.configureLevel());                              // a configured 7 during the stream
+    REQUIRE(b.sendLive());
+    CHECK(b.knob->level == 200);
+    CHECK(b.fileKeepsConfigured());
+    mm::platform::setTestNowMs(0);
+}
+
+// One save-first window serves the whole document: the first root's save must not hide the second root's waiting edit from the save, or its live value reaches flash.
+TEST_CASE("a live document naming two modules saves the waiting edit of each") {
+    KnobBench b("live_two");
+    REQUIRE(b.configureLevel());
+    REQUIRE(b.scheduler.setControl("Other", "level", "{\"value\":9}") == mm::Scheduler::SetControlResult::Ok);
+    const char* doc = R"({"Knob":{"level":200},"Other":{"level":201}})";
+    const size_t n = std::strlen(doc) + 1;
+    char* text = static_cast<char*>(mm::platform::alloc(n));
+    REQUIRE(text);
+    std::memcpy(text, doc, n);
+    REQUIRE(b.scheduler.applyAtFrameBoundary(text, nullptr, 0, mm::StateSource::Live));
+    b.scheduler.applyPendingAtBoundary();
+    CHECK(b.other->level == 201);
+    CHECK(b.fileKeepsConfigured());
+    char path[64];
+    REQUIRE(mm::FilesystemModule::pathFor(b.other, path, sizeof(path)));
+    char* file = mm::FilesystemModule::readWholeFile(path);
+    REQUIRE(file);
+    const std::string other(file);
+    mm::platform::free(file);
+    CHECK(other.find("\"level\":9") != std::string::npos);
+    CHECK(other.find("201") == std::string::npos);
+}

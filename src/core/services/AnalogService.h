@@ -160,11 +160,11 @@ public:
     }
 
     /// Rebuild the rows from the persisted list.
-    bool restoreList(const char* json, const char* key) override {
+    bool restoreList(const mm::json::JsonDoc& doc, const mm::json::JsonNode* rows) override {
         count_ = 0;
         unsigned dropped = 0;
-        const bool ok = mm::json::forEachListElement(json, key,
-            [&](const mm::json::JsonDoc& doc, const mm::json::JsonNode* el) {
+        mm::json::forEachObject(doc, rows,
+            [&](const mm::json::JsonNode* el) {
                 if (count_ >= kMaxRows) return;
                 Row& r = rows_[count_++];
                 r = Row{};
@@ -178,7 +178,7 @@ public:
                 if (!readInputAction(doc, el, r.action)) dropped++;
             });
         reportOffSurface(*this, statusBuf_, sizeof(statusBuf_), dropped);
-        return ok;
+        return true;
     }
 
 private:

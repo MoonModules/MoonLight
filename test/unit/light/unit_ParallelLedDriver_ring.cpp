@@ -2,7 +2,13 @@
 /// @also ParallelLedDriver
 
 #include "doctest.h"
+#include "core/module/Scheduler.h"
+#include "light/drivers/Drivers.h"
 #include "light/drivers/ParallelLedDriver.h"
+#include "light/layers/Effects.h"
+#include "light/layers/Layer.h"
+#include "light/layouts/GridLayout.h"
+#include "light/layouts/Layouts.h"
 #include "correction_presets.h"
 #include "platform/platform_heap.h"   // setTestPsramRange
 #include "platform/platform_leds.h"   // RmtLoopbackResult
@@ -48,7 +54,10 @@ public:
     uint8_t* busBuffer(uint8_t i) override { return (i == 0 && !buf_.empty()) ? buf_.data() : nullptr; }
     size_t busCapacity() const override { return cap_; }
     bool busTransmit(uint8_t, size_t) override { return true; }
-    bool busWait(uint8_t, uint32_t) override { return true; }
+    bool busWait(uint8_t, uint32_t ms) override { lastWaitMs = ms; return true; }
+    uint32_t busFrameMs() const override { return frameMs; }
+    uint32_t frameMs = 0;      // the ring's real frame time the mock reports, pad included
+    uint32_t lastWaitMs = 0;   // the budget the driver handed the last busWait
     uint32_t busLastTransmitUs() const override { return 0; }
     void busDeinit() override { cap_ = 0; buf_.clear(); ringActive_ = false; }
     mm::platform::RmtLoopbackResult busLoopback(const uint8_t*, size_t, size_t, uint8_t) override { return {}; }
@@ -269,6 +278,17 @@ public:
 
     // Freeze the source into the driver-owned snapshot as tickRing does: ensureSnapshotCap sizes it off the hot path, snapshotSourceForRing copies, and encodeRows then reads it so a live resize or repaint cannot tear the in-flight frame.
     bool snapshotForTest() { this->ensureSnapshotCap(); return this->snapshotSourceForRing(); }
+    // The drain core asks for before a buffer frees or moves, with what the source held when it ran, and a frame marked in flight that the drain must clear.
+    void drainSource() override {
+        if (drains++ == 0) { firstDrainBytes = sourceBuffer_ ? sourceBuffer_->bytes() : 0; firstDrainLive = sourceBuffer_ && sourceBuffer_->data(); }
+        ParallelLedDriver::drainSource();
+    }
+    void armDrainProbe() { drains = 0; firstDrainBytes = 0; firstDrainLive = false; inFlight_[0] = true; }
+    bool inFlightForTest() const { return inFlight_[0]; }
+    size_t sourceBytesForTest() const { return sourceBuffer_ ? sourceBuffer_->bytes() : 0; }
+    int drains = 0;
+    size_t firstDrainBytes = 0;
+    bool firstDrainLive = false;
     // Drop the source, as a refill that must not reach it: the source Buffer lives in a module, in PSRAM.
     void dropSourceForTest() { this->sourceBuffer_ = nullptr; }
 
@@ -790,4 +810,72 @@ TEST_CASE("MoonI80 ring: ringSnapshot control is hidden unless the ring is activ
     whole.setPeripheralForTest(&peripheralWhole);
     peripheralWhole.setWantRing(false);
     CHECK(ringSnapshotHidden(whole));           // no ring → hidden
+}
+
+// 9. QUIESCE BEFORE THE FREE: with ringSnapshot off the refill interrupt reads the layer's own buffer, so every change that frees or moves it drains the wire first, from the structural path and from the prepare walk alike.
+// @covers rule:moonmodule#event-triggering-between-modules
+TEST_CASE("MoonI80 ring: a layer or Effects switched off and a layout resize drain the wire before the source frees") {
+    mm::Scheduler scheduler;
+    auto* layouts = new mm::Layouts();
+    auto* grid = new mm::GridLayout();
+    auto* effects = new mm::Effects();
+    auto* layer = new mm::Layer();
+    auto* drivers = new mm::Drivers();
+    auto* d = new MockRingDriver();
+    static MockRingPeripheral peripheral;   // the driver's backend outlives its release
+    grid->width = 64; grid->height = 1; grid->depth = 1;
+    layouts->addChild(grid);
+    layer->setChannelsPerLight(3);
+    effects->addChild(layer);
+    effects->setLayouts(layouts);
+    drivers->setEffects(effects);
+    d->setPeripheralForTest(&peripheral);
+    d->ringSnapshot = false;
+    drivers->multicore = false;   // no output buffer: the driver reads the layer's buffer itself
+    drivers->addChild(d);
+    scheduler.addModule(layouts);
+    scheduler.addModule(effects);
+    scheduler.addModule(drivers);
+    mm::MoonModule::setQuiesceRenderHook([] { if (auto* a = mm::Drivers::active()) a->quiesceRenderSplit(); });
+    scheduler.setup();
+    scheduler.prepareTree();
+    REQUIRE(d->sourceBytesForTest() > 0);
+
+    // Each step: a frame in flight, one change, then the drain ran while the source still held its frame and the flag is clear.
+    const auto step = [&](const char* what, auto change) {
+        CAPTURE(what);
+        const size_t held = d->sourceBytesForTest();
+        d->armDrainProbe();
+        change();
+        CHECK(d->drains > 0);
+        CHECK(d->firstDrainLive);
+        CHECK(d->firstDrainBytes == held);
+        CHECK_FALSE(d->inFlightForTest());
+    };
+    step("the layer off", [&] { layer->setEnabled(false); scheduler.prepareTree(); });
+    layer->setEnabled(true); scheduler.prepareTree();
+    step("Effects off", [&] { effects->setEnabled(false); scheduler.prepareTree(); });
+    effects->setEnabled(true); scheduler.prepareTree();
+    step("a layout resize", [&] { grid->width = 32; scheduler.prepareTree(); });
+
+    mm::MoonModule::setQuiesceRenderHook(nullptr);
+    scheduler.release();
+}
+
+// The drain waits out the ring's real frame, pad included: a budget shorter than a padded frame would give up with the DMA and refill still reading the source the walk frees next.
+// @covers rule:moonmodule#event-triggering-between-modules
+TEST_CASE("MoonI80 ring: the drain budget covers a padded frame longer than the modeled wire time") {
+    MockRingPeripheral peripheral;   // declared first, so it outlives the driver that borrows it
+    MockRingDriver d;
+    d.setPeripheralForTest(&peripheral);
+
+    peripheral.frameMs = 0;   // a backend that reports no frame time: the modeled budget stays, 20 ms floor
+    d.armDrainProbe();
+    d.drainSource();
+    CHECK(peripheral.lastWaitMs == 20);
+
+    peripheral.frameMs = 300;   // a ring with a long pad: 300 ms on the wire, well past the 100 ms cap
+    d.armDrainProbe();
+    d.drainSource();
+    CHECK(peripheral.lastWaitMs == 385);   // the frame, a quarter of it and 10 ms of margin
 }

@@ -8,7 +8,7 @@ A preset is a saved state brought back with one click: a look you liked, a geome
 
 A preset is a state document: the containers it sets, by name, with the modules and controls inside, the same document [`PATCH /api/state`](integrating.md#setting-everything-at-once) applies.
 
-Saving from a pad captures one of four containers whole, chosen as a radio button:
+Saving from a pad captures one of five containers whole, chosen as a radio button:
 
 | Capture | What it holds | What it is |
 |---|---|---|
@@ -16,6 +16,7 @@ Saving from a pad captures one of four containers whole, chosen as a radio butto
 | **Layouts** | where the lights are | a geometry |
 | **Drivers** | pins, brightness, outputs | a hardware setup |
 | **Services** | sensors and bridges | a service configuration |
+| **Playlist** | its items, shuffle and repeat | a playlist, which a pad starts |
 
 One container per save is what makes a look **portable**: an Effects preset applies on any board, because it carries no pin map. Add Drivers to it and it becomes a device snapshot tied to one rig's wiring, which is a different and much less shareable thing.
 
@@ -29,7 +30,7 @@ A secret stays out of a document, so a preset never carries a password. A preset
 
 **A saved container is a restore, not an overlay.** It carries `"$patch": "replace"`, so a preset carrying more modules than the device has adds them, and one describing fewer removes what it omits. That is what makes a pad reliable: what you saved is what comes back, rather than what you saved merged with whatever drifted since.
 
-**One active preset per container**, so a layout preset and a look stay lit together. Applying a new look replaces only the look, and a palette preset holds the Drivers pad next to it. A pad is tinted by its container: layout blue, effects violet, driver green, service amber.
+**One active preset per container**, so a layout preset and a look stay lit together. Applying a new look replaces only the look, and a palette preset holds the Drivers pad next to it. A pad is tinted by its container: layout blue, effects violet, driver green, service amber, playlist pink.
 
 A restore changes the module tree, which pauses rendering while it runs, so a large preset stalls the lights for a moment. Every removal runs before any creation, so a module can move between layers under its own name.
 
@@ -39,11 +40,11 @@ An effects pad carries a second line, how much its preset holds: its layers and 
 
 A pad is a **position, not a list entry**: slot 14 stays slot 14 whether or not anything sits in it, and deleting slot 3 does not shuffle slot 4 into its place.
 
-The order persists, stamped into each preset's own file, so a preset folder copied to another device brings its layout along.
+The pads persist in the Control module's own file, by preset name, with the preset each container applied last, so the pads light the same after a reboot. A preset of the Control card leaves both out, so applying one leaves the pads where they are. A preset copied in from the File Manager lands on no pad, below the grid, where a click applies it and a drag puts it on a pad; dropped on a taken pad, it takes the pad and the one there moves below the grid.
 
 ## Where they live
 
-One file per preset, at `/.config/presets/<name>.json`, holding the document and its pad as `"$slot"`. A name may use printable characters but no `/`, `\` or `.`, up to 31 characters.
+One file per preset, at `/.config/presets/<name>.json`, holding the document alone. A name may use printable characters but no `/`, `\` or `.`, up to 31 characters.
 
 They ride along in a [backup](backup-and-restore.md), which is how a rig's looks move to another device.
 

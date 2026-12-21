@@ -18,21 +18,28 @@ struct Surface {
     uint16_t height = 0;         ///< rows
 };
 
+/// The longest display name a platform gives, its terminator included.
+constexpr size_t kNameLen = hdmiScreenNameLen;
+
 /// One connected display as a desktop lists it.
 struct Display {
-    uint32_t id;   ///< the platform's id for it, above 0
-    bool own;      ///< the display the host runs its desktop on
+    uint32_t id;               ///< the platform's id for it, above 0
+    bool own;                  ///< the display the host runs its desktop on
+    char name[kNameLen];       ///< what the system calls it, which the driver's `screen` names it by
 };
 
-/// The display to show on among `list`, 0 for none: a display beside the host's own first, the one shown (`current`) kept among those, and the host's own only where there is no other and `own` asks for it.
-uint32_t pick(const Display* list, size_t n, uint32_t current, bool own);
+/// The display to show on among `list`, 0 for none: the one `wanted` names, the host's own included; else one beside the host's own, `current` kept, and the host's own only when `own` asks and none is beside it.
+uint32_t pick(const Display* list, size_t n, uint32_t current, bool own, const char* wanted);
+
+/// Every connected display, at most `max`, in the system's order; the count.
+size_t list(Display* out, size_t max);
 
 /// Take what the platform needs before any display is looked for; false where this machine has no output at all.
 bool open();
 /// Release it; called once a display is down.
 void close();
-/// The display to show on, 0 for none: `current` is the one up, 0 while none is, and is kept while still connected. With `own`, a desktop with no display beside its own gives that one.
-uint32_t find(uint32_t current, bool own);
+/// The display to show on, as `pick` chooses among `list`: `current` is the one up, 0 while none is.
+uint32_t find(uint32_t current, bool own, const char* wanted);
 /// The display's EDID reduced to `sizes`, where the platform gives it.
 bool readEdid(uint32_t display, const edid::Size* sizes, size_t n, edid::Monitor& out);
 /// Show on `display` in `want`, or its own mode where it has no such size, which `running` reports; false where the platform refuses the screen.
@@ -47,7 +54,7 @@ bool presentScaled(const uint8_t* rgb, uint16_t w, uint16_t h, uint16_t x0, uint
 void down();
 /// Handle the platform's own events for the output, once each loop.
 void pump();
-/// Whether Esc was pressed on the output while it covered the host's own display, once per press.
+/// Whether Esc was pressed on a display the output covers, once per press.
 bool takeDismiss();
 
 }  // namespace mm::platform::screen

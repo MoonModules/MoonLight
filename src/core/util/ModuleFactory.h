@@ -17,7 +17,7 @@ using CreateModuleFn = MoonModule*(*)();
 ///
 /// ## What a registration captures
 ///
-/// A single probe instance yields the type's size, its role, its tags and its dimensionality, so registering is one line at boot; it lives on the heap for the moment it is read, since the boot task's stack is not sized for a module.
+/// A single probe instance yields the type's size, its role, its tags, its dimensionality and whether the user may add one, so registering is one line at boot; it lives on the heap for the moment it is read, since the boot task's stack is not sized for a module.
 ///
 /// The documentation path rides along as a flash literal with no per-instance cost, and the interface builds a help link from it.
 ///
@@ -57,7 +57,8 @@ public:
                             probe->acceptsChildRoles() ? probe->acceptsChildRoles() : "",
                             probe->role(),
                             dim,
-                            0};
+                            0,
+                            probe->userEditable()};
         delete probe;
         return true;
     }
@@ -71,7 +72,7 @@ public:
             if (std::strcmp(types_[i].name, typeName) == 0) return true;
         if (!grow()) return false;
         // A hand-built entry cannot probe an instance, so it accepts no children; no such type is a container today.
-        types_[count_++] = {typeName, fn, classSize, docPath ? docPath : "", tags ? tags : "", "", role, 0, 0};
+        types_[count_++] = {typeName, fn, classSize, docPath ? docPath : "", tags ? tags : "", "", role, 0, 0, true};
         return true;
     }
 
@@ -131,6 +132,12 @@ public:
     }
 
     static uint8_t typeCount() { return count_; }   ///< how many types are registered
+    /// The index a type is registered at, or -1 when no such type is registered.
+    static int indexOf(const char* typeName) {
+        for (uint8_t i = 0; typeName && i < count_; i++)
+            if (std::strcmp(types_[i].name, typeName) == 0) return i;
+        return -1;
+    }
     /// The heap the table of types holds, which no module owns.
     static HeapBytes tableBytes() { return heapOf(types_, sizeof(TypeEntry) * capacity_); }
     /// Give back the room the table grew past its entries, once every type is registered: growing doubles, so a table of 159 types holds room for 255.
@@ -155,6 +162,8 @@ public:
     static uint8_t typeDim(uint8_t i) { return (types_ && i < count_) ? types_[i].dim : 0; }
     /// Which child roles this type accepts, empty for none, which is how the interface knows what may be added under it.
     static const char* typeAcceptsChildRoles(uint8_t i) { return (types_ && i < count_) ? types_[i].acceptsChildRoles : ""; }
+    /// Whether the user may add a module of this type; false for one the firmware wires once.
+    static bool typeUserEditable(uint8_t i) { return types_ && i < count_ && types_[i].userEditable; }
     /// The reader's mode a type's cards need, as a control's `minMode` (Control.h): user for every type until a build says otherwise.
     static uint8_t typeMinMode(uint8_t i) { return (types_ && i < count_) ? types_[i].minMode : 0; }
     /// Raise a type's cards to `mode`, for what a build carries as a preview of hardware it lacks; false for a type it has not registered.
@@ -187,9 +196,10 @@ private:
         const char* docPath;
         const char* tags;
         const char* acceptsChildRoles;  // comma-separated roles this type accepts as children; "" = none
-        ModuleRole role;                // the three single bytes together, so they share one word
+        ModuleRole role;                // the four single bytes together, so they share one word
         uint8_t dim;                    // 0 = N/A; 1/2/3 for types whose probe.dimensions() returns a Dim
         uint8_t minMode;                // the reader's mode its cards need, a control's kModeUser to kModeDeveloper
+        bool userEditable;              // false for a type the firmware wires once, which no document or picker adds
     };
 
     static inline TypeEntry* types_ = nullptr;

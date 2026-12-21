@@ -259,6 +259,20 @@ TEST_CASE("the access point re-opens when the first known network's password cha
     CHECK(mm::platform::wifiApConnected());
 }
 
+// A network sent over Improv goes first at once, changing the password; one radio, so re-opening mid-join would break the join it started.
+TEST_CASE("the access point takes a new password once the join under way ends") {
+    ApNetwork n;
+    n.net.setup();
+    CHECK(std::string(mm::platform::testLastApConfig().password).empty());   // a first setup: open
+    n.net.setWifiCredentials("home", "longenough");   // as Improv sends it
+    n.at(1000);
+    CHECK(std::strcmp(mm::platform::testLastStaSsid(), "home") == 0);
+    CHECK(std::string(mm::platform::testLastApConfig().password).empty());   // joining: the access point stays as it is
+    n.at(1000 + mm::kStaGraceMs + 1000);   // the join failed: the fallback re-keys it
+    CHECK(std::string(mm::platform::testLastApConfig().password) == "longenough");
+    CHECK(mm::platform::wifiApConnected());
+}
+
 // The access point needs no password of its own: it carries the first known network's, which the owner knows and a stranger does not.
 TEST_CASE("the access point is open on a first setup and carries the first known network's password after") {
     ApNetwork n;

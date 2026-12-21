@@ -182,6 +182,7 @@ export const ROLE_EMOJI = {
     layer:      "🥞",
     effects:    "🥞",   // the container a preset captures, the same pancake as the Layers it holds
     service:    "🛰️",
+    playlist:   "🎞️",   // the container a playlist preset captures: presets on a timeline
     generic:    "⚙️",
 };
 export const DIM_EMOJI = {
@@ -217,6 +218,7 @@ export const EMOJI_LABEL = {
     "\u{1F6A5}": "layout",
     "\u{1F95E}": "layer",
     "\u{1F6F0}\uFE0F": "service",
+    "\u{1F39E}\uFE0F": "playlist",
     "⚙️": "generic",
     [SCRIPTED_EMOJI]: "runs a MoonLive script",
     [COMPILED_EMOJI]: "compiled into the firmware",

@@ -16,7 +16,7 @@ using namespace mm;
 
 namespace {
 
-// Stands in for the control surface: a switch, an encoder and a pad grid, the three shapes a row can name. Only the parts a row touches: rows that publish a `slot`, and a row action that fires one.
+// Stands in for the control surface: a switch, an encoder and a pad grid, the three shapes a row can name. Only the parts a row touches: rows that publish a `slot`, the row on each pad, and a row action that fires one.
 struct FakeSurface : public MoonModule, public ListSource {
     bool switch1 = true;
     uint8_t encoder1 = 100;
@@ -38,6 +38,12 @@ struct FakeSurface : public MoonModule, public ListSource {
         sink.appendf("{\"id\":%u,\"slot\":%u,\"name\":\"p%u\"}",
                      static_cast<unsigned>(row + 1), static_cast<unsigned>(kSlots[row]),
                      static_cast<unsigned>(row));
+    }
+    bool listRowAtPad(uint8_t slot, uint32_t& outId) const override {
+        static const uint8_t kSlots[] = {0, 2, 5};
+        for (uint32_t row = 0; row < 3; row++)
+            if (kSlots[row] == slot) { outId = row + 1; return true; }
+        return false;
     }
     bool applyListRow(uint32_t id) override {
         static const uint8_t kSlots[] = {0, 2, 5};
@@ -337,7 +343,7 @@ TEST_CASE("editing the type or the number re-composes the target, so they cannot
 TEST_CASE("a set row a restore left unassigned keeps the restore's warning on the status, since its retries have nothing to say") {
     Rig rig;
     const char* saved = "{\"rows\":[{\"pin\":4,\"target\":\"Drivers.on\",\"kind\":\"set\",\"value\":1}]}";
-    REQUIRE(rig.buttons->restoreList(saved, "rows"));
+    REQUIRE(rig.buttons->loadList(saved, "rows"));
     REQUIRE(rig.buttons->status() != nullptr);
     CHECK(std::strstr(rig.buttons->status(), "unassigned") != nullptr);
     rig.hold(false, 100);                       // the first write, which an unassigned row answers with nothing
@@ -350,7 +356,7 @@ TEST_CASE("a saved row naming a control off the surface is left unassigned, and 
     Rig rig;
     const char* saved = "{\"rows\":[{\"pin\":4,\"target\":\"Drivers.on\",\"kind\":\"toggle\"},"
                         "{\"pin\":5,\"target\":\"Control.switch1\",\"kind\":\"toggle\"}]}";
-    REQUIRE(rig.buttons->restoreList(saved, "rows"));
+    REQUIRE(rig.buttons->loadList(saved, "rows"));
     REQUIRE(rig.buttons->listRowCount() == 2);
     char buf[256];
     JsonSink sink(buf, sizeof(buf));
