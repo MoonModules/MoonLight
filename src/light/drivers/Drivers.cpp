@@ -28,7 +28,7 @@ void Drivers::release() {
     MoonLivePalette::clearActiveInstance(&paletteScriptModule_);
     paletteScriptModule_.release();
     MoonModule::release();
-    // AFTER the children release: with ringSnapshot off a parallel driver's refill interrupt reads this buffer until its own release drains the wire.
+    // AFTER the children release: with ringSnapshot off a parallel driver's refill interrupt reads this buffer until its own release drains the wire, and the quiesce before every mutation drained it already.
     allocateOutput({}, false);   // a switched-off Drivers holds no output; the next prepare sizes it again
 }
 
@@ -373,8 +373,7 @@ void Drivers::prepare() {
     const bool sameConfig = splitWanted == splitWanted_ && shape == preparedShape_;   // a retry of the configuration the last prepare saw
     splitWanted_ = splitWanted;
 
-    // A wedged worker may still be READING the buffer, so tear the task down before freeing.
-    if (!quiesceEncode()) stopEncodeTask();
+    // The prepare walk quiesced before it began, so every reader is parked before allocateOutput frees the buffer.
     allocateOutput(shape, (needOutput && shape.lights > 0) || splitWanted);
     // Read before a failed worker gives an identity layer's buffer back, which a retry claims again; a configuration whose buffer fit keeps fitting through one refusal, so a passing shortage leaves the retry running.
     splitBufferFits_ = outputBuffer_.data() != nullptr || (sameConfig && splitBufferFits_);

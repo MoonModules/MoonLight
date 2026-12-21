@@ -87,18 +87,23 @@ TEST_CASE("Layer live pass: its time is booked to the live modifier that ran it"
     mm::platform::setTestNowMs(0);
 }
 
-// The module's memory readout is what the layer holds, so the live-pass snapshot counts beside the buffer and the mapping, and a switched-off layer returns it.
-TEST_CASE("Layer live pass: the memory readout counts the live snapshot and release frees it") {
+// The module's memory readout is what the layer holds: the live-pass snapshot counts beside the buffer and the mapping, goes with the last live modifier, and a switched-off layer returns the rest.
+TEST_CASE("Layer live pass: the memory readout counts the live snapshot, drops it with the last live modifier, and release frees the rest") {
     mm::golden::LayerFixture still(16, 16);
     still.add(still.own<GradientEffect>());
     still.tickAt(1000);
 
     mm::golden::LayerFixture moving(16, 16);
     moving.add(moving.own<GradientEffect>());
-    moving.add(moving.own<SlowLive>());
+    SlowLive& live = moving.own<SlowLive>();
+    moving.add(live);
     moving.tickAt(1000);
-
     CHECK(moving.layer.dynamicBytes() == still.layer.dynamicBytes() + moving.layer.buffer().bytes());   // one more frame, the snapshot
+
+    live.setEnabled(false);
+    moving.layer.applyState();                                           // the prepare that frees the snapshot
+    CHECK(moving.layer.dynamicBytes() == still.layer.dynamicBytes());
+
     moving.layer.release();
     CHECK(moving.layer.dynamicBytes() == 0);
     mm::platform::setTestNowMs(0);

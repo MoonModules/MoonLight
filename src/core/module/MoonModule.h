@@ -163,12 +163,12 @@ public:
     /// Install the hook that schedules the debounced save, which markDirty() calls.
     static void setDirtyHook(DirtyFn fn) { hooks_.dirty = fn; }
 
-    /// The save hook's type, the same decoupling from persistence: write one top-level module's file now when a change of it waits for its save.
-    using SaveFn = void (*)(MoonModule& root);
-    /// Install the hook that saves a top-level module's waiting change at once.
+    /// The save hook's type, the same decoupling from persistence: write every file whose change waits for its save, unless a save is younger than the debounce window.
+    using SaveFn = void (*)();
+    /// Install the hook that saves the waiting changes at once.
     static void setSaveHook(SaveFn fn) { hooks_.save = fn; }
-    /// Save `root`'s waiting change now, as a live write does before it replaces the configured values; a root with no change waiting costs a walk of its dirty flags.
-    static void saveWaiting(MoonModule& root) { if (hooks_.save) hooks_.save(root); }
+    /// Save the waiting changes now, as a live document does once before it replaces the configured values; when no change waits it costs a walk of the dirty flags.
+    static void saveWaiting() { if (hooks_.save) hooks_.save(); }
 
     /// Stop the render worker directly, for a mutation that frees memory outside the child array.
     static void notifyQuiesceRender() { if (hooks_.quiesceRender) hooks_.quiesceRender(); }

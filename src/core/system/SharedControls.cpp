@@ -2,6 +2,7 @@
 #include "core/system/SharedControls.h"
 
 #include "core/module/Scheduler.h"
+#include "core/module/StateDocument.h"   // isReservedKey: a look's root carries the document's own keys too
 #include "core/services/OscPacket.h"
 #include "core/system/ControlModule.h"   // splitTarget: a parameter named as a slot names it; readPreset: the document a look pushes
 #include "core/util/JsonUtil.h"   // effectsOnly: a received look's root members
@@ -80,7 +81,7 @@ bool effectsOnly(const char* text) {
     const json::JsonNode* root = doc.rootNode();
     if (!root || root->type != json::JsonType::Object) return false;
     for (const json::JsonNode* n = doc.node(root->firstChild); n; n = doc.node(n->next))
-        if (!lookMember(doc, *n)) return false;
+        if (!(n->key && isReservedKey(n->key)) && !lookMember(doc, *n)) return false;   // a reserved root key is the document's own, ignored as applying a document ignores it
     return true;
 }
 

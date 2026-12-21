@@ -414,11 +414,11 @@ TEST_CASE("a look reaching past the effects is refused whole, said so, so member
     CHECK(m.lamp->speed == 1);   // the whole look stays out, the effect's part included
 }
 
-// A member on an older build sends a look with the pad its file names; every root key names a module, so the look is refused, said so.
-TEST_CASE("a look carrying an older build's pad at its root is refused whole, said so") {
+// A member on an older build sends a look with the pad its file names; a root key starting with $ is the document's own and ignored, so the look applies as it does on the device that holds it.
+TEST_CASE("a look carrying a root $slot applies and leaves no note") {
     Member m;
-    CHECK(noteForLook(m, "padded", R"({"$slot":3,"Lamp":{"speed":33}})") == "look padded sets more than effects");
-    CHECK(m.lamp->speed == 1);
+    CHECK(noteForLook(m, "padded", R"({"$slot":3,"Lamp":{"speed":33}})").empty());
+    CHECK(m.lamp->speed == 33);
 }
 
 // The Reviewer's case: a large look on a board without room for it, its next chunk writing through a null document.

@@ -33,7 +33,10 @@ struct StateDocumentResult {
     uint16_t skipped = 0;      ///< members this build cannot place, each logged: any a stored file names, and a compiled-out type in any document
 };
 
-/// Apply a state document to the tree; a request is checked whole before anything changes, a stored file member by member. Every root key names a top-level module.
+/// Whether a document key is the document's own at any level: a `$` key or `type`, which a module reads itself rather than as a control, child or top-level module.
+bool isReservedKey(const char* key);
+
+/// Apply a state document to the tree; a request is checked whole before anything changes, a stored file member by member. Every root key names a top-level module but a reserved one.
 StateDocumentResult applyStateDocument(Scheduler& scheduler, const char* text, StateSource source = StateSource::Request);
 
 /// Write what applying a document did as the API answers it: `ok` and `changes`, or the `error` and where it is, and how many controls wait for the rebuild.

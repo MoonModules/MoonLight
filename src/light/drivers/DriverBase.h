@@ -48,6 +48,8 @@ public:
     bool heldInSafeMode() const override { return MoonModule::failedBoots() >= kHeldAfter; }
     /// Point the driver at the buffer it reads its slice from.
     virtual void setSourceBuffer(Buffer* buf) = 0;
+    /// Return once no reader remains of the source buffer outside tick(), such as a transfer's refill interrupt; core quiesces before a buffer frees or moves. Default: a driver reading only inside tick() returns at once.
+    virtual void drainSource() {}
 
     /// The hardware block this driver claims, so two drivers cannot corrupt one peripheral; virtual rather than RTTI, which ESP32 builds compile without.
     virtual LedHwBlock hwBlock() const { return LedHwBlock::None; }

@@ -560,3 +560,18 @@ Kind: Feature · [Card](https://github.com/users/MoonModules/projects/5?pane=iss
 Raspberry Pi 5 and 4, NanoPi, and a generic macOS, Windows, Linux, Android and Docker, each with its platform's firmware, its install page and the `state` its hardware fixes (a Pi 5 with a HUB75 bonnet bringing the PIO driver's pins). The Device models page then groups by platform, the installer shows what it can flash, and a host's `deviceModel` is a catalog name, MoonWalk's `walkChoices` reading the platform from the entry instead of parsing a `macos-arm64` string.
 
 From the backlog of the finished plan "One firmware per chip and PSRAM mode" (2026-11-21), returned to the Project on 2026-12-14.
+
+### Bench rows left open at v8.0.0: Ethernet-only ESP32, P4-PC HDMI, S31, Pi 5, ColorLight in a container, Android
+
+Kind: Investigation · [Card](https://github.com/users/MoonModules/projects/5?pane=issue&itemId=350003392)
+
+The v8.0.0 release shipped with these bench rows untested, the bench lacking their hardware (product owner's decision, 2026-12-15); their code paths were covered by closed rows on related hardware. The next release's test plan starts from them.
+
+- ESP32 classic on `esp32-ethonly`, Ethernet only: the MoonBase test board (Olimex ESP32-Gateway).
+- ESP32-P4 HDMI: an Olimex ESP32-P4-PC, the picture through the LT8912B bridge; the WiFi build boots on Ethernet with no C6 answering; an LED driver on GPIO 14 to 19, which esp_hosted sets up as SDIO at boot, lights its strand (see the held-back `esp_hosted_deinit()` in platform_esp32.cpp).
+- ESP32-S31: the Function-CoreBoard, web installer, octal PSRAM boot.
+- Raspberry Pi 5: the arm64 `.deb` with HDMI output and HUB75 on RP1 PIO (a HUB75 adapter is needed).
+- Container: a ColorLight PanelCard driven from inside the published image (NanoPi R28S).
+- Android: the APK and its self-update to the next `latest`.
+
+HUB75 on a P4's LCD_CAM has its own card. Done when each row is tested on its hardware, or carried into a release test plan.

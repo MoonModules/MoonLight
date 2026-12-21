@@ -59,6 +59,9 @@ public:
     /// Milliseconds since setup, which is the clock every effect animates against.
     uint32_t elapsed() const;
 
+    /// Ask every module to quiesce, which a rebuild walk and a teardown do first, so each buffer they free or move has no reader left; a module with no work in flight returns at once.
+    void quiesceTree();
+
     /// Rebuild derived state across the whole tree, immediately, on the calling thread: @xref{rebuilding-derived-state}.
     void prepareTree();
 

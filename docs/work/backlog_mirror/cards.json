@@ -1680,6 +1680,16 @@
   "number": null
  },
  {
+  "title": "Bench rows left open at v8.0.0: Ethernet-only ESP32, P4-PC HDMI, S31, Pi 5, ColorLight in a container, Android",
+  "area": "Platform",
+  "module": "",
+  "kind": "Investigation",
+  "status": "Backlog",
+  "process": "",
+  "card": "https://github.com/users/MoonModules/projects/5?pane=issue&itemId=350003392",
+  "number": null
+ },
+ {
   "title": "Bench-verified classic parallel setups, not yet in the catalog",
   "area": "Platform",
   "module": "",

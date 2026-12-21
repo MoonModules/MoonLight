@@ -61,10 +61,16 @@ def test_a_model_traced_from_the_working_tree_reads_as_built():
 
 
 def test_a_model_traced_from_another_tree_builds_again_by_the_cards_own_call(monkeypatch):
-    after = {"items": [{"id": "module:PlaylistModule"}], "links": []}
+    after = {"items": [{"id": "module:PlaylistModule"}], "links": [], "tree": "t2"}
     _, build = built_model(monkeypatch, "t1", after)
     assert moondeck.current_graph("t2") == (after, None)
     assert len(build.calls) == 1 and build.calls[0][:2] == ["uv", "run"] and build.calls[0][2].endswith("moonmodel/moonmodel.py")   # a process of its own, the tracer as it is on disk
+
+
+def test_a_trace_stamped_with_another_tree_than_the_request_is_returned_with_a_note(monkeypatch):
+    after = {"items": [], "links": [], "tree": "t3"}   # a file was saved while the model was traced
+    built_model(monkeypatch, "t1", after)
+    assert moondeck.current_graph("t2") == (after, "the tree changed while the model was traced")
 
 
 def test_a_model_traced_from_the_same_tree_builds_nothing(monkeypatch):

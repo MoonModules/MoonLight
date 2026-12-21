@@ -165,12 +165,12 @@ void FilesystemModule::flushPending() {
     if (instance_) instance_->flush();
 }
 
-void FilesystemModule::saveWaiting(MoonModule& root) {
-    if (!instance_ || !instance_->mounted_ || &root == instance_) return;
+void FilesystemModule::saveWaiting() {
+    if (!instance_ || !instance_->mounted_) return;
     // A save younger than the debounce window bounds the flash writes of a script pushing live documents; the live value lands in the pending save.
     if (instance_->everSaved_ && platform::millis() - instance_->lastSaveMs_ < DEBOUNCE_MS) return;
-    // The other roots keep their debounce, so dirtyPending_ stays as it is, and the next flush clears it once every root is clean.
-    instance_->saveIfDirty(&root);
+    // After the save every file is clean, so the one stamp holds for every root the document names.
+    instance_->flush();
 }
 
 bool FilesystemModule::saveIfDirty(MoonModule* m) {

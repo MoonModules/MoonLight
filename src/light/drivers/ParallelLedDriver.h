@@ -315,6 +315,9 @@ public:
         if (frameBytes_ != before) reinit();   // rebuild only on a real frame-size change (see above)
     }
 
+    /// Wait out the transfer in flight, whose ring refill reads the source until the wire is done.
+    void drainSource() override { drainInFlight(); }
+
     /// Point the driver at the source frame buffer and re-parse the lane config.
     void setSourceBuffer(Buffer* buf) override { sourceBuffer_ = buf; parseConfig(); }
 

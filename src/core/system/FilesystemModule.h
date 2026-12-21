@@ -75,8 +75,8 @@ public:
     /// Force the pending saves through from a static context, as the reboot handler does.
     static void flushPending();
 
-    /// Write `root`'s file now when a change of it waits for its save; the save hook core calls before a live document applies.
-    static void saveWaiting(MoonModule& root);
+    /// Write every file whose change waits for its save, unless a save is younger than the debounce window; the save hook core calls once before a live document applies.
+    static void saveWaiting();
 
     /// Delete `path` and everything under it, `depth` bounding the walk.
     static bool removeTree(const char* path, uint8_t depth = 0);

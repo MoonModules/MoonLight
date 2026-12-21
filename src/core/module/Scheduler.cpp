@@ -130,6 +130,7 @@ void Scheduler::notePeakFrame(uint32_t tickEnd) MM_NONBLOCKING {
 }
 
 void Scheduler::release() {
+    quiesceTree();   // a layer may free its buffer before the driver that reads it releases
     // Two passes: release every module first so a release can still observe its siblings, then delete the trees.
     for (uint8_t i = moduleCount_; i > 0; i--) {
         modules_[i - 1]->release();
@@ -215,7 +216,13 @@ void forEachInTree(MoonModule* m, F&& f) {
 }
 }  // namespace
 
+void Scheduler::quiesceTree() {
+    for (uint8_t i = 0; i < moduleCount_; i++)
+        if (modules_[i]) forEachInTree(modules_[i], [](MoonModule& m) { m.quiesce(); });
+}
+
 void Scheduler::prepareTree() {
+    quiesceTree();   // before the first applyState, so every buffer the walk frees or moves has no reader left
     // This walk is the one a pending request asked for, and it covers every subtree and module asked for before it; a request made during it still stands.
     prepareRequested_.store(false, std::memory_order_relaxed);
     for (auto& slot : preparePending_) slot.store(nullptr, std::memory_order_relaxed);
@@ -250,6 +257,7 @@ void Scheduler::prepareSubtrees(MoonModule* const* scopes, uint8_t count) {
     for (uint8_t s = 0; s < count; s++) {
         if (!inTree(scopes[s])) { prepareTree(); return; }   // gone since the request: the tree it changed is rebuilt whole
     }
+    quiesceTree();   // as prepareTree does, before the first applyState
     for (uint8_t s = 0; s < count; s++) scopes[s]->applyState();
     applyDeferredControls(*this);
     for (uint8_t i = 0; i < moduleCount_; i++)

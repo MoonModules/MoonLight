@@ -6843,7 +6843,7 @@ let galleryStatus = "";    // the last outcome, kept across the re-render an ins
 /// A preset that applies without asking: a look (Effects), a palette (Drivers setting its palette and nothing else), or a look with its palette, since pins and geometry belong to one rig.
 function galleryAppliesUnasked(doc) {
     if (!doc || typeof doc !== "object" || Array.isArray(doc)) return false;
-    const keys = Object.keys(doc).filter(k => k !== "$slot");   // the pad an entry from an older build names, dropped at install
+    const keys = Object.keys(doc).filter(k => !k.startsWith("$") && k !== "type");   // the document's own root keys, such as the pad an entry from an older build names: the device ignores them
     if (!keys.length || !keys.every(k => k === "Effects" || k === "Drivers")) return false;
     if (!keys.includes("Drivers")) return true;
     const set = Object.keys(doc.Drivers || {});
@@ -6912,9 +6912,9 @@ async function galleryFetchScripts(doc, index) {
     }
 }
 
-/// The first pad no preset holds in a pads control, -1 when the grid is full; a preset on no pad has no slot.
-function galleryFreePad(presets) {
-    const held = new Set((presets?.value || []).filter(r => Number.isInteger(r.slot)).map(r => r.slot));
+/// The first pad no other preset holds in a pads control, -1 when the grid is full; `exceptId` is the row being placed, whose own pad stays open to it, and a preset on no pad has no slot.
+function galleryFreePad(presets, exceptId) {
+    const held = new Set((presets?.value || []).filter(r => r.id !== exceptId && Number.isInteger(r.slot)).map(r => r.slot));
     for (let s = 0; s < (presets?.gridCols || 8) * (presets?.gridRows || 8); s++) if (!held.has(s)) return s;
     return -1;
 }
@@ -6963,7 +6963,8 @@ async function galleryPlace(name, text) {
     const row = (presets?.value || []).find(r => r.name === name);
     // The file is written: a read that failed or came before the device listed it leaves the preset below the grid for a drag.
     if (!row) return `installed ${name} below the grid; drag it to a pad`;
-    const pad = galleryFreePad(presets);
+    const pad = galleryFreePad(presets, row.id);
+    if (row.slot === pad) return null;   // the device's own pad choice is the one wanted
     if (!await listMoveRow(control, "presets", row.id, pad)) throw new Error(`${name} did not move to pad ${pad + 1}`);
     return null;
 }

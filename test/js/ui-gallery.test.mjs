@@ -29,6 +29,8 @@ const g = new Function(`
 test("a look, a palette or a look with its palette applies unasked, and pins or geometry ask first", () => {
     assert.ok(g.galleryAppliesUnasked({ Effects: { Layer: {} } }));
     assert.ok(g.galleryAppliesUnasked({ $slot: 3, Effects: {} }));
+    assert.ok(g.galleryAppliesUnasked({ $name: "x", $slot: 3, Effects: {} }));   // any $ root key is the document's own
+    assert.ok(!g.galleryAppliesUnasked({ $slot: 3, Layouts: {} }));
     assert.ok(g.galleryAppliesUnasked({ Drivers: { palette: "Ocean" } }));
     assert.ok(!g.galleryAppliesUnasked({ Drivers: { palette: "Ocean", brightness: 40 } }));
     assert.ok(!g.galleryAppliesUnasked({ Layouts: { Grid: {} } }));
@@ -219,7 +221,7 @@ test("a shipped script's repo path is its catalog folder, and a script the catal
 });
 
 // A gallery install, the device stood in: the files it writes, the presets it lists as `rows` (a written preset joins them on no pad when `lists`; a read that fails when `readFails`) and the moves it takes.
-const installer = (rows, { moveOk = true, lists = false, readFails = false } = {}) => {
+const installer = (rows, { moveOk = true, lists = false, readFails = false, adopt = false } = {}) => {
     const wrote = [], moved = [];
     const tick = () => new Promise(r => setTimeout(r, 0));
     const install = new Function("deviceScriptNames", "galleryFetchScripts", "writeDeviceFile", "moduleControl", "presetModuleName", "listMoveRow", `
@@ -230,7 +232,11 @@ const installer = (rows, { moveOk = true, lists = false, readFails = false } = {
         let galleryPlacing = Promise.resolve();
         return ${fnSource("galleryInstall")}`)(
         async () => new Set(), async () => {},
-        async (dir, name, text) => { wrote.push([name, text]); if (lists) rows.push({ id: 100 + rows.length, name: name.replace(/\.json$/, "") }); },
+        async (dir, name, text) => {
+            wrote.push([name, text]);
+            const pad = adopt ? JSON.parse(text).$slot : undefined;   // the device puts the row on the pad its file names, when it has one
+            if (lists) rows.push({ id: 100 + rows.length, name: name.replace(/\.json$/, ""), ...(Number.isInteger(pad) ? { slot: pad } : {}) });
+        },
         async () => { await tick(); return readFails ? null : { value: rows.map(r => ({ ...r })), gridCols: 8, gridRows: 8 }; }, () => "Control",
         async (control, list, id, pad) => { moved.push([control, list, id, pad]); await tick(); if (moveOk) rows.find(r => r.id === id).slot = pad; return moveOk; });
     return { install, wrote, moved };
@@ -281,6 +287,16 @@ test("an install writes an entry's text as it is and moves the preset to the fir
     assert.deepEqual(wrote, [["Ocean.json", '{"$slot":3,"Effects":{}}']]);
     assert.deepEqual(moved.map(m => m[3]), [1]);
     assert.ok(tryNowHandler().includes('body: text }'));
+});
+
+test("an install onto a device that adopts the file's legacy pad finds that pad open to it, even with every other pad held", async () => {
+    const full = Array.from({ length: 63 }, (_, i) => ({ id: i + 1, name: `p${i}`, slot: i }));
+    const a = installer(full, { lists: true, adopt: true });
+    assert.equal(await a.install({ kind: "Preset", name: "A", file: "presets/0001-A.json" }, [], '{"$slot":63,"Effects":{}}'), "installed A");
+    assert.deepEqual(a.moved, []);   // already on the one free pad
+    const b = installer([], { lists: true, adopt: true });
+    assert.equal(await b.install({ kind: "Preset", name: "B", file: "presets/0001-B.json" }, [], '{"$slot":0,"Effects":{}}'), "installed B");
+    assert.deepEqual(b.moved, []);   // pad 0 is free on an empty device, so no move
 });
 
 test("a second install of a name made before the state push is refused by the device's own list before any write", async () => {

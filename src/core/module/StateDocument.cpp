@@ -14,6 +14,9 @@
 
 namespace mm {
 
+// Keys a module object reads itself rather than as a control or a child.
+bool isReservedKey(const char* key) { return key[0] == '$' || std::strcmp(key, "type") == 0; }
+
 namespace {
 
 using json::JsonDoc;
@@ -99,8 +102,6 @@ bool storeClamped(MoonModule& m, const ControlDescriptor& c, const char* valueJs
 constexpr const char* kNameRule = "a module name has 1 to 15 characters";
 constexpr const char* kWiredOnce = "the firmware wires this module once";
 
-// Keys a module object reads itself rather than as a control or a child.
-bool reserved(const char* key) { return key[0] == '$' || std::strcmp(key, "type") == 0; }
 
 MoonModule* childNamed(MoonModule* parent, const char* name) {
     for (uint8_t i = 0; i < parent->childCount(); i++) {
@@ -194,7 +195,7 @@ struct Applier {
     bool validate(MoonModule* m, const JsonNode* obj) {
         if (!validateRename(m, obj)) return false;
         for (const JsonNode* member = first(obj); member; member = next(member)) {
-            if (reserved(member->key)) continue;
+            if (isReservedKey(member->key)) continue;
             if (member->type == JsonType::Object && !validateMember(m, member)) return false;
             if (member->type == JsonType::Null && !validateRemoval(m, member)) return false;
         }
@@ -242,7 +243,7 @@ struct Applier {
     static const char* nameRefusal(const char* name) {
         if (!nameFits(name)) return kNameRule;
         if (std::strpbrk(name, "./")) return "a module name holds no dot or slash, which bindings and live updates read as separators";
-        return reserved(name) ? "a module name is no reserved key: no leading $, and not type" : nullptr;
+        return isReservedKey(name) ? "a module name is no reserved key: no leading $, and not type" : nullptr;
     }
 
     // Names are unique across the tree, so a new one is free only if the document names it once and the prune pass frees any module holding it.
@@ -441,7 +442,7 @@ struct Applier {
         m->rebuildControls();
         storeValues(m, obj, true, changed);
         for (const JsonNode* member = first(obj); member; member = next(member))
-            if (!reserved(member->key) && isChildMember(member) && !applyMember(m, member)) return false;
+            if (!isReservedKey(member->key) && isChildMember(member) && !applyMember(m, member)) return false;
         if (replacesChildren(obj)) reorder(m, obj);
         return renameChildren(m, obj);
     }
@@ -450,7 +451,7 @@ struct Applier {
     void storeValues(MoonModule* m, const JsonNode* obj, bool final, uint64_t& changed) {
         uint8_t index = 0;
         for (const JsonNode* member = first(obj); member; member = next(member)) {
-            if (reserved(member->key) || isChildMember(member)) continue;
+            if (isReservedKey(member->key) || isChildMember(member)) continue;
             const uint64_t bit = index < 64 ? uint64_t{1} << index : 0;
             index++;
             bool was = (changed & bit) != 0;
@@ -547,7 +548,7 @@ struct Applier {
     bool apply(MoonModule* m, const JsonNode* obj) {
         if (stored()) return applyStored(m, obj);
         for (const JsonNode* member = first(obj); member; member = next(member))
-            if (!reserved(member->key) && !applyMember(m, member)) return false;
+            if (!isReservedKey(member->key) && !applyMember(m, member)) return false;
         if (replacesChildren(obj)) reorder(m, obj);
         return renameChildren(m, obj);
     }
@@ -555,7 +556,7 @@ struct Applier {
     // `$name` renames a child once the order is set, so the order still finds it under the key the document gives it.
     bool renameChildren(MoonModule* m, const JsonNode* obj) {
         for (const JsonNode* member = first(obj); member; member = next(member)) {
-            if (reserved(member->key) || member->type != JsonType::Object) continue;
+            if (isReservedKey(member->key) || member->type != JsonType::Object) continue;
             MoonModule* child = childNamed(m, member->key);
             if (leftOut(child, typeOf(doc, member))) continue;   // a skipped member keeps its name too
             const size_t at = push(member->key);
@@ -635,7 +636,7 @@ struct Applier {
     MoonModule* nextListed(MoonModule* m, const JsonNode*& member) const {
         MoonModule* found = nullptr;
         for (; member && !found; member = next(member))
-            if (!reserved(member->key) && member->type == JsonType::Object) found = childNamed(m, member->key);
+            if (!isReservedKey(member->key) && member->type == JsonType::Object) found = childNamed(m, member->key);
         return found;
     }
 
@@ -643,7 +644,7 @@ struct Applier {
     bool runPass(int pass, const JsonNode* root) {
         if (pass == 0 && stored()) return true;
         for (const JsonNode* member = first(root); member; member = next(member)) {
-            if (reserved(member->key)) continue;   // a reserved key is the document's own, at the root as at every level
+            if (isReservedKey(member->key)) continue;   // a reserved key is the document's own, at the root as at every level
             const size_t at = push(member->key);
             const bool ok = runTop(pass, member);
             if (!ok && !stored()) return false;
@@ -659,12 +660,6 @@ struct Applier {
         if (member->type != JsonType::Object) return fail("a top-level module takes an object");
         if (pass == 0) return !json::member(doc, member, "$name") ? validate(top, member) : fail("a top-level module keeps its name");
         return pass == 1 ? prune(top, member) : apply(top, member);
-    }
-
-    // Save each top-level module the document names whose change waits for its save.
-    void saveWaitingRoots(const JsonNode* root) const {
-        for (const JsonNode* member = first(root); member; member = next(member))
-            if (MoonModule* top = topNamed(member->key)) MoonModule::saveWaiting(*top);
     }
 
     // The top level is the fixed set main.cpp wires, so a document only reaches into it.
@@ -750,8 +745,8 @@ StateDocumentResult applyStateDocument(Scheduler& scheduler, const char* text, S
     if (!root || root->type != JsonType::Object) { r.ok = false; r.error = "a document is a JSON object"; return r; }
 
     Applier a{scheduler, doc, r, source};
-    // A live document leaves what it changes unmarked, so a configured change of a root it touches still waiting for its save goes to flash first, or that save would write the live values.
-    if (source == StateSource::Live) a.saveWaitingRoots(root);
+    // A live document leaves what it changes unmarked, so a configured change still waiting for its save goes to flash first, or that save would write the live values.
+    if (source == StateSource::Live) MoonModule::saveWaiting();
     for (int pass = 0; pass < 3 && a.runPass(pass, root); pass++) {}
     // A failed document leaves nothing waiting for the rebuild: what came before the failure stays applied, but no deferred write lands after it.
     if (!r.ok) dropDeferredSince(deferredBefore, r);

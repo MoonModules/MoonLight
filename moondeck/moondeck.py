@@ -273,7 +273,8 @@ def current_graph(tree: str) -> tuple[dict | None, str | None]:
             return graph, str(e)
         if done.returncode:
             return graph, (done.stderr.strip().splitlines() or [f"exit {done.returncode}"])[-1]
-    return model_graph(), None
+    graph = model_graph()
+    return graph, ("the tree changed while the model was traced" if stale(graph, tree) else None)   # the trace stamps its own tree, which a save during it moves
 
 
 def gate_seconds() -> dict:

@@ -611,3 +611,27 @@ TEST_CASE("two live documents within the debounce window write the root's file o
     CHECK(b.onDisk().find("\"level\":11") != std::string::npos);
     mm::platform::setTestNowMs(0);
 }
+
+// One save-first window serves the whole document: the first root's save must not hide the second root's waiting edit from the save, or its live value reaches flash.
+TEST_CASE("a live document naming two modules saves the waiting edit of each") {
+    KnobBench b("live_two");
+    REQUIRE(b.configureLevel());
+    REQUIRE(b.scheduler.setControl("Other", "level", "{\"value\":9}") == mm::Scheduler::SetControlResult::Ok);
+    const char* doc = R"({"Knob":{"level":200},"Other":{"level":201}})";
+    const size_t n = std::strlen(doc) + 1;
+    char* text = static_cast<char*>(mm::platform::alloc(n));
+    REQUIRE(text);
+    std::memcpy(text, doc, n);
+    REQUIRE(b.scheduler.applyAtFrameBoundary(text, nullptr, 0, mm::StateSource::Live));
+    b.scheduler.applyPendingAtBoundary();
+    CHECK(b.other->level == 201);
+    CHECK(b.fileKeepsConfigured());
+    char path[64];
+    REQUIRE(mm::FilesystemModule::pathFor(b.other, path, sizeof(path)));
+    char* file = mm::FilesystemModule::readWholeFile(path);
+    REQUIRE(file);
+    const std::string other(file);
+    mm::platform::free(file);
+    CHECK(other.find("\"level\":9") != std::string::npos);
+    CHECK(other.find("201") == std::string::npos);
+}

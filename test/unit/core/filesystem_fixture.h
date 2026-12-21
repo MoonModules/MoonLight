@@ -46,6 +46,7 @@ struct KnobBench {
     TempRoot temp;               ///< the data folder the bench writes into
     mm::Scheduler scheduler;     ///< runs the filesystem module and the knob
     Knob* knob = new Knob();     ///< the scheduler owns it once added
+    Knob* other = new Knob();    ///< a second top-level module, `Other`, with a file of its own
     /// A filesystem module and the knob, set up in a data folder named by tag.
     explicit KnobBench(const char* tag) : temp(tag, true) {
         auto* fs = new mm::FilesystemModule();
@@ -54,7 +55,10 @@ struct KnobBench {
         knob->setTypeName("Knob");
         knob->setName("Knob");
         scheduler.addModule(fs);
+        other->setTypeName("KnobTwo");
+        other->setName("Other");
         scheduler.addModule(knob);
+        scheduler.addModule(other);
         scheduler.setup();
     }
     /// Releases the modules, so the filesystem module writes what still waits.

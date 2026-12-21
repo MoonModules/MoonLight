@@ -415,7 +415,7 @@ function changeDetail() {
   return `<h2>The change against ${esc(change.base)} ${scopes} <a href="#" id="change-reload" class="chip">Read again</a></h2>${stale}
     <p>${change.files.length} files change ${change.changed.length} items of the model, and ${change.affected.length} items link to those.
     <span class="muted">The model as built ${esc(change.built || "never: run the MoonModel card")}, again on a read when the working tree has moved on from it.</span></p>
-    ${change.trace_error ? `<p class="bad">Building the model again failed (${esc(change.trace_error)}): these items are the last build's.</p>` : ""}
+    ${change.trace_error ? `<p class="bad">Building the model again failed or was overtaken (${esc(change.trace_error)}): these items are the last build's.</p>` : ""}
     <h2>Gates to run (${need.length})</h2><p>${need.length ? `${time(secs)} as last timed${untimed ? `, ${untimed} not timed yet` : ""}.` : "None: every triggered gate's pass still holds."}</p>${need.length ? table(need) : ""}
     ${held.length ? `<h2>Passes that still hold (${held.length})</h2>${table(held)}` : ""}
     ${idle.length ? `<h2>Not triggered (${idle.length})</h2><p class="muted">${idle.map(g => esc(g.id)).join(", ")}</p>` : ""}

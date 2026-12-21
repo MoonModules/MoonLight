@@ -112,10 +112,11 @@ void Layer::ensureLiveScratch() {
     if (bytes == liveScratchBytes_ && (bytes != 0) == (liveScratch_ != nullptr)) return;
     if (liveScratch_) { platform::free(liveScratch_); liveScratch_ = nullptr; }
     liveScratchBytes_ = 0;
-    if (bytes == 0) return;                       // no live modifier → no scratch held
-    liveScratch_ = static_cast<uint8_t*>(platform::alloc(bytes));
-    if (liveScratch_) liveScratchBytes_ = bytes;  // alloc-fail → applyLivePass no-ops, static frame shows
-    setDynamicBytes(heldBytes());                  // the readout counts the snapshot beside the buffer and the mapping
+    if (bytes != 0) {   // no live modifier → no scratch held
+        liveScratch_ = static_cast<uint8_t*>(platform::alloc(bytes));
+        if (liveScratch_) liveScratchBytes_ = bytes;  // alloc-fail → applyLivePass no-ops, static frame shows
+    }
+    setDynamicBytes(heldBytes());                  // the readout counts the snapshot beside the buffer and the mapping, after every change to it
 }
 
 /// One light of the live pass, inlined into applyLivePass's loop so it stays a step, not a call (coding-standards, "A function split out of a per-light loop").
