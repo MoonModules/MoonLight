@@ -223,6 +223,12 @@ A layout is upstream of that grid, so it names its own controls such as `cols` a
 Registered by the light domain rather than built into the compiler, so the list is one edit in `MoonLiveBuiltins_light.h`.
 The core owns the grammar and a generic call mechanism, and nothing else.
 
+[P25Aspect](../../../moonlive/layouts/P25Aspect.mll) maps three 64×64 HUB75 panels onto a 128×128 canvas.
+Wire them in top, right, left order for this example. Each face starts with `beginPanel(64, 64)`.
+The corners outside the cube use no wire slots. The layout widens the center and shortens tall subjects
+by sampling some coordinates more than once and skipping others. Replace the last line of `project`
+with `addLight(x, y, 0);` for the original proportions.
+
 | call | does |
 |---|---|
 | `setRGB(index, r, g, b)` | write one light |

@@ -12,10 +12,15 @@ using NextPanelFn = void (*)(void* ctx);
 
 /// The addLight sink for one thread, installed by the binding around each run and keyed on the task handle, since `thread_local` dies on an ESP32 task lacking TLS. `gapFn` takes addGap and `panelFn` takes nextPanel().
 struct AddLightSink {
+    /// Emit a light at its logical coordinates.
     AddLightFn fn = nullptr;
+    /// Opaque state shared by the layout callbacks.
     void* ctx = nullptr;
+    /// Reserve a wire slot without lighting it.
     AddLightFn gapFn = nullptr;
+    /// Close the current physical panel.
     NextPanelFn panelFn = nullptr;
+    /// Declare the dimensions of the next physical panel.
     BeginPanelFn beginFn = nullptr;
 };
 

@@ -32,6 +32,7 @@ struct CoordSink {
     PanelCallback panelCb = nullptr;
     void (*beginCb)(void*, uint16_t, uint16_t) = nullptr;
 
+    /// Start a panel, forwarding only the boundary if the sink ignores dimensions.
     void beginPanel(uint16_t cols, uint16_t rows) const {
         if (beginCb) beginCb(ctx, cols, rows);
         else nextPanel();
