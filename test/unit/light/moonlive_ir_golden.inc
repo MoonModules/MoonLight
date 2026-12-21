@@ -32,6 +32,7 @@
     {"effects/waves/octopus.mle", 0x547abd2e1fc5e611ull},
     {"effects/waves/plasma.mle", 0xcf6d241a11a3f985ull},
     {"effects/waves/ripples.mle", 0x9b9f9be80e1e0c61ull},
+    {"layouts/P25Aspect.mll", 0x7f3726c95ba9f015ull},
     {"layouts/backlight.mll", 0x8fb9b3dac83279edull},
     {"layouts/diagonal.mll", 0x8d903da3498de21aull},
     {"layouts/grid.mll", 0x19ba4f6c02fbec77ull},
