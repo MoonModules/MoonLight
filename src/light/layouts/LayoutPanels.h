@@ -8,13 +8,15 @@
 
 namespace mm {
 
-/// One physical panel's light span and inferred grid geometry, recorded during Layouts::prepare().
+/// One physical panel's light span and declared or inferred grid geometry, recorded during Layouts::prepare().
 struct LayoutPanel {
     nrOfLightsType start = 0;   ///< first physical light index of this panel
     nrOfLightsType count = 0;   ///< total slots (lights and gaps) in this panel
-    uint16_t rowLen = 0;        ///< columns: length of the panel's first straight cardinal run, or 0 when non-grid
+    uint16_t rowLen = 0;        ///< physical columns, declared or inferred from the first run
     uint16_t rows = 0;          ///< rows: count / rowLen when rectangular, else 0
-    bool plainRows = false;     ///< every row follows perpendicular unit steps (snake off)
+    bool plainRows = false;     ///< declared row-major or inferred from perpendicular unit steps
+    uint16_t declaredCols = 0;  ///< columns beginPanel() declared, 0 when inferred
+    uint16_t declaredRows = 0;  ///< rows beginPanel() declared, 0 when inferred
 };
 
 /// Single-pass recorder used by Layouts::prepare() to measure both the bounding box and every panel's geometry.
@@ -40,9 +42,18 @@ public:
         if (alongOk_) checkNextSlot(j, x, y, z);
     }
 
-    /// Close the current panel on an explicit `nextPanel()` marker; ignored on an empty run.
+    /// The script promises physical row order. Logical coordinates still determine the wall bounds.
+    void onBeginPanel(uint16_t cols, uint16_t rows) {
+        onNextPanel();
+        hasMarkers_ = true;
+        declared_ = true;
+        colsDeclared_ = cols;
+        rowsDeclared_ = rows;
+    }
+
+    /// Close the current panel on an explicit `nextPanel()` marker; an empty run is ignored unless a declaration opened it, which a driver then names.
     void onNextPanel() {
-        if (curCount_ == 0) return;
+        if (curCount_ == 0 && !declared_) return;
         hasMarkers_ = true;
         closeCurrent();
     }
@@ -116,11 +127,22 @@ private:
 
     /// Finalize the open panel run and append it to `out_`.
     void closeCurrent() {
-        if (curCount_ == 0) return;
+        if (curCount_ == 0 && !declared_) return;
         LayoutPanel p;
-        p.start = curStart_;
+        // An empty declared panel starts where the previous one ended.
+        p.start = curCount_ ? curStart_ : panelCount_ ? out_[panelCount_ - 1].start + out_[panelCount_ - 1].count : 0;
         p.count = static_cast<nrOfLightsType>(curCount_);
-        if (alongOk_) finishGrid(p);
+        if (declared_) {
+            // A mismatched span keeps rows 0, so a driver clocks no partial panel and its message names the declared size.
+            p.declaredCols = colsDeclared_;
+            p.declaredRows = rowsDeclared_;
+            if (uint32_t(colsDeclared_) * rowsDeclared_ == curCount_) {
+                p.rowLen = colsDeclared_;
+                p.rows = rowsDeclared_;
+                p.plainRows = true;
+            }
+            declared_ = false;
+        } else if (alongOk_) finishGrid(p);
         if (complete_) {
             if (out_.ensure(panelCount_ + 1)) out_[panelCount_++] = p;
             else complete_ = false;
@@ -160,6 +182,9 @@ private:
     int32_t ox_ = 0, oy_ = 0, oz_ = 0;
     int32_t ux_ = 0, uy_ = 0;
     int32_t vx_ = 0, vy_ = 0;
+    bool declared_ = false;
+    uint16_t colsDeclared_ = 0;
+    uint16_t rowsDeclared_ = 0;
     uint16_t rowLen_ = 0;
     bool alongOk_ = false;
     bool stepOk_ = false;

@@ -2,6 +2,8 @@
 
 #include <cstdio>
 
+#include "light/moonlive/MoonLiveLightSinks.h"
+
 #include "core/moonlive/MoonLiveBuiltins.h"
 #include "core/moonlive/MoonLiveBuiltins_common.h"   // the neutral half: math, waveforms, noise, print
 #include "core/moonlive/MoonLive.h"
@@ -147,24 +149,6 @@ extern "C" inline uint32_t mm_light_osc(const uintptr_t* args, uint32_t, const u
     }
 }
 
-// Rate-limited because the call sites are per-light: 16,384 prints would stall the render.
-
-/// Where addLight sends each light, one call per light and nothing stored, since staging a 16k fixture needs 48 KB the classic lacks.
-using AddLightFn = void (*)(void* ctx, uint16_t x, uint16_t y, uint16_t z);
-/// Where nextPanel() signals the end of one physical panel.
-using NextPanelFn = void (*)(void* ctx);
-
-/// The addLight sink for one thread, installed by the binding around each run and keyed on the task handle, since `thread_local` dies on an ESP32 task lacking TLS. `gapFn` takes addGap and `panelFn` takes nextPanel().
-struct AddLightSink { AddLightFn fn = nullptr; void* ctx = nullptr; AddLightFn gapFn = nullptr; NextPanelFn panelFn = nullptr; };
-
-/// Where fade(amt) sends its request, forwarded to the layer, which applies one amount per frame, so the longest trail wins.
-using FadeFn = void (*)(void* ctx, uint8_t amt);
-struct FadeSink { FadeFn fn = nullptr; void* ctx = nullptr; };
-
-/// Where setXYZ sends the coordinate a modifier folded.
-using CoordFn = void (*)(void* ctx, uint32_t x, uint32_t y, uint32_t z);
-struct CoordSink { CoordFn fn = nullptr; void* ctx = nullptr; };
-
 /// Where setPalEntry writes, carrying an index rather than a light.
 using PalFn = void (*)(void* ctx, uint8_t index, uint8_t r, uint8_t g, uint8_t b);
 struct PalSink { PalFn fn = nullptr; void* ctx = nullptr; };
@@ -195,7 +179,7 @@ struct FlowSink {
     const uint32_t* frame = nullptr;   ///< the binding's frame counter, for fieldRate
     lengthType w = 0, h = 0, d = 0;    ///< the plane's extent
     uint32_t dtMs = 0;                 ///< milliseconds this frame covered
-    /// The plane currently holding the trail.
+    /// The plane holding the trail.
     uint16_t* live() const { return !front ? nullptr : (*front ? a : b); }
     /// The plane the next advect writes into.
     uint16_t* spare() const { return !front ? nullptr : (*front ? b : a); }
@@ -359,7 +343,7 @@ inline void setFlowSink(const FlowSink& f) MM_NONBLOCKING {
 }
 
 /// Point addLight, addGap, and nextPanel at a consumer for one run, nullptr to detach; detaching releases the slot unless another half is live, so passing tasks do not exhaust it.
-inline void setAddLightSink(AddLightFn fn, void* ctx, AddLightFn gapFn = nullptr, NextPanelFn panelFn = nullptr) {
+inline void setAddLightSink(AddLightFn fn, void* ctx, AddLightFn gapFn = nullptr, NextPanelFn panelFn = nullptr, BeginPanelFn beginFn = nullptr) {
     if (!fn && !ctx) {
         // Clear first, release last, so the slot never looks free while it still holds a sink.
         detail::SinkSlot* s = detail::ownedSlot(false);
@@ -368,7 +352,7 @@ inline void setAddLightSink(AddLightFn fn, void* ctx, AddLightFn gapFn = nullptr
     }
     // Only into an owned slot, since the shared overflow would alias two threads' contexts.
     detail::SinkSlot* s = detail::ownedSlot(true);
-    if (s) s->sink = {fn, ctx, gapFn, panelFn};
+    if (s) s->sink = {fn, ctx, gapFn, panelFn, beginFn};
 }
 
 /// Place one light at the script's coordinates through this thread's layout sink.
@@ -385,6 +369,15 @@ extern "C" inline uint32_t mm_light_addLight(const uintptr_t* args, uint32_t, co
 extern "C" inline uint32_t mm_light_addGap(const uintptr_t* args, uint32_t, const uint8_t*) {
     const AddLightSink s = addLightSink();
     if (s.gapFn && s.ctx) s.gapFn(s.ctx, uint16_t(args[0]), uint16_t(args[1]), uint16_t(args[2]));
+    return 0;
+}
+
+/// Start a row-major physical panel whose logical positions may be projected.
+extern "C" inline uint32_t mm_light_beginPanel(const uintptr_t* args, uint32_t, const uint8_t*) {
+    const AddLightSink s = addLightSink();
+    const uint32_t cols = uint32_t(args[0]), rows = uint32_t(args[1]);
+    if (s.beginFn && s.ctx)
+        s.beginFn(s.ctx, cols <= 65535 ? uint16_t(cols) : 0, rows <= 65535 ? uint16_t(rows) : 0);
     return 0;
 }
 
@@ -970,7 +963,7 @@ inline const BuiltinTable& lightBuiltins() {
     t.add({"warp3", 4, /*returns*/ true, BuiltinKind::Call, &mm_light_warp3, {}});
     // osc is an LFO, and stateless, so oscillators sharing a rate hold their relationship.
     t.add({"osc", 3, /*returns*/ true, BuiltinKind::Call, &mm_light_osc, {}});
-    // addLight places a light, addGap a dark slot, and nextPanel marks a physical panel boundary: a scripted layout's whole vocabulary.
+    // Layout slots, optional physical dimensions and panel boundaries.
     t.add({"addLight", 3, /*returns*/ false, BuiltinKind::Call, &mm_light_addLight, {}});
     t.add({"addGap", 3, /*returns*/ false, BuiltinKind::Call, &mm_light_addGap, {}});
     t.add({"nextPanel", 0, /*returns*/ false, BuiltinKind::Call, &mm_light_nextPanel, {}});
@@ -989,6 +982,8 @@ inline const BuiltinTable& lightBuiltins() {
     Builtin paletteRGB{"paletteRGB", 2, /*returns*/ false, BuiltinKind::Call, &mm_light_paletteRGB, {}};
     paletteRGB.retStruct = "RGB";
     t.add(paletteRGB);
+    // Append to preserve the built-in indices of existing compiled scripts.
+    t.add({"beginPanel", 2, false, BuiltinKind::Call, &mm_light_beginPanel, {}});
     // Caught here, since a dropped registration surfaces much later as an unknown function.
     MM_ASSERT_NO_BUILTIN_OVERFLOW(t);
         return t;

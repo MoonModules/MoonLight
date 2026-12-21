@@ -664,7 +664,7 @@ TEST_CASE("Hub75Driver on ESP32 drives a single 90-degree rotated panel and fold
     }
 }
 
-TEST_CASE("Hub75Driver on ESP32 refuses unequal panels, unmarked oversized walls with nextPanel() hint, and non-rectangular layouts") {
+TEST_CASE("Hub75Driver on ESP32 refuses unequal panels, unmarked oversized walls with nextPanel() hint, a panel short of its declared size, and non-rectangular layouts") {
     mm::PortGuard guard;
     {
         mm::PanelLayout a, b;
@@ -684,6 +684,21 @@ TEST_CASE("Hub75Driver on ESP32 refuses unequal panels, unmarked oversized walls
         auto w = std::make_unique<WiredDriver>(128);
         CHECK(w->driver.severity() == mm::MoonModule::Severity::Error);
         CHECK(std::string(w->driver.status()).find("call nextPanel() between chained panels") != std::string::npos);
+    }
+    {
+        // A panel declared 16x32 that places one slot short names both counts.
+        struct ShortDeclared : mm::LayoutBase {
+            mm::nrOfLightsType lightCount() const override { return 511; }
+            void placeLights(const mm::CoordSink& sink) const override {
+                sink.beginPanel(16, 32);
+                for (mm::nrOfLightsType i = 0; i < 511; i++)
+                    sink.addLight(i, static_cast<mm::lengthType>(i % 16), static_cast<mm::lengthType>(i / 16), 0);
+            }
+        } shortDeclared;
+        auto rig = makeBusRig([&](mm::Layouts& l) { l.addChild(&shortDeclared); });
+        CHECK(rig->driver.severity() == mm::MoonModule::Severity::Error);
+        CHECK(std::string(rig->driver.status()).find("panel 1 declares 16x32 but places 511 slots") != std::string::npos);
+        rig->layouts.removeChild(&shortDeclared);
     }
     {
         mm::RingLayout ring;

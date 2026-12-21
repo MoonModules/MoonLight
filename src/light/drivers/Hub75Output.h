@@ -211,8 +211,12 @@ protected:
     /// Check one panel `p` (at 0-based index `k`) is rectangular and matches `p0`; records the first non-plain panel in `offPanel`.
     static bool checkPanel(const LayoutPanel& p, const LayoutPanel& p0, size_t k, uint32_t& offPanel, char* message, size_t cap) {
         if (p.rows == 0 || p.rowLen == 0) {
-            std::snprintf(message, cap, "The layout's panel %u is not rectangular (%u lights).",
-                          static_cast<unsigned>(k + 1), static_cast<unsigned>(p.count));
+            if (p.declaredCols)
+                std::snprintf(message, cap, "The layout's panel %u declares %ux%u but places %u slots.", static_cast<unsigned>(k + 1),
+                              static_cast<unsigned>(p.declaredCols), static_cast<unsigned>(p.declaredRows), static_cast<unsigned>(p.count));
+            else
+                std::snprintf(message, cap, "The layout's panel %u is not rectangular (%u lights).",
+                              static_cast<unsigned>(k + 1), static_cast<unsigned>(p.count));
             return false;
         }
         if (p.rows != p0.rows || p.rowLen != p0.rowLen || p.count != p0.count) {
@@ -229,12 +233,9 @@ protected:
     /// Check every panel in `layouts` is rectangular and matches panel 0's size; records the first non-plain panel in `offPanel`.
     static bool validatePanels(const Layouts& layouts, uint32_t& offPanel, char* message, size_t cap) {
         const LayoutPanel& p0 = layouts.panel(0);
-        if (p0.rows == 0 || p0.rowLen == 0) {
-            if (!layouts.hasPanelMarkers())
-                std::snprintf(message, cap,
-                              "The layout does not form rectangular panels: lay each panel out in plain rows with snake off, or call nextPanel() between chained panels.");
-            else
-                std::snprintf(message, cap, "The layout's panel 1 is not rectangular (%u lights).", static_cast<unsigned>(p0.count));
+        if ((p0.rows == 0 || p0.rowLen == 0) && !layouts.hasPanelMarkers()) {
+            std::snprintf(message, cap,
+                          "The layout does not form rectangular panels: lay each panel out in plain rows with snake off, or call nextPanel() between chained panels.");
             return false;
         }
         for (size_t k = 0, n = layouts.panelCount(); k < n; k++) {

@@ -223,6 +223,10 @@ A layout is upstream of that grid, so it names its own controls such as `cols` a
 Registered by the light domain rather than built into the compiler, so the list is one edit in `MoonLiveBuiltins_light.h`.
 The core owns the grammar and a generic call mechanism, and nothing else.
 
+[cube3x64](../../../moonlive/layouts/cube3x64.mll) maps three 64×64 HUB75 panels on a cube's visible faces onto a 128×128 canvas. Wire them in top, right, left order. Each face starts with `beginPanel(64, 64)`. The corners outside the cube stay empty.
+
+Its `correctX` and `correctY` controls fit the picture to the viewing angle: `correctX` widens the center and `correctY` shortens tall subjects, by repeating some samples and skipping others, with every light kept. At 0 both give the plain projection; example camera-test settings are `correctX` 15 and `correctY` 12.
+
 | call | does |
 |---|---|
 | `setRGB(index, r, g, b)` | write one light |
@@ -234,6 +238,7 @@ The core owns the grammar and a generic call mechanism, and nothing else.
 | `fill(r, g, b)` | write every light |
 | `addLight(x, y, z)` | place the next light, for a layout |
 | `addGap(x, y, z)` | place the next slot as a gap, clocked by the driver and kept dark, for a layout |
+| `beginPanel(cols, rows)` | Start a physical panel in row-major wiring order. Emit exactly `cols * rows` lights or gaps before the next panel or end of the layout. Coordinates can form a projection. Omit this call for automatic geometry detection. |
 | `nextPanel()` | mark that the lights since the previous marker form one physical panel (no-op on an empty run), for a layout |
 | `line(x1, y1, x2, y2, r, g, b)` | a straight segment, via the shared `draw::line` |
 | `circle(cx, cy, radius, thickness, r, g, b)` | a circle outline of a given stroke width, via the shared `draw::ring` |

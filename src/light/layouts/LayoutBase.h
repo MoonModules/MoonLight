@@ -19,6 +19,8 @@ namespace mm {
 using CoordCallback = void(*)(void* ctx, nrOfLightsType idx, lengthType x, lengthType y, lengthType z);
 /// The panel-boundary marker a `CoordSink` carries, fired when the lights since the previous marker form one physical panel.
 using PanelCallback = void(*)(void* ctx);
+/// The panel-start marker a `CoordSink` carries, fired before a panel whose `cols` x `rows` slots follow in row-major wiring order.
+using BeginPanelCallback = void(*)(void* ctx, uint16_t cols, uint16_t rows);
 
 /// The sink a layout emits its positions into, with one named method per kind of light in the builder and visitor shape, avoiding a boolean parameter.
 struct CoordSink {
@@ -30,6 +32,14 @@ struct CoordSink {
     void* ctx;
     /// The panel-boundary handler, or null when the consumer does not track panels.
     PanelCallback panelCb = nullptr;
+    /// The panel-start handler, or null when the consumer reads only boundaries.
+    BeginPanelCallback beginCb = nullptr;
+
+    /// Start a panel of `cols` x `rows` slots, a plain boundary for a consumer that reads only boundaries.
+    void beginPanel(uint16_t cols, uint16_t rows) const {
+        if (beginCb) beginCb(ctx, cols, rows);
+        else nextPanel();
+    }
 
     /// A normal light at physical index `idx`, position (x,y,z). What every layout calls.
     void addLight(nrOfLightsType idx, lengthType x, lengthType y, lengthType z) const {
@@ -69,7 +79,11 @@ struct LightEmitter {
         idx++;
         return true;
     }
-    /// Mark that the lights emitted since the last marker form one physical panel; the recorder ignores an empty run.
+    /// Declare the physical dimensions before emitting projected coordinates.
+    void beginPanel(uint16_t cols, uint16_t rows) {
+        if (sink) sink->beginPanel(cols, rows);
+    }
+    /// Close the preceding panel, ignoring an empty run.
     void nextPanel() {
         if (sink) sink->nextPanel();
     }
@@ -167,6 +181,7 @@ inline void LightEmitter::emitPart(const LayoutBase& part, const LayoutBox& box,
         const BoxTransform& xform;   ///< placement to apply
         lengthType oz;               ///< depth offset
         bool rotated;                ///< whether the child needs a box transform
+        bool declared = false;       ///< whether the child declared a panel, whose last one ends with the child
 
         /// Forward a slot, keeping invalid coordinates dark.
         void emit(lengthType x, lengthType y, lengthType z, bool gap) const {
@@ -189,7 +204,13 @@ inline void LightEmitter::emitPart(const LayoutBase& part, const LayoutBox& box,
         &relay,
         [](void* c) {
             static_cast<Relay*>(c)->out->nextPanel();
+        }, [](void* c, uint16_t cols, uint16_t rows) {
+            auto* r = static_cast<Relay*>(c);
+            r->declared = true;
+            r->out->beginPanel(cols, rows);
         }});
+    // A declared panel belongs to the layout declaring it, so the next part's lights start a panel of their own.
+    if (relay.declared) nextPanel();
 }
 
 inline void LightEmitter::place(const LayoutBase& part, lengthType dx, lengthType dy, lengthType dz) {

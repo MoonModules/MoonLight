@@ -33,6 +33,7 @@
     {"effects/waves/plasma.mle", 0xcf6d241a11a3f985ull},
     {"effects/waves/ripples.mle", 0x9b9f9be80e1e0c61ull},
     {"layouts/backlight.mll", 0x8fb9b3dac83279edull},
+    {"layouts/cube3x64.mll", 0xddb316e61f22f744ull},
     {"layouts/diagonal.mll", 0x8d903da3498de21aull},
     {"layouts/grid.mll", 0x19ba4f6c02fbec77ull},
     {"layouts/lattice.mll", 0xbf932d2667cc1e2bull},
