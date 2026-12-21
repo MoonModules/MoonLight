@@ -58,6 +58,12 @@ public:
         // The one knob a chip family changes. WLED exposes the same flag as its bus "reversed" box.
         controls.addSelect("clockEdge", owner_->clockEdgeSel, Hub75Settings::kEdgeOptions, Hub75Settings::kEdgeCount);
 
+        // Keep the settings bound across a switch to Parlio, like minRefresh.
+        controls.addControl("blankBefore", owner_->blankBefore, 0, 16);
+        controls.setHidden(controls.count() - 1, !repeatsPlanes());
+        controls.addControl("blankAfter", owner_->blankAfter, 0, 16);
+        controls.setHidden(controls.count() - 1, !repeatsPlanes());
+
         /// The measured refresh rate: the number to report when a panel flickers.
         controls.addReadOnly("refresh", refreshStr_, sizeof(refreshStr_));
     }
@@ -73,7 +79,7 @@ public:
     bool affectsPrepare(const char* name) const override {
         static const char* const kReopen[] = {
             "r1", "g1", "b1", "r2", "g2", "b2", "a", "b", "c", "d", "e",
-            "clk", "lat", "oe", "scan", "bitDepth", "board", "clockEdge",
+            "clk", "lat", "oe", "scan", "bitDepth", "board", "clockEdge", "blankBefore", "blankAfter",
         };
         if (std::strcmp(name, "minRefresh") == 0) return !askedGeo_.valid() || pickedTransitions() != openedPicks_;
         return isOneOf(name, kReopen);
@@ -126,6 +132,11 @@ public:
         }
         geo_.bitDepth = fits;
         geo_.transitionBit = drive.transitionBit;
+        if (geo_.maxLitWords() == 0) {
+            std::snprintf(status_, sizeof(status_), "No lit clocks left in a %u-clock row. Reduce blanking.",
+                          static_cast<unsigned>(geo_.passWords()));
+            return status_;
+        }
         openedPicks_ = pickedTransitions();
         if (const char* why = startBus()) return why;
         formatStatus(wall, fits, asked);
@@ -148,8 +159,13 @@ public:
 
     /// The scan rate the bus opened at.
     uint8_t scan() const override { return geo_.scanRate ? geo_.scanRate : 1; }
-    /// The duty the drive lights, as its status shows it; 100 before a frame has a geometry.
-    uint8_t dutyPercent() const override { const uint8_t d = geo_.dutyPercent(); return d ? d : 100; }
+    /// The limiter scales duty linearly, so use the unclipped duty to cover shorter pulses that blanking leaves intact.
+    uint8_t dutyPercent() const override {
+        Hub75Geometry nominal = geo_;
+        nominal.blankBefore = nominal.blankAfter = 0;
+        const uint8_t d = nominal.dutyPercent();
+        return d ? d : 100;
+    }
     /// The derived panel chain's total pixels, one light per pixel.
     size_t lights() const MM_NONBLOCKING override {
         return static_cast<size_t>(geo_.width) * geo_.height;
@@ -210,6 +226,10 @@ private:
         g.panelCols = wall.panelsPerLane > 1 ? wall.cols : 0;
         g.scanRate = owner_->resolvedScan(wall.rows);
         g.bitDepth = owner_->bitDepth;
+        if (repeatsPlanes()) {
+            g.blankBefore = owner_->blankBefore;
+            g.blankAfter = owner_->blankAfter;
+        }
         return g;
     }
 

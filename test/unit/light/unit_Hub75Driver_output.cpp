@@ -111,15 +111,15 @@ const char* const kPinNames[] = {"r1", "g1", "b1", "r2", "g2", "b2", "a", "b", "
 
 }  // namespace
 
-TEST_CASE("Hub75Driver's card lists the board, the fourteen pins, the peripheral, the scan rate, the depth, the minimum refresh, the clock edge and the refresh, each bound to its own member") {
+TEST_CASE("Hub75Driver's card lists the board, the fourteen pins, the peripheral, the scan rate, the depth, the minimum refresh, the clock edge, blanking and the refresh, each bound to its own member") {
     // A saved config reads the card by name and writes through the bound member, so the order, the ranges and the binding stay as they are.
     auto d = std::make_unique<mm::Hub75Driver>();
     d->defineControls();
     const char* const expected[] = {"board", "r1", "g1", "b1", "r2", "g2", "b2", "a", "b", "c", "d", "e",
-                                    "clk", "lat", "oe", "peripheral", "scan", "bitDepth", "minRefresh", "clockEdge", "refresh"};
+                                    "clk", "lat", "oe", "peripheral", "scan", "bitDepth", "minRefresh", "clockEdge", "blankBefore", "blankAfter", "refresh"};
     const void* const bound[] = {&d->boardSel, &d->r1, &d->g1, &d->b1, &d->r2, &d->g2, &d->b2, &d->addrA, &d->addrB,
                                  &d->addrC, &d->addrD, &d->addrE, &d->clk, &d->lat, &d->oe, &d->peripheralSel_,
-                                 &d->scanSel, &d->bitDepth, &d->minRefresh, &d->clockEdgeSel, nullptr};   // the refresh readout binds a text buffer
+                                 &d->scanSel, &d->bitDepth, &d->minRefresh, &d->clockEdgeSel, &d->blankBefore, &d->blankAfter, nullptr};   // the refresh readout binds a text buffer
     const size_t count = sizeof(expected) / sizeof(expected[0]);
     // The driver's own controls follow the base's, so the card's tail is Hub75Driver's, from its board on.
     const uint8_t total = d->controls().count();
@@ -136,10 +136,12 @@ TEST_CASE("Hub75Driver's card lists the board, the fourteen pins, the peripheral
     CHECK(depth.max == mm::platform::hub75MaxBitDepth(mm::platform::Hub75Backend::LcdCam));
     CHECK(d->controls()[static_cast<uint8_t>(first + 16)].max == 5);   // auto, 1/4, 1/8, 1/16, 1/32
     CHECK(d->controls()[static_cast<uint8_t>(first + 19)].max == 2);   // rising, falling
-    CHECK(d->controls()[static_cast<uint8_t>(first + 20)].type == mm::ControlType::ReadOnly);
+    CHECK(d->controls()[static_cast<uint8_t>(first + 22)].type == mm::ControlType::ReadOnly);
     CHECK(d->scanSel == mm::Hub75Driver::kScanAuto);
     CHECK(d->bitDepth == 6);
     CHECK(d->clockEdgeSel == mm::Hub75Driver::kEdgeRising);
+    CHECK(d->blankBefore == 0);
+    CHECK(d->blankAfter == 0);
 }
 
 TEST_CASE("Hub75Driver's status names the geometry, the scan, the depth and the backend the bus runs at") {
@@ -147,6 +149,22 @@ TEST_CASE("Hub75Driver's status names the geometry, the scan, the depth and the 
     auto w = std::make_unique<WiredDriver>();
     CHECK(w->driver.severity() == mm::MoonModule::Severity::Status);
     CHECK(std::string(w->driver.status()) == "16x32, 1/16 scan, 6-bit, 11,160 Hz, 54% duty (LCD_CAM)");
+}
+
+TEST_CASE("LCD_CAM blanking updates reported duty and keeps the current budget conservative") {
+    mm::PortGuard guard;
+    auto w = std::make_unique<WiredDriver>();
+    auto& d = w->driver;
+    const float load = d.load();
+    d.blankBefore = 8;
+    d.blankAfter = 2;
+    d.prepare();
+    CHECK(std::string(d.status()) == "16x32, 1/16 scan, 6-bit, 11,160 Hz, 24% duty (LCD_CAM)");
+    CHECK(d.load() == load);
+
+    d.blankBefore = 16;
+    d.prepare();
+    CHECK(std::string(d.status()).find("Reduce blanking") != std::string::npos);
 }
 
 TEST_CASE("A HUB75 frame takes the deepest bit depth whose planes fit the budget, none when even two planes exceed it") {

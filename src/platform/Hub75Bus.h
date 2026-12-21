@@ -96,6 +96,11 @@ struct Hub75Geometry {
     /// Whether RGB uses lane-wide rows. Otherwise it contains one complete raster per panel.
     bool laneRaster = false;
 
+    /// Extra dark pixel clocks before the latch word.
+    uint8_t blankBefore = 0;
+    /// Extra dark pixel clocks after the latch word.
+    uint8_t blankAfter = 0;
+
     /// The effective transition bit: `transitionBit`, or `bitDepth` when it is 0.
     uint8_t transition() const { return transitionBit ? transitionBit : bitDepth; }
 
@@ -138,12 +143,21 @@ struct Hub75Geometry {
     /// Words one (plane, row) group holds on the wire: the shift words plus the hold words. A wide row needs no hold words, so the pass is the row.
     size_t passWords() const { return rowWords() + holdWords(); }
 
+    /// Leave the latch and both blanking intervals dark, even on a short or stretched pass.
+    size_t maxLitWords() const {
+        const size_t pass = passWords();
+        const size_t dark = 1u + blankBefore + blankAfter;
+        return pass > dark ? pass - dark : 0;
+    }
+
     /// Words lit in plane `plane`'s window: planes below t weigh 2^p against 2^(t-1), planes from t up the full window. The numerator is 64-bit: 32 bits overflow above ~131,000 row words at 8 bits.
     uint32_t windowWords(uint8_t plane) const {
         const uint8_t t = transition();
         const uint32_t span = 255u << (t - 1);
         const uint64_t weight = static_cast<uint64_t>(1) << (plane < t ? plane : t - 1);
-        return static_cast<uint32_t>((static_cast<uint64_t>(passWords() - 1) * brightness * weight + span / 2) / span);
+        const auto requested = static_cast<uint32_t>((static_cast<uint64_t>(passWords() - 1) * brightness * weight + span / 2) / span);
+        const size_t limit = maxLitWords();
+        return requested < limit ? requested : static_cast<uint32_t>(limit);
     }
 
     /// Times one scan row is clocked per frame on the wire: the t windowed planes once, and plane p from t up `2^(p-t+1)` times, which sums to `t + 2^(bitDepth-t+1) - 2`.

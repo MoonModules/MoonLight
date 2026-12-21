@@ -85,6 +85,11 @@ public:
     /// The edge the chips sample on; every pixel one column over means the other.
     uint8_t clockEdgeSel = kEdgeRising;
 
+    /// Dark clocks before the latch. Raise for ghosts below bright rows.
+    uint8_t blankBefore = 0;
+    /// Dark clocks after the latch. Try 2 for shifted rows or ghosts above.
+    uint8_t blankAfter = 0;
+
     /// The scan options `scanSel` picks from: `auto` is half the panel's rows, with explicit overrides for folded-scan panels.
     enum : uint8_t { kScanAuto = 0, kScan4, kScan8, kScan16, kScan32, kScanCount };
     /// The labels `scanSel` indexes.
