@@ -185,7 +185,7 @@ TEST_CASE("DeviceGroup: the members survive a save and a restore, the name kept 
     b.group->writeListRowSaved(saved, 0);
     saved.append("]}");
     DeviceGroup restored;
-    CHECK(restored.restoreList(saved.data(), "members"));
+    CHECK(restored.loadList(saved.data(), "members"));
     CHECK(restored.listRowCount() == 1);
     CHECK(restored.hasMember(kMacA));
     b.discovery->release();   // Discovery drops every row, so the name shown is the one restored
@@ -198,9 +198,9 @@ TEST_CASE("DeviceGroup: a list write that is not a list leaves the members as th
     Bench b;
     hearWithMac(*b.discovery, kIpA, "MM-A", kMacA);
     pickFirst(*b.group);
-    CHECK_FALSE(b.group->restoreList("{\"members\":false}", "members"));
+    CHECK_FALSE(b.group->loadList("{\"members\":false}", "members"));
     CHECK(b.group->hasMember(kMacA));
-    CHECK(b.group->restoreList("{\"members\":[]}", "members"));
+    CHECK(b.group->loadList("{\"members\":[]}", "members"));
     CHECK_FALSE(b.group->hasMember(kMacA));
 }
 
@@ -217,7 +217,7 @@ TEST_CASE("DeviceGroup: a restored list memory cannot hold is refused whole, the
     }
     json += "]}";
     platform::setTestAllocRefusedFrom(1024);   // the first rows fit the room held, the rest need more than memory gives
-    CHECK_FALSE(b.group->restoreList(json.c_str(), "members"));
+    CHECK_FALSE(b.group->loadList(json.c_str(), "members"));
     platform::setTestAllocRefusedFrom(0);
     CHECK(b.group->listRowCount() == 1);
     CHECK(b.group->hasMember(kMacA));

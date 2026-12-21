@@ -264,8 +264,9 @@ def current_graph(tree: str) -> tuple[dict | None, str | None]:
     if not stale(graph, tree):
         return graph, None
     with _tracing:
-        if model_graph() is not graph:
-            return model_graph(), None   # another read built it while this one waited
+        graph = model_graph()
+        if not stale(graph, tree):
+            return graph, None   # another read built this tree while this one waited; one that built an older tree leaves it stale
         try:
             done = subprocess.run(["uv", "run", str(ROOT / "moonmodel" / "moonmodel.py")], cwd=ROOT, capture_output=True, text=True, timeout=300)
         except (OSError, subprocess.TimeoutExpired) as e:

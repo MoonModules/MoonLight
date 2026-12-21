@@ -146,6 +146,7 @@ public:
     /// Stop the output, so the screen goes dark and its memory is freed.
     void release() override {
         if (open_) { platform::hdmiClose(); open_ = false; }
+        dismissPending_ = false;   // the screen it asked for is uncovered
         DriverBase::release();
     }
 
@@ -166,7 +167,8 @@ public:
         if (const uint32_t seen = platform::hdmiScreensRevision(); seen != screensSeen_ && s && s->callAtFrameBoundary(*this, &rebuildAtBoundary))
             screensSeen_ = seen;
         // Esc on a covered screen switches the driver off, as its card's switch does, so the card shows what the screen does and a restart leaves the screen alone.
-        if (s && platform::hdmiTakeDismiss()) s->callAtFrameBoundary(*this, &switchOff);
+        dismissPending_ = platform::hdmiTakeDismiss() || dismissPending_;   // the key is taken once, so it waits here until a slot takes the switch
+        if (dismissPending_ && s && s->callAtFrameBoundary(*this, &switchOff)) dismissPending_ = false;
         edid::Monitor m;
         const bool read = platform::hdmiMonitor(m);
         platform::HdmiMode a{};
@@ -320,6 +322,7 @@ private:
     char           wantedScreen_[platform::hdmiScreenNameLen]{};   ///< the display `screen` names, "" for auto, kept across a rebuild
     char           openScreen_[platform::hdmiScreenNameLen]{};     ///< the display the running output was opened on
     uint32_t       screensSeen_ = 0;      ///< the platform's screen revision the list was built at
+    bool           dismissPending_ = false;   ///< Esc was pressed and the switch-off waits for a free boundary slot
     char           statusBuf_[112]{};
     char           monitorStr_[64]{};
     char           bridgeStr_[48]{};

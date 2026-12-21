@@ -634,3 +634,15 @@ Kind: Bug · Platform: classic · [Card](https://github.com/users/MoonModules/pr
 Find and fix the free-heap regression at `scenario_GridLayout_resize`'s 128x128 step (mirror and LUT, 16,384 lights) on the classic without PSRAM; the floors stay. June's `esp32-eth-wifi` kept 95,528 free there, September's `esp32` 30,684 to 85,252, and `esp32-lite` on the Olimex on 2026-11-22 21,256 to 23,868, while the idle heap rose to 126 KB. Multicore off returns only about 5 KB. Bisect June to now with this step on the Olimex, about an hour.
 
 From the backlog of the finished plan "One firmware per chip and PSRAM mode" (2026-11-21), returned to the Project on 2026-12-14.
+
+### Scheduler: a module's pending calls are cancelled when it is deleted
+
+Kind: Restructure · [Card](https://github.com/users/MoonModules/projects/5?pane=issue&itemId=349868617)
+
+A pending scheduler call outlives its module when the module is deleted or replaced between the request and the frame boundary, and a new module at the same address passes the `inTree` check. Today the order "calls before documents" (Scheduler.cpp, runCallsAtBoundary) keeps the one reachable case safe, and no caller reaches the others: Playlist is top-level and a look never touches Drivers.
+
+The textbook rule is cancel on destroy: deleting a module clears its pending boundary calls and prepare entries where it is deleted, so no call reaches a freed or reused address whatever the order.
+
+Done when: deleting a module drops its pending calls, a test pins a call queued for a module deleted before the boundary, and the ordering comment in Scheduler.cpp states the rule rather than the order.
+
+Found by the branch review of PR #298 (2026-12-21).

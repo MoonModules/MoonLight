@@ -42,11 +42,7 @@ namespace mm {
 ///
 /// ## A local source
 ///
-/// Local idles on an ESP32 until its GPIOs are entered; a host captures the picked device at once.
-///
-/// ## Wiring and capture
-///
-/// Microphone wiring, setting the levels and capturing what a machine plays are in [Audio input](https://moonmodules.org/MoonLight/reference/audio-input.html).
+/// Local idles on an ESP32 until its GPIOs are entered; a host captures the picked device at once. Microphone wiring, setting the levels and capturing what a machine plays are in [Audio input](https://moonmodules.org/MoonLight/reference/audio-input.html).
 ///
 /// @technical
 ///

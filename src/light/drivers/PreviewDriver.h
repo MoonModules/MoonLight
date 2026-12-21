@@ -144,7 +144,8 @@ public:
         for (volatile uint8_t& rs : reqStride_) if (rs && rs < kNewGeometryStride) rs = kNewGeometryStride;
         // Staging is sized for the finest frame here, so a stride change on the tick reuses it.
         if (layer_ && layer_->layouts()) {
-            const nrOfLightsType finest = layer_->layouts()->totalLightCount();
+            // The layer's own box: a layer with no lights and a switched-off one are both the empty box (`Layer::freeFrame`).
+            const nrOfLightsType finest = layer_->physicalWidth() > 0 ? layer_->layouts()->totalLightCount() : 0;
             const nrOfLightsType capPts = maxPreviewPoints();
             const size_t maxPts = finest < capPts ? finest : capPts;
             // Sized to this geometry, so a layout that shrank returns what a larger one grew.
@@ -231,7 +232,7 @@ public:
     /// Select the table for the served stride: closed-form for an identity-mapped layer, a prefix of the position cache otherwise, so a stride change is a lookup.
     void buildCoordTable() {
         coordCount_ = 0;
-        if (!layer_ || !layer_->layouts() || layer_->layouts()->totalLightCount() == 0) return;
+        if (!layer_ || !layer_->layouts() || layer_->physicalWidth() == 0) return;
 
         // EXTENT, not size: an 8-wide grid spans 0 to 7, and the browser centers on this.
         auto extent = [](lengthType size) -> uint16_t { return size > 0 ? static_cast<uint16_t>(size - 1) : 0; };

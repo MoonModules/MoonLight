@@ -49,7 +49,7 @@ Its shape is the module tree, not the schema `GET /api/state` returns.
 The answer is `{"ok":true,"changes":N}`, or a 400 naming the first failure and where, such as `{"error":"no such control","at":"Effects.Layer.Swirl.nope","changes":2}`.
 A failure only writing finds, such as a value out of range, leaves what came before it applied.
 A document is at most 32 KB, a 413 past it. `POST /api/state` takes the same document, for a client that cannot send `PATCH`.
-`PATCH /api/state?live=1` applies a document that drives rather than configures, such as a show on another device: it schedules no save (a later configuring write to the module saves them too), and a rename, which configures, is refused.
+`PATCH /api/state?live=1` applies a document that drives rather than configures, such as a show on another device: it schedules no save (a later configuring write to the module saves them too), a configured change of a module it names that still waits for its save is saved first, and a rename, which configures, is refused.
 `/api/modules` applies a one-member document, so the same rules hold there. `PATCH /api/modules/<name>` with `{"name":"<new>"}` renames, answering `{"ok":true,"name":"<new>"}`, or a 409 when the name is taken.
 
 `GET /api/modules/<name>/document` reads a module back as a document, as a card's `{ }` button shows.

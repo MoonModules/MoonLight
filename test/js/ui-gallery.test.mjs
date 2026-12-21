@@ -218,38 +218,76 @@ test("a shipped script's repo path is its catalog folder, and a script the catal
     assert.equal(mlRepoPath(null, "effects", "mine.mle"), "moonlive/effects/mine.mle");
 });
 
-// A gallery install, the device's calls stood in: what it writes, the state it reads back and the move it asks for.
-const installer = (rows, moveOk = true) => {
+// A gallery install, the device stood in: the files it writes, the presets it lists as `rows` (a written preset joins them on no pad when `lists`; a read that fails when `readFails`) and the moves it takes.
+const installer = (rows, { moveOk = true, lists = false, readFails = false } = {}) => {
     const wrote = [], moved = [];
-    const install = new Function("deviceScriptNames", "galleryFetchScripts", "writeDeviceFile", "refetchState", "allModules", "presetModuleName", "listMoveRow", `
+    const tick = () => new Promise(r => setTimeout(r, 0));
+    const install = new Function("deviceScriptNames", "galleryFetchScripts", "writeDeviceFile", "moduleControl", "presetModuleName", "listMoveRow", `
         ${fnSource("galleryFileName")}
         ${fnSource("galleryPresetName")}
-        ${fnSource("galleryPresetText")}
+        ${fnSource("galleryFreePad")}
+        ${fnSource("galleryPlace")}
+        let galleryPlacing = Promise.resolve();
         return ${fnSource("galleryInstall")}`)(
-        async () => new Set(), async () => {}, async (dir, name, text) => { wrote.push([name, text]); }, async () => {},
-        () => [{ name: "Control", controls: [{ name: "presets", value: rows }] }], () => "Control",
-        async (...a) => { moved.push(a); return moveOk; });
+        async () => new Set(), async () => {},
+        async (dir, name, text) => { wrote.push([name, text]); if (lists) rows.push({ id: 100 + rows.length, name: name.replace(/\.json$/, "") }); },
+        async () => { await tick(); return readFails ? null : { value: rows.map(r => ({ ...r })), gridCols: 8, gridRows: 8 }; }, () => "Control",
+        async (control, list, id, pad) => { moved.push([control, list, id, pad]); await tick(); if (moveOk) rows.find(r => r.id === id).slot = pad; return moveOk; });
     return { install, wrote, moved };
 };
 
-test("an install moves the preset by its row id from the device's state, a name of digits included", async () => {
-    const { install, moved } = installer([{ id: 7, name: "other" }, { id: 12, name: "123" }]);
-    await install({ kind: "Preset", name: "123", file: "presets/0001-x.json" }, [], '{"Effects":{}}', 4);
-    assert.deepEqual(moved, [["Control", "presets", 12, 4]]);
+test("an install moves the preset by its row id from the device's pads, a name of digits included", async () => {
+    const { install, moved } = installer([{ id: 7, name: "other", slot: 0 }, { id: 12, name: "other 2" }], { lists: true });
+    assert.equal(await install({ kind: "Preset", name: "123", file: "presets/0001-x.json" }, [], '{"Effects":{}}'), "installed 123");
+    assert.deepEqual(moved, [["Control", "presets", 102, 1]]);   // the written row's id, on the first pad free on the device
 });
 
-test("an install that cannot find or move its row says so", async () => {
+test("an install whose row the device read misses reports the preset below the grid, and a failed move says so", async () => {
     const entry = { kind: "Preset", name: "Ocean", file: "presets/0001-x.json" };
-    await assert.rejects(installer([]).install(entry, [], '{"Effects":{}}', 0), /not on the device's pads/);
-    await assert.rejects(installer([{ id: 1, name: "Ocean" }], false).install(entry, [], '{"Effects":{}}', 0), /did not move/);
+    const { install, wrote, moved } = installer([]);
+    assert.equal(await install(entry, [], '{"Effects":{}}'), "installed Ocean below the grid; drag it to a pad");
+    assert.deepEqual(wrote, [["Ocean.json", '{"Effects":{}}']]);   // the file is on the device
+    assert.deepEqual(moved, []);
+    await assert.rejects(installer([], { moveOk: false, lists: true }).install(entry, [], '{"Effects":{}}'), /did not move/);
 });
 
-test("an entry's pad at its root is dropped from what try now applies and from what an install writes", async () => {
-    assert.equal(g2.galleryPresetText('{"$slot":3,"Effects":{}}', { $slot: 3, Effects: {} }), '{"Effects":{}}');
-    assert.equal(g2.galleryPresetText('{"Effects":{}}', { Effects: {} }), '{"Effects":{}}');
-    const { install, wrote } = installer([]);
-    await install({ kind: "Preset", name: "Ocean", file: "presets/0001-x.json" }, [], '{"$slot":3,"Effects":{}}', -1);
-    assert.deepEqual(wrote, [["Ocean.json", '{"Effects":{}}']]);
-    assert.ok(tryNowHandler().includes("galleryPresetText(text, doc)"));
+test("two installs at once each take their own pad, and one finding the device full is refused before its file is written", async () => {
+    const rows = Array.from({ length: 62 }, (_, i) => ({ id: i + 1, name: `p${i}`, slot: i }));
+    const { install, wrote, moved } = installer(rows, { lists: true });
+    const entry = (name) => ({ kind: "Preset", name, file: `presets/0001-${name}.json` });
+    const results = await Promise.allSettled(["A", "B", "C"].map(n => install(entry(n), [], '{"Effects":{}}')));
+    assert.deepEqual(moved.map(m => m[3]), [62, 63]);
+    assert.deepEqual(results.slice(0, 2).map(r => r.value), ["installed A", "installed B"]);
+    assert.equal(results[2].reason.message, "the device holds 64 presets; remove one first");
+    assert.deepEqual(wrote.map(w => w[0]), ["A.json", "B.json"]);   // the accepted ones alone wrote
 });
-const g2 = new Function(`${fnSource("galleryPresetText")} return { galleryPresetText };`)();
+
+test("a device holding fewer presets than pads always has a pad free, presets below the grid counted", async () => {
+    const rows = Array.from({ length: 63 }, (_, i) => ({ id: i + 1, name: `p${i}`, ...(i < 60 ? { slot: i } : {}) }));
+    const { install, moved } = installer(rows, { lists: true });
+    assert.equal(await install({ kind: "Preset", name: "A", file: "presets/0001-A.json" }, [], '{"Effects":{}}'), "installed A");
+    assert.deepEqual(moved.map(m => m[3]), [60]);
+});
+
+test("an install whose count the device cannot answer is refused before any write, and says so", async () => {
+    const { install, wrote } = installer([], { readFails: true });
+    await assert.rejects(install({ kind: "Preset", name: "A", file: "presets/0001-A.json" }, [], '{"Effects":{}}'), /cannot be read/);
+    assert.deepEqual(wrote, []);
+});
+
+test("an install writes an entry's text as it is and moves the preset to the first free pad, whatever pad the text names at its root", async () => {
+    const { install, wrote, moved } = installer([{ id: 7, name: "other", slot: 0 }], { lists: true });
+    await install({ kind: "Preset", name: "Ocean", file: "presets/0001-x.json" }, [], '{"$slot":3,"Effects":{}}');
+    assert.deepEqual(wrote, [["Ocean.json", '{"$slot":3,"Effects":{}}']]);
+    assert.deepEqual(moved.map(m => m[3]), [1]);
+    assert.ok(tryNowHandler().includes('body: text }'));
+});
+
+test("a second install of a name made before the state push is refused by the device's own list before any write", async () => {
+    const { install, wrote } = installer([], { lists: true });
+    const entry = { kind: "Preset", name: "Ocean", file: "presets/0001-x.json" };
+    const results = await Promise.allSettled([install(entry, [], '{"Effects":{}}'), install(entry, [], '{"Effects":{}}')]);
+    assert.equal(results[0].value, "installed Ocean");
+    assert.match(results[1].reason.message, /a preset named Ocean is already on this device/);
+    assert.equal(wrote.length, 1);
+});

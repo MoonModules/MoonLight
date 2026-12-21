@@ -33,9 +33,6 @@ const std::vector<Known> kNotPlaced = {
 
 // Types still holding runtime memory after a disable.
 const std::vector<Known> kKeepsMemory = {
-    {"Effects", "its Layer keeps the pixel buffer while disabled"},
-    {"Layer", "its pixel buffer_ is a plain Buffer that release() does not free"},
-    {"Drivers", "outputBuffer_ is a plain Buffer that release() does not free"},
 };
 
 // Types whose enabled flag does not gate them, which the lifecycle then cannot switch off.
@@ -54,7 +51,6 @@ const std::vector<Known> kIgnoresEnabled = {
 
 // Types holding an allocation made outside a ScratchBuffer once disabled, beyond the module objects themselves.
 const std::vector<Known> kHoldsAllocation = {
-    {"Layer", "its pixel buffer_ is a plain Buffer that release() does not free"},
     {"RandomMapModifier", "the permutation is taken with a raw platform::alloc and freed only in the destructor"},
 };
 
@@ -140,11 +136,19 @@ Row place(uint8_t index) {
         standalone = mm::createTopLevel(type);
         if (standalone) s.addModule(standalone);
     }
+    // A firmware-wired one has no add, so it starts disabled: its baseline then holds none of what its prepare takes, and it is switched on for the frames.
+    mm::MoonModule* wired = role == mm::ModuleRole::Generic ? (standalone ? nullptr : s.topOfType(type)) : nullptr;
+    for (uint8_t i = 0; !wired && role != mm::ModuleRole::Generic && i < s.moduleCount(); i++) wired = firstOfType(s.module(i), type);
+    if (wired) wired->setEnabled(false);
     s.setup();
     applyDoc(s, R"({"Layouts":{"Grid":{"type":"GridLayout","width":16,"height":16}}})");
     applyDoc(s, R"({"Effects":{"Layer":{"type":"Layer"}}})");
 
     beforeAdd = mm::platform::allocatedBytes();
+    if (wired) {
+        wired->setEnabled(true);
+        s.prepareTree();
+    }
     const bool byDocument = role != mm::ModuleRole::Generic;
     const std::string member = std::string("\"X\":{\"type\":\"") + type + "\"}";
     switch (role) {
@@ -171,9 +175,9 @@ Row place(uint8_t index) {
         s.prepareTree();
         for (int i = 0; i < 3; i++) { mm::platform::setTestNowMs(now); s.tick(); now += 1100; }
         row.dynamicAfter = dynamicTotal(*m);
-        // Measured from before the add: one added by document less its own objects, a standalone one by what it holds beyond its setup allocations; others, a firmware-wired one included, have no add.
+        // Measured from before the add: one added by document less its own objects, a standalone one by what it holds beyond its setup allocations, a firmware-wired one by what it holds beyond its disabled start.
         const bool added = byDocument && s.firstByName("X") == m;
-        if (added || standalone)
+        if (added || standalone || m == wired)
             row.heldAfterDisable = static_cast<long>(mm::platform::allocatedBytes()) - static_cast<long>(beforeAdd) - (added ? static_cast<long>(objectBytes(*m)) : 0L);
         // Removed the way the API's DELETE removes it, a top-level module leaving with its tree; a module the API refuses to remove (PreviewDriver) is out of this check.
         if (added && m->userEditable()) {

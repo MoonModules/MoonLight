@@ -238,9 +238,6 @@ bool ControlList::grow(const char* name) {
     return true;
 }
 
-/// The longest option or palette name a value is saved and matched by; a parsed value longer than this was truncated, so it names nothing.
-constexpr size_t kMaxLabel = 63;
-
 const char* controlTypeName(ControlType t) {
     switch (t) {
         case ControlType::Uint8:       return "uint8";
@@ -285,7 +282,7 @@ bool isPersistable(ControlType t) {
         case ControlType::Button:      // momentary action, no value to save
             return false;
         case ControlType::List:
-            // Persistable now: the List value is a JSON array the recursive mm::json reader round-trips, restored via ListSource::restoreList (see applyControlValue). The source owns its (de)serialization.
+            // Persistable: the List value is a JSON array the recursive mm::json reader round-trips, restored via ListSource::restoreList (see applyControlValue). The source owns its (de)serialization.
             return true;
         default:
             return true;
@@ -519,6 +516,13 @@ bool writtenInPieces(const ControlDescriptor& c) {
            (c.type == ControlType::Palette && c.aux);
 }
 
+bool ListSource::loadList(const char* text, const char* key) {
+    json::JsonDoc doc;   // on the stack, its text and nodes on the heap: one parse per write, freed once the rows are filled
+    if (!json::parse(text, doc)) return false;
+    const json::JsonNode* rows = json::arrayMember(doc, key);
+    return rows && restoreList(doc, rows);
+}
+
 namespace {
 
 // One row of a list's value or its detail, its comma before it past the first; false past the last row.
@@ -743,11 +747,11 @@ ApplyResult applyControlValue(const ControlDescriptor& c,
         case ControlType::Progress:
             return ApplyResult::ReadOnly;
         case ControlType::List: {
-            // The source parses the array and repopulates itself, from a saved file or a state document.
+            // The source repopulates itself from the parsed array, from a saved file or a state document.
             auto* src = static_cast<ListSource*>(c.ptr);
-            // Propagate a parse failure (malformed / missing array) as Malformed rather than masking it as Ok, a corrupt persisted list is a real apply failure.
             if (!src) return ApplyResult::ReadOnly;   // no source bound → nothing to restore
-            return src->restoreList(json, key) ? ApplyResult::Ok : ApplyResult::Malformed;
+            // A malformed or missing array is a real apply failure, reported as Malformed rather than masked as Ok.
+            return src->loadList(json, key) ? ApplyResult::Ok : ApplyResult::Malformed;
         }
         case ControlType::Button:
             // No value to store, but return Ok (NOT ReadOnly): the HTTP handler runs onControlChanged() only on a non-error apply, and onControlChanged IS the button's action. ReadOnly would 400 and swallow the click.

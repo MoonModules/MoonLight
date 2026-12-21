@@ -85,7 +85,7 @@ public:
         pool_.run(childCount(), &tickChild, this);   // returns once every layer has rendered, so the composite reads finished buffers
     }
 
-    /// The first enabled layer, which `Drivers` reads for the physical dimensions; falls back to a disabled layer so geometry stays queryable while everything is off.
+    /// The first enabled layer, which `Drivers` reads for the physical dimensions; falls back to a disabled layer so the drivers keep a layer to bind while everything is off; its box is empty.
     Layer* activeLayer() const {
         MoonModule* fallback = nullptr;
         for (uint8_t i = 0; i < childCount(); i++) {
@@ -97,23 +97,18 @@ public:
         return static_cast<Layer*>(fallback);  // nullptr if no Layer children
     }
 
-    /// The first enabled layer, or null when none is enabled; output selection uses this one since a disabled layer's buffer would keep emitting its last frame.
+    /// The first enabled layer, or null when none is enabled; output selection uses this one, since only an enabled layer holds pixels.
     Layer* firstEnabledLayer() const {
-        for (uint8_t i = 0; i < childCount(); i++) {
-            MoonModule* c = child(i);
-            if (!c || c->role() != ModuleRole::Layer || !c->enabled()) continue;
-            return static_cast<Layer*>(c);
-        }
+        for (uint8_t i = 0; i < childCount(); i++)
+            if (MoonModule* c = child(i); isOnLayer(c)) return static_cast<Layer*>(c);
         return nullptr;
     }
 
     /// How many layer children are enabled, which chooses the fast or the composite path.
     uint8_t enabledLayerCount() const {
         uint8_t n = 0;
-        for (uint8_t i = 0; i < childCount(); i++) {
-            MoonModule* c = child(i);
-            if (c && c->role() == ModuleRole::Layer && c->enabled()) n++;
-        }
+        for (uint8_t i = 0; i < childCount(); i++)
+            if (isOnLayer(child(i))) n++;
         return n;
     }
 
@@ -123,13 +118,16 @@ public:
         bool first = true;
         for (uint8_t i = 0; i < childCount(); i++) {
             MoonModule* c = child(i);
-            if (!c || c->role() != ModuleRole::Layer || !c->enabled()) continue;
+            if (!isOnLayer(c)) continue;
             cb(static_cast<Layer*>(c), first);
             first = false;
         }
     }
 
 private:
+    /// A layer child that is on, under an Effects that is on: a switched-off Effects frees its layers' pixels, so none of them is a source.
+    bool isOnLayer(const MoonModule* c) const { return enabled() && c && c->role() == ModuleRole::Layer && c->enabled(); }
+
     /// Render child `i` when it is a layer due this frame, timing it; `worker` says which lane its time is booked to.
     static void tickChild(void* ctx, uint8_t i, bool worker) MM_NONBLOCKING {
         auto& self = *static_cast<Effects*>(ctx);

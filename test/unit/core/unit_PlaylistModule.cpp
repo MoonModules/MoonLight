@@ -264,6 +264,31 @@ TEST_CASE("Playlist paused keeps its place in the item, and plays on from it") {
     CHECK(s.playlist->playingItem() == 1);
 }
 
+// A setControl reacts to every write, so a retained MQTT message or a second click repeats a value: the timer moves on a change of `playing` alone.
+TEST_CASE("Playlist acts on a change of playing alone: a pause or a play written again keeps the place in the item") {
+    Show s;
+    s.load(kTwoLooks);
+    s.advance(1500);
+    s.setPlaying(false);
+    s.advance(60000);
+    s.setPlaying(false);   // a retained pause, a minute later
+    s.setPlaying(true);
+    s.advance(499);
+    CHECK(s.playlist->playingItem() == 0);
+    s.advance(1);
+    CHECK(s.playlist->playingItem() == 1);
+
+    const std::string before = s.ownFile();
+    s.advance(1000);
+    mm::platform::setTestWallSeconds(1800000000 + 60);
+    s.setPlaying(true);   // a play written again while playing
+    CHECK(s.ownFile() == before);   // startedAt stays where the item started
+    s.advance(1999);
+    CHECK(s.playlist->playingItem() == 1);   // item 1's three seconds run from its start
+    s.advance(1);
+    CHECK(s.playlist->playingItem() == 0);
+}
+
 TEST_CASE("Playlist step leaves the look it applies, the presets and the player unmarked for saving") {
     Show s;
     s.load(kTwoLooks);
@@ -284,6 +309,27 @@ TEST_CASE("Playlist leaves a change by hand during playback marked for saving, a
     REQUIRE(fx != nullptr);
     REQUIRE(s.scheduler.setControl(fx->name(), fx->controls()[0].name, "{\"value\":1}") == mm::Scheduler::SetControlResult::Ok);
     CHECK(Show::anyDirty(s.effects));
+}
+
+// A step leaves its look unmarked, so a change by hand still inside the save debounce is written before the step replaces it, and the file holds the look the hand set.
+TEST_CASE("Playlist saves a change by hand still waiting for its save before the next step replaces the look") {
+    Show s;
+    s.load(kTwoLooks);
+    s.advance(1000);
+    mm::MoonModule* fx = s.effects->child(0)->child(0);
+    REQUIRE(fx != nullptr);
+    REQUIRE(s.scheduler.setControl(fx->name(), fx->controls()[0].name, "{\"value\":1}") == mm::Scheduler::SetControlResult::Ok);
+    s.advance(1000);   // item 1 applies, live
+    REQUIRE(std::strcmp(s.effectType(), "RainbowEffect") == 0);
+    s.fs->flush();
+    char path[64];
+    REQUIRE(mm::FilesystemModule::pathFor(s.effects, path, sizeof(path)));
+    char* text = mm::FilesystemModule::readWholeFile(path);
+    REQUIRE(text != nullptr);
+    const std::string saved(text);
+    mm::platform::free(text);
+    CHECK(saved.find("NoiseEffect") != std::string::npos);
+    CHECK(saved.find("RainbowEffect") == std::string::npos);
 }
 
 TEST_CASE("Playlist resumes after a reboot where the wall clock says, and at its start item with no clock") {

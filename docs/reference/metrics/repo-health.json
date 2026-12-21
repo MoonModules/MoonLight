@@ -1,10 +1,10 @@
 {
-  "commit": "ebeaaa323",
+  "commit": "be1bfd564",
   "flash": {
     "esp32": 2539488,
     "esp32s31": 2887824,
     "qemu": 1383648,
-    "host-macos": 3140864,
+    "host-macos": 3141632,
     "host-windows": 1925120,
     "esp32c3": 2509072,
     "host-linux": 2548000,
@@ -13,7 +13,7 @@
     "esp32-lite": 2444384,
     "esp32-rev1-lite": 2441664,
     "esp32p4rev1": 3025376,
-    "esp32s3-opi": 2640928,
+    "esp32s3-opi": 2642176,
     "esp32s3-opi-oflash": 2677104,
     "esp32s3-qspi": 2656240,
     "esp32s3-qspi-lite": 2403856,
@@ -31,7 +31,7 @@
     "esp32p4rev1-eth-wifi": "2026-11-18",
     "esp32-eth": "2026-11-18",
     "esp32p4rev3-eth": "2026-11-11",
-    "host-macos": "2026-12-20",
+    "host-macos": "2026-12-21",
     "host-windows": "2026-09-30",
     "esp32c3": "2026-12-19",
     "host-linux": "2026-10-12",
@@ -45,7 +45,7 @@
     "esp32-rev1": "2026-11-22",
     "esp32-rev1-lite": "2026-11-22",
     "esp32p4rev1": "2026-12-15",
-    "esp32s3-opi": "2026-12-20",
+    "esp32s3-opi": "2026-12-21",
     "esp32s3-opi-oflash": "2026-12-12",
     "esp32s3-qspi": "2026-12-03",
     "esp32s3-qspi-lite": "2026-12-17",
@@ -758,8 +758,8 @@
       }
     },
     "host-macos": {
-      "tick_us": 13,
-      "fps": 76923,
+      "tick_us": 42,
+      "fps": 23809,
       "scenario_p50": {
         "Effects_pipeline_builds_and_renders": {
           "p50": 7,
@@ -799,20 +799,20 @@
     }
   },
   "loc": {
-    "core": 46656,
-    "light": 42741,
+    "core": 46704,
+    "light": 42762,
     "platform": 37847,
-    "ui": 16467,
-    "test": 117005,
-    "moondeck": 37862
+    "ui": 16480,
+    "test": 117489,
+    "moondeck": 37863
   },
   "comments": {
     "core": {
-      "lines": 8451,
+      "lines": 8455,
       "ratio": 0.202
     },
     "light": {
-      "lines": 8927,
+      "lines": 8933,
       "ratio": 0.234
     },
     "platform": {
@@ -820,11 +820,11 @@
       "ratio": 0.198
     },
     "ui": {
-      "lines": 3902,
+      "lines": 3906,
       "ratio": 0.252
     },
     "test": {
-      "lines": 9226,
+      "lines": 9256,
       "ratio": 0.09
     },
     "moondeck": {
@@ -833,12 +833,12 @@
     }
   },
   "tests": {
-    "cases": 4467,
+    "cases": 4485,
     "scenarios": 37
   },
   "docs": {
     "md_files": 142,
-    "md_lines": 22533,
+    "md_lines": 22529,
     "plans_files": 23,
     "backlog_lines": 3324,
     "lessons_lines": 452,
@@ -846,7 +846,7 @@
     "moonwalk_kb": 51
   },
   "complexity": {
-    "functions": 8593,
+    "functions": 8604,
     "over_threshold": 300,
     "worst_ccn": 130
   }

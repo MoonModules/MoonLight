@@ -92,7 +92,7 @@ TEST_CASE("each known network has its own IP settings") {
     // The settings survive a save and a restore.
     mm::WiFiModule r;
     r.rebuildControls();
-    REQUIRE(r.restoreList(saved(w).c_str(), "known"));
+    REQUIRE(r.loadList(saved(w).c_str(), "known"));
     REQUIRE(r.staticIpAt(0) != nullptr);
     CHECK(r.staticIpAt(0)[0] == 10);
 }
@@ -107,7 +107,7 @@ TEST_CASE("known networks survive a save and a restore") {
 
     mm::WiFiModule r;
     r.rebuildControls();
-    REQUIRE(r.restoreList(json.c_str(), "known"));
+    REQUIRE(r.loadList(json.c_str(), "known"));
     REQUIRE(r.knownCount() == 2);
     CHECK(std::strcmp(r.ssidAt(0), "first") == 0);
     CHECK(std::strcmp(r.passwordAt(0), "pw1") == 0);
@@ -402,7 +402,7 @@ TEST_CASE("a restore that runs out of memory keeps the known networks it had and
     struct Refuse { ~Refuse() { mm::platform::setTestAllocRefusedFrom(0); } } refuse;
     mm::platform::setTestAllocRefusedFrom(2 * w.rowBytes());   // the two rows' allocation is refused, the parse's smaller ones pass
     const char* file = "{\"known\":[{\"id\":7,\"ssid\":\"a\",\"password\":\"\"},{\"id\":8,\"ssid\":\"b\",\"password\":\"\"}]}";
-    CHECK_FALSE(w.restoreList(file, "known"));
+    CHECK_FALSE(w.loadList(file, "known"));
     mm::platform::setTestAllocRefusedFrom(0);
     REQUIRE(w.knownCount() == 1);
     CHECK(std::string(w.ssidAt(0)) == "workshop");

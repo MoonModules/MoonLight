@@ -111,6 +111,24 @@ TEST_CASE("PreviewDriver returns the memory a larger layout took when the layout
     CHECK(rig.preview->dynamicBytes() == 32u * 32u * 3u);
 }
 
+// A switched-off layer is the empty box (Layer::freeFrame), so the preview serves no table and keeps no staging rather than one point at the origin sized for the whole layout.
+TEST_CASE("PreviewDriver holds no coordinates and no staging while its layer is switched off") {
+    mm::GridLayout g;
+    g.width = 16; g.height = 16; g.depth = 1;
+    PreviewRig rig(&g);
+    rig.produce();
+    REQUIRE(rig.preview->dynamicBytes() == 16u * 16u * 3u);
+    REQUIRE(rig.cap.coordMsgs > 0);
+
+    rig.layer.release();            // what switching the layer or Effects off does
+    rig.drivers.applyState();       // the preview re-prepares over the empty box
+    rig.cap.coordMsgs = 0;
+    rig.produce();
+
+    CHECK(rig.preview->dynamicBytes() == 0u);
+    CHECK(rig.cap.coordMsgs == 0);
+}
+
 // Regression: prepare freed the oversized index cache AFTER the table filled it, so a sparse layout that shrank sent its frames by the slow per-light walk until the next table.
 TEST_CASE("PreviewDriver keeps its index cache filled when a sparse layout shrinks") {
     mm::SphereLayout s;

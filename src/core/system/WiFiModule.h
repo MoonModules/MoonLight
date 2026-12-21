@@ -379,18 +379,18 @@ public:
     static constexpr size_t rowBytes() { return sizeof(Row); }
 
     /// Restore the known networks from the saved file.
-    bool restoreList(const char* json, const char* key) override {
-        mm::json::JsonDoc doc;
-        if (!mm::json::parse(json, doc)) return false;
-        const mm::json::JsonNode* arr = mm::json::member(doc, doc.rootNode(), key);
-        if (!arr || arr->type != mm::json::JsonType::Array) return false;
+    bool restoreList(const mm::json::JsonDoc& doc, const mm::json::JsonNode* rows) override {
         // The new rows are built beside the live ones, which a row written as the mask keeps its password from, then swapped in: the whole list or, when the one allocation is refused, the list as it was.
-        const uint8_t n = static_cast<uint8_t>(std::min(mm::json::arraySize(doc, arr), static_cast<int>(kMaxKnown)));
-        Row* rows = n ? static_cast<Row*>(platform::alloc(sizeof(Row) * n)) : nullptr;
-        if (n && !rows) return false;
-        for (uint8_t k = 0; k < n; k++) readRow(doc, mm::json::element(doc, arr, k), rows[k], rows_, count_);
+        uint8_t n = 0;
+        mm::json::forEachObject(doc, rows, [&](const mm::json::JsonNode*) { if (n < kMaxKnown) n++; });
+        Row* built = n ? static_cast<Row*>(platform::alloc(sizeof(Row) * n)) : nullptr;
+        if (n && !built) return false;
+        uint8_t k = 0;
+        mm::json::forEachObject(doc, rows, [&](const mm::json::JsonNode* row) {
+            if (k < n) readRow(doc, row, built[k++], rows_, count_);
+        });
         platform::free(rows_);
-        rows_ = rows;
+        rows_ = built;
         count_ = n;
         return true;
     }

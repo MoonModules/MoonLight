@@ -87,7 +87,7 @@ public:
     bool inTree(const MoonModule* m) const;
     /// The same for one subtree.
     void prepareSubtree(MoonModule* scope) { prepareSubtrees(&scope, 1); }
-    /// Run what was asked for since the last frame, at the frame boundary: the queued documents, then the rebuild of the tree or the subtrees.
+    /// Run what was asked for since the last frame, at the frame boundary: the calls, the queued documents, then the rebuild of the tree or the subtrees.
     void preparePending();
 
     /// What a document queued for the frame boundary reports, with the tag its caller gave.

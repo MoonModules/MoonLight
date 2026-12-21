@@ -427,11 +427,12 @@ TEST_CASE("a document that fails leaves no write waiting for the rebuild") {
     CHECK(static_cast<SdScript*>(t.find("Script"))->late == 1);
 }
 
-TEST_CASE("every root key names a top-level module, so a document carrying a $ key at its root is refused, naming it") {
+TEST_CASE("a $ key at the root of a document is ignored, as at every level, and the rest applies") {
     Tree t;
     auto r = t.apply(R"({"$slot": 3, "Effects": {"Knob": {"type": "SdKnob", "value": 9}}})");
-    CHECK_FALSE(r.ok);
-    CHECK(std::string(r.where).find("$slot") != std::string::npos);
+    CHECK(r.ok);
+    CHECK(r.skipped == 0);
+    CHECK(static_cast<SdKnob*>(t.find("Knob"))->value == 9);
 }
 
 TEST_CASE("the answer to a document names the failure, escaped, and what waits for the rebuild") {
@@ -484,6 +485,23 @@ TEST_CASE("a re-type to a left-out type keeps the module, its children and its n
     REQUIRE(t.find("Box") != nullptr);
     CHECK(t.children(t.find("Box")) == "K");
     CHECK(valueOf(t.find("K")) == 3);
+}
+
+// A stored file skips the validate pass, so the prune pass itself keeps what is under a module the file re-types to a type no document builds.
+TEST_CASE("a stored file re-typing a module to a type the firmware wires once, or to an unknown one, keeps the module and its children") {
+    for (const char* type : {"SdFixed", "SdNowhere"}) {
+        CAPTURE(type);
+        Tree t;
+        REQUIRE(t.apply(R"({"Effects": {"Box": {"type": "SdBox", "K": {"type": "SdKnob", "value": 3}}}})").ok);
+        const std::string doc = std::string(R"({"Effects": {"Box": {"type": ")") + type + R"("}}})";
+        const auto r = mm::applyStateDocument(t.s, doc.c_str(), mm::StateSource::Stored);
+        CHECK(r.skipped == 1);
+        REQUIRE(t.find("Box") != nullptr);
+        CHECK(std::string(t.find("Box")->typeName()) == "SdBox");
+        CHECK(t.children(t.find("Box")) == "K");
+        REQUIRE(t.find("K") != nullptr);
+        CHECK(valueOf(t.find("K")) == 3);
+    }
 }
 
 // The names a left-out re-type keeps are still taken, so a document creating one of them elsewhere is refused before anything changes.

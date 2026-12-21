@@ -75,6 +75,9 @@ public:
     /// Force the pending saves through from a static context, as the reboot handler does.
     static void flushPending();
 
+    /// Write `root`'s file now when a change of it waits for its save; the save hook core calls before a live document applies.
+    static void saveWaiting(MoonModule& root);
+
     /// Delete `path` and everything under it, `depth` bounding the walk.
     static bool removeTree(const char* path, uint8_t depth = 0);
 
@@ -126,6 +129,8 @@ private:
     void loadSubtree(Scheduler& s, MoonModule* m);
     /// Serialize one subtree to its own file, atomically.
     bool saveSubtree(MoonModule* m);
+    /// Save one top-level subtree when it is dirty, clearing its marks once the file is written; false when the write failed and the change still waits.
+    bool saveIfDirty(MoonModule* m);
     /// Whether anything in this subtree is marked dirty.
     static bool subtreeDirty(MoonModule* m);
     /// Clear the dirty mark across a subtree, once its write has succeeded.

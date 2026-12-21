@@ -655,7 +655,7 @@ window.addEventListener("popstate", ev => {
   const id = (ev.state && ev.state.id) || fragment(location.hash.slice(1));
   if (!known(id)) return;   // a help text's own anchor
   position = (ev.state && ev.state.position) || 0;
-  newest = Math.max(newest, (ev.state && ev.state.newest) || 0, position);   // the entries ahead stay countable after a reload
+  newest = Math.max(newest, position);   // the view's own count: an entry's stored count predates a later branch, and the page's start reads its own entry's, so a reload keeps the entries ahead
   open(id, "none");
   try { history.replaceState({ id, position, newest, changeOpened }, ""); } catch { /* a sandboxed frame refuses the history */ }
 });

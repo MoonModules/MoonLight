@@ -103,6 +103,8 @@ public:
 
     /// Cold path: size the box from the layouts, build the mapping, and clear the buffer.
     void prepare() override;
+    /// Free the buffer, the mapping and the live snapshot, then release the children: a switched-off layer holds no pixels.
+    void release() override;
 
     /// Apply the frame's fade, then tick each enabled effect into the layer's buffer.
     void tick() MM_NONBLOCKING override {
@@ -175,6 +177,9 @@ public:
 
     /// Size the live-pass snapshot to the current buffer, or free it when nothing is live, so the render path only copies and never allocates.
     void ensureLiveScratch();
+
+    /// The heap this layer holds: the buffer, the mapping and the live-pass snapshot.
+    HeapBytes heldBytes() const { return buffer_.heap() + lut_.heap() + heapOf(liveScratch_, liveScratchBytes_); }
 
     /// Remap the buffer through the live modifiers, once per frame, by a backward gather so no destination tears.
     void applyLivePass();
@@ -263,7 +268,7 @@ public:
         return source;
     }
 
-    /// Whether this is the only enabled layer, since a stack blends logical buffers.
+    /// Whether this is the only enabled layer, since a stack blends logical buffers; it counts its siblings by role, so it holds under any parent.
     bool soleLayer() const MM_NONBLOCKING {
         const MoonModule* p = parent();
         if (!p) return true;
@@ -355,6 +360,9 @@ private:
 
     /// Whether the heap can afford an allocation: true when unlimited or the budget suffices.
     static bool canAllocate(size_t bytesNeeded);
+
+    /// The empty box: no buffer, no mapping, no live snapshot, no status, which a layer with no lights and a switched-off one both are.
+    void freeFrame();
 
     /// The channel count this layer's fixtures need, or 0 when nothing in the rig moves.
     uint8_t requiredChannels() const;

@@ -79,9 +79,10 @@ const ControlDescriptor* controlNamed(MoonModule& m, const char* key) {
 bool storeLoaded(MoonModule& m, const ControlDescriptor& c, const char* valueJson) {
     const ApplyResult result = applyControlValue(c, valueJson, "value", ApplyPolicy::Clamp);
     if (result != ApplyResult::Unlisted) return result == ApplyResult::Ok;
-    char label[64] = {};   // Control.cpp's longest label, so an unlisted one arrives whole
+    char label[kMaxLabel + 1] = {};   // the longest label, so an unlisted one arrives whole
     json::parseString(valueJson, "value", label, sizeof(label));
     m.onUnlistedLabel(c.name, label);
+    MoonModule::notifySchemaChanged();   // the module may list the label as an option, in place, where the rebuild's signature cannot see it
     return true;
 }
 
@@ -230,10 +231,9 @@ struct Applier {
     }
 
     bool validateCreation(MoonModule* parent, MoonModule* existing, const JsonNode* member, const char* type) {
-        const int t = ModuleFactory::indexOf(type);
-        if (t < 0) return fail("unknown type");
-        if (parent && !parent->acceptsRole(ModuleFactory::typeRole(static_cast<uint8_t>(t)))) return fail("a module of this role cannot go here");
-        if (!ModuleFactory::typeUserEditable(static_cast<uint8_t>(t))) return fail(kWiredOnce);
+        if (const char* why = buildRefusal(type)) return fail(why);
+        const auto t = static_cast<uint8_t>(ModuleFactory::indexOf(type));
+        if (parent && !parent->acceptsRole(ModuleFactory::typeRole(t))) return fail("a module of this role cannot go here");
         if (existing) return existing->userEditable() || fail("this module cannot be replaced");
         return validateNewName(member);
     }
@@ -316,17 +316,24 @@ struct Applier {
         if (!listed) return !top && replacesChildren(obj) && c->userEditable() && !c->isWiredByCode();
         if (listed->type != JsonType::Object) return listed->type == JsonType::Null;
         const char* type = typeOf(doc, listed);
-        // Re-typed, so everything under it goes, unless the new type is one this firmware leaves out: that member is skipped whole and keeps its subtree.
-        if (!target && type && std::strcmp(type, c->typeName()) != 0) return !leftOut(c, type);
+        // Re-typed, so everything under it goes, unless the prune pass keeps it: that member is skipped whole and keeps its subtree.
+        if (!target && type && std::strcmp(type, c->typeName()) != 0) return !keepsChildren(c, type);
         into = listed;
         return false;
     }
 
-    // A new module of `type`, or null with the reason: a module the user may not remove is one the firmware wires once, so a document adds none, and a stored one is skipped at boot.
+    // Why a document cannot build a module of `type`, or null when it can: a module the user may not remove is one the firmware wires once, so a document adds none and a stored one is skipped at boot; the type table answers, allocating none.
+    static const char* buildRefusal(const char* type) {
+        const int t = ModuleFactory::indexOf(type);
+        if (t < 0) return "unknown type";
+        return ModuleFactory::typeUserEditable(static_cast<uint8_t>(t)) ? nullptr : kWiredOnce;
+    }
+
+    // A new module of `type`, or null with the reason.
     MoonModule* build(const char* type) {
+        if (const char* why = buildRefusal(type)) { fail(why); return nullptr; }
         MoonModule* m = ModuleFactory::create(type);
-        if (!m) { fail("unknown type"); return nullptr; }
-        if (!m->userEditable()) { delete m; fail(kWiredOnce); return nullptr; }
+        if (!m) fail("out of memory");
         return m;
     }
 
@@ -522,8 +529,8 @@ struct Applier {
         return ok;
     }
 
-    // A re-typed child that keeps what is under it: a wired one keeps its type, which applyChild reports, and a type this firmware leaves out is skipped.
-    bool keepsChildren(MoonModule* c, const char* newType) { return keepsWired(c) || leftOut(c, newType); }
+    // A re-typed child that keeps what is under it: a wired one keeps its type, which applyChild reports, and a type this firmware cannot build here, left out, unknown or wired once, is skipped.
+    bool keepsChildren(const MoonModule* c, const char* newType) const { return keepsWired(c) || buildRefusal(newType) != nullptr; }
 
     // Remove the child, empty a re-typed one, or walk into a kept one.
     bool pruneOne(MoonModule* m, MoonModule* c, const JsonNode* listed, bool replaceChildren) {
@@ -636,6 +643,7 @@ struct Applier {
     bool runPass(int pass, const JsonNode* root) {
         if (pass == 0 && stored()) return true;
         for (const JsonNode* member = first(root); member; member = next(member)) {
+            if (reserved(member->key)) continue;   // a reserved key is the document's own, at the root as at every level
             const size_t at = push(member->key);
             const bool ok = runTop(pass, member);
             if (!ok && !stored()) return false;
@@ -651,6 +659,12 @@ struct Applier {
         if (member->type != JsonType::Object) return fail("a top-level module takes an object");
         if (pass == 0) return !json::member(doc, member, "$name") ? validate(top, member) : fail("a top-level module keeps its name");
         return pass == 1 ? prune(top, member) : apply(top, member);
+    }
+
+    // Save each top-level module the document names whose change waits for its save.
+    void saveWaitingRoots(const JsonNode* root) const {
+        for (const JsonNode* member = first(root); member; member = next(member))
+            if (MoonModule* top = topNamed(member->key)) MoonModule::saveWaiting(*top);
     }
 
     // The top level is the fixed set main.cpp wires, so a document only reaches into it.
@@ -736,6 +750,8 @@ StateDocumentResult applyStateDocument(Scheduler& scheduler, const char* text, S
     if (!root || root->type != JsonType::Object) { r.ok = false; r.error = "a document is a JSON object"; return r; }
 
     Applier a{scheduler, doc, r, source};
+    // A live document leaves what it changes unmarked, so a configured change of a root it touches still waiting for its save goes to flash first, or that save would write the live values.
+    if (source == StateSource::Live) a.saveWaitingRoots(root);
     for (int pass = 0; pass < 3 && a.runPass(pass, root); pass++) {}
     // A failed document leaves nothing waiting for the rebuild: what came before the failure stays applied, but no deferred write lands after it.
     if (!r.ok) dropDeferredSince(deferredBefore, r);

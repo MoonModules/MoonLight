@@ -418,7 +418,7 @@ TEST_CASE("ControlModule keeps the pads the user arranged and the active preset 
 }
 
 // A preset file arriving from outside, the File Manager or the gallery, is on no pad until one is chosen, and a pad press finds only presets on a pad.
-TEST_CASE("ControlModule lists a preset copied in from outside on no pad until it is moved onto one") {
+TEST_CASE("ControlModule lists a preset copied in from outside on no pad until it is moved onto one, and names the row on each pad") {
     Device d;
     d.writePreset("copied", "{\"Effects\":{\"enabled\":true}}");
     d.rescan();
@@ -429,11 +429,75 @@ TEST_CASE("ControlModule lists a preset copied in from outside on no pad until i
     d.control->padStates(states);
     CHECK(states[0] == mm::ControlModule::kPadEmpty);
     CHECK_FALSE(d.control->pressPad(0));
+    uint32_t onPad = 0;
+    CHECK_FALSE(d.control->listRowAtPad(0, onPad));   // a preset on no pad is on none of them
 
     const uint32_t id = static_cast<uint32_t>(std::stoul(row.substr(row.find("\"id\":") + 5)));
     REQUIRE(d.control->moveListRow(id, 5));
     CHECK(d.rowNamed("copied").find("\"slot\":5") != std::string::npos);
+    REQUIRE(d.control->listRowAtPad(5, onPad));
+    CHECK(onPad == id);
+    CHECK_FALSE(d.control->listRowAtPad(4, onPad));
     CHECK(d.readPreset("copied") == "{\"Effects\":{\"enabled\":true}}");   // a move leaves the file as it is
+}
+
+// A full table still recognizes every file it holds a row for, so a rescan keeps the rows, their pads and the active names; a file replacing a gone one takes the room it left.
+TEST_CASE("ControlModule keeps every preset and the active one through a rescan of a full folder, and a new file takes the place of a gone one") {
+    Device d;
+    for (int i = 0; i < mm::ControlModule::kMaxPresets; i++) d.writePreset(("p" + std::to_string(i)).c_str(), "{\"Effects\":{\"enabled\":true}}");
+    d.rescan();
+    REQUIRE(d.control->listRowCount() == mm::ControlModule::kMaxPresets);
+    d.apply("p0");
+    REQUIRE(d.rowNamed("p0").find("\"active\":true") != std::string::npos);
+    d.rescan();
+    CHECK(d.control->listRowCount() == mm::ControlModule::kMaxPresets);
+    CHECK(d.rowNamed("p0").find("\"active\":true") != std::string::npos);
+
+    char gone[96];
+    std::snprintf(gone, sizeof(gone), "%s/p63.json", mm::ControlModule::kPresetDir);
+    REQUIRE(mm::platform::fsRemove(gone));
+    d.writePreset("fresh", "{\"Effects\":{\"enabled\":true}}");
+    d.rescan();
+    CHECK(d.control->listRowCount() == mm::ControlModule::kMaxPresets);
+    CHECK_FALSE(d.rowNamed("fresh").empty());
+    CHECK(d.rowNamed("p63").empty());
+}
+
+// A folder holding more files than the table has rows lists the first ones, and the status names the rest as unlisted, so a missing preset is explained.
+TEST_CASE("ControlModule says the device holds 64 presets when a file in the folder is not listed") {
+    Device d;
+    for (int i = 0; i < mm::ControlModule::kMaxPresets; i++) d.writePreset(("p" + std::to_string(i)).c_str(), "{\"Effects\":{\"enabled\":true}}");
+    d.rescan();
+    CHECK(std::string(d.status()).find("not listed") == std::string::npos);   // a folder that fits keeps its status quiet
+    d.writePreset("one more", "{\"Effects\":{\"enabled\":true}}");
+    d.rescan();
+    CHECK(d.control->listRowCount() == mm::ControlModule::kMaxPresets);
+    CHECK(std::string(d.status()).find("holds 64 presets: a file in the folder is not listed") != std::string::npos);
+}
+
+// The pad an older file names is moved out at scan; where that rewrite failed, the file keeps the key, and the look still applies.
+TEST_CASE("ControlModule applies a preset whose file still names its pad at the root, as one whose rewrite failed does") {
+    Device d;
+    d.writePreset("legacy", "{\"Effects\":{\"enabled\":true}}");
+    d.rescan();
+    Device::writePreset("legacy", "{\"$slot\":3,\"Effects\":{\"enabled\":false}}");   // behind the scan's back, as the failed rewrite leaves it
+    d.apply("legacy");
+    REQUIRE(d.control->status() != nullptr);
+    CHECK(std::strncmp(d.control->status(), "applied", 7) == 0);
+    CHECK_FALSE(d.layers->enabledSetting());
+}
+
+// A list restores by emptying itself first, so a value that is no array is refused before any row moves.
+TEST_CASE("ControlModule refuses a pads write that is no list and keeps every pad as it was") {
+    Device d;
+    d.writePreset("held", "{\"Effects\":{\"enabled\":true}}");
+    d.rescan();
+    REQUIRE(d.control->moveListRow(d.idOf("held"), 2));
+    REQUIRE(d.rowNamed("held").find("\"slot\":2") != std::string::npos);
+    CHECK(d.scheduler.setControl(d.control->name(), "presets", "{\"value\":false}") == mm::Scheduler::SetControlResult::Malformed);
+    CHECK(d.rowNamed("held").find("\"slot\":2") != std::string::npos);
+    CHECK(d.scheduler.setControl(d.control->name(), "presets", "{\"value\":[]}") == mm::Scheduler::SetControlResult::Ok);   // an empty list clears the pads
+    CHECK(d.rowNamed("held").find("\"slot\"") == std::string::npos);
 }
 
 // A preset on no pad dragged onto a taken pad takes it, and the one that held it leaves the grid rather than vanishing.

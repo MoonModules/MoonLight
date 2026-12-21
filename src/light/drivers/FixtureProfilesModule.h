@@ -294,20 +294,21 @@ public:
     }
 
     /// Restore the profiles and the role pool, so custom wirings survive a reboot.
-    bool restoreList(const char* json, const char* key) override {
-        mm::json::JsonDoc doc;
-        if (!mm::json::parse(json, doc)) return false;
-        const mm::json::JsonNode* arr = mm::json::member(doc, doc.rootNode(), key);
-        if (!arr || arr->type != mm::json::JsonType::Array) return false;
+    bool restoreList(const mm::json::JsonDoc& doc, const mm::json::JsonNode* rows) override {
         count_ = 0;
-        const int n = mm::json::arraySize(doc, arr);
-        for (int r = 0; r < n && count_ < kMaxProfiles; r++) restoreRow(doc, mm::json::element(doc, arr, r), profiles_[count_++]);
+        mm::json::forEachObject(doc, rows, [&](const mm::json::JsonNode* row) {
+            if (count_ < kMaxProfiles) restoreRow(doc, row, profiles_[count_++]);
+        });
         assignMissingIds();
         rebuildPool();
         // Degrade to an empty list rather than writing roles through a null pool base.
         if (!pool_ && count_ > 0) { count_ = 0; return true; }
         // Second pass: fill each profile's roles now that the pool is sized.
-        for (int r = 0; r < n && r < count_; r++) restoreRoles(doc, mm::json::element(doc, arr, r), profiles_[r]);
+        int r = 0;
+        mm::json::forEachObject(doc, rows, [&](const mm::json::JsonNode* row) {
+            if (r < count_) restoreRoles(doc, row, profiles_[r]);
+            r++;
+        });
         seedBuiltins();   // a built-in this firmware added since the list was saved
         return true;
     }

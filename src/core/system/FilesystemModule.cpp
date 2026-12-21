@@ -99,6 +99,7 @@ void FilesystemModule::setScheduler(Scheduler* s) {
         s->setLoadAllHook(&loadAllHookTrampoline_);
         // Every MoonModule::markDirty() calls this, so a change made anywhere (a control write, IR, a module's own) schedules the same debounced save. noteDirty is a static. A plain function pointer suffices, no trampoline needed.
         MoonModule::setDirtyHook(&FilesystemModule::noteDirty);
+        MoonModule::setSaveHook(&FilesystemModule::saveWaiting);
     }
 }
 
@@ -154,17 +155,7 @@ void FilesystemModule::flush() {
     bool allSaved = true;
     for (uint8_t i = 0; i < scheduler_->moduleCount(); i++) {
         MoonModule* m = scheduler_->module(i);
-        if (!m || m == this) continue;
-        if (subtreeDirty(m)) {
-            // Only clear the dirty flag when the write actually succeeded, otherwise a failed write would silently drop the pending change.
-            if (saveSubtree(m)) {
-                clearSubtreeDirty(m);
-                lastSaveMs_ = platform::millis();
-                everSaved_ = true;
-            } else {
-                allSaved = false;
-            }
-        }
+        if (m && m != this && !saveIfDirty(m)) allSaved = false;
     }
     // Keep dirtyPending_ set if anything failed, so tick1s retries.
     dirtyPending_ = !allSaved;
@@ -172,6 +163,24 @@ void FilesystemModule::flush() {
 
 void FilesystemModule::flushPending() {
     if (instance_) instance_->flush();
+}
+
+void FilesystemModule::saveWaiting(MoonModule& root) {
+    if (!instance_ || !instance_->mounted_ || &root == instance_) return;
+    // A save younger than the debounce window bounds the flash writes of a script pushing live documents; the live value lands in the pending save.
+    if (instance_->everSaved_ && platform::millis() - instance_->lastSaveMs_ < DEBOUNCE_MS) return;
+    // The other roots keep their debounce, so dirtyPending_ stays as it is, and the next flush clears it once every root is clean.
+    instance_->saveIfDirty(&root);
+}
+
+bool FilesystemModule::saveIfDirty(MoonModule* m) {
+    if (!subtreeDirty(m)) return true;
+    // The marks clear once the write succeeded, so a failed write keeps the change waiting for the next try.
+    if (!saveSubtree(m)) return false;
+    clearSubtreeDirty(m);
+    lastSaveMs_ = platform::millis();
+    everSaved_ = true;
+    return true;
 }
 
 void FilesystemModule::noteDirty() MM_NONBLOCKING {

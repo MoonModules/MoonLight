@@ -5309,11 +5309,7 @@
    "guide": [
     {
      "title": "A local source",
-     "text": "Local idles on an ESP32 until its GPIOs are entered; a host captures the picked device at once."
-    },
-    {
-     "title": "Wiring and capture",
-     "text": "Microphone wiring, setting the levels and capturing what a machine plays are in [Audio input](https://moonmodules.org/MoonLight/reference/audio-input.html)."
+     "text": "Local idles on an ESP32 until its GPIOs are entered; a host captures the picked device at once. Microphone wiring, setting the levels and capturing what a machine plays are in [Audio input](https://moonmodules.org/MoonLight/reference/audio-input.html)."
     }
    ],
    "image": "https://moonmodules.org/MoonLight/assets/core/AudioService.png",

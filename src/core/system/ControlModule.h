@@ -74,7 +74,7 @@ public:
         pathFor(name, path, sizeof(path));
         return readFile(path);
     }
-    /// The pad an older preset file names at its root, read once at scan, moved into this module's file and dropped from the preset's: see MIGRATING.
+    /// Temporary until v10.0.0 (see MIGRATING): the pad an older preset file names at its root, read once at scan, moved into this module's file and dropped from the preset's.
     static constexpr const char* kSlotKey = "$slot";
     /// The surface is a fixed grid, so a pad has a POSITION rather than a place in a list:
     static constexpr uint8_t kGridCols = 8;
@@ -548,10 +548,10 @@ public:
     }
 
     /// Put each saved preset back on its pad; one whose file is gone, or whose pad another holds, stays off the grid.
-    bool restoreList(const char* json, const char* key) override {
+    bool restoreList(const json::JsonDoc& doc, const json::JsonNode* rows) override {
         if (!scanned_) syncFolder();   // a boot restores the pads before setup scans
         for (uint8_t i = 0; i < presetCount_; i++) presets_[i].slot = kNoSlot;
-        const bool ok = json::forEachListElement(json, key, [&](const json::JsonDoc& doc, const json::JsonNode* el) {
+        json::forEachObject(doc, rows, [&](const json::JsonNode* el) {
             char name[kMaxNameLen] = {};
             json::readString(json::member(doc, el, "name"), name, sizeof(name));
             const json::JsonNode* at = json::member(doc, el, "slot");
@@ -563,11 +563,17 @@ public:
         sortBySlot();
         presetsRevision_++;
         padsRevision_++;
-        return ok;
+        return true;
     }
 
     /// Presets are triggered far more than they are edited, so the rows render as a grid of pads:
     bool listAsPads() const override { return true; }
+    /// The preset on pad `slot`, by its row id.
+    bool listRowAtPad(uint8_t slot, uint32_t& outId) const override {
+        const Preset* p = padHolder(slot);
+        if (p) outId = p->id;
+        return p != nullptr;
+    }
 
     /// The surface's shape.
     uint8_t listGridCols() const override { return kGridCols; }
@@ -991,12 +997,18 @@ private:
     void syncFolder() {
         platform::fsMkdir(kPresetDir);
         for (uint8_t i = 0; i < presetCount_; i++) presets_[i].seen = false;
+        turnedAway_ = false;
         platform::fsList(kPresetDir, &onEntry, this);
         uint8_t kept = 0;
         for (uint8_t i = 0; i < presetCount_; i++)
             if (presets_[i].seen) presets_[kept++] = presets_[i];
         if (kept != presetCount_) markDirty();   // a file gone takes its pad with it
         presetCount_ = kept;
+        if (turnedAway_ && presetCount_ < kMaxPresets) {   // the files a full table turned away, in the room the gone ones left
+            turnedAway_ = false;
+            platform::fsList(kPresetDir, &onEntry, this);
+        }
+        if (turnedAway_) setStatusf(Severity::Warning, "the device holds %u presets: a file in the folder is not listed", static_cast<unsigned>(kMaxPresets));
         for (uint8_t i = 0; i < presetCount_; i++) readHeader(presets_[i]);
         scanned_ = true;
     }
@@ -1061,7 +1073,7 @@ private:
 
     static void onEntry(const char* name, bool isDir, uint32_t /*size*/, void* user) {
         auto* self = static_cast<ControlModule*>(user);
-        if (isDir || self->presetCount_ >= kMaxPresets) return;
+        if (isDir) return;
         const size_t len = std::strlen(name);
         if (len < 6 || std::strcmp(name + len - 5, ".json") != 0) return;   // only our files
         // Skip a name too long to hold, rather than truncating it:
@@ -1071,6 +1083,7 @@ private:
         std::memcpy(stemName, name, stem);
         stemName[stem] = '\0';
         if (Preset* known = self->presetNamed(stemName)) { known->seen = true; return; }
+        if (self->presetCount_ >= kMaxPresets) { self->turnedAway_ = true; return; }   // a known row is marked first, so a full table keeps every row it has
         Preset& p = self->presets_[self->presetCount_];
         p = Preset{};   // the row is reused across scans
         std::memcpy(p.name, stemName, stem + 1);
@@ -1284,6 +1297,14 @@ private:
         return true;
     }
 
+    /// The status after an apply: its total and its read, apply and prepare parts, in milliseconds to a tenth so a computer's sub-millisecond parts read too.
+    void reportApplied(const char* presetName, const uint32_t (&partUs)[4]) {
+        char partMs[4][12];
+        for (uint8_t i = 0; i < 4; i++)
+            mm::formatTo(partMs[i], sizeof(partMs[i]), "%u.%u", static_cast<unsigned>(partUs[i] / 1000), static_cast<unsigned>(partUs[i] / 100 % 10));
+        setStatusf(Severity::Status, "applied %s in %s ms: read %s, apply %s, prepare %s", presetName, partMs[0], partMs[1], partMs[2], partMs[3]);
+    }
+
     /// Put the device into a preset's state, by applying its document; a look also goes to this device's groups: @xref{a-device-group}. A live apply leaves what it changes unmarked for saving and stays on this device.
     bool applyPreset(const char* requested, StateSource source = StateSource::Request) {
         auto* sched = Scheduler::instance();
@@ -1314,11 +1335,7 @@ private:
         const uint32_t prepareAt = platform::micros();
         sched->prepareTree();
         const uint32_t doneAt = platform::micros();
-        const uint32_t partUs[4] = {doneAt - readAt, applyAt - readAt, prepareAt - applyAt, doneAt - prepareAt};
-        char partMs[4][12];   // milliseconds to a tenth, so a computer's sub-millisecond parts read too
-        for (uint8_t i = 0; i < 4; i++)
-            mm::formatTo(partMs[i], sizeof(partMs[i]), "%u.%u", static_cast<unsigned>(partUs[i] / 1000), static_cast<unsigned>(partUs[i] / 100 % 10));
-        setStatusf(Severity::Status, "applied %s in %s ms: read %s, apply %s, prepare %s", presetName, partMs[0], partMs[1], partMs[2], partMs[3]);
+        reportApplied(presetName, {doneAt - readAt, applyAt - readAt, prepareAt - applyAt, doneAt - prepareAt});
         // The preset now holds each role it sets; the others keep whoever held them, so a look and a layout stay active together.
         for (uint8_t i = 0; i < kCaptureCount; i++)
             if (roles & (1u << i)) std::snprintf(current_[i], sizeof(current_[i]), "%s", presetName);
@@ -1504,6 +1521,7 @@ private:
 
     Preset presets_[kMaxPresets];
     uint8_t presetCount_ = 0;
+    bool turnedAway_ = false;        ///< a folder walk met a new file while the table was full
     uint32_t presetsRevision_ = 0;   ///< see presetsRevision(): drives HA's preset re-fetch
     uint32_t padsRevision_ = 1;      ///< bumped by every change to what a preset pad shows
     uint32_t padsMirrored_ = 0;      ///< the padsRevision_ surfaces were last mirrored at

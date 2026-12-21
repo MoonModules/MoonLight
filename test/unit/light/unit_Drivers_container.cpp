@@ -18,6 +18,7 @@
 #include "platform/platform_clock.h"   // millis, setTestNowMs
 #include "platform/platform_system.h"   // setTestBootRecord, kBootStableMs
 #include "platform/platform_fs.h"   // fsMkdir, fsWriteAtomic, fsRemove
+#include "platform/platform_heap.h"   // setTestAllocRefusedFrom
 #include "platform/platform_io.h"   // clearTestGpioLevel, gpioRead
 #include "unit/system_temp_dir.h"   // mm::systemTempDir: the system temp folder, which Android and Windows place elsewhere than /tmp
 
@@ -212,6 +213,84 @@ TEST_CASE("Drivers::tick() skips disabled child drivers") {
     drivers.tick();
     CHECK(a.loopCalls == 2);
     CHECK(b.loopCalls == 2);
+}
+
+namespace {
+// A 16x16 grid under two layers, which composite, so Drivers holds its own output buffer; prepared once built.
+struct TwoLayerPipeline {
+    mm::Layouts layouts;
+    mm::GridLayout grid;
+    mm::Effects effects;
+    mm::Layer a, b;
+    mm::Drivers drivers;
+    CountingDriver d;
+    TwoLayerPipeline() {
+        grid.width = 16; grid.height = 16; grid.depth = 1;
+        layouts.addChild(&grid);
+        a.setChannelsPerLight(3);
+        b.setChannelsPerLight(3);
+        effects.addChild(&a);
+        effects.addChild(&b);
+        effects.setLayouts(&layouts);
+        drivers.setEffects(&effects);
+        drivers.addChild(&d);
+        effects.applyState();   // prepares the layers under it
+        drivers.prepare();
+    }
+    ~TwoLayerPipeline() { drivers.release(); effects.release(); }
+};
+}  // namespace
+
+// A switched-off pipeline gives its pixels and its shared output back; switched on again where memory is short, each module shows the shortfall on its card and the frames keep running on what it got.
+TEST_CASE("Effects and Drivers free their buffers when switched off, and a re-enable short of memory shows it and keeps rendering") {
+    struct Heap { ~Heap() { mm::platform::setTestAllocRefusedFrom(0); } } heap;
+    TwoLayerPipeline p;
+    REQUIRE(p.a.dynamicBytes() > 0);
+    REQUIRE(p.drivers.dynamicBytes() > 0);
+
+    p.drivers.release();   // what the lifecycle runs on a switch-off, Drivers first since it reads the layers
+    p.effects.release();
+    CHECK(p.a.dynamicBytes() == 0);
+    CHECK(p.b.dynamicBytes() == 0);
+    CHECK(p.drivers.dynamicBytes() == 0);
+
+    mm::platform::setTestAllocRefusedFrom(16);   // a board with a few bytes left: no layer and no output fits
+    p.effects.applyState();
+    p.drivers.prepare();
+    REQUIRE(p.a.status() != nullptr);
+    CHECK(std::string(p.a.status()) == "buffer allocation failed: not enough memory");
+    REQUIRE(p.drivers.status() != nullptr);
+    CHECK(std::string(p.drivers.status()) == "output allocation failed: not enough memory");
+    CHECK(p.drivers.dynamicBytes() == 0);
+    for (int frame = 0; frame < 3; frame++) { p.effects.tick(); p.drivers.tick(); }
+    CHECK(p.d.loopCalls == 3);   // the frames keep coming
+
+    mm::platform::setTestAllocRefusedFrom(0);   // the memory is back
+    p.drivers.prepare();
+    CHECK(p.drivers.status() == nullptr);
+    CHECK(p.drivers.dynamicBytes() > 0);
+}
+
+// The layers of a switched-off Effects hold no pixels, so none is a source: Drivers gives its shared output back once the tree is prepared again.
+TEST_CASE("a switched-off Effects offers Drivers no layer, and Drivers gives its output buffer back") {
+    TwoLayerPipeline p;
+    REQUIRE(p.effects.firstEnabledLayer() == &p.a);
+    REQUIRE(p.drivers.dynamicBytes() > 0);
+
+    p.effects.setEnabled(false);
+    p.effects.applyState();       // the lifecycle's release of the switched-off subtree
+    p.drivers.onTreePrepared();   // what the boundary runs after it
+    CHECK(p.effects.firstEnabledLayer() == nullptr);
+    CHECK(p.effects.enabledLayerCount() == 0);
+    CHECK(p.drivers.dynamicBytes() == 0);
+    p.drivers.tick();
+    CHECK(p.d.loopCalls == 1);
+
+    p.effects.setEnabled(true);
+    p.effects.applyState();
+    p.drivers.onTreePrepared();
+    CHECK(p.effects.firstEnabledLayer() == &p.a);
+    CHECK(p.drivers.dynamicBytes() > 0);
 }
 
 // The "+ add" picker under Drivers offers only drivers, so acceptsChildRoles returns "driver" alone; the boot-wired FixtureProfiles library bypasses it.

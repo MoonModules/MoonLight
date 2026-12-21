@@ -485,6 +485,30 @@ def test_a_reload_on_an_earlier_entry_keeps_forward_enabled(tmp_path):
     assert _history_block(tmp_path, "navButtons(); console.log(buttons['nav-forward'].disabled);") == "false"
 
 
+def test_a_selection_after_going_back_starts_a_new_branch_so_forward_ends_at_it(tmp_path):
+    """Overview, A, B, back twice, then C: the browser drops A and B, so Forward on C has nowhere to go."""
+    import re
+    import subprocess
+    node, page = _node_and_view()
+    block = re.search(r"^let position = .*?^window\.addEventListener\(\"popstate\".*?^\}\);$", page, re.S | re.M).group(0)
+    script = tmp_path / "branch.js"
+    script.write_text(f"""const entries = [{{ id: "overview", position: 0, newest: 0 }}]; let at = 0;
+const history = {{ get state() {{ return entries[at]; }}, pushState(s) {{ entries.length = at + 1; entries.push(s); at++; }}, replaceState(s) {{ entries[at] = {{ ...entries[at], ...s }}; }} }};
+const listeners = {{}}; const window = {{ addEventListener: (n, f) => listeners[n] = f }}; const location = {{ hash: "" }};
+const buttons = {{ "nav-back": {{}}, "nav-forward": {{}} }}; const document = {{ getElementById: id => buttons[id], querySelector: () => ({{}}) }};
+let selected = "overview", reveal = false, changeOpened = false; const CHANGE = "change";
+const list = () => {{}}, graph = () => {{}}, detail = () => {{}};
+const OVERVIEW = "overview", SERVED = false, byId = {{ A: {{}}, B: {{}}, C: {{}} }}, G = {{ kinds: {{}} }};
+{block}
+const go = by => {{ at += by; listeners.popstate({{ state: entries[at] }}); }};
+select("A"); select("B"); go(-1); go(-1); select("C");
+go(-1); go(+1);
+console.log(JSON.stringify([selected, buttons["nav-forward"].disabled]));
+""", encoding="utf-8")
+    out = subprocess.run([node, str(script)], capture_output=True, text=True, check=True).stdout.strip()
+    assert out == '["C",true]'
+
+
 def test_an_address_that_is_no_valid_escape_reads_as_it_is(tmp_path):
     out = _history_block(tmp_path, "console.log(JSON.stringify([fragment('%'), fragment('rule%3Aa%23b')]));")
     assert out == '["%","rule:a#b"]'

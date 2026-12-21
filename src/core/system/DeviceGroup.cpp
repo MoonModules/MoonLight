@@ -283,19 +283,16 @@ bool DeviceGroup::setListRowField(uint32_t id, const char* field, const char* va
     return true;
 }
 
-bool DeviceGroup::restoreList(const char* json, const char* key) {
-    // Parsed and given room before the members change, so a refused write leaves the group as it was.
-    json::JsonDoc* doc = nullptr;
-    const json::JsonNode* arr = json::parseListArray(json, key, doc);
-    if (!arr) return false;
-    const int rows = json::arraySize(*doc, arr);
-    if (rows > static_cast<int>(static_cast<ListRow>(~ListRow{0})) || !members_.ensure(static_cast<size_t>(rows))) {
+bool DeviceGroup::restoreList(const json::JsonDoc& doc, const json::JsonNode* rows) {
+    // Given room before the members change, so a refused write leaves the group as it was.
+    const int n = json::arraySize(doc, rows);
+    if (n > static_cast<int>(static_cast<ListRow>(~ListRow{0})) || !members_.ensure(static_cast<size_t>(n))) {
         setStatus("memory full: the members were not restored", Severity::Warning);
         return false;
     }
     count_ = 0;
     Hlc* c = clock();
-    for (int i = 0; i < rows; i++) restoreMember(*doc, json::element(*doc, arr, i), c);
+    json::forEachObject(doc, rows, [&](const json::JsonNode* el) { restoreMember(doc, el, c); });
     return true;
 }
 

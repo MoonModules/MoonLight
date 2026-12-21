@@ -470,6 +470,16 @@
   "number": null
  },
  {
+  "title": "Scheduler: a module's pending calls are cancelled when it is deleted",
+  "area": "Core",
+  "module": "",
+  "kind": "Restructure",
+  "status": "Backlog",
+  "process": "",
+  "card": "https://github.com/users/MoonModules/projects/5?pane=issue&itemId=349868617",
+  "number": null
+ },
+ {
   "title": "Seeing the network: more uses of a neighbor's MAC",
   "area": "Core",
   "module": "",

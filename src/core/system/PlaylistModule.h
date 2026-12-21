@@ -42,7 +42,7 @@ namespace mm {
 ///
 /// ## A step applies live
 ///
-/// A step applies its preset live, which leaves the look it sets unmarked for saving and keeps it on this device: `Effects.json` keeps the look from before the playlist, and a device group's peers run their own playlists. A change by hand during playback is saved as any change is.
+/// A step applies its preset live, which leaves the look it sets unmarked for saving and keeps it on this device: `Effects.json` keeps the look from before the playlist, and a device group's peers run their own playlists. A change by hand during playback is saved as any change is, and before the next step replaces it.
 ///
 /// ## A step applies at the frame boundary
 ///
@@ -97,6 +97,7 @@ public:
     void setup() override {
         MoonModule::setup();
         setUp_ = true;
+        actedPlaying_ = playing_;   // the file's play state is the one setup acts on
         rng_.seed(platform::micros());   // a different shuffle each boot
         if (playing_ && count_) resume();
         showNowPlaying();
@@ -112,7 +113,11 @@ public:
 
     /// Play, pause, stop and step, by control name; false for any other control.
     bool transport(const char* name) {
-        if (std::strcmp(name, "playing") == 0) { playing_ ? play() : pause(); return true; }
+        if (std::strcmp(name, "playing") == 0) {
+            if (playing_ != actedPlaying_) playing_ ? play() : pause();   // setControl reacts to every write, so a value written again, such as a retained message, is no edge
+            actedPlaying_ = playing_;
+            return true;
+        }
         if (std::strcmp(name, "stop") == 0) { stop(); return true; }
         if (std::strcmp(name, "next") == 0) { step(+1); return true; }
         if (std::strcmp(name, "previous") == 0) { step(-1); return true; }
@@ -241,10 +246,10 @@ public:
     }
 
     /// Load a playlist: before setup the one the file holds, after it a new one, which starts from its first item.
-    bool restoreList(const char* json, const char* key) override {
+    bool restoreList(const json::JsonDoc& doc, const json::JsonNode* rows) override {
         count_ = 0;
         bool full = false;
-        const bool ok = json::forEachListElement(json, key, [&](const json::JsonDoc& doc, const json::JsonNode* el) {
+        json::forEachObject(doc, rows, [&](const json::JsonNode* el) {
             if (!reserve(count_ + 1)) { full = true; return; }
             Item& it = items_[count_++];
             it = Item{};
@@ -255,7 +260,7 @@ public:
         });
         if (full) setStatus("the playlist holds more items than fit; the rest are left out", Severity::Warning);
         if (setUp_) startFrom(0);
-        return ok;
+        return true;
     }
 
     /// The item playing, as its index in the list, or -1 when none is.
@@ -397,6 +402,7 @@ private:
         startPass(item);
         itemStartMs_ = platform::millis();
         playing_ = positioned_;
+        actedPlaying_ = playing_;
         stamp();
         applyDue_ = positioned_;
     }
@@ -423,6 +429,7 @@ private:
     /// Back to the first item, paused.
     void stop() {
         playing_ = false;
+        actedPlaying_ = false;
         positioned_ = false;
         pausedMs_ = 0;
         applyDue_ = false;
@@ -526,6 +533,7 @@ private:
     bool applyDue_ = false;           ///< the item playing waits to be applied; the tick and the boundary both run on the loop task
     bool ended_ = false;              ///< the last item played out, which the boundary turns into a stop
     bool stepAsked_ = false;          ///< a step waits at the frame boundary
+    bool actedPlaying_ = false;       ///< the play state play() or pause() last acted on, so only a change of `playing` moves the timer
     Random8 rng_{0x9E3779B9u};
 };
 

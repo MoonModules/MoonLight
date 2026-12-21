@@ -87,6 +87,23 @@ TEST_CASE("Layer live pass: its time is booked to the live modifier that ran it"
     mm::platform::setTestNowMs(0);
 }
 
+// The module's memory readout is what the layer holds, so the live-pass snapshot counts beside the buffer and the mapping, and a switched-off layer returns it.
+TEST_CASE("Layer live pass: the memory readout counts the live snapshot and release frees it") {
+    mm::golden::LayerFixture still(16, 16);
+    still.add(still.own<GradientEffect>());
+    still.tickAt(1000);
+
+    mm::golden::LayerFixture moving(16, 16);
+    moving.add(moving.own<GradientEffect>());
+    moving.add(moving.own<SlowLive>());
+    moving.tickAt(1000);
+
+    CHECK(moving.layer.dynamicBytes() == still.layer.dynamicBytes() + moving.layer.buffer().bytes());   // one more frame, the snapshot
+    moving.layer.release();
+    CHECK(moving.layer.dynamicBytes() == 0);
+    mm::platform::setTestNowMs(0);
+}
+
 // With a Rotate present, the live pass rotates the gradient each frame as the angle advances, so two frames at different times differ. A static GradientEffect alone would produce identical frames, so any difference is the live remap.
 TEST_CASE("Layer live pass: Rotate remaps the buffer per frame") {
     RotatingGradient r(16, 16, 200);   // fast enough to cross several angle steps

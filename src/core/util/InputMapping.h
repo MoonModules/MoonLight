@@ -25,7 +25,7 @@
 ///
 /// ## A pad is a row, not a control
 ///
-/// A pad grid renders from a list that publishes each row's slot and applies a row, so a module that grows one becomes targetable by every input at once.
+/// A pad grid renders from a list that names the row on each pad and applies a row, so a module that grows one becomes targetable by every input at once.
 ///
 /// A pad fires on the press alone: a release firing it again would re-apply the preset and make a momentary row unusable.
 ///
@@ -139,21 +139,6 @@ inline bool parseTarget(const char* target, uint8_t& type, uint8_t& number) {
     return false;
 }
 
-/// The id of the row on grid position `slot`, false when no row is there.
-inline bool padRowId(const ListSource& src, uint8_t slot, uint32_t& outId) {
-    for (ListRow row = 0; row < src.listRowCount(); row++) {
-        // A row's summary is where its slot is published, serialized per candidate at a press's human rate; it opens with the id and the slot, so 64 bytes hold both.
-        char buf[64];
-        JsonSink sink(buf, sizeof(buf));
-        src.writeListRow(sink, row);
-        // A row on no pad has no slot, and an absent key reads as pad 1.
-        if (!mm::json::hasKey(buf, "slot") || static_cast<int>(slot) != mm::json::parseInt(buf, "slot")) continue;
-        outId = static_cast<uint32_t>(mm::json::parseInt(buf, "id"));
-        return true;
-    }
-    return false;
-}
-
 /// Fire the pad in a grid position, false for an empty one: @xref{a-pad-is-a-row-not-a-control|why through the list}.
 inline bool firePadRow(MoonModule& mod, uint8_t slot, const char* label,
                        char* outStatus, size_t statusLen) {
@@ -163,7 +148,7 @@ inline bool firePadRow(MoonModule& mod, uint8_t slot, const char* label,
         auto* src = static_cast<ListSource*>(cs[i].ptr);
         if (!src || !src->listAsPads()) continue;
         uint32_t id = 0;
-        if (!padRowId(*src, slot, id)) {
+        if (!src->listRowAtPad(slot, id)) {
             if (outStatus) std::snprintf(outStatus, statusLen, "%s is empty", label);
             return false;
         }

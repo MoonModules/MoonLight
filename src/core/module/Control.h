@@ -55,6 +55,7 @@ enum class ProgressUnit : uint8_t {
 };
 
 class JsonSink;   // forward-declared so the descriptor can hold a pointer
+namespace json { struct JsonDoc; struct JsonNode; }   // a list restore reads the parsed rows, which Control.cpp parses
 
 /// Emits a palette control's options, which the light domain owns and core calls.
 using PaletteOptionsFn = void (*)(JsonSink& sink);
@@ -82,8 +83,10 @@ struct ListSource {
     }
     /// Append option sets shared across rows, so a repeated select is serialized once.
     virtual void writeListOptionSets(JsonSink& /*sink*/) const {}
-    /// Repopulate the rows from persisted JSON, the model owning its own deserialization.
-    virtual bool restoreList(const char* /*json*/, const char* /*key*/) { return false; }
+    /// Repopulate the rows from the parsed array `rows` of `doc`, the model owning its own deserialization; `loadList` parses and checks the value first.
+    virtual bool restoreList(const json::JsonDoc& /*doc*/, const json::JsonNode* /*rows*/) { return false; }
+    /// Parse the array under `key` in `text` once and restore the rows from it; a value that is no array is refused before any row changes. The parse is freed on return.
+    bool loadList(const char* text, const char* key);
 
     /// Whether these rows are written to flash, which a derived list, rebuilt at setup and never restored, declines.
     virtual bool persistsList() const { return true; }
@@ -99,6 +102,8 @@ struct ListSource {
 
     /// Render the rows as a grid of pads, for rows triggered far more often than edited.
     virtual bool listAsPads() const { return false; }
+    /// The id of the row on grid position `slot`, for a list drawn as pads; false when no row is there.
+    virtual bool listRowAtPad(uint8_t /*slot*/, uint32_t& /*outId*/) const { return false; }
 
     /// Draw the rows as a graph: a row is a node keyed by `ip` or else `name`, colored by `type`, marked by `self`; its `edges` array of `{to, label}` is the adjacency list.
     virtual bool listAsGraph() const { return false; }
@@ -390,6 +395,9 @@ struct ControlCursor {
 bool writtenInPieces(const ControlDescriptor& c);
 /// Append the next piece of what writeControlValue then writeControlMetadata write whole, false once the last is out. One piece is a row or an option, so no piece needs a large buffer.
 bool writeControlPiece(JsonSink& sink, const ControlDescriptor& c, ControlCursor& at);
+
+/// The longest option or palette name a value is saved and matched by; a parsed value longer than this was truncated, so it matches no option.
+inline constexpr size_t kMaxLabel = 63;
 
 /// What an apply did, which each caller maps onto its own reporting.
 enum class ApplyResult : uint8_t {

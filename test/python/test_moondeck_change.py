@@ -83,6 +83,24 @@ def test_a_build_that_fails_keeps_the_last_model_and_says_why(monkeypatch):
     assert moondeck.current_graph("t2") == (graph, "yaml.YAMLError: mapping values are not allowed here")
 
 
+def test_a_read_that_waited_on_a_build_of_an_older_tree_builds_again(monkeypatch):
+    mine = {"items": [], "links": [], "tree": "t3"}
+    build = Built()
+    reads = iter([{"items": [], "links": [], "tree": "t1"}, {"items": [], "links": [], "tree": "t2"}])   # the other read's build traced t2
+    monkeypatch.setattr(moondeck, "model_graph", lambda: mine if build.calls else next(reads))
+    monkeypatch.setattr(moondeck.subprocess, "run", build)
+    assert moondeck.current_graph("t3") == (mine, None) and len(build.calls) == 1
+
+
+def test_a_read_that_waited_on_a_build_of_its_own_tree_builds_nothing(monkeypatch):
+    theirs = {"items": [], "links": [], "tree": "t2"}
+    build = Built()
+    reads = iter([{"items": [], "links": [], "tree": "t1"}, theirs])
+    monkeypatch.setattr(moondeck, "model_graph", lambda: next(reads))
+    monkeypatch.setattr(moondeck.subprocess, "run", build)
+    assert moondeck.current_graph("t2") == (theirs, None) and not build.calls
+
+
 def test_the_trace_is_stamped_with_the_tree_it_started_from_so_a_file_saved_while_it_reads_builds_again(monkeypatch):
     trees = iter(["tree-at-start", "tree-at-end"])
     monkeypatch.setattr(moonmodel.walk_status, "tree_now", lambda: next(trees))

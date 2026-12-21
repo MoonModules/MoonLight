@@ -15,7 +15,7 @@ The bundle carries the WiFi credentials, so the device comes back on your networ
 For a device still on old firmware (no Backup button yet), the [installer page](https://moonmodules.org/MoonLight/install/) offers the same backup as a bookmarklet.
 
 **From v9.0.0, an upgrade goes one major release at a time.** A device or a backup reaches vX.0.0 from v(X-1).0.0, so a device on v7 or older updates to v8.0.0 before it moves on to v9, and a backup from v7 or older is restored on v8.0.0 first.
-v9.0.0 drops the firmware's two temporary migrations and the migrate.js entries older than v8.0.0.
+v9.0.0 drops the network settings move, the config file conversion and the migrate.js entries older than v8.0.0; v10.0.0 drops the pad move, which a v8 file reaching v9 still needs.
 
 **Read this when upgrading a device that already holds persisted state.** Entries are newest first. Each says what changed and what to do; most need nothing at all, because the lost value re-populates on next use.
 

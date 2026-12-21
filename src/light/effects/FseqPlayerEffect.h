@@ -249,15 +249,10 @@ public:
     }
 
     /// Restore the playlist from persisted JSON, keeping each row's stable id.
-    bool restoreList(const char* json, const char* key) override {
-        mm::json::JsonDoc doc;
-        if (!mm::json::parse(json, doc)) return false;
-        const mm::json::JsonNode* arr = mm::json::member(doc, doc.rootNode(), key);
-        if (!arr || arr->type != mm::json::JsonType::Array) return false;
+    bool restoreList(const mm::json::JsonDoc& doc, const mm::json::JsonNode* rows) override {
         clearTracks();
-        const int n = mm::json::arraySize(doc, arr);
-        for (int r = 0; r < n && playlistCount_ < kMaxTracks; r++) {
-            const mm::json::JsonNode* row = mm::json::element(doc, arr, r);
+        mm::json::forEachObject(doc, rows, [&](const mm::json::JsonNode* row) {
+            if (playlistCount_ >= kMaxTracks) return;
             Track& t = tracks_[playlistCount_];
             t.id = static_cast<uint32_t>(mm::json::readInt(mm::json::member(doc, row, "id"), 0));
             char path[kPathCap];
@@ -265,7 +260,7 @@ public:
             if (path[0]) setTrackFile(t, path);
             if (t.id >= nextId_) nextId_ = t.id + 1;   // never reissue a persisted id
             playlistCount_++;
-        }
+        });
         return true;
     }
 

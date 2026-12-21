@@ -186,9 +186,9 @@ TEST_CASE("FixtureProfiles: a custom profile round-trips through persistence wit
     REQUIRE(!rows.empty());
 
     FixtureProfilesModule dst;
-    // restoreList takes the FULL object {key:[...]}; wrap the array under "profiles".
+    // loadList takes the FULL object {key:[...]}; wrap the array under "profiles".
     const std::string wrapped = "{\"profiles\":" + rows + "}";
-    CHECK(dst.restoreList(wrapped.c_str(), "profiles"));
+    CHECK(dst.loadList(wrapped.c_str(), "profiles"));
     CHECK(dst.listRowCount() == kBuiltinCount + 1);   // built-ins + the custom one, all restored
 
     // The custom profile resolves to the SAME wiring after the round-trip.
@@ -213,7 +213,7 @@ TEST_CASE("FixtureProfiles: a profile name with a quote or backslash survives pe
 
     FixtureProfilesModule dst;
     const std::string wrapped = "{\"profiles\":" + rows + "}";
-    CHECK(dst.restoreList(wrapped.c_str(), "profiles"));   // MUST parse: the whole point
+    CHECK(dst.loadList(wrapped.c_str(), "profiles"));   // MUST parse: the whole point
     CHECK(dst.listRowCount() == kBuiltinCount + 1);       // the custom profile survived, not wiped
     // And the driver can still resolve it (the row is intact, not a half-parsed remnant).
     Correction c;
@@ -226,7 +226,7 @@ TEST_CASE("FixtureProfiles: an out-of-range persisted role clamps to a default o
     const std::string wrapped =
         "{\"profiles\":[{\"id\":900,\"name\":\"corrupt\",\"channels\":3,\"roles\":[250,-1,1]}]}";
     FixtureProfilesModule dst;
-    CHECK(dst.restoreList(wrapped.c_str(), "profiles"));
+    CHECK(dst.loadList(wrapped.c_str(), "profiles"));
     CHECK(dst.listRowCount() == kBuiltinCount + 1);   // the one corrupt profile, with the built-ins the file lacks added
 
     // The valid role (1 = R) at channel 2 survives; the two bad ones (250, -1) become 0 (None), not 250/255. If they hadn't clamped, no channel would carry R and offRed would fall back to default.
@@ -506,7 +506,7 @@ TEST_CASE("The fine roles come after every earlier role") {
 TEST_CASE("A built-in added by an update reaches a device with saved profiles") {
     FixtureProfilesModule m;
     m.defineControls();
-    REQUIRE(m.restoreList(R"({"profiles":[{"id":1,"name":"RGB","channels":3,"roles":[1,2,3],"locked":true},)"
+    REQUIRE(m.loadList(R"({"profiles":[{"id":1,"name":"RGB","channels":3,"roles":[1,2,3],"locked":true},)"
                           R"({"id":40,"name":"mine","channels":4,"roles":[4,1,2,3]}]})", "profiles"));
     CHECK(m.listRowCount() == kBuiltinCount + 1);
     CHECK(std::strcmp(m.nameAt(0), "RGB") == 0);
@@ -534,7 +534,7 @@ TEST_CASE("The built-in profiles read in the shipped order, whatever order they 
     FixtureProfilesModule saved;
     saved.defineControls();
     // Saved out of order, as a build that appended new built-ins at the end of the block left them.
-    REQUIRE(saved.restoreList(R"({"profiles":[{"id":2,"name":"IRGB","channels":4,"roles":[13,1,2,3],"locked":true},)"
+    REQUIRE(saved.loadList(R"({"profiles":[{"id":2,"name":"IRGB","channels":4,"roles":[13,1,2,3],"locked":true},)"
                               R"({"id":3,"name":"RGB 16-bit","channels":6,"roles":[1,14,2,15,3,16],"locked":true},)"
                               R"({"id":1,"name":"WRGB","channels":4,"roles":[4,1,2,3],"locked":true}]})", "profiles"));
     // Every missing built-in takes its shipped place around the two saved ones, so the list reads as on a fresh device.
@@ -600,7 +600,7 @@ TEST_CASE("A driver keeps its 16-bit table when its profile goes back to 8 bits"
 TEST_CASE("A built-in never shadows a saved profile of the same name") {
     FixtureProfilesModule m;
     m.defineControls();
-    REQUIRE(m.restoreList(R"({"profiles":[{"id":1,"name":"RGB","channels":3,"roles":[1,2,3],"locked":true},)"
+    REQUIRE(m.loadList(R"({"profiles":[{"id":1,"name":"RGB","channels":3,"roles":[1,2,3],"locked":true},)"
                           R"({"id":40,"name":"RGB 16-bit","channels":3,"roles":[3,2,1]}]})", "profiles"));
     int named = 0;
     for (uint8_t i = 0; i < m.profileCount(); i++) named += std::strcmp(m.nameAt(i), "RGB 16-bit") == 0;
@@ -615,7 +615,7 @@ TEST_CASE("A built-in never shadows a saved profile of the same name") {
 TEST_CASE("A saved profile without an id gets its own, and its name is not seeded twice") {
     FixtureProfilesModule m;
     m.defineControls();
-    REQUIRE(m.restoreList(R"({"profiles":[{"name":"GRB","channels":3,"roles":[2,1,3]},{"id":1,"name":"RGB","channels":3,"roles":[1,2,3]}]})", "profiles"));
+    REQUIRE(m.loadList(R"({"profiles":[{"name":"GRB","channels":3,"roles":[2,1,3]},{"id":1,"name":"RGB","channels":3,"roles":[1,2,3]}]})", "profiles"));
     int grb = 0;
     for (uint8_t i = 0; i < m.profileCount(); i++) {
         CHECK(m.idAt(i) != 0);

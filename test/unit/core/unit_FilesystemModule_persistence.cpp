@@ -581,3 +581,33 @@ TEST_CASE("FilesystemModule Int16 controls round-trip preserves the saved value"
     std::filesystem::remove_all(tmpRoot);
     mm::platform::fsSetRoot(".");
 }
+
+// A hub's look arrives as a live document at the frame boundary; the configured edit still waiting for its save goes to flash first, so the file keeps it and the live value stays in memory alone.
+TEST_CASE("a live document a hub sends saves the configured edit still waiting first, so the file keeps the configured value") {
+    KnobBench b("live_hub");
+    REQUIRE(b.configureLevel());
+    REQUIRE(b.sendLive());
+    CHECK(b.knob->level == 200);
+    CHECK(b.fileKeepsConfigured());
+}
+
+// A script pushing live documents while a slider on the same root is dragged would write flash on every push: a save within the debounce window already took the file, and the live value lands in the pending save.
+TEST_CASE("two live documents within the debounce window write the root's file once") {
+    KnobBench b("live_rate");
+    const auto configure = [&](int level) {
+        REQUIRE(b.scheduler.setControl("Knob", "level", ("{\"value\":" + std::to_string(level) + "}").c_str()) == mm::Scheduler::SetControlResult::Ok);
+    };
+    mm::platform::setTestNowMs(1000000);
+    configure(7);
+    REQUIRE(b.sendLive());                                    // saves the configured 7
+    CHECK(b.onDisk().find("\"level\":7") != std::string::npos);
+    mm::platform::setTestNowMs(1000500);
+    configure(9);
+    REQUIRE(b.sendLive());                                    // inside the window: the 9 waits for the debounced save
+    CHECK(b.onDisk().find("\"level\":7") != std::string::npos);
+    mm::platform::setTestNowMs(1000000 + mm::FilesystemModule::DEBOUNCE_MS + 100);
+    configure(11);
+    REQUIRE(b.sendLive());                                    // the window has passed: saves again
+    CHECK(b.onDisk().find("\"level\":11") != std::string::npos);
+    mm::platform::setTestNowMs(0);
+}

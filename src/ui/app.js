@@ -4575,9 +4575,8 @@ function fillEditableListDetail(panel, detail, moduleName, ctrlName, id, optionS
     // This row's fields as the device now has them, drawn into the same open panel.
     const redrawRowDetail = async () => {
         try {
-            const res = await fetch(`/api/modules/${encodeURIComponent(moduleName)}`);
-            if (!res.ok) return;
-            const ctrl = ((await res.json()).controls || []).find(c => c.name === ctrlName);
+            const ctrl = await moduleControl(moduleName, ctrlName);
+            if (!ctrl) return;
             const i = (Array.isArray(ctrl?.value) ? ctrl.value : []).findIndex(r => r.id === id);
             const fresh = i >= 0 && Array.isArray(ctrl.detail) ? ctrl.detail[i] : null;
             if (fresh) fillEditableListDetail(panel, fresh, moduleName, ctrlName, id, ctrl.optionSets || optionSets, fieldHelp);
@@ -6913,32 +6912,60 @@ async function galleryFetchScripts(doc, index) {
     }
 }
 
-/// A preset's text as the device takes it: the root pad an entry from an older build names is dropped, since the device refuses it.
-function galleryPresetText(text, doc) {
-    const { $slot, ...rest } = doc;
-    return $slot === undefined ? text : JSON.stringify(rest);
+/// The first pad no preset holds in a pads control, -1 when the grid is full; a preset on no pad has no slot.
+function galleryFreePad(presets) {
+    const held = new Set((presets?.value || []).filter(r => Number.isInteger(r.slot)).map(r => r.slot));
+    for (let s = 0; s < (presets?.gridCols || 8) * (presets?.gridRows || 8); s++) if (!held.has(s)) return s;
+    return -1;
 }
 
-/// Install one entry from its text: a preset with the scripts it needs, onto pad `pad` when it names one, a script into /moonlive unless one of its name is there.
-async function galleryInstall(entry, index, text, pad = -1) {
+/// Control `ctrlName` of module `moduleName` as the device has it now, read from the device rather than the view, which holds the controls of the page shown alone; null when the read fails.
+async function moduleControl(moduleName, ctrlName) {
+    try {
+        const res = await fetch(`/api/modules/${encodeURIComponent(moduleName)}`);
+        return res.ok ? ((await res.json()).controls || []).find(c => c.name === ctrlName) || null : null;
+    } catch (_) { return null; }
+}
+
+// One preset install at a time from its count to its move, so each counts the presets the one before it added and reads the pad it took.
+let galleryPlacing = Promise.resolve();
+
+/// Install one entry from its text: a preset with the scripts it needs onto the first free pad, a script into /moonlive unless one of its name is there. Resolves to the line that says how it went.
+async function galleryInstall(entry, index, text) {
     if (entry.kind !== "Preset") {
         const name = galleryFileName(entry);
         if ((await deviceScriptNames()).has(name.toLowerCase())) throw new Error(`${name} is already on the device`);
         await writeDeviceFile("/moonlive", name, text);
-        return;
+        return `installed ${entry.name}`;
     }
     const doc = JSON.parse(text);
     await galleryFetchScripts(doc, index);
-    // A file arrives on no pad, and the pad is this device's to choose: an entry from an older build names its author's pad at its root, dropped here.
+    // A file arrives on no pad, and the pad is this device's to choose: galleryPlace moves the row to the first free one, whatever pad an older entry names at its root.
     const name = galleryPresetName(entry);
-    await writeDeviceFile("/.config/presets", name + ".json", galleryPresetText(text, doc));
-    if (pad < 0) return;
-    // The row moves by its numeric id from the refreshed state: a name of digits would read as another row's id.
+    const placed = galleryPlacing.then(() => galleryPlace(name, text));
+    galleryPlacing = placed.catch(() => {});
+    return (await placed) || `installed ${entry.name}`;
+}
+
+/// Write preset `name` and put it on the first pad free on the device now: null once it is there, else the line saying it waits below the grid.
+/// A preset of that name already on the device, or a device holding a grid's worth of presets, refuses before the file is written; below that a pad is always free, since the presets on pads are fewer than the pads.
+async function galleryPlace(name, text) {
+    // The row moves by its numeric id from the device's pads, read now: a name of digits would read as another row's id, and the install before this one has its pad.
     const control = presetModuleName();
-    await refetchState();
-    const row = ((allModules().find(m => m.name === control)?.controls || []).find(c => c.name === "presets")?.value || []).find(r => r.name === name);
-    if (!row) throw new Error(`${name} is not on the device's pads`);
+    const held = await moduleControl(control, "presets");
+    if (!held) throw new Error("the device's presets cannot be read; try again");
+    // A pad holds one preset: refuse rather than overwrite one of the same name, read from the device so an install still in flight counts.
+    if ((held.value || []).some(r => r.name === name)) throw new Error(`a preset named ${name} is already on this device`);
+    const capacity = (held.gridCols || 8) * (held.gridRows || 8);
+    if ((held.value || []).length >= capacity) throw new Error(`the device holds ${capacity} presets; remove one first`);
+    await writeDeviceFile("/.config/presets", name + ".json", text);
+    const presets = await moduleControl(control, "presets");
+    const row = (presets?.value || []).find(r => r.name === name);
+    // The file is written: a read that failed or came before the device listed it leaves the preset below the grid for a drag.
+    if (!row) return `installed ${name} below the grid; drag it to a pad`;
+    const pad = galleryFreePad(presets);
     if (!await listMoveRow(control, "presets", row.id, pad)) throw new Error(`${name} did not move to pad ${pad + 1}`);
+    return null;
 }
 
 const GALLERY_PER_PAGE = 12;
@@ -7006,14 +7033,6 @@ function renderGallery(host, mod) {
     box.append(status, body);
     host.appendChild(box);
 
-    const presetsCtrl = () => (findModule(mod.name)?.controls || []).find(c => c.name === "presets");
-    // The first pad no preset holds, -1 when the grid is full; a preset on no pad has no slot.
-    const freePad = () => {
-        const c = presetsCtrl();
-        const held = new Set((c?.value || []).filter(r => Number.isInteger(r.slot)).map(r => r.slot));
-        for (let s = 0; s < (c?.gridCols || 8) * (c?.gridRows || 8); s++) if (!held.has(s)) return s;
-        return -1;
-    };
     const button = (text, onClick, cls = "surface-popup-primary") => {
         const b = document.createElement("button");
         b.className = cls;
@@ -7042,14 +7061,8 @@ function renderGallery(host, mod) {
             row.className = "surface-popup-row";
             row.appendChild(button(e.kind === "Preset" ? "add to a pad" : "install", async () => {
                 if (newer(e) && !confirm(`${e.name} was made on ${e.firmware}, newer than this device's ${running}. Install it anyway?`)) return;
-                if (e.kind === "Preset") {
-                    // A pad holds one preset: refuse rather than overwrite a preset of the same name or write one no pad can show.
-                    if (presetNames().includes(galleryPresetName(e))) { say(`a preset named ${galleryPresetName(e)} is already on this device`); return; }
-                    if (freePad() < 0) { say("no free pad"); return; }
-                }
                 try {
-                    await galleryInstall(e, index, await galleryFetch(e.file), e.kind === "Preset" ? freePad() : -1);
-                    say(`installed ${e.name}`);
+                    say(await galleryInstall(e, index, await galleryFetch(e.file)));
                     refetchState();
                 } catch (err) { say(err.message); }
             }));
@@ -7062,7 +7075,7 @@ function renderGallery(host, mod) {
                         if (!galleryAppliesUnasked(doc) && !confirm(`${e.name} sets more than a look or a palette, such as pins or geometry from the author's rig. Apply it here?`)) return;
                         if (newer(e) && !confirm(`${e.name} was made on ${e.firmware}, newer than this device's ${running}. Apply it anyway?`)) return;
                         await galleryFetchScripts(doc, index);
-                        const res = await fetch("/api/state", { method: "PATCH", body: galleryPresetText(text, doc) });
+                        const res = await fetch("/api/state", { method: "PATCH", body: text });
                         const answer = await res.json().catch(() => ({}));
                         say(res.ok ? `applied ${e.name}` : `${e.name}: ${answer.error || res.status}${answer.at ? " at " + answer.at : ""}`);
                     } catch (err) { say(err.message); }

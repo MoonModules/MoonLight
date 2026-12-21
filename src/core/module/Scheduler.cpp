@@ -160,9 +160,9 @@ uint32_t Scheduler::elapsed() const {
 }
 
 void Scheduler::preparePending() {
-    // A queued document first, so the rebuild it asks for runs in this same frame.
-    applyPendingAtBoundary();
+    // The calls first, against the tree they were asked for: a queued document may delete a module and build another at its address. Both come before the rebuild, so what they ask for runs in this same frame.
     runCallsAtBoundary();
+    applyPendingAtBoundary();
     MoonModule* scopes[kPendingScopes];
     uint8_t scopeCount = 0;
     for (auto& slot : preparePending_)
@@ -216,8 +216,10 @@ void forEachInTree(MoonModule* m, F&& f) {
 }  // namespace
 
 void Scheduler::prepareTree() {
-    // This walk is the one a pending request asked for; a request made during it still stands.
+    // This walk is the one a pending request asked for, and it covers every subtree and module asked for before it; a request made during it still stands.
     prepareRequested_.store(false, std::memory_order_relaxed);
+    for (auto& slot : preparePending_) slot.store(nullptr, std::memory_order_relaxed);
+    for (auto& slot : prepareSelfPending_) slot.store(nullptr, std::memory_order_relaxed);
     for (uint8_t i = 0; i < moduleCount_; i++) {
         modules_[i]->applyState();
     }
