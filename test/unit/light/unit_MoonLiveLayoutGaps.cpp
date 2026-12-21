@@ -350,6 +350,47 @@ TEST_CASE("A leading MoonLive panel marker closes the previous layout's lights a
     CHECK(group.panel(1).rows == 8);
 }
 
+TEST_CASE("A MoonLive layout's last declared panel ends with the layout, so the next card's lights form their own panel") {
+    MoonLiveLayout script;
+    script.defineControls();
+    script.setScript(mmWriteScript(
+        "class Face { void placeLights() { beginPanel(8, 8); "
+        "for (int y = 0; y < 8; y = y + 1) { "
+        "for (int x = 0; x < 8; x = x + 1) { addLight(x, y, 0); } } } }"));
+    script.prepare();
+    GridLayout grid;
+    grid.width = grid.height = 8;
+    grid.positionY = 8;
+
+    Layouts group;
+    group.addChild(&script);
+    group.addChild(&grid);
+    group.prepare();
+    REQUIRE(group.panelCount() == 2);
+    CHECK(group.panel(0).count == 64);
+    CHECK(group.panel(0).rows == 8);
+    CHECK(group.panel(1).start == 64);
+    CHECK(group.panel(1).count == 64);
+}
+
+TEST_CASE("MoonLive beginPanel with no slots before the next declaration records the empty panel, so a driver names it") {
+    MoonLiveLayout script;
+    script.defineControls();
+    script.setScript(mmWriteScript(
+        "class TwoDeclared { void placeLights() { beginPanel(2, 2); beginPanel(2, 2); "
+        "addLight(0, 0, 0); addLight(1, 0, 0); addLight(0, 1, 0); addLight(1, 1, 0); } }"));
+    script.prepare();
+    Layouts group;
+    group.addChild(&script);
+    group.prepare();
+    REQUIRE(group.panelCount() == 2);
+    CHECK(group.panel(0).count == 0);
+    CHECK(group.panel(0).rows == 0);
+    CHECK(group.panel(0).declaredCols == 2);
+    CHECK(group.panel(1).count == 4);
+    CHECK(group.panel(1).rows == 2);
+}
+
 TEST_CASE("MoonLive beginPanel keeps physical rows independent of projected positions") {
     MoonLiveLayout script;
     script.defineControls();

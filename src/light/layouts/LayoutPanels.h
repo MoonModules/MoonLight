@@ -51,9 +51,9 @@ public:
         rowsDeclared_ = rows;
     }
 
-    /// Close the current panel on an explicit `nextPanel()` marker; ignored on an empty run.
+    /// Close the current panel on an explicit `nextPanel()` marker; an empty run is ignored unless a declaration opened it, which a driver then names.
     void onNextPanel() {
-        if (curCount_ == 0) return;
+        if (curCount_ == 0 && !declared_) return;
         hasMarkers_ = true;
         closeCurrent();
     }
@@ -127,9 +127,10 @@ private:
 
     /// Finalize the open panel run and append it to `out_`.
     void closeCurrent() {
-        if (curCount_ == 0) return;
+        if (curCount_ == 0 && !declared_) return;
         LayoutPanel p;
-        p.start = curStart_;
+        // An empty declared panel starts where the previous one ended.
+        p.start = curCount_ ? curStart_ : panelCount_ ? out_[panelCount_ - 1].start + out_[panelCount_ - 1].count : 0;
         p.count = static_cast<nrOfLightsType>(curCount_);
         if (declared_) {
             // A mismatched span keeps rows 0, so a driver clocks no partial panel and its message names the declared size.

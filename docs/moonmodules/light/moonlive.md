@@ -225,7 +225,7 @@ The core owns the grammar and a generic call mechanism, and nothing else.
 
 [cube3x64](../../../moonlive/layouts/cube3x64.mll) maps three 64×64 HUB75 panels on a cube's visible faces onto a 128×128 canvas. Wire them in top, right, left order. Each face starts with `beginPanel(64, 64)`. The corners outside the cube stay empty.
 
-Its `correctX` and `correctY` controls fit the picture to the viewing angle: `correctX` widens the center and `correctY` shortens tall subjects, by repeating some samples and skipping others, with every light kept. At 0 both give the plain projection; 15 and 12 rounded the faces in a side-by-side camera test.
+Its `correctX` and `correctY` controls fit the picture to the viewing angle: `correctX` widens the center and `correctY` shortens tall subjects, by repeating some samples and skipping others, with every light kept. At 0 both give the plain projection; example camera-test settings are `correctX` 15 and `correctY` 12.
 
 | call | does |
 |---|---|

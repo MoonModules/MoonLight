@@ -1,16 +1,16 @@
 // Three 64x64 HUB75 panels on a cube's three visible faces, projected onto a 128x128 corner view. The chain clocks the top, right and left face, each declared with beginPanel(64, 64); the canvas corners outside the cube stay unaddressed.
 
 class Cube3x64Layout {
-  byte correctX = 0; // widens the center for the viewing angle, 0 the plain projection
-  byte correctY = 0; // shortens tall subjects for the viewing angle, 0 the plain projection
+  byte correctX = 0;
+  byte correctY = 0;
 
   int dimensions() { return 2; }
 
   string tags() { return "💫"; }
 
   void defineControls() {
-    addControl("correctX", correctX, 0, 31); // 15 rounded faces in a side-by-side camera test
-    addControl("correctY", correctY, 0, 31); // 12 in the same test
+    addControl("correctX", correctX, 0, 31); // widens the center for the viewing angle, 0 the plain projection
+    addControl("correctY", correctY, 0, 31); // shortens tall subjects for the viewing angle, 0 the plain projection
   }
 
   // A cubic offset that vanishes at the edges and the center: some samples repeat and others skip, and every light stays on.
@@ -19,7 +19,6 @@ class Cube3x64Layout {
     int b = 2 * y - 127;
     int dx = a * (16129 - a * a) * correctX;
     int dy = b * (16129 - b * b) * correctY;
-    // Round to the nearest pixel before the division.
     if (dx > 0) { dx = dx + 1612900; } else { dx = dx - 1612900; }
     if (dy > 0) { dy = dy + 1612900; } else { dy = dy - 1612900; }
     addLight(x - dx / 3225800, y + dy / 3225800, 0);

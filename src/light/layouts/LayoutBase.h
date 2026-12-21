@@ -181,6 +181,7 @@ inline void LightEmitter::emitPart(const LayoutBase& part, const LayoutBox& box,
         const BoxTransform& xform;   ///< placement to apply
         lengthType oz;               ///< depth offset
         bool rotated;                ///< whether the child needs a box transform
+        bool declared = false;       ///< whether the child declared a panel, whose last one ends with the child
 
         /// Forward a slot, keeping invalid coordinates dark.
         void emit(lengthType x, lengthType y, lengthType z, bool gap) const {
@@ -204,8 +205,12 @@ inline void LightEmitter::emitPart(const LayoutBase& part, const LayoutBox& box,
         [](void* c) {
             static_cast<Relay*>(c)->out->nextPanel();
         }, [](void* c, uint16_t cols, uint16_t rows) {
-            static_cast<Relay*>(c)->out->beginPanel(cols, rows);
+            auto* r = static_cast<Relay*>(c);
+            r->declared = true;
+            r->out->beginPanel(cols, rows);
         }});
+    // A declared panel belongs to the layout declaring it, so the next part's lights start a panel of their own.
+    if (relay.declared) nextPanel();
 }
 
 inline void LightEmitter::place(const LayoutBase& part, lengthType dx, lengthType dy, lengthType dz) {
