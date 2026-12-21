@@ -103,7 +103,7 @@ public:
 
     /// Open the output in the mode, on the screen, that the controls name, keeping one already open so; false, with the status saying why, when it is refused.
     bool openOutput() {
-        std::snprintf(wantedScreen_, sizeof(wantedScreen_), "%s", screen > 0 && screen < screenCount_ ? screenOptions_[screen] : "");
+        std::snprintf(wantedScreen_, sizeof(wantedScreen_), "%s", pickedScreen());
         const bool sameScreen = std::strcmp(openScreen_, wantedScreen_) == 0;
         if (open_ && (openMode_ != mode || openOwnScreen_ != ownScreen || !sameScreen)) { platform::hdmiClose(); open_ = false; }   // the output alone; the staging is resized after
         if (open_) return true;
@@ -232,9 +232,15 @@ private:
         if (Scheduler* s = Scheduler::instance()) s->setControl(m.name(), "enabled", "{\"value\":false}");
     }
 
+    /// The name of the screen `screen` picks, empty for auto. A board's one port lists auto alone, so its array has no second slot to read.
+    const char* pickedScreen() const {
+        if constexpr (platform::hdmiScreenSlots > 1) return screen > 0 && screen < screenCount_ ? screenOptions_[screen] : "";
+        return "";
+    }
+
     /// The `screen` options from the platform, the chosen one listed while it is away, so a rebuild keeps the choice; `screen` follows its name.
     void listScreens() {
-        if (screen < screenCount_) std::snprintf(wantedScreen_, sizeof(wantedScreen_), "%s", screen > 0 ? screenOptions_[screen] : "");   // the choice made since the output opened, auto included
+        if (screen < screenCount_) std::snprintf(wantedScreen_, sizeof(wantedScreen_), "%s", pickedScreen());   // the choice made since the output opened, auto included
         relistScreens();
     }
 
