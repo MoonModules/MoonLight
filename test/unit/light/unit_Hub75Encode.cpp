@@ -292,16 +292,41 @@ TEST_CASE("HUB75 encode: blanking changes only OE, once across a chain including
     const auto out = encodeFilled(g, 255);
     REQUIRE(out.size() == stock.size());
     CHECK(g.refreshHz(mm::kHub75PclkHz) == hz);
-    CHECK(g.dutyPercent() == 45);   // (16 + 32 + 64 + 117) / 512
+    CHECK(g.dutyPercent() == 43);   // (15 + 29 + 59 + 117) / 512
     constexpr unsigned oe = 1u << kLayout.oe;
     for (size_t i = 0; i < g.frameSlots(); i++) {
         const size_t x = i % 128;
-        const bool lit = x >= 2 && x < 119 && (slot(stock, i - 2) & oe);
+        constexpr unsigned windows[] = {15, 29, 59, 117};
+        const size_t row = i / 128;
+        const size_t plane = ((row + 127) % 128) / 32;   // the preceding row's latched data
+        const bool lit = x >= 2 && x < 2 + windows[plane];
         const unsigned expected = (slot(stock, i) & ~oe) | (lit ? oe : 0u);
         REQUIRE(slot(out, i) == expected);
     }
     g.brightness = 192;
-    CHECK(litWords(encodeFilled(g, 255), g, 3) == 96);   // a shorter pulse still gets its full time
+    CHECK(litWords(encodeFilled(g, 255), g, 3) == 88);   // 117 clocks at 192/255
+}
+
+TEST_CASE("HUB75 encode: 6-bit gray levels never step backwards at binary carries") {
+    for (int width : {64, 128}) {
+        mm::Hub75Geometry g;
+        g.width = width; g.panelCols = 64; g.height = 64; g.scanRate = 32; g.bitDepth = 6;
+        g.transitionBit = mm::hub75TransitionFor(g, mm::kHub75PclkHz, mm::kHub75MinRefreshMax);
+        REQUIRE(g.transition() == 6);
+        g.blankBefore = 8;
+        g.blankAfter = 2;
+        for (int brightness : {128, 255}) {
+            g.brightness = brightness;
+            const auto out = encodeFilled(g, 255);
+            size_t lower = 0;
+            for (uint8_t p = 0; p < 6; ++p) {
+                const size_t clocks = litWords(out, g, p);
+                CHECK(clocks >= lower);
+                lower += clocks;
+            }
+            CHECK(litWords(out, g, 5) == ((width - 11u) * brightness + 127) / 255);
+        }
+    }
 }
 
 TEST_CASE("HUB75 encode: blanking spans hold words and never wraps a short window") {

@@ -37,13 +37,13 @@ namespace mm {
 ///
 /// ## Brightness is time
 ///
-/// A panel's chips only switch a column on or off, so plane p lights 2^p as long as plane 0 and brightness shortens every window: plane p lights `2^p × brightness × (pass - 1) / (255 × 2^(t-1))` words, rounded, t being the transition bit (`bitDepth` when none repeats); planes from t up light the full window, shown 2^(p-t+1) times.
+/// A panel's chips only switch a column on or off, so plane p lights 2^p as long as plane 0 and brightness shortens every window: plane p lights `2^p × brightness × maxLitWords() / (255 × 2^(t-1))` words, rounded, t being the transition bit (`bitDepth` when none repeats); planes from t up light the full window, shown 2^(p-t+1) times.
 ///
-/// Hold words make the full-brightness weights exact on a stretched pass (Hub75Bus.h, Hold words).
+/// Without extra blanking, hold words make the full-brightness weights exact on a stretched pass (Hub75Bus.h, Hold words).
 ///
-/// Blanking shifts the window by blankAfter clocks and clips it blankBefore clocks ahead of LAT. The window spans the whole chain, including hold words, so refresh stays fixed.
+/// Each plane uses the same available span, starting blankAfter clocks into the pass and ending blankBefore clocks before LAT. The window spans the whole chain, including hold words, so refresh stays fixed.
 ///
-/// The lowest plane rounds to zero below brightness `255 × 2^(bitDepth-2) / (pass - 1)`: a quarter for a 64-word row at 6 bits and a 256-word row at 8 bits (below 64 the picture is 7-bit), half for a stretched row, where the lowest plane is one word at full brightness.
+/// Without extra blanking, the lowest plane rounds to zero below brightness `255 × 2^(bitDepth-2) / (pass - 1)`: a quarter for a 64-word row at 6 bits and a 256-word row at 8 bits (below 64 the picture is 7-bit), half for a stretched row, where the lowest plane is one word at full brightness.
 
 namespace detail {
 

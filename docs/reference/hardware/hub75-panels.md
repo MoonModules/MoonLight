@@ -36,7 +36,7 @@ Steps: [Set up a driver or service for the hardware](../../moonwalk.md#driver-se
 - **`scan`** defaults to `auto`, half the panel rows on ESP32. Use the panel's documented rate for folded-scan panels. A 1/4-scan panel uses A and B, and a 1/32-scan panel uses A through E.
 - **`peripheral`** matters on a P4, which has one LCD_CAM and one Parlio: a board already driving LED strips from one needs the panel on the other.
 - **`clockEdge`**: every pixel one column over means the other edge.
-- **`blankBefore` and `blankAfter`** on LCD_CAM keep the output dark for extra pixel clocks on either side of the latch. Both default to 0. Each slider reserves one clock for the latch, one for light and the clocks set on the other slider. Try 2 after the latch if rows shift or faint copies appear above them. For copies below bright rows, raise the value before the latch. Blanking can reduce peak brightness. Refresh stays the same. Leave at least one clock for light in each scan pass.
+- **`blankBefore` and `blankAfter`** on LCD_CAM keep the output dark for extra pixel clocks on either side of the latch. Each accepts 0–255 and defaults to 0. Together they must leave at least two clocks per pass, one for the latch and one for light. Try 2 after the latch if rows shift or faint copies appear above them. For copies below bright rows, raise the value before the latch. The driver scales all bit planes into the remaining time. More blanking reduces peak brightness and can merge gray levels. Refresh stays the same.
 - **`fixture`** names the panel's color order: a panel showing red as blue takes the BGR profile. A new driver starts on RGB, and a wider profile gives its first three channels.
 
 ## Depth, refresh and brightness

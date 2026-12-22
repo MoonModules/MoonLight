@@ -58,10 +58,11 @@ public:
         // The one knob a chip family changes. WLED exposes the same flag as its bus "reversed" box.
         controls.addSelect("clockEdge", owner_->clockEdgeSel, Hub75Settings::kEdgeOptions, Hub75Settings::kEdgeCount);
 
-        // Keep the settings bound across a switch to Parlio, like minRefresh.
-        controls.addControl("blankBefore", owner_->blankBefore, 0, blankLimit(owner_->blankAfter));
+        // PATCH and config loads may change both values and the layout together.
+        // Keep byte bounds here and check the combined window in open() after fitting the drive.
+        controls.addControl("blankBefore", owner_->blankBefore);
         controls.setHidden(controls.count() - 1, !repeatsPlanes());
-        controls.addControl("blankAfter", owner_->blankAfter, 0, blankLimit(owner_->blankBefore));
+        controls.addControl("blankAfter", owner_->blankAfter);
         controls.setHidden(controls.count() - 1, !repeatsPlanes());
 
         /// The measured refresh rate: the number to report when a panel flickers.
@@ -159,7 +160,7 @@ public:
 
     /// The scan rate the bus opened at.
     uint8_t scan() const override { return geo_.scanRate ? geo_.scanRate : 1; }
-    /// The limiter scales duty linearly, so use the unclipped duty to cover shorter pulses that blanking leaves intact.
+    /// Keep the conservative unblanked current budget even when blanking reduces the duty.
     uint8_t dutyPercent() const override {
         Hub75Geometry nominal = geo_;
         nominal.blankBefore = nominal.blankAfter = 0;
@@ -188,7 +189,7 @@ public:
     }
 
     /// Stop the scan and release the panel's peripheral.
-    void close() override { platform::hub75Deinit(hub_); dmaBytes_ = 0; lastRefresh_ = kNoRefresh; warning_[0] = '\0'; askedGeo_ = {0}; }   // a stopped panel measures no refresh
+    void close() override { platform::hub75Deinit(hub_); dmaBytes_ = 0; lastRefresh_ = kNoRefresh; warning_[0] = '\0'; askedGeo_ = {}; }   // a stopped panel measures no refresh
 
     /// The block the selected backend drives, as the select names it, since claiming the wrong one frees a live block and holds a free one.
     LedHwBlock hwBlock() const override {
@@ -209,14 +210,6 @@ public:
     }
 
 private:
-    /// Keep the byte range while loading settings. Once the drive is fitted, reserve LAT and one lit clock.
-    uint8_t blankLimit(uint8_t opposite) const {
-        if (!repeatsPlanes() || !askedGeo_.valid()) return UINT8_MAX;
-        const size_t pass = geo_.passWords();
-        const size_t reserved = 2u + opposite;
-        return pass > reserved ? static_cast<uint8_t>(std::min<size_t>(pass - reserved, UINT8_MAX)) : 0;
-    }
-
     /// The bytes a frame may take: internal RAM above the floor, less the driver's `correction` buffer on a board with no PSRAM to hold it, within the largest block; unbounded where the platform reports no free figure.
     static size_t frameBudget(size_t correction) {
         size_t room = platform::internalAboveFloor();
@@ -443,7 +436,7 @@ private:
 
     platform::Hub75Handle hub_{};
     Hub75Geometry geo_{};
-    Hub75Geometry askedGeo_{0};   ///< the wall at the asked depth, which the dial's pick reads
+    Hub75Geometry askedGeo_{};   ///< the wall at the asked depth, which the dial's pick reads
     uint32_t openedPicks_ = 0;   ///< the dial's picks the bus opened with
     size_t dmaBytes_ = 0;                          ///< the open frame's bytes, 0 while closed
     static constexpr uint16_t kFlickerHz = 100;   ///< the refresh under which an LED's PWM reads as flicker to the eye

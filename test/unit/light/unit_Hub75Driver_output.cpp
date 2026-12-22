@@ -151,31 +151,36 @@ TEST_CASE("Hub75Driver's status names the geometry, the scan, the depth and the 
     CHECK(std::string(w->driver.status()) == "16x32, 1/16 scan, 6-bit, 11,160 Hz, 54% duty (LCD_CAM)");
 }
 
-TEST_CASE("LCD_CAM blanking sliders reserve the opposite interval, the latch and one lit clock") {
+TEST_CASE("LCD_CAM blanking validates a complete update against the fitted pass") {
     mm::PortGuard guard;
-    for (const int width : {16, 128, 512}) {
-        auto w = std::make_unique<WiredDriver>(32, width);
-        auto& d = w->driver;
-        auto limit = [&](const char* name) {
-            const int i = mm::controlIndex(d, name);
-            REQUIRE(i >= 0);
-            return d.controls()[i].max;
-        };
-        d.blankBefore = 8;
-        d.blankAfter = 2;
-        d.prepare();
-        CHECK(limit("blankBefore") == std::min(255, width - 4));
-        CHECK(limit("blankAfter") == std::min(255, width - 10));
-        d.blankBefore = limit("blankBefore");
-        d.prepare();
-        CHECK(limit("blankAfter") == (width == 512 ? 255 : 2));
-        if (width == 16) {
-            d.blankBefore = 255;
-            d.prepare();
-            CHECK(limit("blankAfter") == 0);
-            CHECK(limit("blankBefore") == 12);
-        }
-    }
+    auto w = std::make_unique<WiredDriver>(64, 64);
+    auto& d = w->driver;
+    d.blankBefore = 50;
+    d.blankAfter = 2;
+    d.prepare();
+    const int before = mm::controlIndex(d, "blankBefore");
+    const int after = mm::controlIndex(d, "blankAfter");
+    REQUIRE(before >= 0);
+    REQUIRE(after >= 0);
+    const char* patch = R"({"blankAfter":20,"blankBefore":8})";
+    CHECK(mm::applyControlValue(d.controls()[after], patch, "blankAfter") == mm::ApplyResult::Ok);
+    CHECK(mm::applyControlValue(d.controls()[before], patch, "blankBefore") == mm::ApplyResult::Ok);
+    d.prepare();
+    CHECK(d.blankBefore == 8);
+    CHECK(d.blankAfter == 20);
+    CHECK(d.severity() == mm::MoonModule::Severity::Status);
+
+    const char* saved = R"({"blankBefore":100})";
+    CHECK(mm::applyControlValue(d.controls()[before], saved, "blankBefore", mm::ApplyPolicy::Clamp) == mm::ApplyResult::Ok);
+    d.prepare();
+    CHECK(d.blankBefore == 100);
+    CHECK(std::string(d.status()).find("Reduce blanking") != std::string::npos);
+    mm::Wall wider(128, 64);
+    d.setLayer(&wider.layer);
+    d.prepare();
+    CHECK(d.blankBefore == 100);
+    CHECK(d.severity() == mm::MoonModule::Severity::Status);
+    d.setLayer(&w->wall.layer);
 }
 
 TEST_CASE("LCD_CAM blanking updates reported duty and keeps the current budget conservative") {
@@ -186,7 +191,7 @@ TEST_CASE("LCD_CAM blanking updates reported duty and keeps the current budget c
     d.blankBefore = 8;
     d.blankAfter = 2;
     d.prepare();
-    CHECK(std::string(d.status()) == "16x32, 1/16 scan, 6-bit, 11,160 Hz, 24% duty (LCD_CAM)");
+    CHECK(std::string(d.status()) == "16x32, 1/16 scan, 6-bit, 11,160 Hz, 18% duty (LCD_CAM)");
     CHECK(d.load() == load);
 
     d.blankBefore = 16;

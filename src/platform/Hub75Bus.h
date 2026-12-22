@@ -15,11 +15,11 @@ namespace mm {
 ///
 /// ## Hold words
 ///
-/// A windowed plane p lights `2^p × (pass - 1) / 2^(t-1)` words of its row's pass, rounded, where t is the transition bit (@xref{repeated-planes|Technical → Repeated planes}; `bitDepth` for the plain drive). A narrow row's lowest plane, `(row - 1) / 2^(t-1)` words, rounds to zero.
+/// Without extra blanking a windowed plane p lights `2^p × (pass - 1) / 2^(t-1)` words of its row's pass, rounded, where t is the transition bit (@xref{repeated-planes|Technical → Repeated planes}; `bitDepth` for the plain drive). A narrow row's lowest plane, `(row - 1) / 2^(t-1)` words, rounds to zero.
 ///
 /// The encoder leads each (plane, row) group with hold words to prevent that: clocks with color 0, addressed to the latched row and lit inside the window like any word, which the row's own words shift out before the latch.
 ///
-/// A row of `2^(t-2)` words or fewer stretches to a pass of `2^(t-1) + 1` words, where the lowest plane lights exactly one word and every windowed plane doubles exactly. A wider row takes none and keeps the rounding: at 6 bits a 17-word row lights 1, 1, 2, 4, 8, 16 words and a 64-word row 2, 4, 8, 16, 32, 63. At t = 1 no plane is windowed and no hold words are needed.
+/// Without extra blanking a row of `2^(t-2)` words or fewer stretches to a pass of `2^(t-1) + 1` words, where the lowest plane lights exactly one word and every windowed plane doubles exactly. A wider row takes none and keeps the rounding: at 6 bits a 17-word row lights 1, 1, 2, 4, 8, 16 words and a 64-word row 2, 4, 8, 16, 32, 63. At t = 1 no plane is windowed and no hold words are needed.
 ///
 /// The stretch is a function of the row width and t, so the frame size holds still when the brightness changes. It costs refresh on a narrow row, since every plane's pass grows: at 6 bits a row of 16 words clocks 33, and at 8 bits a row of 64 clocks 129.
 ///
@@ -155,9 +155,8 @@ struct Hub75Geometry {
         const uint8_t t = transition();
         const uint32_t span = 255u << (t - 1);
         const uint64_t weight = static_cast<uint64_t>(1) << (plane < t ? plane : t - 1);
-        const auto requested = static_cast<uint32_t>((static_cast<uint64_t>(passWords() - 1) * brightness * weight + span / 2) / span);
-        const size_t limit = maxLitWords();
-        return requested < limit ? requested : static_cast<uint32_t>(limit);
+        // Scale all weights together. Clipping just the longest pulses can make gray 32 dimmer than 31.
+        return static_cast<uint32_t>((maxLitWords() * weight * brightness + span / 2) / span);
     }
 
     /// Times one scan row is clocked per frame on the wire: the t windowed planes once, and plane p from t up `2^(p-t+1)` times, which sums to `t + 2^(bitDepth-t+1) - 2`.
