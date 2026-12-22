@@ -58,8 +58,7 @@ public:
         // The one knob a chip family changes. WLED exposes the same flag as its bus "reversed" box.
         controls.addSelect("clockEdge", owner_->clockEdgeSel, Hub75Settings::kEdgeOptions, Hub75Settings::kEdgeCount);
 
-        // PATCH and config loads may change both values and the layout together.
-        // Keep byte bounds here and check the combined window in open() after fitting the drive.
+        // A batch can change both values and the layout, so open() checks their sum against the new pass.
         controls.addControl("blankBefore", owner_->blankBefore);
         controls.setHidden(controls.count() - 1, !repeatsPlanes());
         controls.addControl("blankAfter", owner_->blankAfter);

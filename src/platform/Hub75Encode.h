@@ -39,11 +39,11 @@ namespace mm {
 ///
 /// A panel's chips only switch a column on or off, so plane p lights 2^p as long as plane 0 and brightness shortens every window: plane p lights `2^p × brightness × maxLitWords() / (255 × 2^(t-1))` words, rounded, t being the transition bit (`bitDepth` when none repeats); planes from t up light the full window, shown 2^(p-t+1) times.
 ///
-/// Without extra blanking, hold words make the full-brightness weights exact on a stretched pass (Hub75Bus.h, Hold words).
-///
 /// Each plane uses the same available span, starting blankAfter clocks into the pass and ending blankBefore clocks before LAT. The window spans the whole chain, including hold words, so refresh stays fixed.
 ///
-/// Without extra blanking, the lowest plane rounds to zero below brightness `255 × 2^(bitDepth-2) / (pass - 1)`: a quarter for a 64-word row at 6 bits and a 256-word row at 8 bits (below 64 the picture is 7-bit), half for a stretched row, where the lowest plane is one word at full brightness.
+/// With both blanking intervals at zero, hold words make the full-brightness weights exact on a stretched pass (Hub75Bus.h, Hold words).
+///
+/// For this default setting on a plain drive, the lowest plane rounds to zero below brightness `255 × 2^(bitDepth-2) / (pass - 1)`. The threshold is about a quarter for a 64-word row at 6 bits or a 256-word row at 8 bits, and half for a stretched row.
 
 namespace detail {
 
