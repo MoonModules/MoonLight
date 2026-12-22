@@ -34,6 +34,14 @@ v9.0.0 drops the network settings move, the config file conversion and the migra
 
 ## v8.1.0
 
+### HUB75 uses the same blanking controls on every output
+
+**Action: *re-set a control*.**
+
+Pi 5 PIO drops `latchBlank`. The driver ignores the old key. If you used it, start with that many clocks in `blankBefore` and 0 in `blankAfter`. Retune on the panel because the encoder now scales every bit plane. Both controls default to 0 and accept 0–16. Higher values from test builds clamp to 16.
+
+Check `maxWhite` after upgrading. The current budget now counts [blanked duty](hardware/hub75-panels.md#power), including the Pi outputs' lit time even at 0/0. A current-limited panel may run brighter.
+
 ### A preset's pad lives in the Control module's file
 
 **Action: *none*.**
