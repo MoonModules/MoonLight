@@ -192,7 +192,7 @@ template <typename Sink>
     else sink.sendPulse(static_cast<uint8_t>(plane));
 }
 
-/// Dumps one frame of `wordCount` GPIO words (one per pixel clock, color bits only) under `config` with `slowdown` dummy reads per delay, and returns 0, or -1 for null data or an incomplete blanked frame (@xref{short-frames-and-timeouts|short frames and timeouts}).
+/// Dumps one frame of GPIO color words with `slowdown` dummy reads per delay. Returns 0 or -1 for null data or an incomplete blanked frame (@xref{short-frames-and-timeouts|short frames and timeouts}).
 template <typename Sink>
 int hub75GpioDumpFrame(Sink& sink, const GpioSubmitConfig& config,
                        const uint32_t* words, size_t wordCount, int slowdown,

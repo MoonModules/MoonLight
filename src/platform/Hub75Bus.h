@@ -5,8 +5,6 @@
 
 namespace mm {
 
-inline constexpr uint8_t kHub75BlankMax = 16;
-
 /// The HUB75 bus contract between the light driver and a port: which bit of the bus word carries each panel line, and the geometry that sizes one frame.
 ///
 /// @technical
@@ -32,6 +30,9 @@ inline constexpr uint8_t kHub75BlankMax = 16;
 /// Binary code modulation: planes below the transition bit t keep the windowed weights of 2^p relative to 2^(t-1), and every plane p from t up is stored once with a full window and shown `2^(p-t+1)` times in a row, so a bright wall gets a high duty from one stored copy per plane. `transitionBit` 0 means t = `bitDepth`: no plane repeats and the frame is the plain windowed drive.
 ///
 /// The window of a group lights the data latched before it, so a repeated plane's row 0 follows plane p - 1's last row on its first pass and its own last row on the later ones. Both windows are full, since plane t - 1's window is already the full one (2^(t-1) / 2^(t-1)), so one stored row 0 serves every pass and no lead-in group is needed. `hub75ForEachRun` gives the wire order.
+
+/// Maximum number of dark clocks on either side of the latch.
+inline constexpr uint8_t kHub75BlankMax = 16;
 
 /// Which bus bit each HUB75 line occupies in @xref{the-bus-word|the 16-bit bus word} per slot; the platform layer maps bit to GPIO. The encoder reads these as compile-time constants, and a port's pin order follows them.
 struct Hub75Layout {

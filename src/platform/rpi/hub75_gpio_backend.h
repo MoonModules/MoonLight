@@ -183,11 +183,16 @@ struct GpioSubmitConfig {
     uint16_t lsbNs = 130;     ///< the shortest plane's lit time, 50..3000
     int8_t slowdown = -1;     ///< GPIO slowdown, -1 for auto by model, else 0..4
     bool clockFallingEdge = false;  ///< the panel samples on the falling clock edge
+    /// Dark columns before the latch.
     uint8_t blankBefore = 0;
+    /// Dark columns after the latch.
     uint8_t blankAfter = 0;
 
+    /// Shift clocks per pass across all pairs.
     uint32_t columns() const { return static_cast<uint32_t>(laneWidth) * pairs; }
+    /// Shift clocks reserved for blanking.
     uint32_t blank() const { return blankBefore + blankAfter; }
+    /// PWM timing for the available window at the given source frequency.
     GpioPwmTiming timing(uint32_t hz) const { return hub75GpioPwmTiming(lsbNs, hz, columns(), blank()); }
 
     /// Only the middle shifts overlap a pulse. The latch has a separate strobe on GPIO.

@@ -170,6 +170,7 @@ public:
     virtual uint8_t scan() const { return 1; }
     /// The share of the time a lit row's LEDs are on at full brightness, in percent: 100 where the output does not say, as if always on.
     uint8_t dutyPercent() const { return static_cast<uint8_t>(dutyAt(255) * 100 + 0.5f); }
+    /// Fraction of scan time a white pixel can light at this brightness, before row multiplexing.
     virtual float dutyAt(uint8_t level) const { return level / 255.0f; }
 
     /// Find the last level whose rounded pulses fit. If even one step exceeds the budget, price that step for fewer lights.

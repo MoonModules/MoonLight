@@ -57,9 +57,7 @@ inline Hub75Output* asHub75Output(NoPiOutput& /*output*/) { return nullptr; }
 ///
 /// **Latch blanking** applies to every output. Leave two clocks free for the latch and light. A shorter window lowers peak brightness and can merge adjacent gray levels.
 ///
-/// **The Pi's settings** include the number of lanes and, on PIO, the pixel clock.
-///
-/// The GPIO output keeps its own controls (multiplexing, the carry, the LSB time, the slowdown) on itself.
+/// **Pi settings.** Both outputs set the lane count. PIO sets the pixel clock. GPIO sets multiplexing, carry, LSB time and slowdown.
 ///
 /// **Swapping outputs.** A machine that changes, which a test makes, quiesces the render worker, which reads the output in tick(), closes the running output and points the driver at the other, moving the depth into its range. The change reaches prepare() as a whole-tree re-prepare, the default prepare scope, which joins the encode worker before the output closes.
 ///
@@ -98,6 +96,7 @@ public:
     bool dimsByTime() const MM_NONBLOCKING override { return true; }
     /// One row in its scan is lit at a time, and that row for the drive's duty, so a 64x64 panel at 1/32 scan and 33% duty draws as 4,096 x 0.33 / 32 lights.
     float load() const override { return output_ ? output_->dutyAt(255) / output_->scan() : 1.0f; }
+    /// Highest brightness the current budget allows on the active output.
     uint8_t timeCeiling(float& share) const override {
         return output_ ? output_->timeCeiling(share) : DriverBase::timeCeiling(share);
     }
