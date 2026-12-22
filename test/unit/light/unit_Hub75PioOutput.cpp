@@ -38,7 +38,7 @@ TEST_CASE("Hub75PioOutput starts from the seam's own defaults") {
     const auto o = mm::defaultPioOptions();
     mm::checkWallOptions(o, defaults.rows, defaults.cols, defaults.panelsPerLane, 1, 32, defaults.bitDepth);
     CHECK(o.pixelClockHz == defaults.pixelClockHz);
-    CHECK(o.latchBlankWords == defaults.latchBlankWords);
+    CHECK(o.blankBefore == defaults.blankBefore);
     CHECK(o.clockFallingEdge == defaults.clockFallingEdge);
 }
 
@@ -81,13 +81,13 @@ TEST_CASE("Hub75PioOutput opens the wall with its controls: three lanes of two 1
     mm::PioPortGuard guard;
     auto r = mm::sixPanelWall<mm::PioSeam>();
     r->driver.pixelClockKhz = 20000;
-    r->driver.latchBlankWords = 2;
+    r->driver.blankBefore = 2;
     r->open();
 
     const auto& o = mm::platform::hub75PioTestPort().options;
     mm::checkWallOptions(o, 64, 128, 2, 3, 32, 4);
     CHECK(o.pixelClockHz == 20000000);
-    CHECK(o.latchBlankWords == 2);
+    CHECK(o.blankBefore == 2);
     CHECK(o.clockFallingEdge);
     CHECK(std::string(r->driver.status()) == "256x192, 4-bit, PIO");
 }
@@ -95,7 +95,7 @@ TEST_CASE("Hub75PioOutput opens the wall with its controls: three lanes of two 1
 TEST_CASE("Hub75PioOutput reopens the panels on every PIO option and on nothing else") {
     mm::PioPortGuard guard;
     auto r = Rig::raster(16, 32);
-    for (const char* n : {"lanes", "scan", "bitDepth", "clockEdge", "pixelClock", "latchBlank", "peripheral"}) {
+    for (const char* n : {"lanes", "scan", "bitDepth", "clockEdge", "pixelClock", "blankBefore", "blankAfter", "peripheral"}) {
         CAPTURE(n);
         CHECK(r->driver.affectsPrepare(n));
     }
@@ -114,4 +114,28 @@ TEST_CASE("Hub75PioOutput names why the panels would not open, and stays inert")
     CHECK(std::string(r->driver.status()) == "the test seam refuses the open");
     r->driver.tick();   // must not crash, and has no frame to hand over
     CHECK(mm::platform::hub75PioWidth() == 0);
+}
+
+TEST_CASE("Hub75PioOutput keeps the gray warning through transient submit failures") {
+    mm::PioPortGuard guard;
+    auto r = Rig::raster(32, 32);
+    r->driver.bitDepth = 5;
+    r->driver.blankBefore = r->driver.blankAfter = 15;
+    r->open();
+    CHECK(r->driver.severity() == mm::MoonModule::Severity::Warning);
+    CHECK(std::string(r->driver.status()).find("merges gray") != std::string::npos);
+    CHECK(r->driver.load() == doctest::Approx(2.0 / (160 * 16)));
+    mm::PioSeam::setStalled(true);
+    r->driver.tick1s();
+    CHECK(std::string(r->driver.status()).find("stalled") != std::string::npos);
+    mm::PioSeam::setStalled(false);
+    r->driver.tick1s();
+    CHECK(std::string(r->driver.status()).find("merges gray") != std::string::npos);
+    r->driver.blankAfter = 8;
+    r->driver.prepare();
+    CHECK(r->driver.severity() == mm::MoonModule::Severity::Status);
+    r->driver.rampBrightness(1);
+    r->driver.tick();
+    r->driver.tick1s();
+    CHECK(r->driver.severity() == mm::MoonModule::Severity::Status);
 }

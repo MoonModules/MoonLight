@@ -74,10 +74,11 @@ DriverBase::CurrentLimit DriverBase::currentLimitFor(nrOfLightsType lights) cons
     const float available = static_cast<float>(maxCurrent_) - static_cast<float>(lights) * idleCurrent();
     // A budget below the idle draw is not the supply's rating, since the lights idle whatever they show: the floor count comes from the budget alone.
     const float spend = available > 0 ? available : static_cast<float>(maxCurrent_);
-    c.limit = std::min(1.0f, spend / (perLight * static_cast<float>(lights)));
-    if (c.limit < kLimitFloor) {
-        c.limit = kLimitFloor;
-        c.lit = static_cast<nrOfLightsType>(spend / (perLight * kLimitFloor));
+    const float allowed = spend / (perLight * static_cast<float>(lights));
+    c.limit = std::clamp(allowed, kLimitFloor, 1.0f);
+    if (dimsByTime() && c.limit < 1.0f) c.ceiling = timeCeiling(c.limit);
+    if (allowed < c.limit) {
+        c.lit = static_cast<nrOfLightsType>(spend / (perLight * c.limit));
         c.verdict = LimitVerdict::Floor;
     }
     if (available <= 0) c.verdict = LimitVerdict::Idle;
@@ -97,10 +98,11 @@ void DriverBase::applyCurrentLimit(nrOfLightsType lights) {
     litLights_ = c.lit;
     maxWhite_ = static_cast<int8_t>(std::lround(c.limit * 100.0f));
     // Rebaked only when the held level moves or a table top clipped or would clip full white: a ceiling change above the brightness in use changes no light, so the table stays.
-    if (c.limit != limit_) {
+    if (c.limit != limit_ || c.ceiling != timeCeiling_) {
         const uint8_t level = levelFor(lastGlobalBrightness_);
         const uint8_t before = std::min(level, brightnessCeiling());
         const int top8 = correction_.limitedTop(255), top16 = correction_.limitedTop(65535);
+        timeCeiling_ = c.ceiling;
         limit_ = c.limit;
         correction_.limit = dimsByTime() ? 1.0f : c.limit;
         if (std::min(level, brightnessCeiling()) != before || !correction_.tablesHold(top8, top16)) rampBrightness(lastGlobalBrightness_);
@@ -125,8 +127,8 @@ void DriverBase::writeLimitLine(nrOfLightsType lights) {
         std::snprintf(limitLine(), kFailBufLen, "maxCurrent %u mA is at or below the %u mA these lights idle at: set it to the supply's rating",
                       static_cast<unsigned>(maxCurrent_), static_cast<unsigned>(static_cast<uint32_t>(lights) * idleCurrent()));
     } else {
-        std::snprintf(limitLine(), kFailBufLen, "%u of %u lights lit: %u.%u A carries no more at 10%%, set maxCurrent to the supply's rating",
-                      static_cast<unsigned>(std::min(litLights_, lights)), static_cast<unsigned>(lights), bw, bt);
+        std::snprintf(limitLine(), kFailBufLen, "%u of %u lights lit: %u.%u A carries no more at %u%%, set maxCurrent to the supply's rating",
+                      static_cast<unsigned>(std::min(litLights_, lights)), static_cast<unsigned>(lights), bw, bt, static_cast<unsigned>(maxWhite_));
     }
 }
 

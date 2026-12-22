@@ -24,6 +24,8 @@
 #include "platform/rpi/hub75_gpio_backend.h"
 #include "platform/rpi/hub75_gpio_backend_stub.h"
 #include "platform/rpi/hub75_gpio_engine.h"
+#include "platform/rpi/hub75_gpio_dump.h"
+#include "platform/rpi/hub75_gpio_options.h"
 #include "platform/rpi/hub75_gpio_multiplex.h"
 #include "platform/rpi/hub75_gpio_pins.h"
 #include "platform/rpi/hub75_gpio_pwm.h"
@@ -651,4 +653,70 @@ TEST_CASE("Hub75GpioEngine: a second open is refused, and shutdown is idempotent
     CHECK(mm::platform::gpioStubSetupLog() ==
           "dark-values,directions,pwm-config,oe-mux,dark-values,directions,pwm-config,oe-mux");
     engine.shutdown();
+}
+
+TEST_CASE("HUB75 GPIO scales one divider across planes and charges dark clocks outside the PWM overlap") {
+    using namespace mm::platform;
+    auto o = gpioSmall();
+    o.cols = 16;
+    o.rows = 32;
+    o.scanRate = 8;
+    o.multiplexing = kHub75MultiplexStripe;
+    o.blankBefore = 8;
+    o.blankAfter = 2;
+    o.pwmLsbNs = 3000;
+    const auto c = hub75GpioSubmitConfig(o);
+    REQUIRE(c.columns() == 32);
+    for (uint32_t hz : {500000000u, 750000000u}) {
+        const auto t = c.timing(hz);
+        CHECK(t.divider == hub75GpioPwmTiming(3000, hz).divider * 21 / 31);
+        CHECK(c.frameNs(hz, 235) >= (10 * 235 + kHub75GpioDarkIntervalNs) * c.bitDepth * c.scanRows +
+              2.0e9 * t.divider * ((1u << c.bitDepth) - 1) * c.scanRows / hz);
+        CHECK(hub75GpioPwmTiming(50, hz, 32, 30).divider == 1);
+    }
+    o.blankBefore = 16;
+    o.blankAfter = 15;
+    std::string error;
+    CHECK_FALSE(hub75GpioCheckOptions(o, error));
+    o.blankAfter = 14;
+    CHECK(hub75GpioCheckOptions(o, error));
+}
+
+TEST_CASE("HUB75 GPIO keeps the dark prefix and suffix across frames on both edges") {
+    using namespace mm::platform;
+    struct Trace {
+        bool falling;
+        int clocks = 0;
+        int strobes = 0;
+        std::vector<int> fires, waits, planes;
+        void writeSet(uint32_t mask) {
+            if (!falling && mask == kGpioClkBit) clocks++;
+            if (mask == kGpioStbBit) strobes++;
+        }
+        void writeClr(uint32_t mask) { if (falling && mask == kGpioClkBit) clocks++; }
+        int readLev() { return 0; }
+        void sendPulse(uint8_t p) { fires.push_back(clocks); planes.push_back(p); }
+        bool waitPulseFinished() { waits.push_back(clocks); return waits.size() != 1; }
+    };
+    for (bool falling : {false, true}) {
+        GpioSubmitConfig c;
+        c.laneWidth = 16; c.scanRows = 1; c.pairs = 1; c.bitDepth = 2; c.holdWords = 3;
+        c.blankBefore = 8; c.blankAfter = 2; c.clockFallingEdge = falling;
+        Trace trace{};
+        trace.falling = falling;
+        uint32_t words[38]{};
+        int pending = -1;
+        uint64_t timeouts = 0;
+        for (int i = 0; i < 2; i++)
+            CHECK(hub75GpioDumpFrame(trace, c, words, 38, 0, timeouts, pending) == 0);
+        CHECK(trace.clocks == 64);
+        CHECK(trace.strobes == 4);
+        CHECK(trace.fires == std::vector<int>{18, 34, 50});
+        CHECK(trace.waits == std::vector<int>{24, 40, 56});
+        CHECK(trace.planes == std::vector<int>{0, 1, 0});
+        CHECK(timeouts == 1);
+        CHECK(hub75GpioDumpFrame(trace, c, words, 37, 0, timeouts, pending) == -1);
+        CHECK(pending == -1);
+        CHECK(trace.clocks == 64);
+    }
 }

@@ -38,7 +38,7 @@ public:
     /// The lane canvas is `owner`'s memory, counted in its readout and freed on its release.
     explicit Hub75PioOutput(MoonModule& owner) : Hub75PiOutput(owner, "PIO") {}
 
-    /// The depth, the clock edge and the frames shown each second, below the peripheral select; `lanes`, clock and latch blank are the driver's.
+    /// The depth, the clock edge and the frames shown each second, below the peripheral select; `lanes`, clock are the driver's.
     void addSeamControls(ControlList& controls) override {
         controls.addControl("bitDepth", owner_->bitDepth, depthRange().min, depthRange().max);
         controls.addSelect("clockEdge", owner_->clockEdgeSel, Hub75Settings::kEdgeOptions, Hub75Settings::kEdgeCount);
@@ -48,7 +48,7 @@ public:
     /// Every PIO option reopens the panels; the read-only rate does not.
     bool affectsPrepare(const char* name) const override {
         static const char* const kReopen[] = {
-            "lanes", "scan", "bitDepth", "clockEdge", "pixelClock", "latchBlank",
+            "lanes", "scan", "bitDepth", "clockEdge", "pixelClock",
         };
         return isOneOf(name, kReopen);
     }
@@ -59,7 +59,6 @@ public:
         fillOptions(o);
         o.scanRate = scanRate();
         o.pixelClockHz = static_cast<uint32_t>(owner_->pixelClockKhz) * 1000;
-        o.latchBlankWords = owner_->latchBlankWords;
         return o;
     }
 
@@ -70,7 +69,9 @@ protected:
     }
 
     bool openSeam(uint16_t& width, uint16_t& height) override {
-        if (!platform::hub75PioOpen(options())) return false;
+        const auto o = options();
+        if (!platform::hub75PioOpen(o)) return false;
+        lane_ = o.geometry();
         width = platform::hub75PioWidth();
         height = platform::hub75PioHeight();
         return true;
@@ -91,6 +92,11 @@ private:
     uint8_t scanRate() const { return owner_->resolvedScan(panelRows()); }
     /// The scan rate the panel runs at.
     uint8_t scan() const override { return scanRate(); }
+    Hub75Geometry lane_{};
+    void appendTimingWarning(detail::Text& t) const override { appendGrayWarning(t, lane_); }
+    float dutyAt(uint8_t level) const override {
+        return lights() ? lane_.dutyAt(level) : Hub75Output::dutyAt(level);
+    }
 };
 
 } // namespace mm

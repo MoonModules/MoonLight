@@ -55,7 +55,9 @@ inline Hub75Output* asHub75Output(NoPiOutput& /*output*/) { return nullptr; }
 ///
 /// An earlier Pi takes the GPIO output, which likewise stays selected when the engine refuses. Any other host takes the bus output and its refusal, or the test port's backends.
 ///
-/// **The Pi's settings** (lanes, pixel clock and latch blank) live on the driver, bound on every host and shown on the Pi card, the clock and the blank on the PIO's alone, so a saved card keeps them through a boot where the PIO refuses.
+/// **Latch blanking** applies to every output. Leave two clocks free for the latch and light. A shorter window lowers peak brightness and can merge adjacent gray levels.
+///
+/// **The Pi's settings** include the number of lanes and, on PIO, the pixel clock.
 ///
 /// The GPIO output keeps its own controls (multiplexing, the carry, the LSB time, the slowdown) on itself.
 ///
@@ -95,8 +97,11 @@ public:
     /// A panel shows a level only as lit time, so brightness shortens the planes' windows rather than scaling values.
     bool dimsByTime() const MM_NONBLOCKING override { return true; }
     /// One row in its scan is lit at a time, and that row for the drive's duty, so a 64x64 panel at 1/32 scan and 33% duty draws as 4,096 x 0.33 / 32 lights.
-    float load() const override { return output_ ? output_->dutyPercent() / (100.0f * output_->scan()) : 1.0f; }
-    /// The panel's driver chips draw per chip rather than per light.
+    float load() const override { return output_ ? output_->dutyAt(255) / output_->scan() : 1.0f; }
+    uint8_t timeCeiling(float& share) const override {
+        return output_ ? output_->timeCeiling(share) : DriverBase::timeCeiling(share);
+    }
+    /// The panel chips draw per chip rather than per light.
     uint16_t idleCurrent() const override { return 0; }
 
     /// The peripheral block this driver holds while the panel runs, so a block is claimed only by an init that succeeded; the sibling claim guard reads it.
@@ -129,7 +134,8 @@ public:
 
     /// Whether changing `name` forces a re-prepare: the peripheral and what the output says; a correction control, such as the fixture, regrows a short frame through onCorrectionChanged instead.
     bool affectsPrepare(const char* name) const override {
-        return std::strcmp(name, "peripheral") == 0 || isLightsControl(name) || output_->affectsPrepare(name);
+        return std::strcmp(name, "blankBefore") == 0 || std::strcmp(name, "blankAfter") == 0 ||
+               std::strcmp(name, "peripheral") == 0 || isLightsControl(name) || output_->affectsPrepare(name);
     }
 
     /// Stop the scan, release the panel's peripheral, and free the correction scratch; a close the kernel left unfinished leaves its reason as the status.
@@ -249,13 +255,11 @@ private:
     /// Add the Pi's lane and clock settings, hidden while another output runs: they stay bound, so a saved card keeps them.
     void addLaneControls() {
         const bool shown = output_->hwBlock() == LedHwBlock::PiHeader;
-        const bool clockShown = shown && selectedBackend() == platform::Hub75Backend::Pio;   // the PIO's clock and blanking: the GPIO output has its own timing controls
+        const bool clockShown = shown && selectedBackend() == platform::Hub75Backend::Pio;   // the PIO's clock: the GPIO output has its own timing controls
         controls_.addControl("lanes", lanes, 1, static_cast<uint8_t>(platform::kHub75Lanes));   // parallel HUB75 ribbons driven at once; hidden on ESP32 (one bus)
         controls_.setHidden(controls_.count() - 1, !shown);
         controls_.addControl("pixelClock", pixelClockKhz, 1000, 40000);   // 1 to 40 MHz: below 1 MHz the wall crawls, above 40 the divider bottoms out
         controls_.setUnit(controls_.count() - 1, "kHz");
-        controls_.setHidden(controls_.count() - 1, !clockShown);
-        controls_.addControl("latchBlank", latchBlankWords, 0, 8);   // extra dark words before each latch, for a panel that ghosts
         controls_.setHidden(controls_.count() - 1, !clockShown);
     }
 

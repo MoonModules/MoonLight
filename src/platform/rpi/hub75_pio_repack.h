@@ -23,12 +23,6 @@
 /// ## Control bits
 ///
 /// The control bits (address, latch, OE) are taken from lane 0's word. The three lanes' control bits are identical by construction (same geometry, same brightness). Lanes beyond `lanes` are treated as all-zero, so their panels, if connected, stay dark.
-///
-/// ## Latch blanking
-///
-/// `applyLatchBlanking` follows the ESP32 style: it clears the lit state (sets the OE pin bit, which blanks) on the `blankWords` words before each row's latch word. `rowWords` is the number of slots per (plane, row) group, the pass: laneWidth * pairs plus the encoder's hold words on a narrow row, so the blanking lands on the group's own words. A value of 0 leaves the encoder's output untouched.
-///
-/// Only the top plane(s) at high brightness are affected, since lower planes are already dark at the end of their rows, and the top plane's lit window shortens by `blankWords` pixel clocks.
 
 #pragma once
 
@@ -54,9 +48,6 @@ void buildRepackTables(RepackTables& out);
 void repackSlots(const uint16_t* const laneSlots[kHub75Lanes], int lanes,
                  size_t slots, const RepackTables& tables, uint32_t* wideOut);
 
-/// Optional latch blanking on `wide`: blanks `blankWords` words before each row's latch word, `rowWords` slots per (plane, row) group. See @xref{latch-blanking|Technical → Latch blanking}.
-void applyLatchBlanking(uint32_t* wide, size_t slots, size_t rowWords,
-                        int blankWords);
 
 /// Reference implementation of one word's pack, written out bit by bit with no tables; the unit test checks the tables against it, and the hot path leaves it unused.
 uint32_t packWideWordReference(uint16_t slot0, uint16_t slot1, uint16_t slot2,

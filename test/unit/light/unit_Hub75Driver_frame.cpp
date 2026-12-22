@@ -379,5 +379,5 @@ TEST_CASE("a HUB75 panel's current budget counts one row in its scan for the dut
     const int duty = std::stoi(status.substr(from, at - from));
     CHECK(duty > 0);
     CHECK(duty < 100);   // a plain 6-bit drive lights about a third
-    CHECK(r->driver.load() == doctest::Approx(duty / (100.0f * 16)));
+    CHECK(r->driver.load() == doctest::Approx(60.0 / (16 * 7 * 16)));
 }

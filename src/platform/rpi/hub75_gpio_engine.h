@@ -159,7 +159,6 @@ class Hub75GpioEngine final : public Hub75EngineBase<Hub75GpioOptions> {
 
     int drivenWidth_ = 0;   // one lane's driven width: laneWidth_, doubled under Stripe
     int drivenHeight_ = 0;  // one lane's driven height: laneHeight_, halved under Stripe
-    size_t groupWords_ = 0;      // slots per (plane, row) group
     uint16_t columnTimeNs_ = 0;
     uint16_t lsbActualNs_ = 0;
     uint64_t predictedFrameNs_ = 0;

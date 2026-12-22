@@ -54,12 +54,12 @@ struct RowWords {
     uint16_t latch;     ///< address and latch bits for the last column
     size_t pass;        ///< total words in this scan pass
     size_t litStart;    ///< first eligible word after LAT
-    size_t litEnd;      ///< exclusive end of the lit window
+    size_t litLen;      ///< length of the lit window
     uint8_t shift;      ///< bit shift for the current plane
 
     /// The same OE window spans leading hold words and pixel data.
     uint16_t outputAt(size_t i) const {
-        return i >= litStart && i < litEnd ? lit : dark;
+        return i - litStart < litLen ? lit : dark;
     }
 };
 
@@ -184,8 +184,7 @@ inline size_t hub75EncodeFrame(const uint8_t* rgb, uint8_t* out, const Hub75Geom
             // The plane whose data the latch holds while these words clock in, the previous one for row 0 of a windowed plane: its window is the one these words light. A repeated plane's row 0 lights its own, the same full window.
             const uint32_t litWords = r == 0 && plane < t ? geo.windowWords(static_cast<uint8_t>((plane + geo.bitDepth - 1) % geo.bitDepth)) : planeWindow;
             // The hold words lead the pass: no data shifts in yet (color 0), the address names the latched row, and OE follows the window like any other word.
-            const size_t end = litStart + litWords;
-            const RowWords rw{litWord, darkWord, latchWord, passWords, litStart, end, shift};
+            const RowWords rw{litWord, darkWord, latchWord, passWords, litStart, litWords, shift};
             if constexpr (kHold) o = emitHoldWords(holdWords, rw, o);
             o = encodeScanStep(rgb, r, plan, rw, o);
         }

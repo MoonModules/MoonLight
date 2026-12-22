@@ -47,6 +47,8 @@ struct Hub75GpioOptions {
     uint8_t  parallel      = 3;          ///< lanes, 1 to 3, one strip each
     uint8_t  scanRate      = 32;         ///< the panel's own scan rate, 8, 16 or 32: rows/2 direct, rows/4 under Stripe (the driven panel's scan)
     uint8_t  multiplexing  = 0;          ///< the panel's scan wiring: 0 normal, 1 Stripe (an outdoor panel's stretch-2 mapping: half the rows, double the columns)
+    uint8_t  blankBefore = 0;   ///< dark clocks before the latch
+    uint8_t  blankAfter = 0;    ///< dark clocks after the latch
     uint8_t  bitDepth      = 6;          ///< bit planes per frame, 2 to 8, default 6
     uint16_t pwmLsbNs      = 130;        ///< the shortest plane's lit time in ns, 50 to 3000; the PWM clock quantizes it (hub75_gpio_pwm.h)
     int8_t   slowdown      = -1;         ///< GPIO slowdown, -1 for auto by model (Pi 4: 2, Pi 3: 1), else 0 to 4
@@ -76,6 +78,9 @@ uint32_t hub75GpioDrivenCols(uint8_t multiplexing, uint16_t cols);
 
 /// Open the panels, closing any already open; false leaves none open and hub75GpioLastError() says why. Open, close, push, correction and fps share one task, which serializes a push and a close: a close frees what a push copies into.
 bool hub75GpioOpen(const Hub75GpioOptions& o);
+
+/// Full-white PWM duty at the opened board's clock and slowdown, before scan multiplexing.
+float hub75GpioDuty();
 
 /// Why the last open failed, or null when it did not.
 const char* hub75GpioLastError();

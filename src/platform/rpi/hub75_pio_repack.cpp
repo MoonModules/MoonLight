@@ -52,20 +52,6 @@ void repackSlots(const uint16_t* const laneSlots[kHub75Lanes], int lanes,
     }
 }
 
-void applyLatchBlanking(uint32_t* wide, size_t slots, size_t rowWords,
-                        int blankWords) {
-    if (blankWords <= 0 || rowWords == 0) return;
-    assert(wide != nullptr);
-    // Each row group is rowWords slots, its last the latch word: blank the `blankWords` slots before it (set the OE pin bit); k < rowWords keeps the index inside the row for one-column geometries (no size_t underflow).
-    const uint32_t oeBit = (1u << kWideBitOe);
-    for (size_t rowStart = 0; rowStart < slots; rowStart += rowWords) {
-        const size_t rowEnd = rowStart + rowWords;  // one past the latch
-        if (rowEnd > slots) break;
-        for (int k = 1; k <= blankWords && static_cast<size_t>(k) < rowWords; k++)
-            wide[rowEnd - 1 - static_cast<size_t>(k)] |= oeBit;
-    }
-}
-
 uint32_t packWideWordReference(uint16_t slot0, uint16_t slot1, uint16_t slot2,
                                int lanes) {
     const uint16_t slotByLane[kHub75Lanes] = {slot0, slot1, slot2};

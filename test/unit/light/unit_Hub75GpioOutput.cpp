@@ -321,3 +321,41 @@ TEST_CASE("Hub75GpioOutput warns, in the GPIO's name, while its dumps fail or st
     r->driver.tick1s();
     CHECK(std::string(r->driver.status()).find("the GPIO is stalled: a submit has not returned") != std::string::npos);
 }
+
+TEST_CASE("Hub75GpioOutput checks shifted columns even when the encoder adds hold words") {
+    mm::GpioPortGuard guard;
+    auto r = Rig::raster(16, 32);
+    r->driver.bitDepth = 6;
+    r->driver.blankBefore = 13;
+    r->driver.blankAfter = 2;
+    r->open();
+    CHECK(std::string(r->driver.status()).find("Reduce blanking") != std::string::npos);
+    r->driver.blankBefore = 12;
+    r->driver.prepare();
+    CHECK(r->driver.severity() == mm::MoonModule::Severity::Status);
+    CHECK(mm::GpioSeam::options().blankBefore == 12);
+    CHECK(mm::GpioSeam::options().blankAfter == 2);
+    CHECK(r->driver.affectsPrepare("blankAfter"));
+    CHECK(r->driver.affectsPrepare("blankBefore"));
+}
+
+TEST_CASE("HUB75 GPIO prices the Pi 4 divider even when the displayed duty rounds to zero") {
+    mm::GpioPortGuard guard;
+    mm::PiSocGuard pi4(mm::platform::PiSoc::Bcm2711);
+    auto r = Rig::raster(128, 32);
+    r->driver.bitDepth = 2;
+    r->out().pwmLsbNs = 50;
+    r->out().slowdownSel = Output::kSlowdown2;
+    r->open();
+    CHECK(r->driver.load() == doctest::Approx(144.0 / (64232 * 16)));
+    CHECK(r->driver.outputForTest()->dutyPercent() == 0);
+
+    r->out().pwmLsbNs = 3000;
+    r->out().carryBits = 0;
+    r->driver.setMaxCurrentForTest(100);
+    r->driver.prepare();
+    CHECK(r->driver.brightnessCeiling() == 64);   // one two-bit step, visible with dithering off
+    CHECK(r->driver.litLights() < 128 * 32);
+    r->out().carryBits = 4;
+    CHECK(r->driver.outputForTest()->dutyAt(64) * r->driver.litLights() * 24 / 16 <= 100);
+}

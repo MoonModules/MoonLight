@@ -48,6 +48,7 @@ public:
         controls.addSelect("scan", owner_->scanSel, Hub75Settings::kScanOptions, Hub75Settings::kScanCount);
         controls.setPersistLabel(controls.count() - 1);
         addSeamControls(controls);
+        addBlankingControls(controls);
     }
 
     /// The wiring is fixed, so the output adds no wiring row above the peripheral select.
@@ -150,6 +151,8 @@ public:
     LedHwBlock hwBlock() const override { return LedHwBlock::PiHeader; }
 
 protected:
+    virtual void appendTimingWarning(detail::Text&) const {}   // GPIO keeps a nonzero PWM pulse on every plane
+
     /// The frames the panels showed in the last second.
     char shownStr_[16] = "";
 
@@ -173,6 +176,8 @@ protected:
         o.panelsPerLane = panelsPerLane();
         o.parallel = parallel();
         o.bitDepth = owner_->bitDepth;
+        o.blankBefore = owner_->blankBefore;
+        o.blankAfter = owner_->blankAfter;
         o.clockFallingEdge = owner_->clockEdgeSel == Hub75Settings::kEdgeFalling;
     }
 
@@ -213,6 +218,7 @@ private:
         if (layoutLights != lights())
             t.add("%slayout %u lights, panels %u", t.n ? "; " : "", static_cast<unsigned>(layoutLights), static_cast<unsigned>(lights()));
         appendWalkWarning(t, wall);
+        appendTimingWarning(t);
         baseLen_ = t.n < sizeof(message_) ? t.n : sizeof(message_) - 1;
     }
 

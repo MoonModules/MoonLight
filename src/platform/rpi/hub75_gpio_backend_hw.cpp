@@ -158,10 +158,11 @@ class HwBackend : public GpioBackend {
     bool start(const GpioSubmitConfig& config, std::string& error) override {
         if (!hub75GpioCheckStart(opened_, config, error)) return false;
         config_ = config;
+        pending_ = -1;
         slowdown_ = hub75GpioResolveSlowdown(config.slowdown, soc_);
 
         // Configure the PWM (idle high = dark), THEN mux OE to it: the pin is high throughout, GPIO-driven then PWM-driven.
-        if (!pulser_.configure(pwm_, clk_, config.lsbNs, hub75GpioPlldHz(soc_), error)) {
+        if (!pulser_.configure(pwm_, clk_, config.timing(plldHz()), plldHz(), error)) {
             return false;
         }
         static_assert(shared::kOe == 18, "ALT5 is PWM0 on GPIO 18 alone: another OE pin selects another pin's ALT5 function (hub75_gpio_pwm.h, OE pin)");
@@ -175,11 +176,12 @@ class HwBackend : public GpioBackend {
         // The shared dump loop over the register sink: the stub backend runs the same loop against a recorder (@xref{shared-dump-loop}).
         HwSink sink{gpio_, &pulser_};
         return hub75GpioDumpFrame(sink, config_, words, wordCount, slowdown_,
-                                  pulseTimeouts_);
+                                  pulseTimeouts_, pending_);
     }
 
     bool blankAndStop(const uint32_t* blankWords, size_t blankWordCount,
                       std::string& error) override {
+        pending_ = -1;
         // Blank first: dump the blank frame, wait for it to drain, then stop (@xref{release-order}).
         bool ok = true;
         if (started_ && blankWords != nullptr) {
@@ -267,6 +269,7 @@ class HwBackend : public GpioBackend {
     GpioPwmPulser pulser_;
     PiSoc soc_ = PiSoc::Other;
     GpioSubmitConfig config_{};
+    int pending_ = -1;   // no latched plane at startup
     int slowdown_ = 1;
     bool opened_ = false;
     bool started_ = false;

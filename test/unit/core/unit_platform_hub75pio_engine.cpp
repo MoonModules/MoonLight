@@ -70,7 +70,7 @@ TEST_CASE("Hub75PioEngine: the options are refused with reasons before anything 
     CHECK(mm::platform::hub75PioCheckOptions(o, error));
     o = pioSmall(); o.bitDepth = 9;
     CHECK_FALSE(mm::platform::hub75PioCheckOptions(o, error));
-    o = pioSmall(); o.latchBlankWords = 9;
+    o = pioSmall(); o.blankBefore = 17;
     CHECK_FALSE(mm::platform::hub75PioCheckOptions(o, error));
     o = pioSmall(); o.pixelClockHz = 0;
     CHECK_FALSE(mm::platform::hub75PioCheckOptions(o, error));
@@ -170,14 +170,20 @@ TEST_CASE("Hub75PioEngine: the repack tables match the reference, color by color
     CHECK(wide == mm::platform::packWideWordReference(0x003F, 0, 0, 3));
 }
 
-TEST_CASE("Hub75PioEngine: latch blanking darkens the words before each latch, and only those") {
-    std::vector<uint32_t> wide(2048, 0);   // every word lit: OE clear throughout
-    mm::platform::applyLatchBlanking(wide.data(), wide.size(), 64, 2);
-    for (size_t i = 0; i < wide.size(); i++) {
-        const bool blanked = (wide[i] & (1u << mm::platform::kWideBitOe)) != 0;
-        const size_t inRow = i % 64;
-        CHECK(blanked == (inRow == 61 || inRow == 62));   // the two words before each row's latch word, the latch itself untouched
-    }
+TEST_CASE("Hub75PioEngine: the resolved lane needs room for light and a latch") {
+    auto o = pioSmall();
+    o.cols = 32;
+    o.bitDepth = 5;
+    o.blankBefore = 16;
+    o.blankAfter = 15;
+    std::string error;
+    CHECK_FALSE(mm::platform::hub75PioCheckOptions(o, error));
+    CHECK(error.find("Reduce blanking") != std::string::npos);
+    o.blankAfter = 14;
+    CHECK(mm::platform::hub75PioCheckOptions(o, error));
+    o.blankAfter = 16;
+    o.panelsPerLane = 2;
+    CHECK(mm::platform::hub75PioCheckOptions(o, error));
 }
 
 TEST_CASE("Hub75PioEngine: a second open is refused, and shutdown is idempotent and leaves a blank frame last") {
@@ -235,10 +241,12 @@ TEST_CASE("Hub75PioEngine: latch blanking strides by the pass, hold words includ
     std::string error;
     mm::platform::Hub75PioOptions o = pioSmall();
     o.bitDepth = 8;
-    o.latchBlankWords = 2;
+    o.blankBefore = 2;
+    o.blankAfter = 3;
+    o.parallel = 3;
     REQUIRE(engine.open(o, error, true));
 
-    std::vector<uint8_t> frame(64 * 32 * 3, 255);   // all white: every word lit inside its window
+    std::vector<uint8_t> frame(64 * 32 * 3 * o.parallel, 255);   // all lanes white
     engine.publishRgb(frame.data());
     REQUIRE(mm::test::waitFirstSubmit(engine));
     std::vector<uint32_t> last(16512);
@@ -246,6 +254,12 @@ TEST_CASE("Hub75PioEngine: latch blanking strides by the pass, hold words includ
 
     const size_t group = (7 * 16 + 1) * 129;   // plane 7, row 1
     const uint32_t oe = 1u << mm::platform::kWideBitOe;   // set = blanked, clear = lit
+    for (size_t start : {size_t{0}, group}) {
+        CHECK((last[start + 2] & oe) != 0);
+        CHECK((last[start + 3] & oe) == 0);
+    }
+    CHECK((last[129 + 3] & oe) == 0);   // plane zero gets one clock
+    CHECK((last[129 + 4] & oe) != 0);
     CHECK((last[group + 12] & oe) == 0);    // lit: a 64-word stride would have blanked this one
     CHECK((last[group + 13] & oe) == 0);    // lit: and this one
     CHECK((last[group + 125] & oe) == 0);   // lit: the word before the blanking

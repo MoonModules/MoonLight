@@ -120,7 +120,7 @@ TEST_CASE("Hub75Driver offers 2 to 8 bit planes on LCD_CAM, which repeats planes
     CHECK(d.bitDepth == 6);
 }
 
-TEST_CASE("Hub75Driver keeps LCD_CAM blanking saved but hidden on Parlio") {
+TEST_CASE("Hub75Driver shares blanking between LCD_CAM and Parlio") {
     mm::PortGuard guard(/*parlio=*/true);
     mm::Hub75Driver d;
     d.defineControls();
@@ -129,15 +129,15 @@ TEST_CASE("Hub75Driver keeps LCD_CAM blanking saved but hidden on Parlio") {
         REQUIRE(i >= 0);
         CHECK(mm::isVisible(d, name));
         CHECK(d.controls()[i].min == 0);
-        CHECK(d.controls()[i].max == 255);   // before the layout supplies a pass length
+        CHECK(d.controls()[i].max == 16);
         CHECK(d.affectsPrepare(name));
     }
     d.blankBefore = 8;
     d.blankAfter = 2;
     d.peripheralSel_ = static_cast<uint8_t>(mm::optionIndex(d, "peripheral", "Parlio"));
     d.onControlChanged("peripheral");
-    CHECK(mm::isHidden(d, "blankBefore"));
-    CHECK(mm::isHidden(d, "blankAfter"));
+    CHECK(mm::isVisible(d, "blankBefore"));
+    CHECK(mm::isVisible(d, "blankAfter"));
     CHECK(d.blankBefore == 8);
     CHECK(d.blankAfter == 2);
 }

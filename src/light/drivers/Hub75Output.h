@@ -16,7 +16,7 @@
 #include "light/layouts/Layouts.h"        // Layouts: recorded per-panel geometry from prepare()
 #include "platform/nonblocking.h"         // MM_NONBLOCKING
 #include "platform/Hub75Bus.h"            // kHub75MinRefreshMax: the minRefresh default
-#include "platform/Hub75Pio.h"            // Hub75PioOptions: Pi clock/blanking defaults and kHub75Lanes
+#include "platform/Hub75Pio.h"            // Hub75PioOptions: Pi clock defaults and kHub75Lanes
 #include "platform/platform_leds.h"       // Hub75Backend
 
 namespace mm {
@@ -115,8 +115,6 @@ public:
     static constexpr platform::Hub75PioOptions kPiDefaults{};
     /// The Pi's pixel clock in kHz; 10,000 is 10 MHz.
     uint16_t pixelClockKhz = static_cast<uint16_t>(kPiDefaults.pixelClockHz / 1000);
-    /// Blank words the Pi's latch holds, 0 for none.
-    uint8_t latchBlankWords = kPiDefaults.latchBlankWords;
 
     /// Effective scan rate for a panel of `rows`: explicit override when chosen, else `autoOverride` when non-zero, else `rows / 2`.
     uint8_t resolvedScan(uint16_t rows, uint8_t autoOverride = 0) const {
@@ -171,7 +169,29 @@ public:
     /// The scan rate of the drive it opened: one row in this many lit at a time, 1 where the output does not say, as if every row were lit.
     virtual uint8_t scan() const { return 1; }
     /// The share of the time a lit row's LEDs are on at full brightness, in percent: 100 where the output does not say, as if always on.
-    virtual uint8_t dutyPercent() const { return 100; }
+    uint8_t dutyPercent() const { return static_cast<uint8_t>(dutyAt(255) * 100 + 0.5f); }
+    virtual float dutyAt(uint8_t level) const { return level / 255.0f; }
+
+    /// Find the last level whose rounded pulses fit. If even one step exceeds the budget, price that step for fewer lights.
+    uint8_t timeCeiling(float& share) const {
+        const float full = dutyAt(255);
+        const uint8_t level = lastLevelAt(full * share);
+        if (level == 255 || dutyAt(level) > 0) return level;
+        const float first = dutyAt(static_cast<uint8_t>(level + 1));
+        share = first / full;
+        return lastLevelAt(first);
+    }
+
+    /// The end of a plateau keeps GPIO visible when the user disables temporal dithering.
+    uint8_t lastLevelAt(float allowed) const {
+        int low = 0, high = 255;
+        while (low < high) {
+            const int mid = (low + high + 1) / 2;
+            if (dutyAt(static_cast<uint8_t>(mid)) <= allowed) low = mid;
+            else high = mid - 1;
+        }
+        return static_cast<uint8_t>(low);
+    }
     /// Put one corrected three-channel frame of lights() lights on the panel, in the profile's order, lit at `brightness`.
     virtual void show(const uint8_t* rgb, uint8_t brightness) MM_NONBLOCKING = 0;
     /// Refresh the output's measured readouts, once a second while it runs.
@@ -316,6 +336,18 @@ protected:
         out.panels = static_cast<uint32_t>(n);
         out.hasMarkers = layouts->hasPanelMarkers();
         return true;
+    }
+
+    /// Each interval has a fixed range. Only the prepared layout determines whether the pair fits.
+    void addBlankingControls(ControlList& controls) {
+        controls.addControl("blankBefore", owner_->blankBefore, 0, kHub75BlankMax);
+        controls.addControl("blankAfter", owner_->blankAfter, 0, kHub75BlankMax);
+    }
+
+    static void appendGrayWarning(detail::Text& t, Hub75Geometry g) {
+        g.brightness = 255;
+        if ((g.blankBefore || g.blankAfter) && g.windowWords(0) == 0)
+            t.add("%sblanking merges gray levels at full brightness. Reduce blanking or bit depth.", t.n ? "; " : "");
     }
 
     /// Append a plain-rows warning onto `t` when `wall.offPanel` is set, hinting `nextPanel()` when unmarked.

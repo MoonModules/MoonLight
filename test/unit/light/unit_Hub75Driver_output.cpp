@@ -153,37 +153,39 @@ TEST_CASE("Hub75Driver's status names the geometry, the scan, the depth and the 
 
 TEST_CASE("LCD_CAM blanking validates a complete update against the fitted pass") {
     mm::PortGuard guard;
-    auto w = std::make_unique<WiredDriver>(64, 64);
+    auto w = std::make_unique<WiredDriver>();
     auto& d = w->driver;
-    d.blankBefore = 50;
+    d.blankBefore = 12;
     d.blankAfter = 2;
     d.prepare();
     const int before = mm::controlIndex(d, "blankBefore");
     const int after = mm::controlIndex(d, "blankAfter");
     REQUIRE(before >= 0);
     REQUIRE(after >= 0);
-    const char* patch = R"({"blankAfter":20,"blankBefore":8})";
+    const char* patch = R"({"blankAfter":6,"blankBefore":8})";
     CHECK(mm::applyControlValue(d.controls()[after], patch, "blankAfter") == mm::ApplyResult::Ok);
     CHECK(mm::applyControlValue(d.controls()[before], patch, "blankBefore") == mm::ApplyResult::Ok);
     d.prepare();
     CHECK(d.blankBefore == 8);
-    CHECK(d.blankAfter == 20);
-    CHECK(d.severity() == mm::MoonModule::Severity::Status);
+    CHECK(d.blankAfter == 6);
+    CHECK(d.severity() == mm::MoonModule::Severity::Warning);
+    CHECK(std::string(d.status()).find("merges gray") != std::string::npos);
 
-    const char* saved = R"({"blankBefore":100})";
+    const char* saved = R"({"blankBefore":17})";
+    CHECK(mm::applyControlValue(d.controls()[before], saved, "blankBefore") != mm::ApplyResult::Ok);
     CHECK(mm::applyControlValue(d.controls()[before], saved, "blankBefore", mm::ApplyPolicy::Clamp) == mm::ApplyResult::Ok);
     d.prepare();
-    CHECK(d.blankBefore == 100);
+    CHECK(d.blankBefore == 16);
     CHECK(std::string(d.status()).find("Reduce blanking") != std::string::npos);
     mm::Wall wider(128, 64);
     d.setLayer(&wider.layer);
     d.prepare();
-    CHECK(d.blankBefore == 100);
+    CHECK(d.blankBefore == 16);
     CHECK(d.severity() == mm::MoonModule::Severity::Status);
     d.setLayer(&w->wall.layer);
 }
 
-TEST_CASE("LCD_CAM blanking updates reported duty and keeps the current budget conservative") {
+TEST_CASE("LCD_CAM blanking updates both reported duty and current budget") {
     mm::PortGuard guard;
     auto w = std::make_unique<WiredDriver>();
     auto& d = w->driver;
@@ -191,8 +193,9 @@ TEST_CASE("LCD_CAM blanking updates reported duty and keeps the current budget c
     d.blankBefore = 8;
     d.blankAfter = 2;
     d.prepare();
-    CHECK(std::string(d.status()) == "16x32, 1/16 scan, 6-bit, 11,160 Hz, 18% duty (LCD_CAM)");
-    CHECK(d.load() == load);
+    CHECK(std::string(d.outputForTest()->describe()) == "16x32, 1/16 scan, 6-bit, 11,160 Hz, 18% duty (LCD_CAM)");
+    CHECK(d.load() < load);
+    CHECK(d.load() == doctest::Approx(20.0 / (16 * 7 * 16)));
 
     d.blankBefore = 16;
     d.prepare();
@@ -468,6 +471,14 @@ TEST_CASE("Hub75Driver offers LCD_CAM and Parlio where the silicon has both, and
     CHECK(port.backend == mm::platform::Hub75Backend::Parlio);
     CHECK(d.hwBlock() == mm::LedHwBlock::Parlio);
     CHECK(std::string(d.status()) == "16x32, 1/16 scan, 6-bit, 6,313 Hz, 32% duty (Parlio)");
+    d.blankBefore = 16;
+    d.blankAfter = 1;
+    d.prepare();
+    CHECK(d.severity() == mm::MoonModule::Severity::Warning);
+    CHECK(std::string(d.status()).find("merges gray") != std::string::npos);
+    d.blankAfter = 0;
+    d.prepare();
+    CHECK(d.severity() == mm::MoonModule::Severity::Status);
 }
 
 TEST_CASE("Hub75Driver answers the first backend on offer for a peripheral select past the options") {
@@ -849,4 +860,32 @@ TEST_CASE("Hub75Driver reopens for a minimum refresh that changes the pick at th
     w->driver.prepare();
     w->driver.minRefresh = static_cast<uint16_t>(a + 1);
     CHECK(w->driver.affectsPrepare("minRefresh"));
+}
+
+TEST_CASE("HUB75 prices the first lit step and the last affordable brightness on a short repeated window") {
+    mm::PortGuard guard;
+    auto w = std::make_unique<WiredDriver>(32, 32);
+    auto& d = w->driver;
+    d.minRefresh = 60;
+    d.blankBefore = 14;
+    d.blankAfter = 13;
+    d.setMaxCurrentForTest(24);
+    d.prepare();
+    REQUIRE(mm::platform::hub75TestPort().transitionBit == 1);
+    REQUIRE(d.load() == doctest::Approx(4.0 / (32 * 16)));
+    auto& output = *d.outputForTest();
+    CHECK(output.dutyAt(31) == 0);
+    CHECK(output.dutyAt(32) == doctest::Approx(1.0 / 32));
+    CHECK(d.brightnessCeiling() == 95);   // 32 through 95 all light one clock
+    CHECK(d.litLights() == 512);
+    CHECK(std::string(d.status()).find("at 25%") != std::string::npos);
+    d.setMaxCurrentForTest(98);
+    d.prepare();
+    d.rampBrightness(255);
+    CHECK(d.effectiveBrightness() == 159);
+    CHECK(output.dutyAt(159) * 24 * 1024 / 16 <= 98);
+    CHECK(output.dutyAt(160) * 24 * 1024 / 16 > 98);
+    d.setMaxCurrentForTest(0);
+    d.prepare();
+    CHECK(d.brightnessCeiling() == 255);
 }

@@ -133,6 +133,7 @@ protected:
 
     bool openSeam(uint16_t& width, uint16_t& height) override {
         if (!platform::hub75GpioOpen(options())) return false;
+        pwmDuty_ = platform::hub75GpioDuty();
         width = platform::hub75GpioWidth();
         height = platform::hub75GpioHeight();
         return true;
@@ -161,6 +162,14 @@ private:
 
     /// The scan rate the panel runs at.
     uint8_t scan() const override { return scanRate(); }
+    float pwmDuty_ = 1;
+    float dutyAt(uint8_t level) const override {
+        if (!lights()) return Hub75Output::dutyAt(level);
+        // Budget the brightest code a carried fraction can produce, even if carryBits changes during playback.
+        const unsigned step = 1u << (8 - owner_->bitDepth);
+        const unsigned top = (1u << owner_->bitDepth) - 1;
+        return pwmDuty_ * static_cast<float>(std::min(top, (level + step - 1) / step)) / static_cast<float>(top);
+    }
     /// Effective scan rate: explicit override when chosen, else rows/2 direct or rows/4 under Stripe (@xref{scan}).
     uint8_t scanRate() const {
         const uint16_t rows = panelRows();

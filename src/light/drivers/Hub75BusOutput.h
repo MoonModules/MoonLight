@@ -58,11 +58,7 @@ public:
         // The one knob a chip family changes. WLED exposes the same flag as its bus "reversed" box.
         controls.addSelect("clockEdge", owner_->clockEdgeSel, Hub75Settings::kEdgeOptions, Hub75Settings::kEdgeCount);
 
-        // A batch can change both values and the layout, so open() checks their sum against the new pass.
-        controls.addControl("blankBefore", owner_->blankBefore);
-        controls.setHidden(controls.count() - 1, !repeatsPlanes());
-        controls.addControl("blankAfter", owner_->blankAfter);
-        controls.setHidden(controls.count() - 1, !repeatsPlanes());
+        addBlankingControls(controls);
 
         /// The measured refresh rate: the number to report when a panel flickers.
         controls.addReadOnly("refresh", refreshStr_, sizeof(refreshStr_));
@@ -79,7 +75,7 @@ public:
     bool affectsPrepare(const char* name) const override {
         static const char* const kReopen[] = {
             "r1", "g1", "b1", "r2", "g2", "b2", "a", "b", "c", "d", "e",
-            "clk", "lat", "oe", "scan", "bitDepth", "board", "clockEdge", "blankBefore", "blankAfter",
+            "clk", "lat", "oe", "scan", "bitDepth", "board", "clockEdge",
         };
         if (std::strcmp(name, "minRefresh") == 0) return !askedGeo_.valid() || pickedTransitions() != openedPicks_;
         return isOneOf(name, kReopen);
@@ -159,12 +155,9 @@ public:
 
     /// The scan rate the bus opened at.
     uint8_t scan() const override { return geo_.scanRate ? geo_.scanRate : 1; }
-    /// Keep the conservative unblanked current budget even when blanking reduces the duty.
-    uint8_t dutyPercent() const override {
-        Hub75Geometry nominal = geo_;
-        nominal.blankBefore = nominal.blankAfter = 0;
-        const uint8_t d = nominal.dutyPercent();
-        return d ? d : 100;
+    /// Budget the fitted drive, including repeats and dark clocks.
+    float dutyAt(uint8_t level) const override {
+        return dmaBytes_ ? geo_.dutyAt(level) : Hub75Output::dutyAt(level);
     }
     /// The derived panel chain's total pixels, one light per pixel.
     size_t lights() const MM_NONBLOCKING override {
@@ -226,10 +219,8 @@ private:
         g.panelCols = wall.panelsPerLane > 1 ? wall.cols : 0;
         g.scanRate = owner_->resolvedScan(wall.rows);
         g.bitDepth = owner_->bitDepth;
-        if (repeatsPlanes()) {
-            g.blankBefore = owner_->blankBefore;
-            g.blankAfter = owner_->blankAfter;
-        }
+        g.blankBefore = owner_->blankBefore;
+        g.blankAfter = owner_->blankAfter;
         return g;
     }
 
@@ -285,6 +276,7 @@ private:
         if (fits < asked)
             t.add("running %u-bit: %u-bit leaves too little internal RAM for WiFi and the web UI", fits, asked);
         appendWalkWarning(t, wall);
+        appendGrayWarning(t, geo_);
     }
 
     // One board's HUB75 wiring in ribbon order; -1 leaves that line to the user.
@@ -442,7 +434,7 @@ private:
     static constexpr uint32_t kNoRefresh = UINT32_MAX;
     uint32_t lastRefresh_ = kNoRefresh;  // none measured, so the first real 0 still publishes
     char status_[256] = {};
-    char warning_[256] = {};        ///< stepped-down depth and/or walk warning, empty when healthy
+    char warning_[kHub75MessageMax] = {};        ///< stepped-down depth and/or walk warning, empty when healthy
     char refreshStr_[16] = {};
 };
 

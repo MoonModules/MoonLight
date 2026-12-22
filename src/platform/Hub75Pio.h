@@ -5,12 +5,29 @@
 ///
 /// The seam takes tightly packed RGB, since the engine encodes the bit planes and refreshes from its own threads. It drives GPIO 2 to 27, so the header's I2C1, SPI0, UART0, 1-wire, I2S and PWM must be off (hub75_board_pins.h, Pins the kernel may own). It lives apart from platform.h as a self-contained concern, as edid.h and Hub75Bus.h do, and its users include it directly.
 
+#include "platform/Hub75Bus.h"
 #include <cstddef>
 #include <cstdint>
 
 #include "platform/nonblocking.h"   // MM_NONBLOCKING
 
 namespace mm::platform {
+
+/// The encoder's view of one lane: `width` by `height` driven pixels at the options' scan rate and depth, lit at `brightness`.
+template <typename Options>
+Hub75Geometry hub75LaneGeometry(const Options& o, int width, int height, uint8_t brightness) {
+    Hub75Geometry geo;
+    geo.width = static_cast<uint16_t>(width);
+    geo.height = static_cast<uint16_t>(height);
+    geo.scanRate = o.scanRate;
+    geo.bitDepth = o.bitDepth;
+    geo.brightness = brightness;
+    geo.blankBefore = o.blankBefore;
+    geo.blankAfter = o.blankAfter;
+    geo.laneRaster = true;
+    if (o.panelsPerLane > 1) geo.panelCols = static_cast<uint16_t>(width / o.panelsPerLane);
+    return geo;
+}
 
 /// The lanes the active 3-channel board drives, one per HUB75 data path: the engines' lane tables, slot streams and repack all take this many, and so does the card.
 constexpr int kHub75Lanes = 3;
@@ -21,14 +38,20 @@ constexpr uint8_t kHub75PanelsPerLaneMax = 32;
 /// One wall of panels under the PIO output's own option names: the panels as wired, in lanes the active 3-channel board drives together. The canvas is `cols * panelsPerLane` wide and `rows * parallel` high; each lane is one `cols * panelsPerLane` by `rows` strip, the lanes stacked.
 /// @technical The engine encodes the bit planes and refreshes from its own thread, so the seam takes RGB rather than the bus words `hub75Buffer` takes. MoonLight's correction already applied the curve, so the engine runs identity gamma.
 struct Hub75PioOptions {
+    /// Each ribbon shares the timing of the first lane.
+    Hub75Geometry geometry(uint8_t brightness = 255) const {
+        return hub75LaneGeometry(*this, cols * panelsPerLane, rows, brightness);
+    }
+
     uint8_t  rows         = 64;          ///< rows of one panel
     uint16_t cols         = 128;         ///< columns of one panel
     uint8_t  panelsPerLane = 2;          ///< panels in series on one lane
     uint8_t  parallel     = 3;           ///< lanes, 1 to 3, one strip each
     uint8_t  scanRate     = 32;          ///< the panel's own scan rate: 8, 16 or 32
+    uint8_t  blankBefore = 0;   ///< dark clocks before the latch
+    uint8_t  blankAfter = 0;    ///< dark clocks after the latch
     uint8_t  bitDepth     = 6;           ///< bit planes per frame, 2 to 8, default 6
     uint32_t pixelClockHz = 10'000'000;  ///< the HUB75 pixel clock, at least 50 kHz, topping out at 40 MHz
-    uint8_t  latchBlankWords = 0;        ///< extra dark words before each latch, 0 to 8, for a panel that ghosts
     bool     clockFallingEdge = false;   ///< the panel's shift registers sample on the falling clock edge rather than the rising one
 };
 

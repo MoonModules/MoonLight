@@ -5,6 +5,8 @@
 
 namespace mm {
 
+inline constexpr uint8_t kHub75BlankMax = 16;
+
 /// The HUB75 bus contract between the light driver and a port: which bit of the bus word carries each panel line, and the geometry that sizes one frame.
 ///
 /// @technical
@@ -124,6 +126,7 @@ struct Hub75Geometry {
 
     /// Is this geometry encodable? Each step drives an upper and a lower row together, so an odd count leaves one unpaired.
     bool valid() const {
+        if (blankBefore > kHub75BlankMax || blankAfter > kHub75BlankMax) return false;
         if (width == 0 || height == 0 || !panelColsValid()) return false;
         // The encoder's ceiling: above it the plane shift in hub75Encode goes negative and the cast wraps. A port limits the depth it takes below that, the ESP32 port at `kHub75ParlioMaxBitDepth`.
         if (bitDepth < 2 || bitDepth > kHub75EncodeMaxBitDepth) return false;
@@ -173,17 +176,24 @@ struct Hub75Geometry {
         return words ? static_cast<uint32_t>(pclkHz / words) : 0;
     }
 
-    /// The share of the frame's words that are lit at full brightness, in percent: the windows of every pass, planes from t up counted once per repeat, over the words on the wire. A plain 6-bit drive lights about a third.
-    uint8_t dutyPercent() const {
-        Hub75Geometry full = *this;
-        full.brightness = 255;
+    /// Lit clocks for full white on one address, counting the repeated planes on the wire.
+    uint64_t litClocks(uint8_t level) const {
+        Hub75Geometry g = *this;
+        g.brightness = level;
         const uint8_t t = transition();
         uint64_t lit = 0;
-        for (uint8_t p = 0; p < bitDepth; p++) lit += static_cast<uint64_t>(full.windowWords(p)) * (p < t ? 1u : 1u << (p - t + 1));
-        lit *= scanRows();
-        const uint64_t words = static_cast<uint64_t>(passesPerRow()) * scanRows() * passWords();
-        return words ? static_cast<uint8_t>((lit * 100 + words / 2) / words) : 0;
+        for (uint8_t p = 0; p < bitDepth; p++) lit += static_cast<uint64_t>(g.windowWords(p)) * (p < t ? 1u : 1u << (p - t + 1));
+        return lit;
     }
+
+    /// Keep fractional duty in the current budget. A short window may light less than one percent.
+    float dutyAt(uint8_t level) const {
+        const uint64_t clocks = static_cast<uint64_t>(passesPerRow()) * passWords();
+        return clocks ? static_cast<float>(litClocks(level)) / static_cast<float>(clocks) : 0;
+    }
+
+    /// Full-brightness duty rounded for display.
+    uint8_t dutyPercent() const { return static_cast<uint8_t>(dutyAt(255) * 100 + 0.5f); }
 
     /// Slots one encoded frame occupies, each plane stored once since storing plane p 2^p times costs 258,048 bytes at 6 bits on a 64x64 panel against 24,576; each group is `passWords()` wide, hold words included.
     size_t frameSlots() const {

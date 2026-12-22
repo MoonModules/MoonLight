@@ -36,8 +36,8 @@ namespace mm {
 /// - **From the settings alone**: the budget, the light count, a light's current and a panel's drive. It is computed when one of them changes and holds steady through a show, and assuming full white keeps it on the safe side, at the price of dimming dim content more than it needs.
 /// - **A brightness ceiling**: up to what the budget carries, the slider acts as with no budget, then brightness holds, so an effect keeps its contrast.
 /// - **Idle current first**: an addressable LED draws about 1 mA while black, which the budget pays before any light.
-/// - **A floor, then fewer lights**: the cap stops at 10% of full white, about 25 levels in an 8-bit table, and a smaller budget lights the first lights in wire order and names the count.
-/// - **HUB75 by its scan and duty**: one row in its scan is lit, for the share of time its drive measured, so a pixel counts `lightCurrent` (24 mA by default) times duty ÷ scan, the scan as the N of a 1/N panel and the duty as a fraction (0.33 for 33%).
+/// - **A floor, then fewer lights**: the cap stops at 10% of full white or the first lit step if higher, and a smaller budget lights the first lights in wire order and names the count.
+/// - **HUB75 by its scan and duty**: one row in its scan is lit, for the share of time its drive predicts, so a pixel counts `lightCurrent` (24 mA by default) times duty ÷ scan, the scan as the N of a 1/N panel and the duty as a fraction (0.33 for 33%).
 class DriverBase : public MoonModule {
 public:
     /// This module's role, which is what the container filters its children by.
@@ -144,10 +144,10 @@ public:
     nrOfLightsType litLights() const MM_NONBLOCKING { return litLights_; }
     /// The share of full white the limit allows, 1 when the budget carries every light at full white.
     float currentLimit() const { return limit_; }
-    /// The highest brightness whose full white the current limit allows, where brightness stops rising: on-time is linear in light, so a driver that dims by time stops at the limit's share of 255, and a table where its curve reaches the limit.
+    /// The highest brightness whose full white the current limit allows, where brightness stops rising: a time driver prices its pulses and a table driver uses its curve.
     uint8_t brightnessCeiling() const MM_NONBLOCKING {
         if (limit_ >= 1.0f) return 255;
-        return dimsByTime() ? static_cast<uint8_t>(std::max(1.0f, 255.0f * limit_)) : correction_.brightnessCeiling();
+        return dimsByTime() ? timeCeiling_ : correction_.brightnessCeiling();
     }
     /// The lowest share of full white the limit goes to, keeping about 25 levels in an 8-bit table; a smaller budget lights fewer lights instead.
     static constexpr float kLimitFloor = 0.1f;
@@ -175,6 +175,8 @@ public:
     const char* defaultFixtureName() const { return defaultFixture_; }
 
 protected:
+    /// Time drivers may raise the floor to their first lit step. The budget then covers fewer lights.
+    virtual uint8_t timeCeiling(float& share) const { return static_cast<uint8_t>(std::max(1.0f, 255.0f * share)); }
     Layer* layer_ = nullptr;
 
     /// Visit every driver under this one's parent, this one included, in list order; role() confirms each, so the cast needs no RTTI.
@@ -350,6 +352,7 @@ private:
     };
     /// What the budget allows `lights`: the share of full white, how many are lit, and why fewer.
     struct CurrentLimit {
+        uint8_t ceiling = 255;
         float limit = 1.0f;   ///< the share of full white
         nrOfLightsType lit = static_cast<nrOfLightsType>(~nrOfLightsType{0});   ///< every light unless the floor says fewer
         LimitVerdict verdict = LimitVerdict::None;   ///< why fewer
@@ -364,6 +367,7 @@ private:
     LimitVerdict limitVerdict_ = LimitVerdict::None;
     nrOfLightsType litLights_ = static_cast<nrOfLightsType>(~nrOfLightsType{0});   ///< every light until a budget says otherwise
     const char* composedFrom_ = nullptr;   ///< the driver's line the status last composed with the ceiling
+    uint8_t timeCeiling_ = 255;   ///< resolved at prepare, read on each brightness change
     float limit_ = 1.0f;   ///< the share of full white the limit allows
     nrOfLightsType limitLights_ = 0;   ///< the lights the limit was last applied for, which a fixture change re-applies it to
     bool budgeted_ = true;   ///< whether the fixture was budgeted when the limit was last applied

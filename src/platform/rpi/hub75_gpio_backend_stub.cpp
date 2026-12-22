@@ -100,10 +100,10 @@ class StubBackend : public GpioBackend {
         logStep("pwm-config");
         logStep("oe-mux");
         config_ = config;
+        pending_ = -1;
         slowdown_ = hub75GpioResolveSlowdown(config.slowdown, PiSoc::Other);   // the stub has no model: auto is 1
         // Wire time per frame, the model the engine's predicted refresh uses (@xref{wire-time|Wire time}).
-        frameNs_ = hub75GpioPredictedFrameNs(config.scanRows, static_cast<uint32_t>(config.laneWidth) * config.pairs,
-                                             config.bitDepth, config.lsbNs, hub75GpioColumnTimeNs(slowdown_));
+        frameNs_ = config.frameNs(plldHz(), hub75GpioColumnTimeNs(slowdown_));
         started_ = true;
         return true;
     }
@@ -114,7 +114,7 @@ class StubBackend : public GpioBackend {
         std::vector<GpioDumpEvent> stream;
         if (words != nullptr) {
             RecordSink sink{&stream};
-            (void)hub75GpioDumpFrame(sink, config_, words, wordCount, slowdown_, pulseTimeouts_);
+            if (hub75GpioDumpFrame(sink, config_, words, wordCount, slowdown_, pulseTimeouts_, pending_) != 0) return -1;
         }
         {
             std::lock_guard<std::mutex> lock(captureMu_);
@@ -132,6 +132,7 @@ class StubBackend : public GpioBackend {
 
     bool blankAndStop(const uint32_t* blankWords, size_t blankWordCount,
                       std::string& error) override {
+        pending_ = -1;
         // Simulate the blank frame's wire time, then stop.
         const bool dumped = !started_ || submitFrame(blankWords, blankWordCount) == 0;
         if (!dumped) error = "the blank frame did not dump";
@@ -155,6 +156,7 @@ class StubBackend : public GpioBackend {
     bool opened_ = false;
     bool started_ = false;
     GpioSubmitConfig config_{};
+    int pending_ = -1;   // no latched plane at startup
     int slowdown_ = 1;
     uint64_t frameNs_ = 0;   // the frame's wire time
 };

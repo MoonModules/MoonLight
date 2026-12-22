@@ -33,7 +33,7 @@ TEST_CASE("Hub75PioOptions: the rules accept the bench wall and refuse each opti
         {[](mm::platform::Hub75PioOptions& o) { o.panelsPerLane = 0; }, "panelsPerLane must be 1..32"},
         {[](mm::platform::Hub75PioOptions& o) { o.scanRate = 64; }, "scanRate must be 4, 8, 16 or 32"},
         {[](mm::platform::Hub75PioOptions& o) { o.pixelClockHz = 0; }, "pixelClockHz is under the engine's floor"},
-        {[](mm::platform::Hub75PioOptions& o) { o.latchBlankWords = 9; }, "latchBlankWords must be 0..8"},
+        {[](mm::platform::Hub75PioOptions& o) { o.blankBefore = 17; }, "blankBefore and blankAfter must be 0..16"},
         {[](mm::platform::Hub75PioOptions& o) { o.rows = 32; }, "32-high at 1/16"},
     };
     for (const Case& c : cases) {

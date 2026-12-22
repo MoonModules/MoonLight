@@ -40,7 +40,7 @@
 ///
 /// ## The frame dump
 ///
-/// The frame is plane-major in memory, and the dump walks rows outer, planes inner (hub75_gpio_dump.h): for each row and plane it clocks the group's columns in while the previous OE pulse runs, waits for it to finish (which blanks the panel), sets the address and strobes in the dark, and fires the next OE pulse.
+/// The dump reads plane-major memory in row order, with all planes of one row together. Each latch happens in the dark. At 0/0 the pulse starts after the latch. With blanking only the middle columns of the next group shift while that pulse runs (hub75_gpio_dump.h).
 ///
 /// `words` is the GPIO data-word frame (one word per pixel clock, color bits only) and `wordCount` is its length; the return is 0 on success or a negative errno-style code on failure.
 ///
@@ -106,7 +106,9 @@
 ///
 /// ## Predicted frame time
 ///
-/// Per (plane, row-group) the frame takes the longer of the group's shift (columns at the column time, plus the 0.5 us dark interval for the address and latch) and the plane's OE time (lsbNs x 2^p).
+/// With blanking, add the dark prefix, suffix and latch time to the longer of the middle shift and the pulse at the resolved PWM divider.
+///
+/// At 0/0, per (plane, row-group) the frame takes the longer of the group's shift (columns at the column time, plus the 0.5 us dark interval for the address and latch) and the plane's OE time (lsbNs x 2^p).
 ///
 /// At 6-bit and 130 ns LSB every plane is shift-bound and the frame is the shift alone; at large LSB times the top planes go OE-bound.
 ///
@@ -114,6 +116,7 @@
 
 #pragma once
 
+#include "platform/rpi/hub75_gpio_pwm.h"
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -127,7 +130,9 @@ namespace mm::platform {
 uint32_t hub75GpioPeripheralBase(PiSoc soc);
 
 /// The rate the PWM clock's source, PLLD, runs at on `soc`: 750 MHz on a BCM2711 (read as `plld_per` on a Pi 4), 500 MHz on a BCM2837 and the others; the PWM tick derives from it (hub75_gpio_pwm.h).
-uint32_t hub75GpioPlldHz(PiSoc soc);
+inline uint32_t hub75GpioPlldHz(PiSoc soc) {
+    return soc == PiSoc::Bcm2711 ? 750'000'000 : 500'000'000;
+}
 
 /// The refusal for a Pi 5, whose header the PIO output drives.
 inline constexpr const char* kGpioPi5Refusal = "this is a Raspberry Pi 5: use the Pi PIO output, not Pi GPIO";
@@ -178,6 +183,32 @@ struct GpioSubmitConfig {
     uint16_t lsbNs = 130;     ///< the shortest plane's lit time, 50..3000
     int8_t slowdown = -1;     ///< GPIO slowdown, -1 for auto by model, else 0..4
     bool clockFallingEdge = false;  ///< the panel samples on the falling clock edge
+    uint8_t blankBefore = 0;
+    uint8_t blankAfter = 0;
+
+    uint32_t columns() const { return static_cast<uint32_t>(laneWidth) * pairs; }
+    uint32_t blank() const { return blankBefore + blankAfter; }
+    GpioPwmTiming timing(uint32_t hz) const { return hub75GpioPwmTiming(lsbNs, hz, columns(), blank()); }
+
+    /// Only the middle shifts overlap a pulse. The latch has a separate strobe on GPIO.
+    uint64_t frameNs(uint32_t hz, uint16_t columnNs) const {
+        if (!blank()) return hub75GpioPredictedFrameNs(scanRows, columns(), bitDepth, lsbNs, columnNs);
+        const uint64_t dark = blank() * columnNs + kHub75GpioDarkIntervalNs;
+        const uint64_t middle = static_cast<uint64_t>(columns() - blank()) * columnNs;
+        const uint64_t ticks = timing(hz).divider * 2'000'000'000ull;
+        uint64_t ns = 0;
+        for (uint8_t p = 0; p < bitDepth; p++) {
+            const uint64_t pulse = ((ticks << p) + hz - 1) / hz;
+            ns += dark + (middle > pulse ? middle : pulse);
+        }
+        return ns * scanRows;
+    }
+
+    /// The divider sets the actual pulse duration, even when it falls between whole nanoseconds.
+    float duty(uint32_t hz, uint16_t columnNs) const {
+        const float lit = 2.0e9f * timing(hz).divider * static_cast<float>((1u << bitDepth) - 1) * scanRows / static_cast<float>(hz);
+        return lit / static_cast<float>(frameNs(hz, columnNs));
+    }
 };
 
 /// Whether a backend that is `opened` can start with `config` (every dimension set, depth 2..8, LSB 50..3000 ns, slowdown -1..4), else false with the reason in `error`; both backends' start() refuse on it.

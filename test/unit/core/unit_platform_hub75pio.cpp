@@ -93,13 +93,13 @@ TEST_CASE("Hub75Pio: an open keeps the options") {
     o.scanRate = 16;
     o.bitDepth = 2;
     o.pixelClockHz = 5000000;
-    o.latchBlankWords = 3;
+    o.blankBefore = 3;
     o.clockFallingEdge = true;
     REQUIRE(mm::platform::hub75PioOpen(o));
     const auto& kept = mm::platform::hub75PioTestPort().options;
     mm::checkWallOptions(kept, 32, 64, 1, 1, 16, 2);
     CHECK(kept.pixelClockHz == 5000000);
-    CHECK(kept.latchBlankWords == 3);
+    CHECK(kept.blankBefore == 3);
     CHECK(kept.clockFallingEdge);
     CHECK(mm::platform::hub75PioWidth() == 64);
     CHECK(mm::platform::hub75PioHeight() == 32);

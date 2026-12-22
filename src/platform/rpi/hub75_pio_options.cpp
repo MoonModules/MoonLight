@@ -14,7 +14,7 @@ uint64_t hub75PioBufferBytes(const Hub75PioOptions& o) {
     const uint64_t lanes = o.parallel;
     const uint64_t width = static_cast<uint64_t>(o.cols) * o.panelsPerLane;
     const uint64_t height = o.rows;
-    const uint64_t frameSlots = hub75LaneGeometry(o, static_cast<int>(width), static_cast<int>(height), 255).frameSlots();
+    const uint64_t frameSlots = o.geometry().frameSlots();
     const uint64_t rgb = 3 * width * height * lanes * 3;                    // the RGB triple buffer
     const uint64_t laneSlots = lanes * frameSlots * sizeof(uint16_t);       // each lane's slot stream
     const uint64_t encoded = 3 * frameSlots * sizeof(uint32_t);             // the encoded triple buffer
@@ -26,7 +26,7 @@ namespace {
 
 // The per-lane geometry the encoder validates: height a multiple of scanRate with an even rows-per-scan (each address step drives an upper and a lower row together), so a 32-high panel at 1/32 scan fails here; use 1/16.
 bool laneGeometryInvalid(const Hub75PioOptions& o) {
-    return !hub75LaneGeometry(o, o.cols * o.panelsPerLane, o.rows, 255).valid();
+    return !o.geometry().valid();
 }
 
 // The floor rule's figure: the least pixel clock, which keeps a 64 KiB chunk inside the 6.12 kernel's 1 s wait.
@@ -39,12 +39,12 @@ std::string bufferCeilingDetail(const Hub75PioOptions& o) { return hub75BufferCe
 
 // The options the engine refuses beyond the rules both engines share, in the order they are checked.
 constexpr OptionRule<Hub75PioOptions> kPioRules[] = {
-    {[](const Hub75PioOptions& o) { return o.latchBlankWords > 8; }, "latchBlankWords must be 0..8"},
     {[](const Hub75PioOptions& o) { return o.pixelClockHz < kPioMinPixelClockHz; }, "pixelClockHz is under the engine's floor", pixelClockFloorDetail},
     {[](const Hub75PioOptions& o) { return o.cols * o.panelsPerLane > 65535; },
      "the panels form a canvas wider than 65,535"},
     {laneGeometryInvalid,
      "invalid lane geometry: height must be a multiple of the scan rate with an even rows-per-scan (e.g. 64-high at 1/32, 32-high at 1/16)"},
+    {[](const Hub75PioOptions& o) { return !o.geometry().maxLitWords(); }, "No lit clocks left. Reduce blanking."},
     {[](const Hub75PioOptions& o) { return hub75BufferBytesExceedCeiling(hub75PioBufferBytes(o)); }, "the wall's buffers exceed the engine's memory limit", bufferCeilingDetail},
 };
 

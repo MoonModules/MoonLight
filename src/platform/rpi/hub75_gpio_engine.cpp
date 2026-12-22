@@ -94,7 +94,6 @@ void Hub75GpioEngine::sizeTheWall() {
 
     const Hub75Geometry geo = hub75LaneGeometry(options_, drivenWidth_, drivenHeight_, 255);
     frameSlots_ = geo.frameSlots();
-    groupWords_ = static_cast<size_t>(drivenWidth_) * (geo.rowsPerScan() / 2);
 }
 
 uint64_t Hub75GpioEngine::bufferBytes() const { return hub75GpioBufferBytes(options_); }
@@ -125,27 +124,16 @@ bool Hub75GpioEngine::startBackend(bool useStubBackend, std::string& error) {
         backend_.reset();
         return false;
     }
-    const Hub75Geometry geo = hub75LaneGeometry(options_, drivenWidth_, drivenHeight_, 255);
-    GpioSubmitConfig config;
-    config.laneWidth = static_cast<uint16_t>(drivenWidth_);
-    config.scanRows = options_.scanRate;   // the driven scan: rows/4 under Stripe
-    config.pairs = geo.rowsPerScan() / 2;
-    config.holdWords = static_cast<uint16_t>(geo.holdWords());   // the dump skips them: no color, and the pulser sets the lit time
-    config.bitDepth = options_.bitDepth;
-    config.lsbNs = options_.pwmLsbNs;
-    config.slowdown = options_.slowdown;
-    config.clockFallingEdge = options_.clockFallingEdge;
+    const auto config = hub75GpioSubmitConfig(options_);
     if (!backend_->start(config, error)) {
         backend_->close();
         backend_.reset();
         return false;
     }
-    lsbActualNs_ = hub75GpioPwmTiming(options_.pwmLsbNs, backend_->plldHz()).lsbActualNs;
+    lsbActualNs_ = config.timing(backend_->plldHz()).lsbActualNs;
     // The prediction uses the resolved slowdown, so a Pi 4 on auto quotes its slowdown-2 rate and a Pi 3 its slowdown-1 rate.
     columnTimeNs_ = hub75GpioColumnTimeNs(backend_->resolvedSlowdown());
-    predictedFrameNs_ = hub75GpioPredictedFrameNs(
-        options_.scanRate, static_cast<uint32_t>(groupWords_), options_.bitDepth,
-        options_.pwmLsbNs, columnTimeNs_);
+    predictedFrameNs_ = config.frameNs(backend_->plldHz(), columnTimeNs_);
     // A dump that takes longer than a few frames' wire time is a stall, and the join deadline covers the dump the thread may be inside.
     const uint64_t frameMs = (predictedFrameNs_ + 999'999) / 1'000'000;
     stallMs_ = std::max<uint64_t>(stallFloorMs_, kStallFrames * frameMs);
