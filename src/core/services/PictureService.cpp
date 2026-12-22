@@ -6,6 +6,7 @@
 #include "platform/platform_heap.h"
 
 #include <cstring>
+#include <utility>   // std::exchange in prepare
 
 namespace mm {
 
@@ -209,21 +210,24 @@ void PictureService::prepare() {
     shownApplied_ = shown();
     if (!stopWorker()) return;   // tick1s retries once the worker is gone
     if (activeSource_) activeSource_->close(*this);
-    if (!shownApplied_) {
-        if (activeSource_) {
-            clearControlsRecursive();   // the file select's option strings live in the list released next
-            activeSource_->releaseResources();
-            rebuildControls();
-        }
-        freePictures();
-        return;
-    }
-    if (!activeSource_) {
-        freePictures();
+    const bool trim = std::exchange(trimAsked_, false);
+    parkedShort_ = trim;
+    if (!shownApplied_ || trim || !activeSource_) {
+        parkSource(trim);
         return;
     }
     // A source that failed to open, or to get a task to run in, has no frame to fill the pictures with: its status stays and the pictures go.
     if (!activeSource_->open(*this) || (activeSource_->runsInTask() && !startWorker())) dropPictures();
+}
+
+void PictureService::parkSource(bool trimmed) {
+    if (activeSource_) {
+        clearControlsRecursive();   // the file select's option strings live in the list released next
+        activeSource_->releaseResources();
+        rebuildControls();
+    }
+    freePictures();
+    if (trimmed) setStatus("stopped: the board ran short of memory; a change opens it again", Severity::Error);
 }
 
 void PictureService::dropPictures() {
@@ -240,7 +244,7 @@ void PictureService::freePictures() {
 }
 
 void PictureService::allocateBackBuffer(size_t bytes, bool writerTask) {
-    const bool wantBack = writerTask && platform::fitsWithReserve(bytes);
+    const bool wantBack = writerTask && !onePictureForTest_ && platform::fitsWithReserve(bytes);
     back_ = (wantBack && b_.resize(bytes)) ? b_.data() : nullptr;
     if (!back_) b_.resize(0);
     if (writerTask && !back_) {
@@ -361,6 +365,12 @@ void PictureService::tick1s() MM_NONBLOCKING {
     if (!shownApplied_ || !activeSource_) return;
     if (activeSource_->isLive()) dropStalePicture();
     activeSource_->tick1s(*this);
+}
+
+void PictureService::onLowMemory() MM_NONBLOCKING {
+    if (!shownApplied_ || !activeSource_ || parkedShort_) return;   // a closed source holds only its file list, which the card's menu needs
+    trimAsked_ = true;
+    requestServicePrepare();
 }
 
 void PictureService::dropStalePicture() MM_NONBLOCKING {

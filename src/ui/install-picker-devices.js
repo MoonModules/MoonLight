@@ -19,8 +19,8 @@
 
 // Devices catalog: same-origin mooninstaller/deviceModels.json. ~1 KB, no rate-limit
 // concern (CDN serves it on the public site, preview_installer serves it from
-// disk locally), so no sessionStorage cache: caching adds invalidation bugs
-// without saving bytes. Graceful degradation: any fetch / parse failure returns
+// disk locally), so it is fetched fresh each time: a sessionStorage cache only
+// adds invalidation bugs. Graceful degradation: any fetch / parse failure returns
 // [] and the picker silently omits the device <select>.
 export async function loadDevices() {
     try {
@@ -133,8 +133,8 @@ const FIRMWARE_BY_FAMILY = {
         // Espressif's 32 MB S3 modules are octal flash (WROOM-2 N32R8V, N32R16V); a 16 MB octal part runs esp32s3-opi through ESP-IDF's flash-mode auto-detect.
         if (flashMB >= 32) return "esp32s3-opi-oflash";
         if (psramMode === "octal") return "esp32s3-opi";
-        if (psramMode === "quad") return flashMB > 4 ? "esp32s3-qspi" : "esp32s3-qspi-lite";
-        return null;   // PSRAM outside the package: an interface this cannot read
+        // No PSRAM in the package: none at all, or a quad part beside the chip; the quad build reads that part, and boots on a board that has none.
+        return flashMB > 4 ? "esp32s3-qspi" : "esp32s3-qspi-lite";
     },
     "ESP32-C3": () => "esp32c3",
     "ESP32-S31": () => "esp32s31",
@@ -155,9 +155,7 @@ export function measuredFirmware(family, facts) {
     const rule = FIRMWARE_BY_FAMILY[family];
     const firmware = rule ? rule(facts) : null;
     if (firmware) return { firmware, facts, note: `${said}: ${firmware}` };
-    const why = !rule ? `no firmware rule for ${family}`
-              : !facts.flashMB ? "pick the device, which names its firmware"
-              : "PSRAM outside the package has an interface this cannot read, so pick the device";
+    const why = !rule ? `no firmware rule for ${family}` : "pick the device, which names its firmware";
     return { firmware: null, note: `${said}: ${why}` };
 }
 

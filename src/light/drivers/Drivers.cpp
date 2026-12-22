@@ -22,6 +22,7 @@ void Drivers::release() {
     // BEFORE the children release: the worker ticks them, so it must stop before they free.
     stopEncodeTask();
     renderSplitActive_ = false;
+    fadeFrame_.free();
     seat_.vacate();
     outputSeat_.vacate();
     // Effects::tick runs this every frame, so a dead Drivers would keep executing its script.
@@ -362,7 +363,7 @@ void Drivers::setup() {
 }
 
 void Drivers::prepare() {
-    rescanLivePalettes();
+    listPalettesOnce();
     bindSource();
     // The split wants a buffer even in the identity case: core 1 reads it while core 0 renders.
     publishFixtureChannels();
@@ -380,6 +381,7 @@ void Drivers::prepare() {
 
     // Decided from the alloc OUTCOME, so a board that cannot claim the buffer runs inline.
     settleSplit(splitWanted && outputBuffer_.data(), needOutput);
+    sizeFadeFrame(shape);
     // One POD, overwritten in place, pulled by the domain-neutral consumers.
     summary_.lightCount = static_cast<uint32_t>(shape.lights);
     summary_.channelsPerLight = shape.out ? shape.channels : 3;
@@ -389,8 +391,13 @@ void Drivers::prepare() {
     preparedShape_ = sourceShape();
 }
 
+void Drivers::listPalettesOnce() {
+    if (palettesListed_) return;   // from here a file change rescans
+    rescanLivePalettes();
+    palettesListed_ = true;
+}
+
 void Drivers::rescanLivePalettes() {
-    // A rescan here picks up a script written since the last one.
     const uint8_t hadLive = live_.count;
     refreshLivePalettes();
     LivePalettes::set(live_.ptrs, live_.tags, live_.count, live_.present);
@@ -406,8 +413,8 @@ void Drivers::bindSource() {
     if (effects_) layer_ = effects_->activeLayer();
 }
 
-bool Drivers::needsOutput(const SourceShape& shape) {
-    return shape.out && (shape.layers > 1 || shape.mapped);
+bool Drivers::needsOutput(const SourceShape& shape) const {
+    return shape.out && (shape.layers > 1 || shape.mapped || fading());   // a crossfade mixes into the output
 }
 
 void Drivers::allocateOutput(const SourceShape& shape, bool want) {
@@ -422,7 +429,7 @@ void Drivers::allocateOutput(const SourceShape& shape, bool want) {
         outputBuffer_.free();   // leaves data_=nullptr, bytes()=0
         setStatus(kOutputShort, Severity::Error);
     }
-    setDynamicBytes(outputBuffer_.heap());
+    countBytes();
     wiredLast_ = false;   // a reallocated output holds no frame yet
 }
 
@@ -433,7 +440,7 @@ void Drivers::settleSplit(bool shouldSplit, bool needOutput) {
         // An identity layer needs the shared buffer only for the split, so the inline path gives its memory and its copy back.
         if (!renderSplitActive_ && !needOutput) {
             outputBuffer_.free();
-            setDynamicBytes(outputBuffer_.heap());
+            countBytes();
         }
     } else if (!shouldSplit && renderSplitActive_) {
         stopEncodeTask();                  // drains core 1 before we leave split mode
@@ -503,6 +510,18 @@ bool Drivers::anyDriver() const {
         return true;
     }
     return false;
+}
+
+void Drivers::sizeFadeFrame(const SourceShape& shape) {
+    if (status() == kFadeShort) clearStatus();
+    if (!fading()) {
+        fadeFrame_.free();
+    } else if (!outputBuffer_.data() || !fadeFrame_.allocate(shape.lights, shape.channels)) {
+        fadeFrame_.free();
+        if (outputBuffer_.data()) setStatus(kFadeShort, Severity::Warning);   // a missing output says so itself
+        effects_->endFade();   // at the frame boundary, where prepare runs: the outgoing look goes at once
+    }
+    countBytes();
 }
 
 void Drivers::startEncodeTask() {

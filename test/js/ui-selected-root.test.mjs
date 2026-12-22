@@ -76,9 +76,13 @@ test("the state arrival restores the selection before the render that reads it",
     const wsBlock = src.slice(wsAt, wsAt + 1200);
     assert.ok(wsBlock.includes("renderStructure()"), "the websocket path renders through renderStructure()");
     const fnAt = src.indexOf("function renderStructure");
-    const fn = src.slice(fnAt, src.indexOf("renderNav()", fnAt));
+    const fn = src.slice(fnAt, src.indexOf("\n}\n", fnAt));
     const restoreAt = fn.indexOf("restoreSelectedRoot()");
-    const renderAt = fn.indexOf("renderCards()");
     assert.notEqual(restoreAt, -1, "the websocket path must restore the saved root");
-    assert.ok(restoreAt < renderAt, "restore must run BEFORE the render that reads the selection");
+    // Both renders read the selection: the in-place update of an unchanged shape and the full rebuild.
+    for (const render of ["updateValues()", "renderCards()"]) {
+        const renderAt = fn.indexOf(render);
+        assert.notEqual(renderAt, -1, `renderStructure renders through ${render}`);
+        assert.ok(restoreAt < renderAt, `restore must run BEFORE ${render}, which reads the selection`);
+    }
 });

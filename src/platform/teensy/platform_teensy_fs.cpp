@@ -212,6 +212,11 @@ int fsReadStreamRead(FsReadStream& h, char* buf, size_t len) {
     return static_cast<int>(r->f.read(buf, len));
 }
 
+int64_t fsReadStreamSize(FsReadStream& h) {
+    auto* r = static_cast<ReadHandle*>(h.impl);
+    return r ? static_cast<int64_t>(r->f.size()) : -1;
+}
+
 void fsReadStreamClose(FsReadStream& h) {
     auto* r = static_cast<ReadHandle*>(h.impl);
     if (!r) return;

@@ -12,8 +12,8 @@ Selected by `build_esp32.py --firmware <key>`, reported by `SystemModule.firmwar
 | `esp32-lite` | classic, 4 MB flash | [The 4 MB tier](#the-4-mb-tier-lite); PSRAM used on revision 3 and up |
 | `esp32-ethonly` | classic, any flash | Ethernet only: WiFi compiled out, so every feature fits 4 MB and more RAM stays free |
 | `esp32-rev1-lite` | classic revision 0 and 1 with PSRAM | The PSRAM cache workaround, PSRAM used; the 4 MB tier on every layout |
-| `esp32s3-qspi` | S3 with quad PSRAM, more than 4 MB flash | Every feature, WiFi and W5500 SPI Ethernet |
-| `esp32s3-qspi-lite` | S3 with quad PSRAM, 4 MB flash | The 4 MB tier, WiFi |
+| `esp32s3-qspi` | S3 with quad PSRAM or none, more than 4 MB flash | Every feature, WiFi and W5500 SPI Ethernet |
+| `esp32s3-qspi-lite` | S3 with quad PSRAM or none, 4 MB flash | The 4 MB tier, WiFi |
 | `esp32s3-opi` | S3 with octal PSRAM, 8 MB flash and up | Every feature, WiFi and W5500 SPI Ethernet |
 | `esp32s3-opi-oflash` | S3 with octal PSRAM and octal flash (WROOM-2 N32R16V) | As `esp32s3-opi`; GPIO 35 to 37 belong to the octal flash and PSRAM. A firmware of its own since DTR, the octal flash's fastest read, is a compile-time setting: an `esp32s3-opi` build boots on it at STR, half the bandwidth, and ran a 64x64 panel at 118 to 125 fps against 126 to 129 |
 | `esp32c3` | C3, 4 MB flash | WiFi |
@@ -35,7 +35,7 @@ A build fixes the PSRAM mode; ESP-IDF detects the size at boot. A classic ESP32 
 - **Revision 0 and 1 corrupt PSRAM accesses through the cache**, revision 3 fixed it. Classic builds support revision 0 and up (`CONFIG_ESP32_REV_MIN_0`), so `esp32-rev1-lite` carries `-mfix-esp32-psram-cache-issue`, which adds wait instructions after memory accesses in all code.
 - **The 4 MB layout's app slot is 2496 KB**, and an installed device keeps its slot. App images (7.1.0-dev.170): `esp32` 2327 KB, `esp32-lite` 2336 KB, `esp32-rev1-lite` 2384 KB; IRAM use 63 %, 68 % and 72 %, since the PSRAM driver moves about 18 KB of code into IRAM.
 - **Speed**: on an Olimex ESP32-Gateway the frame time is the same within 0.3 % across `esp32`, `esp32-lite`, `esp32-rev1-lite` and `esp32-ethonly` (111 fps, 8.9 ms); the Effects time moves about 15 % between runs of one build, so the workaround's cost does not show at that load. `esp32-ethonly` leaves 20 KB more heap free (145 KB against 125 KB).
-- **A board that has no PSRAM boots on a PSRAM build** through two settings: `CONFIG_MBEDTLS_DEFAULT_MEM_ALLOC`, since ESP-IDF defaults mbedTLS to PSRAM only with SPIRAM on and `psa_crypto_init` then fails; and the hook's `psramPadsFreedWhenAbsent`, since the probe reserves its pins before the ID read and keeps them when none answers, which cost a board its GPIO 16 and 17.
+- **A board that has no PSRAM boots on every PSRAM build**, of any chip, through the common `sdkconfig.defaults`: `CONFIG_SPIRAM_IGNORE_NOTFOUND`, so ESP-IDF goes on when no PSRAM answers rather than panicking; and `CONFIG_MBEDTLS_DEFAULT_MEM_ALLOC`, since ESP-IDF defaults mbedTLS to PSRAM only with SPIRAM on and `psa_crypto_init` then fails. So `esp32s3-qspi` runs every S3 with quad PSRAM or none in its package, and the installer picks it for both. On the classic ESP32 the hook's `psramPadsFreedWhenAbsent` adds a third, since the probe reserves its pins before the ID read and keeps them when none answers, which cost a board its GPIO 16 and 17. Such a board's boot log warns "WiFi/LWIP prefer SPIRAM should be disabled when initialize SPIRAM failed": WiFi and lwIP ask PSRAM first (`CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP`) and take internal RAM when there is none, so the warning is expected there.
 
 ### The 4 MB tier (`-lite`)
 

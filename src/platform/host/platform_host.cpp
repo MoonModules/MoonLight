@@ -487,8 +487,11 @@ size_t allocatedBytes() { return g_allocatedBytes.load(std::memory_order_relaxed
 size_t allocatedPeak()  { return g_allocatedPeak.load(std::memory_order_relaxed); }
 uint32_t allocatedCount() { return g_allocCount.load(std::memory_order_relaxed); }
 
+static std::atomic<size_t> testFreeHeap{0};
+void setTestFreeHeap(size_t bytes) { testFreeHeap.store(bytes, std::memory_order_relaxed); }
+
 size_t freeHeap() {
-    return 0; // Not meaningful on host (0 = unlimited)
+    return testFreeHeap.load(std::memory_order_relaxed);   // 0 = not meaningful on host (unlimited), unless a test sets it
 }
 
 static std::atomic<size_t> testFreeInternal{0};
@@ -1447,6 +1450,14 @@ int fsReadStreamRead(FsReadStream& h, char* buf, size_t len) {
     const size_t n = std::fread(buf, 1, len, rh->f);
     if (n == 0 && std::ferror(rh->f)) return -1;
     return static_cast<int>(n);
+}
+
+int64_t fsReadStreamSize(FsReadStream& h) {
+    auto* rh = static_cast<HostReadHandle*>(h.impl);
+    if (!rh) return -1;
+    std::error_code ec;
+    const auto sz = std::filesystem::file_size(rh->path, ec);   // the path the handle opened: portable where fstat is not
+    return ec ? -1 : static_cast<int64_t>(sz);
 }
 
 void fsReadStreamClose(FsReadStream& h) {

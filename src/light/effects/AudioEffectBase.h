@@ -11,7 +11,7 @@ public:
     /// A switch that turns this effect's audio on or off, `audioReactive` or `goboOnBeat`, prepares it again, so its demand follows.
     bool affectsPrepare(const char* name) const override { return std::strcmp(name, "audioReactive") == 0 || std::strcmp(name, "goboOnBeat") == 0; }
     /// Only this effect's demand follows it.
-    PrepareScope prepareScope() const override { return PrepareScope::Self; }
+    PrepareScope prepareScope() const MM_NONBLOCKING override { return PrepareScope::Self; }
 
     /// Need the analysis while this effect reads it; an effect's own prepare chains this first.
     void prepare() override {

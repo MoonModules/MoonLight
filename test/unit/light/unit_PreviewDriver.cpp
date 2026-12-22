@@ -1,6 +1,7 @@
 /// @module PreviewDriver
 
 #include "doctest.h"
+#include "core/module/Scheduler.h"
 #include "light/layers/Effects.h"
 #include "light/layouts/GridLayout.h"
 #include "light/layouts/PanelLayout.h"
@@ -465,7 +466,7 @@ TEST_CASE("PreviewDriver sends a snaked panel's full-detail colors in its table'
 
 // Memory can coarsen the frame past the request; the browser asks powers of two and maps a frame onto the positions it holds by its stride, so a memory-bound stride stays a power of two.
 TEST_CASE("PreviewDriver keeps a memory-bound frame stride a power of two") {
-    struct Block { Block() { mm::platform::setTestMaxAllocBlock(32768 + 15000); } ~Block() { mm::platform::setTestMaxAllocBlock(0); } } block;   // room for about 5,000 points
+    struct Block { Block() { mm::platform::setTestMaxAllocBlock(mm::platform::MIN_FREE_BLOCK + 15000); } ~Block() { mm::platform::setTestMaxAllocBlock(0); } } block;   // room for about 5,000 points
     mm::GridLayout g;
     g.width = 200; g.height = 200; g.depth = 1;
     PreviewRig rig(&g);
@@ -473,6 +474,35 @@ TEST_CASE("PreviewDriver keeps a memory-bound frame stride a power of two") {
 
     REQUIRE(rig.cap.frameStride() == 4);     // stride 3 would fit too, but 3 is no stride the browser asks
     CHECK(rig.cap.frameCount() == 50 * 50);
+}
+
+// Bench (2026-12-22): a 32x32 preview held 13 KB on a classic ESP32 whose largest block was 18 KB. With the largest block at the minimum the network keeps, the preview takes its floor of 256 points.
+TEST_CASE("PreviewDriver with the largest block at the network's minimum previews 256 points") {
+    struct Block { Block() { mm::platform::setTestMaxAllocBlock(mm::platform::MIN_FREE_BLOCK); } ~Block() { mm::platform::setTestMaxAllocBlock(0); } } block;
+    mm::GridLayout g;
+    g.width = 32; g.height = 32; g.depth = 1;
+    PreviewRig rig(&g);
+    rig.serve(1);
+
+    CHECK(rig.cap.frameStride() == 2);
+    CHECK(rig.cap.frameCount() == 16 * 16);
+}
+
+// The low-memory signal repeats every 2 s while the heap stays short: a preview above its floor asks for the prepare that sizes it to the block left, and one at its floor stays as it is.
+TEST_CASE("PreviewDriver short of memory gives back its staging down to 256 points at the next frame boundary") {
+    mm::GridLayout g;
+    g.width = 32; g.height = 32; g.depth = 1;
+    PreviewRig rig(&g);
+    rig.produce();
+    REQUIRE(rig.preview->dynamicBytes() == 32u * 32u * 3u);
+    mm::Scheduler s;   // the boundary the request lands at; destroyed first, it leaves the preview to the rig
+    s.addModule(&rig.drivers);
+    s.setup();
+    struct Block { Block() { mm::platform::setTestMaxAllocBlock(mm::platform::MIN_FREE_BLOCK); } ~Block() { mm::platform::setTestMaxAllocBlock(0); } } block;
+    static_cast<mm::MoonModule*>(rig.preview)->onLowMemory();   // the scheduler's call, through the base
+    s.preparePending();
+    rig.produce();
+    CHECK(rig.preview->dynamicBytes() == 16u * 16u * 3u);
 }
 
 // ADAPTIVE FRAME RATE: while a buffered send is still draining (a slow link), tick() must NOT start a new frame, it waits for bufferedSendIdle(). So the effective rate self-limits to the link.

@@ -175,6 +175,7 @@ struct Applier {
     void finishStructure(MoonModule* parent) {
         if (!boot() && !live()) parent->markDirty();   // a boot load restores what the file holds, so nothing is left to save
         structural = true;
+        if (!boot()) s.requestPrepareFor(parent);   // what reshaping its children reaches; a boot load is built whole after it
         r.changes++;
     }
 
@@ -429,6 +430,7 @@ struct Applier {
 
     bool deferControl(MoonModule* m, const char* key, const char* valueJson) {
         if (!defer(m->name(), key, valueJson, source)) return fail("too many controls wait for the rebuild");
+        if (!boot()) s.requestPrepareFor(m);   // the rebuild that declares the control; a boot load is built whole after it
         r.deferred++;
         return true;
     }
@@ -488,7 +490,7 @@ struct Applier {
         const bool on = member->intValue != 0;
         if (!final || on == m->enabledSetting()) return true;
         m->setEnabled(on);
-        if (!boot()) { m->markDirty(); structural = true; r.changes++; }
+        if (!boot()) { m->markDirty(); structural = true; s.requestPrepareForFlip(m); r.changes++; }
         return true;
     }
 
@@ -725,13 +727,9 @@ void closePath(JsonSink& sink, uint8_t depth) {
     for (uint8_t i = 0; i < depth; i++) sink.append("}");
 }
 
-// One prepare and one full resync for the whole document, however much it changed; the scripts compile at that prepare, and the controls they declare are set right after it.
-void settle(Scheduler& scheduler, bool structural, const StateDocumentResult& r) {
-    if (structural) {
-        scheduler.requestPrepareTree();
-        MoonModule::notifySchemaChanged();
-    }
-    if (r.deferred) scheduler.requestPrepareTree();
+// One full resync for a document that changed the tree's shape; each change asked for its rebuild as it applied, and the requests coalesce into one at the boundary.
+void settle(const Applier& a) {
+    if (a.structural) MoonModule::notifySchemaChanged();
 }
 
 }  // namespace
@@ -751,7 +749,7 @@ StateDocumentResult applyStateDocument(Scheduler& scheduler, const char* text, S
     // A failed document leaves nothing waiting for the rebuild: what came before the failure stays applied, but no deferred write lands after it.
     if (!r.ok) dropDeferredSince(deferredBefore, r);
     // At boot the phases after the load set up, build and prepare the whole tree, and the file already holds what was loaded.
-    if (source != StateSource::Boot) settle(scheduler, a.structural, r);
+    if (source != StateSource::Boot) settle(a);
     return r;
 }
 

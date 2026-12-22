@@ -384,6 +384,7 @@ function loadTypes(attempt = 0) {
         try { types = JSON.parse(text).types; } catch { /* a damaged copy shows an empty list until the fetch below replaces it */ }
         availableTypes = Array.isArray(types) ? types.filter(t => t && typeof t.name === "string") : [];   // parsing proves no shape
         if (!state) return;
+        renderedShape_ = null;   // the pickers and the mode filter read the catalog, so the cards rebuild whatever their shape
         if (userIsEditing()) structuralRenderPending = true;
         else renderCards();
     };
@@ -583,6 +584,14 @@ function previewTargetFps(st) {
 function renderStructure() {
     structuralRenderPending = false;
     restoreSelectedRoot();   // before the render that reads it: this may be the FIRST state
+    // A full state that reshapes another root, such as a playlist step rebuilding Effects, leaves the shown cards as they are, an open folder or a scroll position included: their values update in place.
+    const root = selectedModule ? findModule(selectedModule) : null;
+    if (root && renderedShape_ !== null && shapeOf(root) === renderedShape_) {
+        renderNav();
+        updateValues();
+        preview.setTargetFps(previewTargetFps(state));
+        return;
+    }
     renderCards();     // a full state may add/remove/reshape cards (structural resync): full render
     // The nav is built from the same tree, so a structural change (a module added or removed) must rebuild it too, or the sidebar lists modules the state does not hold. AFTER renderCards, because its fallback may reassign selectedModule and the nav highlights it.
     renderNav();
@@ -1186,6 +1195,7 @@ function buildCards() {
     // An outline carries no controls: the previous cards stay until the full state the subscription answers with, rather than drawing empty.
     if (root && !Array.isArray(root.controls)) return;
     main.innerHTML = "";
+    renderedShape_ = shapeOf(root);
     if (root) {
         renderModuleTree(root, main, 0);
         // The edges sit on the top-level card's border, the panel as a window.
@@ -4885,6 +4895,16 @@ function setText(el, text) {
 // gets, so a change to it reshapes the DOM rather than a value in it: the one case the no-rebuild
 // contract cannot patch. Tracked here because the change can come from another client entirely.
 let renderedMode_ = null;
+
+// The shape the cards were BUILT from, which a full state is compared with before it rebuilds them.
+let renderedShape_ = null;
+// What a patch updates in place, outside a card's shape: control values, a list's detail and the header telemetry.
+const PATCHED_FIELDS = new Set(["value", "detail", "tickTimeUs", "dynamicBytes", "status", "severity"]);
+
+/// A root's subtree as its cards are built from it, the fields a patch updates in place left out; null for no root.
+function shapeOf(root) {
+    return root ? JSON.stringify(root, (key, v) => (PATCHED_FIELDS.has(key) ? undefined : v)) : null;
+}
 
 function updateValues() {
     if (!state || !state.modules) return;

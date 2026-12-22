@@ -39,7 +39,7 @@ inline const char* roleName(ModuleRole role) {
     }
 }
 
-/// How far a reshaping control change's rebuild reaches: the module itself, the container holding it, or the whole tree.
+/// How far a reshaping control change's rebuild reaches: the module itself, the container holding it, or the whole tree; a switch on or off reaches the container at least, which composes one module more or less.
 enum class PrepareScope : uint8_t { Self, Parent, Tree };
 
 /// The base class for everything in the system, from effects and drivers to system services.
@@ -90,6 +90,8 @@ public:
     virtual void tick20ms() MM_NONBLOCKING { tickChildren(&MoonModule::tick20ms); }
     /// The once-a-second tick for housekeeping, which by default ticks the children.
     virtual void tick1s() MM_NONBLOCKING { tickChildren(&MoonModule::tick1s); }
+    /// The heap stayed short: give back what is optional, as Android's onTrimMemory asks; by default the children do. It runs at the frame boundary before the calls asked there, so a freeing asked for runs in the same frame.
+    virtual void onLowMemory() MM_NONBLOCKING { tickChildren(&MoonModule::onLowMemory); }
     /// Free everything this module holds, buffers and hardware alike, then the children; a released module reports nothing, so its status clears.
     virtual void release();
 
@@ -113,7 +115,7 @@ public:
     /// Whether this control's change reshapes dimensions, and so triggers the build sweep.
     virtual bool affectsPrepare(const char* /*controlName*/) const { return false; }
     /// How far that build sweep reaches: the whole tree unless this module knows its change stays closer, a reader of what changed re-preparing itself in onTreePrepared.
-    virtual PrepareScope prepareScope() const { return PrepareScope::Tree; }
+    virtual PrepareScope prepareScope() const MM_NONBLOCKING { return PrepareScope::Tree; }
 
     /// Declare every control, purely and idempotently, since this is re-run whenever a Select changes.
     virtual void defineControls() { for (uint8_t i = 0; i < childCount_; i++) children_[i]->defineControls(); }
@@ -148,6 +150,19 @@ public:
     using QuiesceRenderFn = void (*)();
     /// Install the hook that stops the render worker before a structural mutation.
     static void setQuiesceRenderHook(QuiesceRenderFn fn) { hooks_.quiesceRender = fn; }
+
+    /// The transition hooks' types, the same decoupling: hold moves the look playing aside to fade it out over `fadeMs`, false for a cut; restore puts it back.
+    using TransitionHoldFn = bool (*)(uint32_t fadeMs);
+    using TransitionRestoreFn = void (*)();
+    /// Install the light domain's side of a transition between two looks, as ControlModule applies one.
+    static void setTransitionHooks(TransitionHoldFn hold, TransitionRestoreFn restore) {
+        hooks_.transitionHold = hold;
+        hooks_.transitionRestore = restore;
+    }
+    /// Move the look playing aside to fade it out over `fadeMs`; false, the look left in place, when no domain fades it.
+    static bool holdForTransition(uint32_t fadeMs) { return hooks_.transitionHold && hooks_.transitionHold(fadeMs); }
+    /// Put the look held aside back, as when the look that was to replace it did not apply.
+    static void restoreFromTransition() { if (hooks_.transitionRestore) hooks_.transitionRestore(); }
     /// Fire the resync directly, for a change the control rebuild does not cover.
     static void notifySchemaChanged() { if (hooks_.schemaChanged) hooks_.schemaChanged(); }
 
@@ -274,6 +289,9 @@ public:
 
     /// A preset was renamed from `from` to `to`; a module that keeps a preset's name, such as a playlist item, rewrites it.
     virtual void onPresetRenamed(const char* /*from*/, const char* /*to*/) {}
+
+    /// Why this module refuses to be saved as the preset called `presetName`, such as a playlist that would play itself; null to accept.
+    virtual const char* refuseSaveAs(const char* /*presetName*/) { return nullptr; }
 
     /// Whether the user may delete or replace this module, which a load-bearing child declines.
     virtual bool userEditable() const { return true; }
@@ -440,6 +458,8 @@ private:
         SchemaChangedFn schemaChanged;
         ValuesChangedFn valuesChanged;
         QuiesceRenderFn quiesceRender;
+        TransitionHoldFn transitionHold;
+        TransitionRestoreFn transitionRestore;
         DirtyFn dirty;
         SaveFn save;
     };

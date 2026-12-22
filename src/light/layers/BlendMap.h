@@ -169,6 +169,11 @@ inline void blendSeparable(BlendOp op, const Buffer& src, Buffer& dst, const Map
     }
 }
 
+/// A crossfade at `t` of 255, as a video mixer's A/B bus mixes: `incoming = outgoing*(255-t) + incoming*t`, the outgoing frame alone at 0 and the incoming one alone at 255.
+inline void crossfade(const Buffer& outgoing, Buffer& incoming, uint8_t t) {
+    blendDense(outgoing, incoming, detail::SeparableMix<blendfn::Normal>{{}, static_cast<uint8_t>(255 - t)});
+}
+
 /// Copy each light's bytes from channel `from` on as they are, through the LUT when there is one: a motion byte is a position, which no opacity fades.
 inline void copyChannelsFrom(const Buffer& src, Buffer& dst, const MappingLUT& lut, uint8_t channelsPerLight, uint8_t from) {
     if (from >= channelsPerLight) return;
@@ -207,5 +212,8 @@ inline void blendMap(const Buffer& src, Buffer& dst, const MappingLUT& lut,
         blendSeparable(op, src, dst, lut, channelsPerLight, opacity);   // alpha and the separable modes, each mixed with the backdrop by opacity
     }
 }
+
+/// The status a crossfade that does not fit says, on the Effects card or the Drivers card, one string so either card clears its own.
+inline constexpr const char* kFadeShort = "crossfade does not fit in memory: a cut";
 
 } // namespace mm

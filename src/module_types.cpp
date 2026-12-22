@@ -240,6 +240,21 @@
 #include "core/system/NetworkModule.h"
 
 
+/// The top-level Effects, which holds a look stepping aside for a crossfade.
+static mm::Effects* effects() {
+    mm::Scheduler* s = mm::Scheduler::instance();
+    return s ? static_cast<mm::Effects*>(s->topOfType("Effects")) : nullptr;
+}
+
+/// Wire core's hooks to the light domain, function pointers so core needs no light include: @xref{why-the-quiesce-render-hook-is-a-function-pointer}.
+static void wireLightHooks() {
+    // The quiesce-render hook to the encode worker.
+    mm::MoonModule::setQuiesceRenderHook([] { if (auto* d = mm::Drivers::active()) d->quiesceRenderSplit(); });
+    // The transition hooks to the crossfade, so a look a playlist applies fades in: ControlModule's "A transition between looks".
+    mm::MoonModule::setTransitionHooks([](uint32_t fadeMs) { auto* e = effects(); return e && e->holdOutgoing(fadeMs); },
+                                       [] { if (auto* e = effects()) e->restoreOutgoing(); });
+}
+
 void mm::registerModuleTypes() {
     // Containers first, the second argument being the module's spec page: @xref{what-registertype-captures}.
     mm::ModuleFactory::registerType<mm::Layouts>("Layouts", "light/supporting.md#layouts");
@@ -249,8 +264,7 @@ void mm::registerModuleTypes() {
     mm::ModuleFactory::registerType<mm::FixtureProfilesModule>("FixtureProfilesModule", "light/supporting.md#fixtureprofiles");
     mm::ModuleFactory::registerType<mm::MoonShineModule>("MoonShineModule", "light/supporting.md#moonshine");
 
-    // Wire the core quiesce-render hook to the light domain's encode worker: @xref{why-the-quiesce-render-hook-is-a-function-pointer}.
-    mm::MoonModule::setQuiesceRenderHook([] { if (auto* d = mm::Drivers::active()) d->quiesceRenderSplit(); });
+    wireLightHooks();
     // Concrete modules, layouts first, alphabetical by display name: @xref{what-registertype-captures}.
     mm::ModuleFactory::registerType<mm::CarLightsLayout>("CarLightsLayout", "light/layouts.md#carlights");
     mm::ModuleFactory::registerType<mm::CubeLayout>("CubeLayout", "light/layouts.md#cube");

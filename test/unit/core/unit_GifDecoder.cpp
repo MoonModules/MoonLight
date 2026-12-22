@@ -6,6 +6,7 @@
 #include "media_test_helpers.h"
 #include "core/module/MoonModule.h"
 #include "core/util/GifDecoder.h"
+#include "platform/platform_heap.h"   // setTestAllocRefusedFrom
 
 #include <cstdint>
 #include <cstring>
@@ -224,6 +225,23 @@ TEST_CASE("GifDecoder decodes a static GIF87a with global color table") {
     CHECK(h.next(2, 2) == mm::GifDecoder::FrameStatus::EndOfFile);
     h.dec.close();
     CHECK(h.dec.workspaceBytes() == 0);
+}
+
+// Bench (2026-12-22): a looping GIF freed and allocated its 18 KB workspace on every loop, which left a classic ESP32's heap in pieces too small for the network.
+TEST_CASE("GifDecoder opened again, as a loop does, keeps its workspace instead of allocating a new one") {
+    GifBuilder g;
+    g.header("GIF89a", 2, 2, {255, 0, 0,  0, 255, 0});
+    g.frame(0, 0, 2, 2, {0, 1, 1, 0});
+    g.trailer();
+    GifHarness h(g, 2, 2);
+    REQUIRE(h.next(2, 2) == mm::GifDecoder::FrameStatus::Ok);
+    REQUIRE(h.next(2, 2) == mm::GifDecoder::FrameStatus::EndOfFile);
+
+    struct Refuse { Refuse() { mm::platform::setTestAllocRefusedFrom(1024); } ~Refuse() { mm::platform::setTestAllocRefusedFrom(0); } } refuse;   // a new workspace would be refused
+    h.reader.pos = 0;
+    REQUIRE(h.dec.open(h.reader.source(), 64, 64));
+    CHECK(h.next(2, 2) == mm::GifDecoder::FrameStatus::Ok);
+    CHECK(pxAt(h.canvas, 2, 0, 0)[0] == 255);
 }
 
 TEST_CASE("GifDecoder parses NETSCAPE2.0 loop count, delays, transparency and sub-frames") {

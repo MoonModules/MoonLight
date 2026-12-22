@@ -36,7 +36,7 @@ public:
     /// Bind the decoder's scratch memory to `owner`, which frees it on release.
     explicit GifDecoder(MoonModule& owner);
 
-    /// Open a GIF stream, validate its header and size (1..maxWidth, 1..maxHeight), and allocate workspace.
+    /// Open a GIF stream, validate its header and size (1..maxWidth, 1..maxHeight), and allocate workspace, keeping the workspace already held.
     bool open(ByteSource src, uint16_t maxWidth, uint16_t maxHeight);
 
     /// Decode the next image frame directly onto `canvasRgb` (`canvasW` x `canvasH` x 3, top row first).
@@ -61,6 +61,8 @@ public:
     const char* error() const { return error_; }
     /// Total bytes held across the decoder's scratch buffers (zero when closed).
     size_t workspaceBytes() const { return work_.bytes() + prevCanvas_.bytes(); }
+    /// The workspace an open takes, so a caller checks it fits before opening.
+    static constexpr size_t workspaceNeed() { return kWorkBytes; }
 
 private:
     static constexpr uint16_t kMaxCodes = 4096;
@@ -130,6 +132,8 @@ private:
     uint8_t* lctBuf() { return work_.data() + kOffLct; }
     uint8_t* readBuf() { return work_.data() + kOffReadBuf; }
 
+    /// Forget the stream and the frame state, keeping the workspace.
+    void resetStream();
     bool fail(const char* msg);
     bool refillReadBuf();
     int readByte();

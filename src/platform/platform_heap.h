@@ -22,6 +22,8 @@
 namespace mm::platform {
 
 #ifndef ESP_PLATFORM   // host-test seams, which no ESP32 code calls
+/// Report this much free heap, as a board short of memory would; 0 restores the host's unreported figure.
+void setTestFreeHeap(size_t bytes);
 /// Report this much free internal RAM, as a PSRAM-less board under load would; 0 restores the host's unreported figure.
 void setTestFreeInternalHeap(size_t bytes);
 /// Report this much free in the pool lwIP queues TCP segments into, as a board whose segments sit in PSRAM would; 0 restores the host's unreported figure.
@@ -106,12 +108,19 @@ size_t totalInternalHeap();
 
 /// Heap to keep free for stack, HTTP, WiFi and overhead; any allocator checks against this before committing.
 constexpr size_t HEAP_RESERVE = 32768;
+/// The largest free block to keep: a TLS record, an HTTP response and a WiFi burst each need one contiguous block, so free heap in small pieces is short of memory too.
+constexpr size_t MIN_FREE_BLOCK = 40 * 1024;
 /// Whether `bytes` fits one free block with the reserve left intact, the check every growing allocation makes first; a platform reporting 0 for a figure sets no limit there.
 inline bool fitsWithReserve(size_t bytes) {
     const size_t block = maxAllocBlock();
     if (block != 0 && block < bytes) return false;
     const size_t free = freeHeap();
     return free == 0 || (free > HEAP_RESERVE && free - HEAP_RESERVE >= bytes);
+}
+/// Whether the heap is under its reserve, or its largest block under MIN_FREE_BLOCK: what the low-memory signal answers, and what an optional allocation stays out of; a platform reporting 0 for a figure sets no limit there.
+inline bool shortOfMemory() {
+    const size_t free = freeHeap(), block = maxAllocBlock();
+    return (free != 0 && free < HEAP_RESERVE) || (block != 0 && block < MIN_FREE_BLOCK);
 }
 /// The internal RAM a board keeps free, which an allocator that takes what is left stops at: WiFi, HTTP and the UI need it. @xref{the-floor-follows-the-network-stack}
 size_t internalFreeFloor();

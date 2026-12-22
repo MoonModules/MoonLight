@@ -14,7 +14,7 @@ class MoonModule;
 
 /// Recursive sorted file list shared by local media PictureSources (GIF, Video).
 ///
-/// Allocates path storage in ScratchBuffers bound to `owner` only while scanned, and frees all dynamic memory on `release()`.
+/// Path storage grows in ScratchBuffers bound to `owner` as a scan finds files, so it holds what the folders hold, and `release()` frees it all.
 class MediaFileList {
 public:
     /// Maximum number of matching files kept in the list.
@@ -39,11 +39,11 @@ public:
     /// Mark the list stale so the next enabled defineControls()/open() triggers a rescan.
     void markStale() { scanned_ = false; }
 
-    /// Return true when the list has yet to be scanned or was released.
-    bool needsScan() const { return !scanned_ || !fileNames_; }
+    /// Return true when the list has yet to be scanned, was released, or lost its storage to the module's release.
+    bool needsScan() const { return !scanned_ || (fileCount_ > 0 && !fileNames_); }
     /// Return the number of files stored in the list.
     uint8_t count() const { return fileCount_; }
-    /// Return true when a scan left an entry out: a name or path of `kPathCap` bytes or more, or more folders and matching files in one folder than a scan level holds.
+    /// Return true when a scan left an entry out: a path of `kPathCap` bytes or more, or a matching file past `kMaxFiles`.
     bool skipped() const { return scanSkipped_; }
     /// Return the full path at `index`, or nullptr when out of range.
     const char* path(uint8_t index) const MM_NONBLOCKING;
@@ -62,10 +62,15 @@ public:
     static int readFsStream(void* ctx, uint8_t* dst, size_t maxLen);
 
 private:
-    void visitEntry(const char* dir, const char* name, bool isDir, uint8_t depth, MatchFn match);
+    struct ScanLevel;
+    /// Take one entry of the folder being listed: a matching file joins the list, a folder waits for the walk after the listing.
+    static void collectEntry(const char* name, bool isDir, uint32_t size, void* user);
+    /// Add a file's path, false when memory refuses or the list is full.
+    bool addFile(const char* path);
     void scanDir(const char* dir, uint8_t depth, MatchFn match);
     void restoreSelection(const char* previous, uint8_t& selectedIndex) const;
 
+    MoonModule& owner_;   ///< what the scan's folder lists are accounted to
     ScratchBuffer<char> fileNames_;
     ScratchBuffer<const char*> fileOpts_;
     char kept_[kPathCap] = {};

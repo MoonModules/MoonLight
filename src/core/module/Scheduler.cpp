@@ -60,6 +60,11 @@ void Scheduler::setup() {
     windowStartUs_ = platform::micros();
 }
 
+namespace {
+// Disabled modules do not tick, except system modules that override `respectsEnabled()` to return false so users can re-enable others through them.
+bool shouldRun(const MoonModule* m) { return !m->respectsEnabled() || m->enabled(); }
+}  // namespace
+
 void Scheduler::tick() MM_NONBLOCKING {
     uint32_t now = platform::millis();
     uint32_t tickStart = platform::micros();
@@ -68,10 +73,6 @@ void Scheduler::tick() MM_NONBLOCKING {
     // A requested rebuild runs here at a frame boundary; the analyzer reports it transitively and that finding stays on purpose, the only signal if the gate is lost.
     preparePending();
 
-    // Disabled modules do not tick, except system modules that override `respectsEnabled()` to return false so users can re-enable others through them.
-    auto shouldRun = [](MoonModule* m) {
-        return !m->respectsEnabled() || m->enabled();
-    };
     for (uint8_t i = 0; i < moduleCount_; i++) {
         if (!shouldRun(modules_[i])) continue;
         uint32_t modStart = platform::micros();
@@ -97,6 +98,7 @@ void Scheduler::tick() MM_NONBLOCKING {
             modules_[i]->tick1s();
             modules_[i]->addAccumUs(platform::micros() - modStart);
         }
+        lowMemoryCheckDue_ = true;   // reading the heap takes its lock, so the check runs at the frame boundary
     }
 
     const uint32_t tickEnd = platform::micros();
@@ -121,6 +123,17 @@ void Scheduler::tick() MM_NONBLOCKING {
         frameCount_ = 0;
         lastTimingUpdate_ = now;
     }
+}
+
+void Scheduler::checkLowMemory() {
+    if (!platform::shortOfMemory()) {
+        lowMemorySeconds_ = 0;
+        return;
+    }
+    if (++lowMemorySeconds_ < kLowMemorySeconds) return;
+    lowMemorySeconds_ = 0;   // asked again while it lasts: a module that opened since gives back too
+    for (uint8_t i = 0; i < moduleCount_; i++)
+        if (shouldRun(modules_[i])) modules_[i]->onLowMemory();
 }
 
 void Scheduler::notePeakFrame(uint32_t tickEnd) MM_NONBLOCKING {
@@ -161,9 +174,14 @@ uint32_t Scheduler::elapsed() const {
 }
 
 void Scheduler::preparePending() {
+    if (lowMemoryCheckDue_) { lowMemoryCheckDue_ = false; checkLowMemory(); }   // before the calls, so what a module asks for runs in this frame
     // The calls first, against the tree they were asked for: a queued document may delete a module and build another at its address. Both come before the rebuild, so what they ask for runs in this same frame.
     runCallsAtBoundary();
     applyPendingAtBoundary();
+    prepareRequested();
+}
+
+void Scheduler::prepareRequested() {
     MoonModule* scopes[kPendingScopes];
     uint8_t scopeCount = 0;
     for (auto& slot : preparePending_)
@@ -394,17 +412,7 @@ Scheduler::SetControlResult Scheduler::setControl(const char* moduleName,
         ~LiveScope() { flag = was; }
     } liveScope(liveWrite_, live);
 
-    // Module-level "enabled" pseudo-control, toggles the flag, then a full rebuild so the disabled subtree stops/starts ticking.
-    if (std::strcmp(controlName, "enabled") == 0) {
-        target->setEnabled(mm::json::parseBool(valueJson, "value"));
-        if (!liveWrite_) {   // a service flipping a look is driving it, as for any other control
-            target->markDirty();
-        }
-        requestPrepareTree();
-        // `enabled` rides the FULL state, not the per-leaf patch, so a full resync (the schema-change signal) is what tells the client.
-        MoonModule::notifySchemaChanged();
-        return SetControlResult::Ok;
-    }
+    if (std::strcmp(controlName, "enabled") == 0) return setEnabled(target, mm::json::parseBool(valueJson, "value"));
 
     auto& ctrls = target->controls();
     for (uint8_t i = 0; i < ctrls.count(); i++) {
@@ -437,12 +445,30 @@ void Scheduler::reactToControlChange(MoonModule* target, const char* controlName
     // The list rebuilds first, so defineControls() re-evaluates conditional visibility for the new value.
     target->rebuildControls();
     target->onControlChanged(controlName);
-    if (!target->affectsPrepare(controlName)) return;
+    if (target->affectsPrepare(controlName)) requestPrepareFor(target);
+}
+
+Scheduler::SetControlResult Scheduler::setEnabled(MoonModule* target, bool on) {
+    if (on == target->enabledSetting()) return SetControlResult::Ok;   // the same value: the tree stays as it is
+    target->setEnabled(on);
+    if (!liveWrite_) target->markDirty();   // a service flipping a look is driving it, as for any other control
+    requestPrepareForFlip(target);   // the switched subtree stops or starts ticking
+    // `enabled` rides the FULL state, not the per-leaf patch, so a full resync (the schema-change signal) is what tells the client.
+    MoonModule::notifySchemaChanged();
+    return SetControlResult::Ok;
+}
+
+void Scheduler::requestPrepareFor(MoonModule* target) MM_NONBLOCKING {
     switch (target->prepareScope()) {
         case PrepareScope::Self:   requestPrepare(target); break;
         case PrepareScope::Parent: requestPrepare(target->parent()); break;   // a top module has none: the tree
         case PrepareScope::Tree:   requestPrepareTree(); break;
     }
+}
+
+void Scheduler::requestPrepareForFlip(MoonModule* target) MM_NONBLOCKING {
+    if (target->prepareScope() == PrepareScope::Self) requestPrepare(target->parent());
+    else requestPrepareFor(target);
 }
 
 namespace {

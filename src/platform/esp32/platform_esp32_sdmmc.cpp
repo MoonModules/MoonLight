@@ -555,6 +555,11 @@ int sdCardReadStreamRead(void* handle, char* buf, size_t len) {
     return static_cast<int>(br);
 }
 
+int64_t sdCardReadStreamSize(void* handle) {
+    auto* f = static_cast<FIL*>(handle);
+    return f ? static_cast<int64_t>(f_size(f)) : -1;
+}
+
 void sdCardReadStreamClose(void* handle) {
     auto* f = static_cast<FIL*>(handle);
     if (!f) return;
@@ -622,6 +627,7 @@ bool sdCardWriteAtomic(const char*, const char*, size_t) { return false; }
 void sdCardList(const char*, FsListCb, void*) {}
 bool sdCardReadStreamOpen(void*&, const char*) { return false; }
 int  sdCardReadStreamRead(void*, char*, size_t) { return -1; }
+int64_t sdCardReadStreamSize(void*) { return -1; }
 void sdCardReadStreamClose(void*) {}
 bool sdCardWriteStreamOpen(void*&, const char*) { return false; }
 bool sdCardWriteStreamWrite(void*, const char*, size_t) { return false; }

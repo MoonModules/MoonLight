@@ -47,6 +47,8 @@ struct FsReadStream { void* impl = nullptr; };
 bool fsReadStreamOpen(FsReadStream& h, const char* path);
 /// Pull up to `len` bytes from where the last read left off; 0 at EOF, -1 on error.
 int fsReadStreamRead(FsReadStream& h, char* buf, size_t len);
+/// The open file's size in bytes, -1 on error: what a whole-file read sizes its buffer from, on the handle it already holds.
+int64_t fsReadStreamSize(FsReadStream& h);
 /// Close the handle; safe on one that failed to open.
 void fsReadStreamClose(FsReadStream& h);
 

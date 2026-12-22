@@ -211,14 +211,30 @@ void FilesystemModule::loadAll(Scheduler* s) {
 // ---- Load ----
 
 // No fixed ceiling, so a large saved config loads in full, mirroring the streaming save (saveSubtree).
-char* FilesystemModule::readWholeFile(const char* path) {
-    const int64_t size = platform::fsSize(path);
-    if (size <= 0) return nullptr;
+namespace {
+// The open file whole, sized from its handle; null when empty, over `maxBytes`, unreadable or out of memory.
+char* readOpenFile(platform::FsReadStream& f, const char* path, size_t maxBytes) {
+    const int64_t size = platform::fsReadStreamSize(f);
+    if (size <= 0 || static_cast<uint64_t>(size) > maxBytes) return nullptr;
     char* buf = static_cast<char*>(platform::alloc(static_cast<size_t>(size) + 1));
     if (!buf) { std::printf("FilesystemModule: out of memory loading %s (%lld bytes)\n", path, static_cast<long long>(size)); return nullptr; }
-    const int n = platform::fsRead(path, buf, static_cast<size_t>(size) + 1);
-    if (n <= 0) { platform::free(buf); return nullptr; }
-    buf[n] = '\0';                       // parsed as a C-string
+    size_t got = 0;
+    while (got < static_cast<size_t>(size)) {
+        const int n = platform::fsReadStreamRead(f, buf + got, static_cast<size_t>(size) - got);
+        if (n <= 0) break;
+        got += static_cast<size_t>(n);
+    }
+    if (got == 0) { platform::free(buf); return nullptr; }
+    buf[got] = '\0';                     // parsed as a C-string
+    return buf;
+}
+}  // namespace
+
+char* FilesystemModule::readWholeFile(const char* path, size_t maxBytes) {
+    platform::FsReadStream f;
+    if (!platform::fsReadStreamOpen(f, path)) return nullptr;
+    char* buf = readOpenFile(f, path, maxBytes);
+    platform::fsReadStreamClose(f);
     return buf;
 }
 

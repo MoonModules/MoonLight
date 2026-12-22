@@ -103,6 +103,8 @@ public:
 
     /// Cold path: size the box from the layouts, build the mapping, and clear the buffer.
     void prepare() override;
+    /// A change of its effects and modifiers rebuilds the Effects holding it, whose stack it is part of.
+    PrepareScope prepareScope() const MM_NONBLOCKING override { return PrepareScope::Parent; }
     /// Free the buffer, the mapping and the live snapshot, then release the children: a switched-off layer holds no pixels.
     void release() override;
 

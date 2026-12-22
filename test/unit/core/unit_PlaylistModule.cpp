@@ -1,7 +1,7 @@
 /// @module PlaylistModule
 /// @also ControlModule, Scheduler
 
-/// The playlist end to end: items play in order for their durations, shuffle and repeat decide what follows, a step leaves the look unsaved, and a reboot resumes where the wall clock says.
+/// The playlist end to end: items play in order for their durations, shuffle and repeat decide what follows, a step leaves the look and the player unsaved, and a reboot plays a playing playlist from its first item.
 
 #include "doctest.h"
 
@@ -16,8 +16,10 @@
 #include "core/util/ModuleFactory.h"
 #include "light/drivers/Drivers.h"
 #include "module_tree.h"   // registerLookTypes, addModule
-#include "platform/platform_clock.h"   // setTestNowMs, setTestWallSeconds
-#include "platform/platform_fs.h"   // fsSetRoot
+#include "platform/platform_clock.h"   // setTestNowMs, delayMs
+#include "module_types.h"   // registerModuleTypes
+#include "platform/platform_fs.h"   // fsSetRoot, fsWriteAtomic
+#include "platform/platform_heap.h"   // free
 #include "unit/system_temp_dir.h"   // uniqueTempDir
 
 #include <cstring>
@@ -44,7 +46,7 @@ struct Show {
         std::filesystem::remove_all(root_);
         mm::platform::fsSetRoot(root_.c_str());
         mm::platform::setTestNowMs(now_);
-        mm::platform::setTestWallSeconds(1800000000);
+        mm::registerModuleTypes();   // the app's types and its hooks, the crossfade's among them, as the app runs with them
         mm::registerLookTypes();
         mm::ModuleFactory::registerType<mm::ControlModule>("ControlModule");
         mm::ModuleFactory::registerType<mm::PlaylistModule>("PlaylistModule");
@@ -73,7 +75,6 @@ struct Show {
     ~Show() {
         scheduler.release();
         mm::platform::setTestNowMs(0);
-        mm::platform::setTestWallSeconds(0);
         std::filesystem::remove_all(root_);
     }
 
@@ -309,9 +310,8 @@ TEST_CASE("Playlist acts on a change of playing alone: a pause or a play written
 
     const std::string before = s.ownFile();
     s.advance(1000);
-    mm::platform::setTestWallSeconds(1800000000 + 60);
     s.setPlaying(true);   // a play written again while playing
-    CHECK(s.ownFile() == before);   // startedAt stays where the item started
+    CHECK(s.ownFile() == before);
     s.advance(1999);
     CHECK(s.playlist->playingItem() == 1);   // item 1's three seconds run from its start
     s.advance(1);
@@ -414,34 +414,65 @@ TEST_CASE("Playlist follows a renamed preset in every item that names it") {
     CHECK(s.playlist->playingItem() == 2);
 }
 
-TEST_CASE("Playlist resumes after a reboot where the wall clock says, and at its start item with no clock") {
+// Bench (2026-12-22): a rename reached the playlist playing and left a playlist saved as a preset naming the old name, which then skipped it as missing.
+TEST_CASE("A renamed preset is renamed in every playlist saved as a preset, a longer name that starts the same left as it is") {
+    Show s;
+    s.save("noise2");   // a name the old one is the start of
+    s.load(R"([{"preset":"noise","duration":2},{"preset":"noise2","duration":2},{"preset":"noise","duration":2}])");
+    s.save("saved", "Playlist");
+    s.load(R"([{"preset":"rainbow","duration":2}])");
+    REQUIRE(s.renamePreset("noise", "calm \\\"quiet\\\""));   // JSON-escaped, as the pad editor sends a quote
+    char* saved = mm::ControlModule::readPreset("saved");
+    REQUIRE(saved != nullptr);
+    const std::string doc(saved);
+    mm::platform::free(saved);
+    CHECK(doc.find(R"("preset":"noise")") == std::string::npos);
+    CHECK(doc.find(R"("preset":"noise2")") != std::string::npos);
+    size_t renamed = 0;
+    for (size_t at = doc.find(R"("preset":"calm \"quiet\"")"); at != std::string::npos; at = doc.find(R"("preset":"calm \"quiet\"")", at + 1)) renamed++;
+    CHECK(renamed == 2);
+}
+
+TEST_CASE("Playlist playing at a reboot plays again from its first item, and one stopped stays stopped") {
     Show s;
     s.load(kTwoLooks, repeatMember(mm::PlaylistModule::kRepeatAll).c_str());
-    const std::string file = s.ownFile();
-    CHECK(file.find("\"playing\":true") != std::string::npos);
-    CHECK(file.find("\"startedAt\":1800000000") != std::string::npos);
-
-    // A boot sets each control from the file before setup: 13 s have gone by, 2 of item 0, 3 of item 1, then 5 of a whole pass and 3 into the next.
-    auto boot = [](uint32_t wall, const std::string& text) {
-        mm::platform::setTestWallSeconds(wall);
+    s.advance(2000);   // on item 1
+    // A boot sets each control from the file before setup.
+    auto boot = [](const std::string& text) {
         const std::string own = text.substr(text.find(':') + 1, text.rfind('}') - text.find(':') - 1);
         mm::PlaylistModule rebooted;
         rebooted.defineControls();
         const auto& cs = rebooted.controls();
-        for (const char* name : {"items", "repeat", "playing", "startItem", "startedAt"})
+        for (const char* name : {"items", "repeat", "playing"})
             for (uint8_t i = 0; i < cs.count(); i++)
                 if (std::strcmp(cs[i].name, name) == 0)
                     REQUIRE(mm::applyControlValue(cs[i], own.c_str(), name, mm::ApplyPolicy::Clamp) == mm::ApplyResult::Ok);
         rebooted.setup();
         return rebooted.playingItem();
     };
-    CHECK(boot(1800000000 + 13, file) == 1);
+    CHECK(boot(s.ownFile()) == 0);
+    s.press("stop");
+    CHECK(boot(s.ownFile()) == -1);
+}
 
-    // A board with no wall clock wrote 0: it starts at the item it started from.
-    std::string noClock = file;
-    noClock.replace(noClock.find("\"startedAt\":1800000000"), std::strlen("\"startedAt\":1800000000"), "\"startedAt\":0");
-    noClock.replace(noClock.find("\"startItem\":0"), std::strlen("\"startItem\":0"), "\"startItem\":1");
-    CHECK(boot(1800000000 + 13, noClock) == 1);
+TEST_CASE("Playlist steps, by hand and by time, leave flash as it is; play, pause and stop mark it for saving") {
+    Show s;
+    s.load(kTwoLooks, repeatMember(mm::PlaylistModule::kRepeatAll).c_str());
+    s.playlist->clearDirty();
+    s.press("next");
+    s.frame();
+    s.advance(3000);
+    s.press("previous");
+    s.frame();
+    CHECK_FALSE(s.playlist->dirty());
+    s.setPlaying(false);
+    CHECK(s.playlist->dirty());
+    s.playlist->clearDirty();
+    s.setPlaying(true);
+    CHECK(s.playlist->dirty());
+    s.playlist->clearDirty();
+    s.press("stop");
+    CHECK(s.playlist->dirty());
 }
 
 TEST_CASE("Playlist saved as a preset holds its items and leaves the play state out, and applying it starts it") {
@@ -453,8 +484,6 @@ TEST_CASE("Playlist saved as a preset holds its items and leaves the play state 
     body.resize(static_cast<size_t>(mm::platform::fsRead(path, body.data(), body.size())));
     CHECK(body.find("\"items\"") != std::string::npos);
     CHECK(body.find("\"playing\"") == std::string::npos);
-    CHECK(body.find("\"startedAt\"") == std::string::npos);
-    CHECK(body.find("\"startItem\"") == std::string::npos);
 
     s.press("stop");
     s.load("[]");
@@ -557,14 +586,26 @@ TEST_CASE("Playlist disabled before its step reaches the frame boundary applies 
     CHECK(std::strcmp(s.effectType(), "NoiseEffect") == 0);
 }
 
-// A warning names what went wrong now, so an item that applies takes back the one an earlier item left.
-TEST_CASE("Playlist clears an item's did-not-apply warning once a later item applies") {
+// A skip stays named while the next item plays, so the user sees it, and the walk to the item after takes it back.
+TEST_CASE("Playlist skips an item naming a missing preset, names it, and clears the name at the next step") {
     Show s;
-    s.load(R"([{"preset":"missing","duration":2},{"preset":"noise","duration":2}])");
+    s.load(R"([{"preset":"missing","duration":2},{"preset":"noise","duration":2},{"preset":"rainbow","duration":3}])");
+    CHECK(s.playlist->playingItem() == 1);
+    CHECK(std::strcmp(s.effectType(), "NoiseEffect") == 0);
     REQUIRE(s.playlist->status() != nullptr);
-    REQUIRE(std::string(s.playlist->status()).find("did not apply") != std::string::npos);
+    CHECK(std::string(s.playlist->status()) == "missing is missing, skipped");
     s.advance(2000);
+    CHECK(std::strcmp(s.effectType(), "RainbowEffect") == 0);
     CHECK(s.playlist->status() == nullptr);
+}
+
+TEST_CASE("Playlist with no item that plays stops and says so") {
+    Show s;
+    s.load(R"([{"preset":"gone","duration":2},{"preset":"lost","duration":2}])", repeatMember(mm::PlaylistModule::kRepeatAll).c_str());
+    CHECK_FALSE(s.playing());
+    CHECK(s.playlist->playingItem() == -1);
+    REQUIRE(s.playlist->status() != nullptr);
+    CHECK(std::string(s.playlist->status()) == "no item of the playlist plays");
 }
 
 // The end of a pass stops the player at the frame boundary, unless a new playlist is loaded first: that one plays.
@@ -580,26 +621,209 @@ TEST_CASE("Playlist loaded after the last item ended but before the stop plays t
     CHECK(std::strcmp(s.effectType(), "NoiseEffect") == 0);
 }
 
-TEST_CASE("Playlist notes where it stands again when repeat changes, so a reboot resumes under it") {
+TEST_CASE("Playlist takes back its no-item-plays warning once a playlist that plays is loaded") {
     Show s;
-    s.load(kTwoLooks);
-    s.advance(2500);
-    REQUIRE(s.ownFile().find("\"startItem\":0") != std::string::npos);
-    REQUIRE(s.scheduler.setControl("Playlist", "repeat", repeatValue(mm::PlaylistModule::kRepeatOne).c_str()) == mm::Scheduler::SetControlResult::Ok);
-    CHECK(s.ownFile().find("\"startItem\":1") != std::string::npos);
+    s.load(R"([{"preset":"gone","duration":2}])");
+    REQUIRE(s.playlist->status() != nullptr);
+    s.load(R"([{"preset":"noise","duration":2}])");
+    CHECK(s.playing());
+    CHECK(s.playlist->status() == nullptr);
 }
 
-TEST_CASE("Playlist applies only an effects preset: an item naming a playlist preset or another file is refused, said so") {
+// Repeat one holds an item that played; an item skipped on the way there is passed, not repeated.
+TEST_CASE("Playlist with repeat one passes a skipped first item and holds the next one that plays") {
     Show s;
-    s.load(kTwoLooks);
-    s.save("evening", "Playlist");
-    for (const char* name : {"evening", "../ControlModule"}) {
-        const std::string items = std::string("[{\"preset\":\"") + name + "\",\"duration\":2}]";
+    s.load(R"([{"preset":"gone","duration":2},{"preset":"noise","duration":2}])", repeatMember(mm::PlaylistModule::kRepeatOne).c_str());
+    CHECK(s.playing());
+    CHECK(s.playlist->playingItem() == 1);
+    s.advance(2000);
+    CHECK(s.playing());
+    CHECK(s.playlist->playingItem() == 1);
+}
+
+// A disabled playlist gets no ticks, so on re-enable its step comes an hour late.
+TEST_CASE("Playlist step more than an item late moves on one item and plays it from its start") {
+    Show s;
+    s.load(kTwoLooks, repeatMember(mm::PlaylistModule::kRepeatAll).c_str());
+    s.advance(3600 * 1000);
+    CHECK(s.playlist->playingItem() == 1);
+    s.advance(2999);
+    CHECK(s.playlist->playingItem() == 1);   // rainbow's three seconds run from the late step
+    s.advance(1);
+    CHECK(s.playlist->playingItem() == 0);
+}
+
+// The step runs at a frame boundary, a little after the item's time is up: the next item keeps the schedule.
+TEST_CASE("Playlist step a little late starts the next item where the last one ended, so the times add up") {
+    Show s;
+    s.load(kTwoLooks, repeatMember(mm::PlaylistModule::kRepeatAll).c_str());
+    s.advance(2005);
+    REQUIRE(s.playlist->playingItem() == 1);
+    s.advance(2994);
+    CHECK(s.playlist->playingItem() == 1);
+    s.advance(1);
+    CHECK(s.playlist->playingItem() == 0);   // at 5 s, rainbow's three seconds counted from 2 s
+}
+
+TEST_CASE("Playlist skips an item naming a preset of another kind or a path outside the presets, said so") {
+    Show s;
+    s.save("wiring", "Drivers");
+    for (const char* name : {"wiring", "../ControlModule"}) {
+        const std::string items = std::string("[{\"preset\":\"") + name + "\",\"duration\":2},{\"preset\":\"rainbow\",\"duration\":2}]";
         s.load(items.c_str());
-        CHECK(std::strcmp(s.effectType(), "NoiseEffect") == 0);
+        CHECK(std::strcmp(s.effectType(), "RainbowEffect") == 0);
         REQUIRE(s.playlist->status() != nullptr);
-        CHECK(std::string(s.playlist->status()).find("did not apply") != std::string::npos);
+        CHECK(std::string(s.playlist->status()).find("skipped") != std::string::npos);
     }
+}
+
+// An item naming a playlist plays that playlist's whole pass, then the item after it: the presets in play order are noise, rainbow and noise from inner, then rainbow.
+TEST_CASE("Playlist plays an item naming a playlist whole, in that playlist's order, then goes on") {
+    Show s;
+    s.load(R"([{"preset":"rainbow","duration":1},{"preset":"noise","duration":1}])");
+    s.save("inner", "Playlist");
+    s.load(R"([{"preset":"noise","duration":2},{"preset":"inner","duration":99},{"preset":"rainbow","duration":3}])", repeatMember(mm::PlaylistModule::kRepeatAll).c_str());
+    CHECK(std::string(s.playlist->playingPreset()) == "noise");
+    s.advance(2000);
+    CHECK(s.playlist->playingItem() == 1);
+    CHECK(std::string(s.playlist->playingPreset()) == "rainbow");
+    CHECK(std::strcmp(s.effectType(), "RainbowEffect") == 0);
+    s.advance(1000);
+    CHECK(s.playlist->playingItem() == 1);
+    CHECK(std::string(s.playlist->playingPreset()) == "noise");
+    CHECK(std::strcmp(s.effectType(), "NoiseEffect") == 0);
+    s.advance(1000);   // the nested pass ends after its own items, not after the item's 99 s
+    CHECK(s.playlist->playingItem() == 2);
+    CHECK(std::strcmp(s.effectType(), "RainbowEffect") == 0);
+    CHECK(s.playlist->dynamicBytes() > 0);
+}
+
+TEST_CASE("Playlist steps by hand into and out of a nested playlist: previous enters it at its last item") {
+    Show s;
+    s.load(R"([{"preset":"rainbow","duration":5},{"preset":"noise","duration":5}])");
+    s.save("inner", "Playlist");
+    s.load(R"([{"preset":"inner","duration":1},{"preset":"rainbow","duration":5}])");
+    CHECK(std::string(s.playlist->playingPreset()) == "rainbow");
+    s.press("next");
+    s.frame();
+    CHECK(s.playlist->playingItem() == 0);
+    CHECK(std::string(s.playlist->playingPreset()) == "noise");
+    s.press("next");
+    s.frame();
+    CHECK(s.playlist->playingItem() == 1);
+    s.press("previous");
+    s.frame();
+    CHECK(s.playlist->playingItem() == 0);
+    CHECK(std::string(s.playlist->playingPreset()) == "noise");
+    CHECK(std::strcmp(s.effectType(), "NoiseEffect") == 0);
+}
+
+// The reference graph is checked when the playlist is saved: naming itself, or a playlist that names it, is a cycle a pass would never end.
+TEST_CASE("Playlist refuses to save as a preset it would play, directly or through a nested playlist") {
+    Show s;
+    s.load(R"([{"preset":"noise","duration":2}])");
+    s.save("inner", "Playlist");
+    s.load(R"([{"preset":"inner","duration":2}])");
+    s.save("outer", "Playlist");
+
+    s.load(R"([{"preset":"outer","duration":2}])");   // inner naming outer would close the loop outer, inner, outer
+    for (const char* name : {"outer", "inner"}) {
+        REQUIRE(s.scheduler.setControl("Control", "name", (std::string("{\"value\":\"") + name + "\"}").c_str()) == mm::Scheduler::SetControlResult::Ok);
+        s.control->onControlChanged("save");
+        REQUIRE(s.control->status() != nullptr);
+        CHECK(std::string(s.control->status()) == "the playlist would play itself");
+    }
+    char* inner = mm::ControlModule::readPreset("inner");
+    REQUIRE(inner != nullptr);
+    CHECK(std::string(inner).find("outer") == std::string::npos);   // the refused save left inner as it was
+    mm::platform::free(inner);
+}
+
+// Nesting stops three playlists below the loaded one, so a cycle written by hand into the files still ends: the fourth level is skipped.
+TEST_CASE("Playlist skips a playlist nested deeper than the bound and plays on") {
+    Show s;
+    s.load(R"([{"preset":"noise","duration":2}])");
+    s.save("p4", "Playlist");
+    s.load(R"([{"preset":"p4","duration":2},{"preset":"rainbow","duration":2}])");
+    s.save("p3", "Playlist");
+    s.load(R"([{"preset":"p3","duration":2}])");
+    s.save("p2", "Playlist");
+    s.load(R"([{"preset":"p2","duration":2}])");
+    s.save("p1", "Playlist");
+    s.swapEffect("NoiseEffect");
+    s.load(R"([{"preset":"p1","duration":2}])");
+    CHECK(std::string(s.playlist->playingPreset()) == "rainbow");
+    CHECK(std::strcmp(s.effectType(), "RainbowEffect") == 0);
+    REQUIRE(s.playlist->status() != nullptr);
+    CHECK(std::string(s.playlist->status()) == "p4 nests too deep, skipped");
+}
+
+// The light domain's crossfade sits behind two hooks; these record what a step asks of them.
+struct HoldRecorder {
+    static inline std::vector<uint32_t> held;
+    static inline int restored = 0;
+    HoldRecorder() {
+        held.clear();
+        restored = 0;
+        mm::MoonModule::setTransitionHooks([](uint32_t fadeMs) { held.push_back(fadeMs); return false; }, [] { restored++; });
+    }
+    ~HoldRecorder() { mm::MoonModule::setTransitionHooks(nullptr, nullptr); }
+};
+
+TEST_CASE("Playlist item comes in by its transition: a crossfade asks the light domain to fade over its seconds, a cut asks for no fade") {
+    Show s;
+    HoldRecorder rec;
+    s.load(R"([{"preset":"noise","duration":2,"transition":"cut"},{"preset":"rainbow","duration":2,"fade":3},{"preset":"noise","duration":2,"transition":"crossfade","fade":1}])");
+    CHECK(rec.held.empty());
+    s.advance(2000);   // rainbow: crossfade by default
+    REQUIRE(rec.held.size() == 1);
+    CHECK(rec.held[0] == 3000);
+    s.advance(2000);
+    REQUIRE(rec.held.size() == 2);
+    CHECK(rec.held[1] == 1000);
+    CHECK(std::strcmp(s.effectType(), "NoiseEffect") == 0);   // the hook declined, so a cut
+    const std::string file = s.ownFile();
+    CHECK(file.find(R"("transition":"cut","fade":2)") != std::string::npos);
+    CHECK(file.find(R"("transition":"crossfade","fade":3)") != std::string::npos);
+}
+
+/// Wait for Control's read ahead, as a loop that keeps rendering does; false when none arrives within two seconds.
+static bool readAhead(const Show& s) {
+    for (int i = 0; i < 200 && !s.control->readAheadState().ready(); i++) mm::platform::delayMs(10);
+    return s.control->readAheadState().ready();
+}
+
+TEST_CASE("Playlist reads the next look ahead while one plays, and the step applies it from memory") {
+    Show s;
+    s.load(kTwoLooks, repeatMember(mm::PlaylistModule::kRepeatAll).c_str());
+    REQUIRE(readAhead(s));
+    // The file changed behind Control's back, which only a test does: the step's look shows where it came from.
+    char* noise = mm::ControlModule::readPreset("noise");
+    REQUIRE(noise != nullptr);
+    REQUIRE(mm::platform::fsWriteAtomic("/.config/presets/rainbow.json", noise, std::strlen(noise)));
+    mm::platform::free(noise);
+    s.advance(2000);
+    CHECK(std::strcmp(s.effectType(), "RainbowEffect") == 0);
+}
+
+TEST_CASE("Playlist step reads its look from the file when the preset was saved again after it was read ahead") {
+    Show s;
+    s.load(kTwoLooks, repeatMember(mm::PlaylistModule::kRepeatAll).c_str());
+    REQUIRE(readAhead(s));
+    s.save("rainbow");   // Effects plays noise, so rainbow now holds noise
+    s.advance(2000);
+    CHECK(std::strcmp(s.effectType(), "NoiseEffect") == 0);
+}
+
+TEST_CASE("Control short of memory stops reading ahead at the frame boundary, and the step reads its look from the file") {
+    Show s;
+    s.load(kTwoLooks, repeatMember(mm::PlaylistModule::kRepeatAll).c_str());
+    REQUIRE(readAhead(s));
+    s.control->onLowMemory();
+    s.frame();
+    CHECK_FALSE(s.control->readAheadState().running());
+    s.advance(2000);
+    CHECK(std::strcmp(s.effectType(), "RainbowEffect") == 0);
 }
 
 TEST_CASE("Scheduler runs a call asked for at the frame boundary, and skips one whose module left the tree") {

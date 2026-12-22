@@ -81,8 +81,8 @@ public:
     /// Delete `path` and everything under it, `depth` bounding the walk.
     static bool removeTree(const char* path, uint8_t depth = 0);
 
-    /// A whole file in a heap buffer sized to it, null-terminated, which the caller frees; null when absent, empty or out of memory.
-    static char* readWholeFile(const char* path);
+    /// A whole file in a heap buffer sized to it, null-terminated, which the caller frees; null when absent, empty, over `maxBytes` or out of memory. One open: on LittleFS each lookup by path walks the folder, about 17 ms on an ESP32-S3.
+    static char* readWholeFile(const char* path, size_t maxBytes = SIZE_MAX);
 
     /// Build the config path for one top-level module.
     static bool pathFor(MoonModule* m, char* out, size_t n);
