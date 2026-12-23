@@ -81,7 +81,8 @@ struct Cube {
 
     /// Every face one color.
     bool solved() const {
-        for (uint16_t i = 0; i < 6 * n * n; i++)
+        const uint16_t cells = static_cast<uint16_t>(6 * n * n);
+        for (uint16_t i = 0; i < cells; i++)
             if (at(i) != sticker[i / (n * n)][0][0]) return false;
         return true;
     }
@@ -90,7 +91,8 @@ struct Cube {
     void turn(Turn t) {
         uint8_t was[6][kMaxOrder][kMaxOrder];
         std::memcpy(was, sticker, sizeof was);
-        for (uint16_t i = 0; i < 6 * n * n; i++) {
+        const uint16_t cells = static_cast<uint16_t>(6 * n * n);
+        for (uint16_t i = 0; i < cells; i++) {
             const uint8_t f = static_cast<uint8_t>(i / (n * n)), r = static_cast<uint8_t>(i / n % n), c = static_cast<uint8_t>(i % n);
             int8_t p[3];
             position(f, r, c, p);

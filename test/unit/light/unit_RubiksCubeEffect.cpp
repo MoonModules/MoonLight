@@ -163,8 +163,8 @@ bool fourTurnsReturn(uint8_t order) {
     mm::rubiks::Cube c = solvedCube(order);
     c.apply("R U F'");
     const mm::rubiks::Cube start = c;
-    for (uint8_t i = 0; i < 3 * order; i++) {
-        const uint8_t axis = i / order, layer = i % order;
+    for (int i = 0; i < 3 * order; i++) {
+        const auto axis = static_cast<uint8_t>(i / order), layer = static_cast<uint8_t>(i % order);
         for (int k = 0; k < 4; k++) c.turn({axis, layer, layer, 1});
         if (std::memcmp(c.sticker, start.sticker, sizeof c.sticker) != 0) return false;
     }

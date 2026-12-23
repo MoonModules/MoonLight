@@ -23,7 +23,7 @@ TEST_CASE("Playlist item whose look only starts with replace in its $patch comes
     const std::string path = std::string(mm::ControlModule::kPresetDir) + "/rainbow.json";
     REQUIRE(mm::platform::fsWriteAtomic(path.c_str(), text.data(), text.size()));
     s.control->onFileChanged(path.c_str());
-    s.load(R"([{"preset":"noise","duration":2,"transition":"cut"},{"preset":"rainbow","duration":2}])");
+    s.load(R"([{"preset":"noise","duration":2,"transition":"cut"},{"preset":"rainbow","duration":2,"transition":"crossfade"}])");
     REQUIRE(rec.asked.empty());
     s.advance(2000);
     CHECK(std::strcmp(s.effectType(), "RainbowEffect") == 0);

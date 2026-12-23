@@ -567,6 +567,28 @@ TEST_CASE("a file scan cut short by memory stays stale, and the next scan fills 
     list.release(selected);
 }
 
+// A pick kept across a release survives a scan memory cut short, so the retry returns to it rather than to the file at the held index.
+TEST_CASE("a file scan cut short by memory keeps the pick for the next scan") {
+    TempFs fs;
+    fs.writeBytes("/gifs/a.gif", {'G'});
+    fs.writeBytes("/gifs/b.gif", {'G'});
+
+    ListOwner owner;
+    mm::MediaFileList list(owner);
+    uint8_t selected = 0;
+    std::strcpy(list.keptPath(), "/gifs/b.gif");   // as a boot load sets it, before the first scan
+    mm::platform::setTestAllocRefusedFrom(1);
+    list.rescan(&isGifName, selected);
+    mm::platform::setTestAllocRefusedFrom(0);
+    REQUIRE(list.needsScan());
+    CHECK(std::strcmp(list.keptPath(), "/gifs/b.gif") == 0);
+
+    list.rescan(&isGifName, selected);
+    REQUIRE(list.count() == 2);
+    CHECK(std::strcmp(list.path(selected), "/gifs/b.gif") == 0);
+    list.release(selected);
+}
+
 // Bench (2026-12-22): a scan took 8.3 KB per folder level while it ran, whatever the folders held, which a classic ESP32 short of memory could not spare. It takes what the paths it finds take.
 TEST_CASE("a file scan of nested folders needs no block larger than the paths it finds") {
     TempFs fs;

@@ -248,7 +248,7 @@ private:
     }
 
     rubiks::Cube cube_;                     ///< 385 bytes of stickers, small enough to keep inline
-    rubiks::Solver solver_;                 ///< the beginner's method, one piece a plan
+    rubiks::Solver solver_;                 ///< the beginner's method, one piece a plan; 1.3 KB inline, since the effect plans whenever it runs order 3
     uint8_t  prevFace_ = 0;                 ///< so a random turn never turns the axis of the one before
     uint32_t step_ = 0;                     ///< when the next turn is due
     bool     doInit_ = true;                ///< request a fresh scramble

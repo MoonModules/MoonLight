@@ -154,6 +154,7 @@ uint32_t ControlList::computeSignature() const {
         mix(static_cast<uint32_t>(c.min));
         mix(static_cast<uint32_t>(c.max));
         mix((c.hidden ? 1u : 0u) | (c.readonly ? 2u : 0u) | (static_cast<unsigned>(c.minMode) << 2));
+        mixStr(c.surfaceTarget);   // a surface control's target reaches other clients only in the full state
         if (c.type == ControlType::Select && c.aux) {
             const char* const* opts = reinterpret_cast<const char* const*>(c.aux);
             for (int32_t o = 0; o < c.max; o++) mixStr(opts[o]);

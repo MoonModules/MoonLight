@@ -113,16 +113,25 @@ void MediaFileList::restoreSelection(const char* previous, uint8_t& selectedInde
     if (fileCount_ > 0 && selectedIndex >= fileCount_) selectedIndex = 0;
 }
 
+void MediaFileList::keepAway(const char* previous) {
+    if (!previous[0]) return;
+    for (uint8_t i = 0; i < fileCount_; i++)
+        if (std::strcmp(path(i), previous) == 0) return;
+    if (fileCount_ >= kMaxFiles) { fileCount_--; scanSkipped_ = true; }   // a full list gives its last place to the pick, and says a file is left out
+    addFile(previous);
+}
+
 void MediaFileList::rescan(MatchFn match, uint8_t& selectedIndex) {
     char previous[kPathCap] = {};
     const char* cur = path(selectedIndex);
-    copyBounded(previous, sizeof(previous), cur ? cur : kept_);
+    copyBounded(previous, sizeof(previous), kept_[0] ? kept_ : cur ? cur : "");
     fileCount_ = 0;
     scanSkipped_ = false;
     scanned_ = true;
     fileNames_.resize(0);
     fileOpts_.resize(0);
     scanDir("/", 0, match);
+    keepAway(previous);
     if (fileCount_ > 0 && !fileOpts_.resize(fileCount_)) {   // one label per file found
         fileNames_.resize(0);
         fileCount_ = 0;
@@ -137,6 +146,7 @@ void MediaFileList::rescan(MatchFn match, uint8_t& selectedIndex) {
     }
     for (uint8_t i = 0; i < fileCount_; i++) fileOpts_[i] = path(i);
     restoreSelection(previous, selectedIndex);
+    if (scanned_) kept_[0] = '\0';   // the list holds the pick now; a scan memory cut short keeps it for the retry
 }
 
 void MediaFileList::release(uint8_t selectedIndex) {

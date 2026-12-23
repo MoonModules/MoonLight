@@ -16,6 +16,12 @@ Live slots are not saved, so after a boot only a target or a writer gives them a
 The followers then keep what they last had, and a refresh repairs them once the leader's target is back.
 Pinned by a test: a disabled target's slot produces no feedback datagram.
 
+### The preset read-ahead stops without waiting for a read in flight (2026-12-23)
+
+Kind: Restructure · [Card](https://github.com/users/MoonModules/projects/5?pane=issue&itemId=354184896)
+
+Stopping the preset read-ahead (`PresetPrefetch::stop`, src/core/system/PresetPrefetch.cpp) on a low-memory signal or a Control disable waits for a read already in flight, so one frame can stall for the rest of one preset read (at most 32 KB). Make the frame-boundary stop two-phase: `stopSoon()` clears running_ and returns false until the worker exits, and `stopReadAhead` asks again at the next frame boundary; `release` and the destructor keep the blocking stop. About 12 lines in PresetPrefetch.h/.cpp and ControlModule.h. Test in unit_PresetPrefetch.cpp: a stop asked for while it reads returns at once and completes after the read. From the CodeRabbit review of PR #301 (2026-12-23).
+
 ## Drivers
 
 ### The encode worker is parked before a control change or a prepare reallocates a driver's buffers (2026-11-05)

@@ -32,7 +32,7 @@ public:
     /// Construct an empty file list bound to `owner`.
     explicit MediaFileList(MoonModule& owner);
 
-    /// Rescan `/` for files matching `match`, sort alphabetically, and keep `selectedIndex` on its file, the one held, or the one kept at the release, when it still exists.
+    /// Rescan `/` for files matching `match`, sort alphabetically, and keep `selectedIndex` on its file: the one kept, else the one held. A pick the scan misses stays listed.
     void rescan(MatchFn match, uint8_t& selectedIndex);
 
     /// Free all dynamic buffers and reset scan state, keeping the path at `selectedIndex` as the selection a disabled service shows, saves and returns to.
@@ -51,7 +51,7 @@ public:
     const char* path(uint8_t index) const MM_NONBLOCKING;
     /// Return the array of display option labels matching `count()`.
     const char* const* options() const { return fileOpts_.data(); }
-    /// The path a released list keeps, which the `file` control holds while the list is gone: kept at the release or loaded from the saved state, and the selection the next scan returns to.
+    /// The path the next scan selects: kept at the release, loaded from the saved state while the list is gone, or a label no option names; the `file` control holds it while the list is gone.
     char* keptPath() { return kept_; }
 
     /// Return the filename component after the last '/'.
@@ -71,6 +71,8 @@ private:
     bool addFile(const char* path);
     void scanDir(const char* dir, uint8_t depth, MatchFn match);
     void restoreSelection(const char* previous, uint8_t& selectedIndex) const;
+    /// List the pick the scan missed, so a pick that is away stays the selection and fails to open rather than another file playing in its place.
+    void keepAway(const char* previous);
 
     MoonModule& owner_;   ///< what the scan's folder lists are accounted to
     ScratchBuffer<char> fileNames_;
@@ -130,7 +132,7 @@ struct PlaybackKnobs {
     enum State : uint8_t { kPlaying, kPaused, kStill, kFinished, kError };
 
     /// The media file to play, from the filesystem.
-    /// @guide The list holds the matching files under the filesystem root, sorted by name: up to 64 files, in folders up to six deep, each path under 128 characters. A file added or removed shows on the next rescan, and the selection follows its file. A disabled service lists the picked file alone and plays it again once enabled.
+    /// @guide The list holds the matching files under the filesystem root, sorted by name: up to 64 files, in folders up to six deep, each path under 128 characters. A file added or removed shows on the next rescan, and the selection follows its file; a picked file that is gone stays listed, so its open fails rather than another file playing. A disabled service lists the picked file alone and plays it again once enabled.
     uint8_t fileIndex = 0;
     /// Playback speed in percent of the file's own.
     uint16_t speed = 100;

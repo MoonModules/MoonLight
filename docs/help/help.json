@@ -1803,7 +1803,7 @@
    "guide": [
     {
      "title": "A show of several files is a playlist",
-     "text": "The player plays one file. For several in a row, save a look per file and put them in a playlist with a duration of 0: each item plays until its file ends, then the playlist moves on, with its own order, shuffle and transitions. With `loop` off the file stops dark at its end."
+     "text": "The player plays one file. For several in a row, save a look per file and put them in a playlist with a duration of 0: each item plays until its file ends or fails to read, then the playlist moves on, with its own order, shuffle and transitions. With `loop` off the file stops dark at its end."
     },
     {
      "title": "Compressed files need ESP32",
@@ -5248,7 +5248,7 @@
     },
     {
      "title": "Until the look ends",
-     "text": "An item of 0 seconds plays until its look reaches its own end, such as an FSEQ show its last frame: how. A look that runs forever holds the item until `next`."
+     "text": "An item of 0 seconds plays until its look reaches its own end, such as an FSEQ show its last frame or a read failure: how. A look that runs forever holds the item until `next`."
     },
     {
      "title": "Shuffle and repeat",

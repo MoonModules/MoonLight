@@ -25,7 +25,7 @@ namespace mm {
 ///
 /// ## A show of several files is a playlist
 ///
-/// The player plays one file. For several in a row, save a look per file and put them in a playlist with a duration of 0: each item plays until its file ends, then the playlist moves on, with its own order, shuffle and transitions. With `loop` off the file stops dark at its end.
+/// The player plays one file. For several in a row, save a look per file and put them in a playlist with a duration of 0: each item plays until its file ends or fails to read, then the playlist moves on, with its own order, shuffle and transitions. With `loop` off the file stops dark at its end.
 ///
 /// ## Compressed files need ESP32
 ///
@@ -57,7 +57,7 @@ public:
         /// Stops playback, resets the position and blanks the lights.
         controls_.addButton("stop");
         /// The .fseq file to play, from those under the filesystem root.
-        /// @guide The list holds the .fseq files under the filesystem root, sorted by name: up to 64 files, in folders up to six deep, each path under 128 characters. An upload or a delete shows at once, and the selection follows its file.
+        /// @guide The list holds the .fseq files under the filesystem root, sorted by name: up to 64 files, in folders up to six deep, each path under 128 characters. An upload or a delete shows at once, and the selection follows its file; a picked file that is gone stays listed and fails to read.
         if (files_.count() > 0 && files_.options()) {
             controls_.addSelect("file", fileIndex_, files_.options(), files_.count());
             controls_.setPersistLabel(static_cast<uint8_t>(controls_.count() - 1));
@@ -140,6 +140,13 @@ public:
 
     /// How many times the file reached its last frame, looped or not: a playlist item of duration 0 moves on at the next one.
     uint32_t ends() const MM_NONBLOCKING override { return ends_.load(std::memory_order_relaxed); }
+
+    /// A saved file no option names stays the pick: the next scan lists it, so its open fails visibly rather than another show playing in its place.
+    void onUnlistedLabel(const char* controlName, const char* label) override {
+        if (std::strcmp(controlName, "file") != 0) return;
+        std::snprintf(files_.keptPath(), MediaFileList::kPathCap, "%s", label);
+        rescanFiles();   // the loader sees the pick move and plays it, as it plays any changed file
+    }
 
     /// Dispatch a transport button through a name-to-handler table, a Command row per button rather than a branch; a changed rate source rebuilds the controls so `fps` shows or hides, and a picked file plays at once unless stopped.
     void onControlChanged(const char* controlName) override {

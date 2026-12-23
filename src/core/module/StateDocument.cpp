@@ -98,8 +98,11 @@ bool storeLoaded(MoonModule& m, const ControlDescriptor& c, const char* valueJso
 bool storeClamped(MoonModule& m, const ControlDescriptor& c, const char* valueJson, bool& changed) {
     JsonSink before, after;
     writeControlValue(before, c, /*saving=*/true);
+    const char* name = c.name;   // the module may rebuild its controls on an unlisted label, so `c` is found again after
     if (!storeLoaded(m, c, valueJson)) return false;
-    writeControlValue(after, c, /*saving=*/true);
+    const ControlDescriptor* now = controlNamed(m, name);
+    if (!now) return false;
+    writeControlValue(after, *now, /*saving=*/true);
     changed = std::strcmp(before.data(), after.data()) != 0;
     return true;
 }

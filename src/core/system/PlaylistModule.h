@@ -33,7 +33,7 @@ namespace mm {
 ///
 /// ## Until the look ends
 ///
-/// An item of 0 seconds plays until its look reaches its own end, such as an FSEQ show its last frame: @xref{an-item-that-plays-until-its-look-ends|how}. A look that runs forever holds the item until `next`.
+/// An item of 0 seconds plays until its look reaches its own end, such as an FSEQ show its last frame or a read failure: @xref{an-item-that-plays-until-its-look-ends|how}. A look that runs forever holds the item until `next`.
 ///
 /// ## Shuffle and repeat
 ///

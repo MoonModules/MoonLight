@@ -160,6 +160,26 @@ TEST_CASE("schemaSignature: a rebuild after the option strings were freed reads 
     CHECK(m.schemaSignature() == base);              // read from the cache, not the strings
 }
 
+namespace {
+struct FaderModule : mm::MoonModule {
+    uint8_t level = 0;
+    char target[24] = "Layer.brightness";
+    void defineControls() override {
+        controls_.addControl("fader1", level, 0, 255);
+        controls_.setFader(controls_.count() - 1, true, target);
+    }
+};
+}  // namespace
+
+// A surface control's target reaches other clients only in the full state, so a reassignment moves the signature and the schema hook resends it.
+TEST_CASE("schemaSignature: a fader driving another control moves the signature") {
+    FaderModule m; m.rebuildControls();
+    const uint32_t base = m.schemaSignature();
+    std::strcpy(m.target, "Layer.speed");
+    m.rebuildControls();
+    CHECK(m.schemaSignature() != base);
+}
+
 TEST_CASE("schemaSignature: recurses into children (a child schema change is caught)") {
     auto* parent = new mm::MoonModule();
     auto* child = new SelectModule();

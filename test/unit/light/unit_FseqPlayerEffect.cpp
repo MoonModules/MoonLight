@@ -706,7 +706,8 @@ TEST_CASE("a channelDataOffset past the buffered header region is skipped, landi
     for (size_t i = 0; i < bytes; i++) CHECK(buf[i] == 1);
 }
 
-TEST_CASE("the picked file stays picked when another file leaves the disk") {
+// A show cue names its file: the pick follows it through a rescan, and when that file is away the cue fails visibly rather than another show playing in its place.
+TEST_CASE("the picked file stays the pick as files leave the disk") {
     SdFixture sd;
     sd.writeFseq("/sd/a.fseq", makeFseqV1Bytes(10, 2));
     sd.writeFseq("/sd/b.fseq", makeFseqV1Bytes(10, 2));
@@ -715,10 +716,32 @@ TEST_CASE("the picked file stays picked when another file leaves the disk") {
     e.setup();
     e.setFileIndexForTest(1);   // b.fseq
 
-    std::filesystem::remove(std::string(sd.root) + "/sd/a.fseq");
-    e.onFileChanged("/sd/a.fseq");
-    REQUIRE(e.fileCountForTest() == 1);
-    CHECK(e.fileIndexForTest() == 0);   // b moved up a place, and the pick moved with it
+    SUBCASE("another file leaves: the pick moves up a place with its file") {
+        std::filesystem::remove(std::string(sd.root) + "/sd/a.fseq");
+        e.onFileChanged("/sd/a.fseq");
+        REQUIRE(e.fileCountForTest() == 1);
+        CHECK(e.fileIndexForTest() == 0);
+    }
+    SUBCASE("the picked file leaves: it stays listed and fails to read, rather than another file playing") {
+        std::filesystem::remove(std::string(sd.root) + "/sd/b.fseq");
+        e.onFileChanged("/sd/b.fseq");
+        REQUIRE(e.fileCountForTest() == 2);
+        CHECK(std::strcmp(e.filePathForTest(e.fileIndexForTest()), "/sd/b.fseq") == 0);
+        e.onControlChanged("play");
+        CHECK(e.stateForTest() == FseqPlayerEffect::PlayState::Stopped);
+        CHECK(e.severity() == MoonModule::Severity::Error);
+    }
+}
+
+TEST_CASE("a saved file no option names becomes the listed pick, rather than another file") {
+    SdFixture sd;
+    sd.writeFseq("/sd/a.fseq", makeFseqV1Bytes(10, 2));
+    Scene s;
+    auto& e = s.effect;
+    e.setup();
+    e.onUnlistedLabel("file", "/sd/gone.fseq");
+    REQUIRE(e.fileCountForTest() == 2);
+    CHECK(std::strcmp(e.filePathForTest(e.fileIndexForTest()), "/sd/gone.fseq") == 0);
 }
 
 TEST_CASE("a released player holds no buffers, keeps its picked file, and scans again when enabled") {

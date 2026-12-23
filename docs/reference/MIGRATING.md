@@ -66,7 +66,7 @@ A new playlist plays its items in a fresh order each pass, and a new item comes 
 
 ### The FSEQ Player plays one file
 
-**Action: *re-set a control*: pick the file in the FSEQ Player's `file` control. A show of several files becomes a playlist: save a look per file and give each item a duration of 0, which plays it until its file ends.**
+**Action: *re-set a control*: pick the file in the FSEQ Player's `file` control. A show of several files becomes a playlist: save a look per file and give each item a duration of 0, which plays it until its file ends or fails to read, so a broken file is skipped.**
 
 The FSEQ Player's own playlist, `shuffle`, `loopMode`, `crossfade` and the previous and next buttons are gone; the Playlist module sequences looks, FSEQ shows among them, with its own order, shuffle, repeat and transitions. The player keeps `file`, saved as its path, and `loop`, on by default; off, the file stops dark at its end. A saved player plays the first file by name until one is picked.
 
