@@ -58,6 +58,7 @@ constexpr size_t kStreamMaxEvents = kCaptureMaxBytes / sizeof(GpioDumpEvent);
 uint64_t submitted_ = 0;
 std::string setupLog_;
 std::atomic<uint32_t> failingWaits_{0};   // the OE pulse waits the timeout hook still fails
+std::atomic<uint32_t> failingReconfigures_{0};   // the retimes the failure hook still refuses
 
 /// The dump loop's recording sink: every write and pulser step lands in the stream, in order, up to the cap; the LEV reads are the slowdown delays, timing rather than signal, so the sink skips them.
 struct RecordSink {
@@ -100,11 +101,26 @@ class StubBackend : public GpioBackend {
         logStep("pwm-config");
         logStep("oe-mux");
         config_ = config;
+        pending_ = -1;
         slowdown_ = hub75GpioResolveSlowdown(config.slowdown, PiSoc::Other);   // the stub has no model: auto is 1
         // Wire time per frame, the model the engine's predicted refresh uses (@xref{wire-time|Wire time}).
-        frameNs_ = hub75GpioPredictedFrameNs(config.scanRows, static_cast<uint32_t>(config.laneWidth) * config.pairs,
-                                             config.bitDepth, config.lsbNs, hub75GpioColumnTimeNs(slowdown_));
+        frameNs_ = config.frameNs(plldHz(), hub75GpioColumnTimeNs(slowdown_));
         started_ = true;
+        return true;
+    }
+
+    bool reconfigure(const GpioSubmitConfig& config, std::string& error) override {
+        if (!hub75GpioCheckStart(started_, config, error)) return false;
+        if (failingReconfigures_.load() != 0) {   // a test hook: a PWM that would not restart
+            failingReconfigures_--;
+            error = "the PWM clock did not restart";
+            return false;
+        }
+        // The hardware backend's order between two frames: the last pulse done, the PWM restarted with OE held dark, the new timing in force.
+        logStep("pwm-reconfigure");
+        config_ = config;
+        pending_ = -1;
+        frameNs_ = config.frameNs(plldHz(), hub75GpioColumnTimeNs(slowdown_));
         return true;
     }
 
@@ -114,7 +130,7 @@ class StubBackend : public GpioBackend {
         std::vector<GpioDumpEvent> stream;
         if (words != nullptr) {
             RecordSink sink{&stream};
-            (void)hub75GpioDumpFrame(sink, config_, words, wordCount, slowdown_, pulseTimeouts_);
+            if (hub75GpioDumpFrame(sink, config_, words, wordCount, slowdown_, pulseTimeouts_, pending_) != 0) return -1;
         }
         {
             std::lock_guard<std::mutex> lock(captureMu_);
@@ -132,6 +148,7 @@ class StubBackend : public GpioBackend {
 
     bool blankAndStop(const uint32_t* blankWords, size_t blankWordCount,
                       std::string& error) override {
+        pending_ = -1;
         // Simulate the blank frame's wire time, then stop.
         const bool dumped = !started_ || submitFrame(blankWords, blankWordCount) == 0;
         if (!dumped) error = "the blank frame did not dump";
@@ -155,6 +172,7 @@ class StubBackend : public GpioBackend {
     bool opened_ = false;
     bool started_ = false;
     GpioSubmitConfig config_{};
+    int pending_ = -1;   // no latched plane at startup
     int slowdown_ = 1;
     uint64_t frameNs_ = 0;   // the frame's wire time
 };
@@ -193,8 +211,11 @@ void gpioStubResetCapture() {
     submitted_ = 0;
     setupLog_.clear();
     failingWaits_.store(0);
+    failingReconfigures_.store(0);
 }
 
 void gpioStubTimeOutPulseWaits(uint32_t n) { failingWaits_.store(n); }
+
+void gpioStubFailReconfigures(uint32_t n) { failingReconfigures_.store(n); }
 
 }  // namespace mm::platform

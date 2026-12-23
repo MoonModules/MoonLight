@@ -19,7 +19,6 @@
 ///      (lanes stack vertically, so each strip is one contiguous run; NO gamma, MoonLight's correction already applied it)
 ///   -> MoonLight hub75Encode() into 16-bit slot words (bitplanes, with address / latch / OE baked in, one word per pixel clock)
 ///   -> repack: three lanes' slot words -> one 32-bit wide word each
-///   -> optional latch blanking (ESP32-style)
 ///   -> triple-buffered encoded frame (lock-free publish, newest wins)
 ///   -> refresh thread: PIO backend, DMA transfers into the SM's TX FIFO; the SM shifts it out at the pixel clock
 /// ```
@@ -129,14 +128,13 @@ class Hub75PioEngine final : public Hub75EngineBase<Hub75PioOptions> {
     uint64_t bufferBytes() const override;
     void allocate() override;
     bool startBackend(bool useStubBackend, std::string& error) override;
-    bool encodeLane(const uint8_t* rgb, int lane, uint16_t* slotWords, uint8_t brightness) override;
+    bool encodeLane(const uint8_t* rgb, int lane, uint16_t* slotWords, const Hub75Live& live) override;
     void repack(uint32_t* out) override;
     void refreshLoop() override;
     void resetExtras() override { blankSent_.store(false); }
     /// Sets the shutdown report from this stop's result: the wedge's reason when `joined` is false, then what the stop did to the panel (dark, or failed), with `said`, the backend's note or failure; a clean shutdown reports a failed stop or a note only.
     void reportStop(bool joined, bool stopped, const std::string& said);
 
-    size_t rowWords_ = 0;        // slots per (plane, row) group: the pass, hold words included
     uint32_t pixelClockActualHz_ = 0;
     uint16_t clkdivInt_ = 1;
     uint8_t clkdivFrac_ = 0;

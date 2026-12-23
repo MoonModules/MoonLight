@@ -71,6 +71,7 @@ bool realtimeFailed() { return engine_.realtimeFailed(); }
 struct NoEngine : Hub75NoEngine<Hub75GpioOptions> {
     NoEngine() : Hub75NoEngine("this build has no GPIO engine") {}
     void setCorrection(uint8_t, uint8_t) {}
+    void setBlanking(uint8_t, uint8_t) {}
 };
 NoEngine& engine_ = *new NoEngine;
 bool realtimeFailed() { return false; }
@@ -160,6 +161,15 @@ bool hub75GpioOpen(const Hub75GpioOptions& o) {
     return true;
 }
 
+bool hub75GpioBlankingFits(const Hub75GpioOptions& o) { return hub75GpioSubmitConfig(o).blankingFits(); }
+
+Hub75GpioDuty hub75GpioDuty(const Hub75GpioOptions& o) {
+    const auto config = hub75GpioSubmitConfig(o);
+    const auto soc = mode_ == Hub75GpioMode::Stub ? PiSoc::Other : piSoc();
+    const auto column = hub75GpioColumnTimeNs(hub75GpioResolveSlowdown(config.slowdown, soc));
+    return config.duty(hub75GpioPlldHz(soc), column);
+}
+
 const char* hub75GpioLastError() { return lastError_.empty() ? nullptr : lastError_.c_str(); }
 
 const char* hub75GpioWarning() {
@@ -183,9 +193,11 @@ void hub75GpioPush(const uint8_t* rgb) MM_NONBLOCKING {
     rec_.push(rgb);
 }
 
-void hub75GpioCorrection(uint8_t brightness, uint8_t carryBits) MM_NONBLOCKING {
+void hub75GpioCorrection(uint8_t brightness, uint8_t carryBits, uint8_t blankBefore, uint8_t blankAfter) MM_NONBLOCKING {
     rec_.setBrightness(brightness);
+    rec_.setBlanking(blankBefore, blankAfter);
     carryBits_.store(carryBits, std::memory_order_relaxed);
+    engine_.setBlanking(blankBefore, blankAfter);   // the refresh thread reconfigures the pulser between two frames
     engine_.setCorrection(brightness, carryBits);   // atomic stores the engine keeps across opens, so a value set before the open lights the first frame
 }
 
@@ -220,6 +232,7 @@ void setTestHub75Gpio(Hub75GpioMode mode) {
     mode_ = mode;
     rec_.recording = mode == Hub75GpioMode::Record;
     rec_.setBrightness(255);
+    rec_.setBlanking(0, 0);
     engine_.setCorrection(255, kHub75GpioCarryBitsDefault);
     carryBits_.store(kHub75GpioCarryBitsDefault);
     opens_ = 0;
@@ -257,13 +270,8 @@ void setTestHub75GpioAvailable(int available) { testAvailable_ = available < 0 ?
 
 const Hub75GpioTestPort& hub75GpioTestPort() {
     const bool engine = realOpen_.load(std::memory_order_acquire);
-    testPort_.options = testOptions_;
-    testPort_.opens = opens_;
-    testPort_.closes = closes_;
-    testPort_.brightness = rec_.brightness();
+    hub75FillTestPort(testPort_, testOptions_, opens_, closes_, rec_, engine, engine_);
     testPort_.carryBits = carryBits_.load();
-    testPort_.frames = engine ? static_cast<size_t>(engine_.framesPublished()) : rec_.frames();
-    testPort_.engineHoldsPanels = engine;
     return testPort_;
 }
 

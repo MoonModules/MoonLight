@@ -107,7 +107,15 @@ struct GpioPwmTiming {
 };
 
 /// The clocking for `lsbNs` with PLLD at `plldHz` (divider = lsbNs x PLLD / 2e9, truncated, clamped to the 12-bit field), a pure function the unit test pins at 50, 130 and 3000 ns on both PLLD rates.
-GpioPwmTiming hub75GpioPwmTiming(uint16_t lsbNs, uint32_t plldHz);
+inline GpioPwmTiming hub75GpioPwmTiming(uint16_t lsbNs, uint32_t plldHz, uint32_t columns = 0, uint32_t blank = 0) {
+    constexpr uint64_t kTwoTicks = 2'000'000'000;
+    uint64_t divider = static_cast<uint64_t>(lsbNs) * plldHz / kTwoTicks;
+    if (divider > 4095) divider = 4095;
+    // Scale the clock once. Rounding each plane's FIFO length separately can invert adjacent gray levels.
+    if (blank && columns > blank + 1) divider = divider * (columns - 1 - blank) / (columns - 1);
+    if (divider < 1) divider = 1;
+    return {static_cast<uint16_t>(divider), static_cast<uint16_t>((kTwoTicks * divider + plldHz / 2) / plldHz)};
+}
 
 /// PWM ticks in bitplane `plane`'s pulse: the LSB pulse is 2 ticks, doubling per plane, for planes 0..10 (the encoder's depth caps at 8, so plane <= 7 in practice).
 inline uint16_t hub75GpioPulseTicks(uint8_t plane) {
@@ -136,8 +144,8 @@ class GpioPwmPulser {
     /// Copy assignment is deleted for the same reason.
     GpioPwmPulser& operator=(const GpioPwmPulser&) = delete;
 
-    /// Programs the PWM clock for `lsbNs` with PLLD at `plldHz` and sets channel 1 up (FIFO mode, inverted, idle dark); `pwm` and `clk` stay mapped until stop(); false with `error` filled when a pointer is null or the clock does not stop or start in time.
-    bool configure(volatile uint32_t* pwm, volatile uint32_t* clk, uint16_t lsbNs, uint32_t plldHz,
+    /// Programs the resolved PWM clock with PLLD at `plldHz` and sets channel 1 up (FIFO mode, inverted, idle dark); `pwm` and `clk` stay mapped until stop(); false with `error` filled when a pointer is null or the clock does not stop or start in time.
+    bool configure(volatile uint32_t* pwm, volatile uint32_t* clk, GpioPwmTiming timing, uint32_t plldHz,
                    std::string& error);
 
     /// Fires the OE pulse for bitplane `plane` and returns while it runs; call it once the previous pulse has finished (waitPulseFinished()), or the words queue behind the live pulse (@xref{pulse-lifecycle|Pulse lifecycle}).

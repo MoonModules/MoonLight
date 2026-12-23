@@ -59,6 +59,16 @@ public:
     /// The brightness the output last handed over.
     uint8_t brightness() const { return brightness_.load(); }
 
+    /// Keep the blanking pair the output last handed over.
+    void setBlanking(uint8_t before, uint8_t after) MM_NONBLOCKING {
+        blankBefore_.store(before, std::memory_order_relaxed);
+        blankAfter_.store(after, std::memory_order_relaxed);
+    }
+    /// The dark clocks before the latch the output last handed over.
+    uint8_t blankBefore() const { return blankBefore_.load(); }
+    /// The dark clocks after the latch the output last handed over.
+    uint8_t blankAfter() const { return blankAfter_.load(); }
+
     /// The frames pushed since the last open.
     size_t frames() const { return frames_.load(std::memory_order_relaxed); }
 
@@ -91,6 +101,8 @@ private:
     std::atomic<uint16_t> width_{0};
     std::atomic<uint16_t> height_{0};
     std::atomic<uint8_t> brightness_{255};
+    std::atomic<uint8_t> blankBefore_{0};
+    std::atomic<uint8_t> blankAfter_{0};
     std::atomic<uint8_t> ready_{0};
     uint8_t writeSlot_ = 1;
     uint8_t readSlot_ = 2;
@@ -107,6 +119,19 @@ uint32_t hub75SeamSubmitErrors(bool engineHolds, const Engine& engine, const Hub
 
 /// Whether a seam holds panels, the engine or the recorder: the state whose close counts.
 inline bool hub75SeamHoldsPanels(bool engineHolds, const Hub75Recorder& rec) { return engineHolds || rec.width() != 0; }
+
+/// Fill the fields both seams' test ports share: the options of the last open, the counts, what the output handed over and the frames, the engine's published count while it holds the panels, else the recorder's.
+template <class Port, class Options, class Engine>
+void hub75FillTestPort(Port& port, const Options& options, uint32_t opens, uint32_t closes, const Hub75Recorder& rec, bool engineHolds, const Engine& engine) {
+    port.options = options;
+    port.opens = opens;
+    port.closes = closes;
+    port.brightness = rec.brightness();
+    port.blankBefore = rec.blankBefore();
+    port.blankAfter = rec.blankAfter();
+    port.frames = engineHolds ? static_cast<size_t>(engine.framesPublished()) : rec.frames();
+    port.engineHoldsPanels = engineHolds;
+}
 
 /// The engine of a build that omits it (Windows): every open refuses with `why`, every count is 0 and every call lands harmlessly, so a seam keeps one code path. A seam derives its own to take the calls only it makes.
 template <class Options>

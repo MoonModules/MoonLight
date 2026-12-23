@@ -85,9 +85,7 @@
 ; MoonLight encoder emits it: STB is high for exactly one pixel clock
 ; (100 ns at 10 MHz), in the dark (the latch word carries OE clear).
 ; Whether that width meets a given driver chip is in its datasheet; this
-; program does not check it. If a panel ghosts, the host can blank extra
-; words before each latch (see hub75_pio_repack.h, latchBlankWords); the
-; program itself needs no change.
+; program does not check it. The encoder blanks OE around each latch.
 ;
 ; Clock phase: panels clock data on the rising edge by default
 ; (hub75_wide). A few panels latch on the falling edge; hub75_wide_falling

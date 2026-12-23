@@ -70,6 +70,14 @@ A new playlist plays its items in a fresh order each pass, and a new item comes 
 
 The FSEQ Player's own playlist, `shuffle`, `loopMode`, `crossfade` and the previous and next buttons are gone; the Playlist module sequences looks, FSEQ shows among them, with its own order, shuffle, repeat and transitions. The player keeps `file`, saved as its path, and `loop`, on by default; off, the file stops dark at its end. A saved player plays the first file by name until one is picked.
 
+### HUB75 uses the same blanking controls on every output
+
+**Action: *re-set a control*.**
+
+Pi 5 PIO drops `latchBlank`. The driver ignores the old key. If you used it, start with that many clocks in `blankBefore` and 0 in `blankAfter`. Retune on the panel because the encoder now scales every bit plane. Both controls default to 0 and accept 0–16, and a change applies on the next frame.
+
+Check `maxWhite` after upgrading. The current budget now counts [blanked duty](hardware/hub75-panels.md#power), including the Pi outputs' lit time even at 0/0. A current-limited panel may run brighter.
+
 ### A preset's pad lives in the Control module's file
 
 **Action: *none*.**

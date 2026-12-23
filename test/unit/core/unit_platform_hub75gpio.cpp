@@ -76,10 +76,10 @@ TEST_CASE("Hub75Gpio: a pushed frame arrives byte for byte") {
 TEST_CASE("Hub75Gpio: the brightness and the carry bits are handed over as given, brightness 0 and bits 0 included") {
     mm::GpioPortGuard guard;
     REQUIRE(mm::platform::hub75GpioOpen(benchWall()));
-    mm::platform::hub75GpioCorrection(0, 3);
+    mm::platform::hub75GpioCorrection(0, 3, 0, 0);
     CHECK(mm::platform::hub75GpioTestPort().brightness == 0);
     CHECK(mm::platform::hub75GpioTestPort().carryBits == 3);
-    mm::platform::hub75GpioCorrection(200, 0);
+    mm::platform::hub75GpioCorrection(200, 0, 0, 0);
     CHECK(mm::platform::hub75GpioTestPort().brightness == 200);
     CHECK(mm::platform::hub75GpioTestPort().carryBits == 0);
 }
@@ -427,7 +427,7 @@ TEST_CASE("Hub75GpioStub: the engine's rate, stall and failed dumps answer throu
 
 TEST_CASE("Hub75GpioStub: the correction set before the open lights the first frame, and a later one lights the next") {
     mm::GpioPortGuard guard(Hub75GpioMode::Stub);
-    mm::platform::hub75GpioCorrection(128, 0);   // half brightness, no carry: 200 x 128 / 255 is 1.57 levels of 64, shown as 1
+    mm::platform::hub75GpioCorrection(128, 0, 0, 0);   // half brightness, no carry: 200 x 128 / 255 is 1.57 levels of 64, shown as 1
     REQUIRE(mm::platform::hub75GpioOpen(mm::test::gpioSmall()));
     std::vector<uint8_t> frame(64 * 32 * 3, 0);
     frame[0] = 200;   // pixel (0,0), red
@@ -436,7 +436,7 @@ TEST_CASE("Hub75GpioStub: the correction set before the open lights the first fr
     std::vector<uint32_t> last(2048);
     REQUIRE(mm::test::waitUntil([&] { return mm::platform::gpioStubCopyLastFrame(last.data(), last.size()) == 2048 && last[0] == 0x800u; }));
     CHECK(last[1024] == 0u);
-    mm::platform::hub75GpioCorrection(255, 0);   // full brightness: 200 / 64 is 3.1, shown as 3, both planes lit
+    mm::platform::hub75GpioCorrection(255, 0, 0, 0);   // full brightness: 200 / 64 is 3.1, shown as 3, both planes lit
     REQUIRE(mm::test::waitUntil([&] { return mm::platform::gpioStubCopyLastFrame(last.data(), last.size()) == 2048 && last[1024] == 0x800u; }));
     CHECK(last[0] == 0x800u);
 }

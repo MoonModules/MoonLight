@@ -16,6 +16,7 @@
 
 #pragma once
 
+#include "platform/rpi/hub75_gpio_backend.h"
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -41,5 +42,23 @@ uint64_t hub75GpioBufferBytes(const Hub75GpioOptions& o);
 
 /// Whether `o` is a wall the engine can drive (panel counts, scan rate, depth, LSB time, slowdown, per-lane geometry, memory), else false with the reason in `error`; open() and the test recorder both refuse on it.
 bool hub75GpioCheckOptions(const Hub75GpioOptions& o, std::string& error);
+
+/// Timing and physical shift counts shared by the engine and the current budget after validation.
+inline GpioSubmitConfig hub75GpioSubmitConfig(const Hub75GpioOptions& o) {
+    const int width = static_cast<int>(hub75GpioDrivenWidth(o));
+    const Hub75Geometry geo = hub75LaneGeometry(o, width, hub75GpioDrivenHeight(o), 255);
+    GpioSubmitConfig config;
+    config.laneWidth = static_cast<uint16_t>(width);
+    config.scanRows = o.scanRate;   // the driven scan: rows/4 under Stripe
+    config.pairs = geo.rowsPerScan() / 2;
+    config.holdWords = static_cast<uint16_t>(geo.holdWords());   // the dump skips them: no color, and the pulser sets the lit time
+    config.bitDepth = o.bitDepth;
+    config.lsbNs = o.pwmLsbNs;
+    config.slowdown = o.slowdown;
+    config.clockFallingEdge = o.clockFallingEdge;
+    config.blankBefore = o.blankBefore;
+    config.blankAfter = o.blankAfter;
+    return config;
+}
 
 }  // namespace mm::platform

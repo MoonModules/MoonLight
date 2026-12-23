@@ -24,6 +24,8 @@
 #include "platform/rpi/hub75_gpio_backend.h"
 #include "platform/rpi/hub75_gpio_backend_stub.h"
 #include "platform/rpi/hub75_gpio_engine.h"
+#include "platform/rpi/hub75_gpio_dump.h"
+#include "platform/rpi/hub75_gpio_options.h"
 #include "platform/rpi/hub75_gpio_multiplex.h"
 #include "platform/rpi/hub75_gpio_pins.h"
 #include "platform/rpi/hub75_gpio_pwm.h"
@@ -651,4 +653,122 @@ TEST_CASE("Hub75GpioEngine: a second open is refused, and shutdown is idempotent
     CHECK(mm::platform::gpioStubSetupLog() ==
           "dark-values,directions,pwm-config,oe-mux,dark-values,directions,pwm-config,oe-mux");
     engine.shutdown();
+}
+
+TEST_CASE("HUB75 GPIO scales one divider across planes and charges dark clocks outside the PWM overlap") {
+    using namespace mm::platform;
+    auto o = gpioSmall();
+    o.cols = 16;
+    o.rows = 32;
+    o.scanRate = 8;
+    o.multiplexing = kHub75MultiplexStripe;
+    o.blankBefore = 8;
+    o.blankAfter = 2;
+    o.pwmLsbNs = 3000;
+    const auto c = hub75GpioSubmitConfig(o);
+    REQUIRE(c.columns() == 32);
+    for (uint32_t hz : {500000000u, 750000000u}) {
+        const auto t = c.timing(hz);
+        CHECK(t.divider == hub75GpioPwmTiming(3000, hz).divider * 21 / 31);
+        CHECK(c.frameNs(hz, 235) >= (10 * 235 + kHub75GpioDarkIntervalNs) * c.bitDepth * c.scanRows +
+              2.0e9 * t.divider * ((1u << c.bitDepth) - 1) * c.scanRows / hz);
+        CHECK(hub75GpioPwmTiming(50, hz, 32, 30).divider == 1);
+    }
+    o.blankBefore = 16;
+    o.blankAfter = 15;
+    std::string error;
+    CHECK_FALSE(hub75GpioCheckOptions(o, error));
+    o.blankAfter = 14;
+    CHECK(hub75GpioCheckOptions(o, error));
+}
+
+TEST_CASE("HUB75 GPIO retimes the pulser between two frames when blanking changes, keeps the pair that fits, and holds its one start") {
+    using namespace mm::platform;
+    gpioStubResetCapture();
+    Hub75GpioEngine engine;
+    std::string error;
+    auto o = gpioSmall();
+    o.cols = 16;   // one 16-column pass: 8 + 2 dark and the latch's two fit, 13 + 2 do not
+    o.pwmLsbNs = 3000;   // pulse-bound planes, whose time the blanked divider shortens
+    REQUIRE(engine.open(o, error, true));
+    REQUIRE(mm::test::waitFirstSubmit(engine));
+    const float plain = engine.refreshHz();
+
+    engine.setBlanking(8, 2);
+    CHECK(mm::test::waitUntil([&] { return gpioStubSetupLog().find("pwm-reconfigure") != std::string::npos; }));
+    CHECK(mm::test::waitUntil([&] { return engine.refreshHz() != plain; }));   // the predicted frame follows the pair
+    const uint64_t frames = engine.framesSubmitted();
+    CHECK(mm::test::waitUntil([&] { return engine.framesSubmitted() > frames + 1; }));   // frames go on after the retime
+    CHECK(gpioStubSetupLog() == "dark-values,directions,pwm-config,oe-mux,pwm-reconfigure");
+    CHECK(engine.submitErrors() == 0);
+
+    const float blanked = engine.refreshHz();
+    engine.setBlanking(13, 2);   // no lit column: the running pair stays
+    const uint64_t later = engine.framesSubmitted();
+    CHECK(mm::test::waitUntil([&] { return engine.framesSubmitted() > later + 2; }));
+    CHECK(gpioStubSetupLog() == "dark-values,directions,pwm-config,oe-mux,pwm-reconfigure");
+    CHECK(engine.refreshHz() == blanked);
+    CHECK(engine.submitErrors() == 0);
+    engine.shutdown();
+}
+
+TEST_CASE("HUB75 GPIO retries a retime the PWM refused on the next frame, also after the pair is set back to the running one") {
+    using namespace mm::platform;
+    gpioStubResetCapture();
+    Hub75GpioEngine engine;
+    std::string error;
+    auto o = gpioSmall();
+    o.cols = 16;
+    REQUIRE(engine.open(o, error, true));
+    REQUIRE(mm::test::waitFirstSubmit(engine));
+    const std::string opened = gpioStubSetupLog();
+
+    gpioStubFailReconfigures(1);
+    engine.setBlanking(8, 2);
+    CHECK(mm::test::waitUntil([&] { return engine.submitErrors() == 1; }));   // the refused retime counts as a failed submit
+    engine.setBlanking(0, 0);   // back to the pair the engine still holds: the retry must run all the same
+    CHECK(mm::test::waitUntil([&] { return gpioStubSetupLog() == opened + ",pwm-reconfigure"; }));
+    const uint64_t frames = engine.framesSubmitted();
+    CHECK(mm::test::waitUntil([&] { return engine.framesSubmitted() > frames + 1; }));
+    CHECK(engine.submitErrors() == 1);   // one failure, then the retime lands and frames go on
+    engine.shutdown();
+}
+
+TEST_CASE("HUB75 GPIO keeps the dark prefix and suffix across frames on both edges") {
+    using namespace mm::platform;
+    struct Trace {
+        bool falling;
+        int clocks = 0;
+        int strobes = 0;
+        std::vector<int> fires, waits, planes;
+        void writeSet(uint32_t mask) {
+            if (!falling && mask == kGpioClkBit) clocks++;
+            if (mask == kGpioStbBit) strobes++;
+        }
+        void writeClr(uint32_t mask) { if (falling && mask == kGpioClkBit) clocks++; }
+        int readLev() { return 0; }
+        void sendPulse(uint8_t p) { fires.push_back(clocks); planes.push_back(p); }
+        bool waitPulseFinished() { waits.push_back(clocks); return waits.size() != 1; }
+    };
+    for (bool falling : {false, true}) {
+        GpioSubmitConfig c;
+        c.laneWidth = 16; c.scanRows = 1; c.pairs = 1; c.bitDepth = 2; c.holdWords = 3;
+        c.blankBefore = 8; c.blankAfter = 2; c.clockFallingEdge = falling;
+        Trace trace{};
+        trace.falling = falling;
+        uint32_t words[38]{};
+        int pending = -1;
+        uint64_t timeouts = 0;
+        for (int i = 0; i < 2; i++)
+            CHECK(hub75GpioDumpFrame(trace, c, words, 38, 0, timeouts, pending) == 0);
+        CHECK(trace.clocks == 64);
+        CHECK(trace.strobes == 4);
+        CHECK(trace.fires == std::vector<int>{18, 34, 50});
+        CHECK(trace.waits == std::vector<int>{24, 40, 56});
+        CHECK(trace.planes == std::vector<int>{0, 1, 0});
+        CHECK(timeouts == 1);
+        CHECK(hub75GpioDumpFrame(trace, c, words, 37, 0, timeouts, pending) == -1);
+        CHECK(pending == -1);
+        CHECK(trace.clocks == 64);
+    }
 }

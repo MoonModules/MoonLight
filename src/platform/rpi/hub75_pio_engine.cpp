@@ -45,10 +45,8 @@ void Hub75PioEngine::sizeTheWall() {
     virtWidth_ = laneWidth_;
     virtHeight_ = laneHeight_ * lanes_;
 
-    const Hub75Geometry geo = hub75LaneGeometry(options_, laneWidth_, laneHeight_, 255);
+    const Hub75Geometry geo = options_.geometry(255);
     frameSlots_ = geo.frameSlots();
-    // The latch blanking walks the frame a row group at a time, and the group is the pass (shift words plus the hold words a narrow row leads with), so a stretched frame blanks the words before its own latch, not the next group's.
-    rowWords_ = geo.passWords();
 
     const PioClockDivider divider = pioClockDivider(options_.pixelClockHz);
     clkdivInt_ = divider.intPart;
@@ -56,7 +54,7 @@ void Hub75PioEngine::sizeTheWall() {
     pixelClockActualHz_ = divider.actualHz;
 
     // The DMA ring the backend sets up: at most 4 bounce buffers, each at most 64 KiB and no bigger than a frame (@xref{bounce-buffers|Technical → Bounce buffers}).
-    xferBufSize_ = std::min(kPioXferBufSize, static_cast<uint32_t>(frameSlots_ * kBytesPerPixelClock));
+    xferBufSize_ = hub75PioChunkBytes(geo);
     xferBufCount_ = kPioXferBufCount;
 
     // A submit that takes longer than a few frames' wire time is a stall; the floor is two rate windows, for a frame too short to matter.
@@ -175,14 +173,14 @@ void Hub75PioEngine::refreshLoop() {
 
 void Hub75PioEngine::repack(uint32_t* out) {
     repackSlots(hub75LaneSlots(slots_, lanes_).data(), lanes_, frameSlots_, tables_, out);
-    if (options_.latchBlankWords > 0)
-        applyLatchBlanking(out, frameSlots_, rowWords_, options_.latchBlankWords);
 }
 
-bool Hub75PioEngine::encodeLane(const uint8_t* rgb, int lane, uint16_t* slotWords, uint8_t brightness) {
+bool Hub75PioEngine::encodeLane(const uint8_t* rgb, int lane, uint16_t* slotWords, const Hub75Live& live) {
     // Lanes stack vertically and span the full canvas width, so a lane's strip is one contiguous run of the virtual frame, encoded in place, and takes no gamma: MoonLight's correction applies the curve before the frame reaches the seam.
     const size_t stripBytes = static_cast<size_t>(laneWidth_) * laneHeight_ * 3;
-    const Hub75Geometry geo = hub75LaneGeometry(options_, laneWidth_, laneHeight_, brightness);
+    Hub75Geometry geo = options_.geometry(live.brightness);
+    geo.blankBefore = live.blankBefore;   // the pair applies live: no reopen, no change to the frame's size
+    geo.blankAfter = live.blankAfter;
     // Default layout (the repack assumes it; see hub75_pio_repack.h).
     const size_t bytes = hub75Encode(
         rgb + static_cast<size_t>(lane) * stripBytes, reinterpret_cast<uint8_t*>(slotWords), geo);

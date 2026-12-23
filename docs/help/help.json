@@ -4736,9 +4736,6 @@
     "pixelClock": {
      "line": "The Pi's pixel clock in kHz; 10,000 is 10 MHz."
     },
-    "latchBlank": {
-     "line": "Blank words the Pi's latch holds, 0 for none."
-    },
     "board": {
      "line": "The board's wiring: picking one fills the fourteen pins, Custom keeps yours.",
      "more": "A published map hides the pin rows, which stay bound. A pin on flash or PSRAM is refused. Boards and the R1/G1/B1 naming trap: [HUB75 panels](https://moonmodules.org/MoonLight/reference/hardware/hub75-panels.html#which-board)."
@@ -4753,7 +4750,7 @@
     },
     "bitDepth": {
      "line": "Bit planes per frame: color levels against refresh and memory.",
-     "more": "Depth costs refresh and memory per plane; the status line shows the duty."
+     "more": "Each plane costs refresh and memory. LCD_CAM and Parlio show duty in the status line. Pi 5 PIO shows it beside `shown`."
     },
     "minRefresh": {
      "line": "The lowest refresh the panel may drop to, in Hz.",
@@ -4761,6 +4758,13 @@
     },
     "clockEdge": {
      "line": "The edge the chips sample on; every pixel one column over means the other."
+    },
+    "blankBefore": {
+     "line": "Dark clocks before the latch. Raise for ghosts below bright rows.",
+     "more": "Applies live on every output. Leave two clocks free for the latch and light: a shorter window lowers peak brightness and can merge adjacent gray levels."
+    },
+    "blankAfter": {
+     "line": "Dark clocks after the latch. Try 2 for shifted rows or ghosts above."
     },
     "refresh": {
      "line": "The measured refresh rate: the number to report when a panel flickers."
@@ -4782,6 +4786,9 @@
     },
     "shown": {
      "line": "The frames the panels showed in the last second."
+    },
+    "duty": {
+     "line": "The share of row time lit at full brightness, as encoded before any DMA stalls."
     }
    },
    "role": "driver",

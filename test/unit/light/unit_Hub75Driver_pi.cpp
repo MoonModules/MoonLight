@@ -52,7 +52,7 @@ struct Booted {
 
 // The PIO card as a user saved it: 2 lanes at 20 MHz with two blank words at 8 bits.
 const char* const kSavedPioCard =
-    "{\"Hub75Driver\":{\"peripheral\":0,\"lanes\":2,\"scan\":0,\"pixelClock\":20000,\"latchBlank\":2,\"bitDepth\":8}}";
+    "{\"Hub75Driver\":{\"peripheral\":0,\"lanes\":2,\"scan\":0,\"pixelClock\":20000,\"blankBefore\":2,\"bitDepth\":8}}";
 
 bool has(const std::string& doc, const char* text) { return doc.find(text) != std::string::npos; }
 
@@ -125,12 +125,12 @@ TEST_CASE("Hub75Driver reloads a saved Pi PIO card unchanged") {
     CHECK(first->driver->lanes == 2);
     CHECK(first->driver->scanSel == 0);
     CHECK(first->driver->pixelClockKhz == 20000);
-    CHECK(first->driver->latchBlankWords == 2);
+    CHECK(first->driver->blankBefore == 2);
     CHECK(first->driver->bitDepth == 8);
     CHECK(first->driver->selectedBackend() == mm::platform::Hub75Backend::Pio);
 
     const std::string doc = first->saved();
-    for (const char* kept : {"\"lanes\":2", "\"scan\":\"auto\"", "\"pixelClock\":20000", "\"latchBlank\":2", "\"bitDepth\":8"}) {
+    for (const char* kept : {"\"lanes\":2", "\"scan\":\"auto\"", "\"pixelClock\":20000", "\"blankBefore\":2", "\"bitDepth\":8"}) {
         CAPTURE(kept);
         CHECK(has(doc, kept));
     }
@@ -159,7 +159,7 @@ TEST_CASE("Hub75Driver on a Pi 5 keeps the PIO output when the PIO refuses, show
         const std::string saved = refused->saved();
         CHECK(saved == doc);   // every setting survives untouched
         CHECK(has(saved, "\"bitDepth\":8"));
-        for (const char* name : {"lanes", "scan", "pixelClock", "latchBlank", "bitDepth"}) {
+        for (const char* name : {"lanes", "scan", "pixelClock", "blankBefore", "bitDepth"}) {
             CAPTURE(name);
             CHECK(mm::isVisible(*refused->driver, name));   // the Pi card, not the bus's
         }
@@ -192,11 +192,11 @@ TEST_CASE("Hub75Driver on an earlier Pi keeps the GPIO output when the engine re
     CHECK(textOfSelect(*booted->driver, "peripheral") == "Pi GPIO");
     CHECK(mm::isVisible(*booted->driver, "lanes"));
     CHECK(mm::isVisible(*booted->driver, "scan"));
-    CHECK(mm::isHidden(*booted->driver, "pixelClock"));   // the PIO's clock and blanking, which the GPIO output ignores, so its card hides them
-    CHECK(mm::isHidden(*booted->driver, "latchBlank"));
+    CHECK(mm::isHidden(*booted->driver, "pixelClock"));   // the clock belongs to PIO
+    CHECK(mm::isVisible(*booted->driver, "blankBefore"));
     CHECK(booted->driver->bitDepth == 8);
     const std::string saved = booted->saved();
-    for (const char* kept : {"\"lanes\":2", "\"scan\":\"auto\"", "\"pixelClock\":20000", "\"latchBlank\":2", "\"bitDepth\":8"}) {
+    for (const char* kept : {"\"lanes\":2", "\"scan\":\"auto\"", "\"pixelClock\":20000", "\"blankBefore\":2", "\"bitDepth\":8"}) {
         CAPTURE(kept);
         CHECK(has(saved, kept));
     }
@@ -220,7 +220,7 @@ TEST_CASE("Hub75Driver on another host takes the bus output and its own refusal,
     auto booted = std::make_unique<Booted>();
     CHECK(booted->driver->outputForTest()->hwBlock() != mm::LedHwBlock::PiHeader);
     REQUIRE(booted->apply(kSavedPioCard));
-    for (const char* name : {"lanes", "pixelClock", "latchBlank"}) {
+    for (const char* name : {"lanes", "pixelClock"}) {
         CAPTURE(name);
         CHECK(mm::isHidden(*booted->driver, name));
     }
@@ -463,4 +463,17 @@ TEST_CASE("Hub75Driver keeps its status readable across a change of machine that
     mm::PioPortGuard recorder;   // the host turns out to be a Pi 5
     becomeMachine(s->first, mm::platform::Machine::Pi5);
     CHECK(std::string(s->first.status()) == shown);   // the last prepare's status, until the next prepare says otherwise
+}
+
+TEST_CASE("Hub75Driver ignores the retired Pi key and persists both shared intervals") {
+    mm::PioPortGuard guard;
+    auto board = std::make_unique<Booted>();
+    REQUIRE(board->apply(R"({"Hub75Driver":{"latchBlank":4}})"));
+    CHECK(board->driver->blankBefore == 0);
+    CHECK(board->driver->blankAfter == 0);
+    CHECK_FALSE(has(board->saved(), "latchBlank"));
+    REQUIRE(board->apply(R"({"Hub75Driver":{"blankAfter":2,"blankBefore":8}})"));
+    const auto saved = board->saved();
+    CHECK(has(saved, "\"blankBefore\":8"));
+    CHECK(has(saved, "\"blankAfter\":2"));
 }

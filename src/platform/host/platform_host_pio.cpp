@@ -77,6 +77,7 @@ uint32_t realOpensNow() { return pioBackendRealOpens(); }
 struct NoEngine : Hub75NoEngine<Hub75PioOptions> {
     NoEngine() : Hub75NoEngine("this build has no PIO engine") {}
     void setBrightness(uint8_t) {}
+    void setBlanking(uint8_t, uint8_t) {}
     void delayEncodes(uint32_t) {}
     void pauseEncodes(bool) {}
 };
@@ -248,9 +249,11 @@ void hub75PioPush(const uint8_t* rgb) MM_NONBLOCKING {
     rec_.push(rgb);
 }
 
-void hub75PioCorrection(uint8_t brightness) MM_NONBLOCKING {
+void hub75PioCorrection(uint8_t brightness, uint8_t blankBefore, uint8_t blankAfter) MM_NONBLOCKING {
     rec_.setBrightness(brightness);
+    rec_.setBlanking(blankBefore, blankAfter);
     engine_.setBrightness(brightness);   // an atomic store the engine keeps across opens, so a value set before the open lights the first frame
+    engine_.setBlanking(blankBefore, blankAfter);   // read once a frame by the encoder, so the pair lights the next frame with no reopen
 }
 
 uint16_t hub75PioFps() MM_NONBLOCKING {
@@ -284,6 +287,7 @@ void setTestHub75Pio(Hub75PioMode mode) {
     mode_ = mode;
     rec_.recording = mode == Hub75PioMode::Record;
     rec_.setBrightness(255);
+    rec_.setBlanking(0, 0);
     engine_.setBrightness(255);
     opens_ = 0;
     closes_ = 0;
@@ -324,12 +328,7 @@ void setTestHub75PioAvailable(int available) { testAvailable_ = available < 0 ? 
 
 const Hub75PioTestPort& hub75PioTestPort() {
     const bool engine = realOpen_.load(std::memory_order_acquire);
-    testPort_.options = testOptions_;
-    testPort_.opens = opens_;
-    testPort_.closes = closes_;
-    testPort_.brightness = rec_.brightness();
-    testPort_.frames = engine ? static_cast<size_t>(engine_.framesPublished()) : rec_.frames();
-    testPort_.engineHoldsPanels = engine;
+    hub75FillTestPort(testPort_, testOptions_, opens_, closes_, rec_, engine, engine_);
     return testPort_;
 }
 

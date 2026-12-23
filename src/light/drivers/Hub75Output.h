@@ -16,7 +16,7 @@
 #include "light/layouts/Layouts.h"        // Layouts: recorded per-panel geometry from prepare()
 #include "platform/nonblocking.h"         // MM_NONBLOCKING
 #include "platform/Hub75Bus.h"            // kHub75MinRefreshMax: the minRefresh default
-#include "platform/Hub75Pio.h"            // Hub75PioOptions: Pi clock/blanking defaults and kHub75Lanes
+#include "platform/Hub75Pio.h"            // Hub75PioOptions: Pi clock defaults and kHub75Lanes
 #include "platform/platform_leds.h"       // Hub75Backend
 
 namespace mm {
@@ -85,6 +85,17 @@ public:
     /// The edge the chips sample on; every pixel one column over means the other.
     uint8_t clockEdgeSel = kEdgeRising;
 
+    /// Dark clocks before the latch. Raise for ghosts below bright rows.
+    /// @guide Applies live on every output. Leave two clocks free for the latch and light: a shorter window lowers peak brightness and can merge adjacent gray levels.
+    uint8_t blankBefore = 0;
+    /// Dark clocks after the latch. Try 2 for shifted rows or ghosts above.
+    uint8_t blankAfter = 0;
+
+    /// Whether `name` is one of the two blanking controls, which apply live.
+    static bool isBlankingControl(const char* name) {
+        return std::strcmp(name, "blankBefore") == 0 || std::strcmp(name, "blankAfter") == 0;
+    }
+
     /// The scan options `scanSel` picks from: `auto` is half the panel's rows, with explicit overrides for folded-scan panels.
     enum : uint8_t { kScanAuto = 0, kScan4, kScan8, kScan16, kScan32, kScanCount };
     /// The labels `scanSel` indexes.
@@ -96,7 +107,7 @@ public:
     uint8_t scanSel = kScanAuto;
 
     /// Bit planes per frame: color levels against refresh and memory.
-    /// @guide Depth costs refresh and memory per plane; the status line shows the duty.
+    /// @guide Each plane costs refresh and memory. LCD_CAM and Parlio show duty in the status line. Pi 5 PIO shows it beside `shown`.
     uint8_t bitDepth = 6;
 
     /// The lowest refresh the panel may drop to, in Hz.
@@ -110,8 +121,6 @@ public:
     static constexpr platform::Hub75PioOptions kPiDefaults{};
     /// The Pi's pixel clock in kHz; 10,000 is 10 MHz.
     uint16_t pixelClockKhz = static_cast<uint16_t>(kPiDefaults.pixelClockHz / 1000);
-    /// Blank words the Pi's latch holds, 0 for none.
-    uint8_t latchBlankWords = kPiDefaults.latchBlankWords;
 
     /// Effective scan rate for a panel of `rows`: explicit override when chosen, else `autoOverride` when non-zero, else `rows / 2`.
     uint8_t resolvedScan(uint16_t rows, uint8_t autoOverride = 0) const {
@@ -165,8 +174,29 @@ public:
     virtual size_t lights() const MM_NONBLOCKING = 0;
     /// The scan rate of the drive it opened: one row in this many lit at a time, 1 where the output does not say, as if every row were lit.
     virtual uint8_t scan() const { return 1; }
-    /// The share of the time a lit row's LEDs are on at full brightness, in percent: 100 where the output does not say, as if always on.
-    virtual uint8_t dutyPercent() const { return 100; }
+
+    /// Units per address period. GPIO uses the reduced PWM timing ratio. The other outputs count whole clocks.
+    virtual uint64_t budgetPeriod() const { return 255; }
+    /// White pulse length in the same units as budgetPeriod().
+    virtual uint64_t budgetPulse(uint8_t level) const { return level; }
+
+    /// Last affordable level, or the top of the first lit plateau when even one step costs too much.
+    uint8_t timeCeiling(uint64_t affordable) const {
+        const uint8_t level = lastLevelAt(affordable);
+        if (level == 255 || budgetPulse(level) > 0) return level;
+        return lastLevelAt(budgetPulse(static_cast<uint8_t>(level + 1)));
+    }
+
+    /// The end of a plateau keeps GPIO visible when the user disables temporal dithering.
+    uint8_t lastLevelAt(uint64_t affordable) const {
+        int low = 0, high = 255;
+        while (low < high) {
+            const int mid = (low + high + 1) / 2;
+            if (budgetPulse(static_cast<uint8_t>(mid)) <= affordable) low = mid;
+            else high = mid - 1;
+        }
+        return static_cast<uint8_t>(low);
+    }
     /// Put one corrected three-channel frame of lights() lights on the panel, in the profile's order, lit at `brightness`.
     virtual void show(const uint8_t* rgb, uint8_t brightness) MM_NONBLOCKING = 0;
     /// Refresh the output's measured readouts, once a second while it runs.
@@ -312,6 +342,22 @@ protected:
         out.panels = static_cast<uint32_t>(n);
         out.hasMarkers = layouts->hasPanelMarkers();
         return true;
+    }
+
+    /// Each interval has a fixed range. Only the prepared layout determines whether the pair fits.
+    void addBlankingControls(ControlList& controls) {
+        controls.addControl("blankBefore", owner_->blankBefore, 0, kHub75BlankMax);
+        controls.addControl("blankAfter", owner_->blankAfter, 0, kHub75BlankMax);
+    }
+
+    /// Warn when blanking leaves no lit clock in a pass, which encodes dark, or too few for every gray level.
+    static void appendGrayWarning(detail::Text& t, Hub75Geometry g) {
+        g.brightness = 255;
+        if (!g.blankBefore && !g.blankAfter) return;
+        if (g.maxLitWords() == 0)
+            t.add("%sNo lit clocks left in a %u-clock row. Reduce blanking.", t.n ? "; " : "", static_cast<unsigned>(g.passWords()));
+        else if (g.windowWords(0) == 0)
+            t.add("%sblanking merges gray levels at full brightness. Reduce blanking or bit depth.", t.n ? "; " : "");
     }
 
     /// Append a plain-rows warning onto `t` when `wall.offPanel` is set, hinting `nextPanel()` when unmarked.
