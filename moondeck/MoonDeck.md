@@ -18,7 +18,7 @@ Below: the UI behaviors common to every card, described once, then one section p
 - **Group headers** in the sidebar (setup, build, flash, run, test, check, scenario).
 - **Destructive-action confirm**: scripts flagged `destructive: true` (e.g. Erase Flash) pop a native confirm dialog before running.
 - **Tab persistence**: the selected tab survives page refresh.
-- **Process detection**: on page load, MoonDeck checks whether MoonLight or idf.py is running and shows Stop.
+- **Process detection**: on page load, MoonDeck checks whether MoonLight or idf.py is running and shows Stop. It finds a card's server by the program the process runs, its executable or the script an interpreter runs, so Stop leaves a shell or a build alone that only mentions the name in a path.
 - **Network bar** (top of the ESP32 tab): switches between known networks. Each network holds its last-used serial port and its WiFi credentials (consumed by Improv). On startup MoonDeck selects the network whose subnet matches the host's LAN. The dropdown pins a selection until the pinned subnet stops matching. Add / Rename buttons manage the catalog, a network added taking the subnet this computer is on. State lives in `moondeck/moondeck.json` under `networks` + `active_network`.
 
 ## Host Tab

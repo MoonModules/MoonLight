@@ -524,13 +524,34 @@ _lock = threading.Lock()
 _IS_WIN = sys.platform == "win32"
 
 
+def runs_program(args: str, name: str) -> bool:
+    """Whether a command line runs program `name`: its executable, or the script an interpreter runs (the first argument that is no
+    flag), by base name. A command line that only mentions the name, such as a shell working in the MoonLight checkout, runs another."""
+    words = args.split()
+    script = next((w for w in words[1:] if not w.startswith("-")), "")
+    return any(os.path.basename(w) == name for w in (words[:1] + [script]) if w)
+
+
+def _pids_running(name: str) -> list[int]:
+    """The processes other than this one that run program `name` (runs_program), from `ps`."""
+    r = subprocess.run(["ps", "-Ao", "pid=,args="], capture_output=True, text=True)
+    pids = []
+    for line in r.stdout.splitlines():
+        pid, _, args = line.strip().partition(" ")
+        if pid.isdigit() and int(pid) != os.getpid() and runs_program(args, name):
+            pids.append(int(pid))
+    return pids
+
+
 def _kill_process_by_name(name: str):
-    """Kill processes matching name. Cross-platform."""
+    """Stop every process that runs program `name`. Cross-platform."""
     if _IS_WIN:
         subprocess.run(["taskkill", "/F", "/IM", name + ".exe"],
                        capture_output=True)
-    else:
-        subprocess.run(["pkill", "-f", name], capture_output=True)
+        return
+    for pid in _pids_running(name):
+        with suppress(OSError):
+            os.kill(pid, signal.SIGTERM)
 
 
 def _free_port(port: int):
@@ -614,14 +635,12 @@ def kill_script(script_id: str, orphans: bool = True):
 
 
 def is_process_running(name: str) -> bool:
-    """Check if a process matching name is running. Cross-platform."""
+    """Whether a process runs program `name`. Cross-platform."""
     if _IS_WIN:
         r = subprocess.run(["tasklist", "/FI", f"IMAGENAME eq {name}.exe"],
                            capture_output=True, text=True)
         return name in r.stdout
-    else:
-        r = subprocess.run(["pgrep", "-f", name], capture_output=True)
-        return r.returncode == 0
+    return bool(_pids_running(name))
 
 
 # ---------------------------------------------------------------------------

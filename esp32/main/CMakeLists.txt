@@ -60,6 +60,12 @@ target_compile_options(${COMPONENT_LIB} PRIVATE -Wall -Wextra -Werror)
 # The script compiler runs once per script load, never per frame, so it is built for size: the code it emits is the same either way.
 set_source_files_properties("../../src/core/moonlive/MoonLiveCompiler.cpp" PROPERTIES COMPILE_OPTIONS "-Os")
 
+# The C3's one 2496 KB app slot: there the domain-neutral core, off the render path, builds for size, and the light domain, the
+# module registry and the platform layer, where the frame runs, stay at -O2. All -O2 outgrows the slot; all -Os slows the frame.
+if(CONFIG_IDF_TARGET_ESP32C3)
+    set_source_files_properties(${MM_CORE_SOURCES} PROPERTIES COMPILE_OPTIONS "-Os")
+endif()
+
 # module_types.cpp holds every module's code and sits at GCC's inline-unit-growth cap (40%). At 30, the value read on a board, the inliner stops sooner, leaving the calls that pay least for their size: about 1.5% off the image.
 set_source_files_properties("../../src/module_types.cpp" PROPERTIES COMPILE_OPTIONS "--param=inline-unit-growth=30")
 

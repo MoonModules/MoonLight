@@ -16,7 +16,7 @@ Selected by `build_esp32.py --firmware <key>`, reported by `SystemModule.firmwar
 | `esp32s3-qspi-lite` | S3 with quad PSRAM or none, 4 MB flash | The 4 MB tier, WiFi |
 | `esp32s3-opi` | S3 with octal PSRAM, 8 MB flash and up | Every feature, WiFi and W5500 SPI Ethernet |
 | `esp32s3-opi-oflash` | S3 with octal PSRAM and octal flash (WROOM-2 N32R16V) | As `esp32s3-opi`; GPIO 35 to 37 belong to the octal flash and PSRAM. A firmware of its own since DTR, the octal flash's fastest read, is a compile-time setting: an `esp32s3-opi` build boots on it at STR, half the bandwidth, and ran a 64x64 panel at 118 to 125 fps against 126 to 129 |
-| `esp32c3` | C3, 4 MB flash | WiFi |
+| `esp32c3` | C3, 4 MB flash | WiFi; the core, off the render path, compiled for size (`-Os`), so the image fits its 2496 KB app slot |
 | `esp32p4rev1`, `esp32p4rev3` | P4 by revision line, an image each | Ethernet, and WiFi over the on-board ESP32-C6; a board lacking a C6 switches the radio off on its WiFi card |
 | `esp32s31` | S31 | WiFi 6 and gigabit Ethernet |
 
