@@ -359,3 +359,27 @@ TEST_CASE("HUB75 GPIO prices the Pi 4 divider even when the displayed duty round
     r->out().carryBits = 4;
     CHECK(r->driver.outputForTest()->dutyAt(64) * r->driver.litLights() * 24 / 16 <= 100);
 }
+
+TEST_CASE("HUB75 GPIO accepts exact PWM costs on Pi 3 and Pi 4") {
+    mm::GpioPortGuard guard;
+    using mm::platform::PiSoc;
+    for (const bool pi4 : {false, true}) {
+        CAPTURE(pi4);
+        mm::PiSocGuard model(pi4 ? PiSoc::Bcm2711 : PiSoc::Bcm2837);
+        auto r = Rig::raster(64, 32);
+        auto& d = r->driver;
+        d.bitDepth = pi4 ? 4 : 3;
+        d.blankBefore = 8;
+        d.blankAfter = 2;
+        r->out().pwmLsbNs = pi4 ? 1438 : 2640;
+        const int exact = pi4 ? 512 : 1024;
+        for (int delta : {-1, 0, 1}) {
+            CAPTURE(delta);
+            d.setMaxCurrentForTest(exact + delta);
+            r->open();
+            const int expected = pi4 ? (delta < 0 ? 128 : 144) : (delta < 0 ? 192 : 255);
+            CHECK(d.brightnessCeiling() == expected);
+            CHECK(d.litLights() >= 2048);
+        }
+    }
+}

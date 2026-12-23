@@ -4747,7 +4747,7 @@
     },
     "bitDepth": {
      "line": "Bit planes per frame: color levels against refresh and memory.",
-     "more": "Depth costs refresh and memory per plane; the status line shows the duty."
+     "more": "Each plane costs refresh and memory. LCD_CAM and Parlio show duty in the status line. Pi 5 PIO shows it beside `shown`."
     },
     "minRefresh": {
      "line": "The lowest refresh the panel may drop to, in Hz.",
@@ -4782,6 +4782,9 @@
     },
     "shown": {
      "line": "The frames the panels showed in the last second."
+    },
+    "duty": {
+     "line": "The share of row time lit at full brightness, as encoded before any DMA stalls."
     }
    },
    "role": "driver",

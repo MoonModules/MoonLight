@@ -160,7 +160,7 @@ bool hub75GpioOpen(const Hub75GpioOptions& o) {
     return true;
 }
 
-float hub75GpioDuty() {
+Hub75GpioDuty hub75GpioDuty() {
     const auto config = hub75GpioSubmitConfig(testOptions_);
     const auto soc = mode_ == Hub75GpioMode::Stub ? PiSoc::Other : piSoc();
     const auto column = hub75GpioColumnTimeNs(hub75GpioResolveSlowdown(config.slowdown, soc));

@@ -119,6 +119,7 @@
 #include "platform/rpi/hub75_gpio_pwm.h"
 #include <cstddef>
 #include <cstdint>
+#include <numeric>
 #include <string>
 
 #include "platform/Hub75Gpio.h"   // kHub75GpioDarkIntervalNs, kHub75GpioSlowdownMax: the figures the seam and the output share
@@ -210,9 +211,13 @@ struct GpioSubmitConfig {
     }
 
     /// The divider sets the actual pulse duration, even when it falls between whole nanoseconds.
-    float duty(uint32_t hz, uint16_t columnNs) const {
-        const float lit = 2.0e9f * timing(hz).divider * static_cast<float>((1u << bitDepth) - 1) * scanRows / static_cast<float>(hz);
-        return lit / static_cast<float>(frameNs(hz, columnNs));
+    Hub75GpioDuty duty(uint32_t hz, uint16_t columnNs) const {
+        if (!hz || !scanRows) return {};
+        // Two PWM ticks per step. Reduce before multiplying by row time so the denominator is at most 3 on either Pi.
+        const uint64_t ticks = 2'000'000'000ull * timing(hz).divider;
+        const uint64_t divisor = std::gcd(ticks, hz);
+        const uint64_t rowNs = frameNs(hz, columnNs) / scanRows;
+        return {ticks / divisor, rowNs * (hz / divisor)};
     }
 };
 

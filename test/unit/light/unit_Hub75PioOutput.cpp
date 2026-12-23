@@ -153,6 +153,13 @@ TEST_CASE("Hub75PioOutput reserves full row duty for stalls on a three-panel cha
     REQUIRE(d.outputForTest()->lights() == 12288);
     CHECK(d.load() == doctest::Approx(1.0 / 32));
     CHECK(d.outputForTest()->dutyPercent() == 31);
+    CHECK(mm::textOf(d, "duty") == "31%");
+    CHECK_FALSE(d.affectsPrepare("duty"));
     CHECK(d.brightnessCeiling() == 55);
     CHECK(d.currentLimit() == doctest::Approx(77.0 / 357));
+    d.blankBefore = d.blankAfter = 0;
+    d.prepare();
+    CHECK(mm::textOf(d, "duty") == "33%");
+    d.release();
+    CHECK(mm::textOf(d, "duty").empty());
 }

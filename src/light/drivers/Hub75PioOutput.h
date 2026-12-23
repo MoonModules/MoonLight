@@ -5,6 +5,7 @@
 #include "platform/Hub75Pio.h"
 
 #include <cstdint>
+#include <cstdio>
 
 namespace mm {
 
@@ -38,11 +39,12 @@ public:
     /// The lane canvas is `owner`'s memory, counted in its readout and freed on its release.
     explicit Hub75PioOutput(MoonModule& owner) : Hub75PiOutput(owner, "PIO") {}
 
-    /// The depth, the clock edge and the frames shown each second, below the peripheral select; `lanes`, clock are the driver's.
+    /// Depth, clock edge, frames shown each second and full-brightness encoded duty.
     void addSeamControls(ControlList& controls) override {
         controls.addControl("bitDepth", owner_->bitDepth, depthRange().min, depthRange().max);
         controls.addSelect("clockEdge", owner_->clockEdgeSel, Hub75Settings::kEdgeOptions, Hub75Settings::kEdgeCount);
         controls.addReadOnly("shown", shownStr_, sizeof(shownStr_));
+        controls.addReadOnly("duty", dutyStr_, sizeof(dutyStr_));
     }
 
     /// Every PIO option reopens the panels; the read-only rate does not.
@@ -72,6 +74,7 @@ protected:
         const auto o = options();
         if (!platform::hub75PioOpen(o)) return false;
         lane_ = o.geometry();
+        std::snprintf(dutyStr_, sizeof(dutyStr_), "%u%%", static_cast<unsigned>(lane_.dutyPercent()));
         width = platform::hub75PioWidth();
         height = platform::hub75PioHeight();
         return true;
@@ -79,7 +82,10 @@ protected:
     const char* seamError() const override { return platform::hub75PioLastError(); }
     const char* seamWarning() const override { return platform::hub75PioWarning(); }
     const char* seamCloseError() const override { return platform::hub75PioCloseError(); }
-    void closeSeam() override { platform::hub75PioClose(); }
+    void closeSeam() override {
+        platform::hub75PioClose();
+        dutyStr_[0] = '\0';
+    }
     uint16_t framesShown() const MM_NONBLOCKING override { return platform::hub75PioFps(); }
     uint32_t submitErrors() const MM_NONBLOCKING override { return platform::hub75PioSubmitErrors(); }
     bool seamStalled() const MM_NONBLOCKING override { return platform::hub75PioStalled(); }
@@ -93,6 +99,7 @@ private:
     /// The scan rate the panel runs at.
     uint8_t scan() const override { return scanRate(); }
     Hub75Geometry lane_{};
+    char dutyStr_[5] = "";   ///< The share of row time lit at full brightness, as encoded before any DMA stalls.
     void appendTimingWarning(detail::Text& t) const override { appendGrayWarning(t, lane_); }
     /// DMA starvation can stretch an active word. Reserve a full row at 255 and scale by the actual pulse ratios.
     uint64_t budgetPeriod() const override { return budgetPulse(255); }

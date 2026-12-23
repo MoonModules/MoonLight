@@ -101,7 +101,7 @@ public:
     uint8_t scanSel = kScanAuto;
 
     /// Bit planes per frame: color levels against refresh and memory.
-    /// @guide Depth costs refresh and memory per plane; the status line shows the duty.
+    /// @guide Each plane costs refresh and memory. LCD_CAM and Parlio show duty in the status line. Pi 5 PIO shows it beside `shown`.
     uint8_t bitDepth = 6;
 
     /// The lowest refresh the panel may drop to, in Hz.
@@ -173,7 +173,7 @@ public:
     /// Fraction of scan time a white pixel can light at this brightness, before row multiplexing.
     virtual float dutyAt(uint8_t level) const { return level / 255.0f; }
 
-    /// Units per address period. The clocked outputs use whole clocks and the modeled PWM output uses fixed point.
+    /// Units per address period. GPIO uses the reduced PWM timing ratio. The other outputs count whole clocks.
     virtual uint64_t budgetPeriod() const { return 255; }
     /// White pulse length in the same units as budgetPeriod().
     virtual uint64_t budgetPulse(uint8_t level) const { return level; }

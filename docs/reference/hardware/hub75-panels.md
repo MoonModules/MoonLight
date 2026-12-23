@@ -68,9 +68,9 @@ If a panel flickers, `refresh` is the measured rate to report. Flicker only in t
 
 ### Power
 
-LCD_CAM and Parlio count the clocks that light a row, including blanking and repeated planes. The current budget uses the full count and the scan rate before rounding duty for display. Pi 3/4 GPIO estimates duty from the PWM divider, shift time and brightest code that dithering can produce.
+LCD_CAM and Parlio count the clocks that light a row, including blanking and repeated planes. The current budget uses the full count and the scan rate before rounding duty for display. Pi 3/4 GPIO compares the PWM pulse time with the modeled time per address using an integer ratio. It budgets for the brightest code dithering can produce.
 
-Pi 5 PIO reports the encoded duty. Its budget reserves a full row at maximum brightness and scales that allowance by the fraction of lit clocks at each level. DMA chunks end on a dark latch when a pass fits in 64 KiB. A stall inside a chunk can still hold a lit word longer than planned.
+On Pi 5 PIO, `duty` next to `shown` gives the encoded duty at full brightness. Its budget reserves a full row at maximum brightness and scales that allowance by the fraction of lit clocks at each level. DMA chunks end on a dark latch when a pass fits in 64 KiB. A stall inside a chunk can still hold a lit word longer than planned.
 
 The 10% minimum selects the nearest available step at or below that share, or the first lit step if higher. The driver uses the cost of that step to decide how many pixels it can light.
 

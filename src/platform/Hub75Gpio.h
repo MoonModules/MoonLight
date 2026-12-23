@@ -79,8 +79,14 @@ uint32_t hub75GpioDrivenCols(uint8_t multiplexing, uint16_t cols);
 /// Open the panels, closing any already open; false leaves none open and hub75GpioLastError() says why. Open, close, push, correction and fps share one task, which serializes a push and a close: a close frees what a push copies into.
 bool hub75GpioOpen(const Hub75GpioOptions& o);
 
-/// Full-white PWM duty at the opened board's clock and slowdown, before scan multiplexing.
-float hub75GpioDuty();
+/// One PWM step and one address period, measured in the same units before scan multiplexing.
+struct Hub75GpioDuty {
+    uint64_t step = 0;    ///< lit time for the lowest bit plane
+    uint64_t period = 1;  ///< modeled time for all planes at one address
+};
+
+/// PWM timing at the opened board's clock and slowdown.
+Hub75GpioDuty hub75GpioDuty();
 
 /// Why the last open failed, or null when it did not.
 const char* hub75GpioLastError();
