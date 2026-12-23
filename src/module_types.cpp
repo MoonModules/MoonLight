@@ -92,7 +92,7 @@
 #include "light/effects/GEQ3DEffect.h"
 #include "light/effects/PaintBrushEffect.h"
 #include "light/effects/SolidEffect.h"
-#include "light/effects/StarSkyEffect.h"
+#include "light/effects/TwinkleEffect.h"
 #include "light/effects/StringsEffect.h"
 #include "light/effects/SdfShapesEffect.h"
 #include "light/effects/AuroraEffect.h"
@@ -125,7 +125,6 @@
 #include "light/effects/StarFieldEffect.h"
 #include "light/effects/PraxisEffect.h"
 #include "light/effects/FixedRectangleEffect.h"
-#include "light/effects/RandomEffect.h"
 #include "light/effects/LissajousEffect.h"
 #include "light/effects/RubiksCubeEffect.h"
 #include "light/effects/BouncingBallsEffect.h"
@@ -318,7 +317,6 @@ void mm::registerModuleTypes() {
     mm::ModuleFactory::registerType<mm::PlanesEffect>("PlanesEffect", "light/effects.md#planes");
     mm::ModuleFactory::registerType<mm::RainEffect>("RainEffect", "light/effects.md#rain");
     mm::ModuleFactory::registerType<mm::RainbowEffect>("RainbowEffect", "light/effects.md#rainbow");
-    mm::ModuleFactory::registerType<mm::RandomEffect>("RandomEffect", "light/effects.md#random");
     mm::ModuleFactory::registerType<mm::RingsEffect>("RingsEffect", "light/effects.md#rings");
     mm::ModuleFactory::registerType<mm::RipplesEffect>("RipplesEffect", "light/effects.md#ripples");
     mm::ModuleFactory::registerType<mm::RubiksCubeEffect>("RubiksCubeEffect", "light/effects.md#rubikscube");
@@ -359,9 +357,9 @@ void mm::registerModuleTypes() {
     mm::ModuleFactory::registerType<mm::SphereMoveEffect>("SphereMoveEffect", "light/effects.md#spheremove");
     mm::ModuleFactory::registerType<mm::SpiralEffect>("SpiralEffect", "light/effects.md#spiral");
     mm::ModuleFactory::registerType<mm::StarFieldEffect>("StarFieldEffect", "light/effects.md#starfield");
-    mm::ModuleFactory::registerType<mm::StarSkyEffect>("StarSkyEffect", "light/effects.md#starsky");
     mm::ModuleFactory::registerType<mm::TetrixEffect>("TetrixEffect", "light/effects.md#tetrix");
     mm::ModuleFactory::registerType<mm::TextEffect>("TextEffect", "light/effects.md#text");
+    mm::ModuleFactory::registerType<mm::TwinkleEffect>("TwinkleEffect", "light/effects.md#twinkle");
     mm::ModuleFactory::registerType<mm::WaveEffect>("WaveEffect", "light/effects.md#wave");
     // Modifiers, alphabetical by display name.
     mm::ModuleFactory::registerType<mm::BlockModifier>("BlockModifier", "light/modifiers.md#block");

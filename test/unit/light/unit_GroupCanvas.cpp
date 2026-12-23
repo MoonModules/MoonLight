@@ -187,7 +187,7 @@ TEST_CASE("Two cubes stacked in depth draw their parts of one moving sphere") {
     checkStackEqualsWhole<SphereMoveEffect>([](SphereMoveEffect&) {}, 120);
 }
 
-TEST_CASE("Lissajous on each of nine boards traces its part of one figure, its trail fading alike") {
+TEST_CASE("Lissajous on each of nine boards traces its part of one comet on one figure") {
     checkSplitEqualsWhole<LissajousEffect>([](LissajousEffect&) {}, 120);
 }
 

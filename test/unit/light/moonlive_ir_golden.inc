@@ -66,7 +66,7 @@
     {"projects/hpwit/spinning-squares.mle", 0x858b8669a04442b6ull},
     {"projects/hpwit/twinkle-stars.mle", 0xce710a52c95fef72ull},
     {"projects/hpwit/voronoi.mle", 0x7dda90571519a6fcull},
-    {"projects/stadbeest/stadbeest-autopilot.mls", 0xd581f3676d48e478ull},
+    {"projects/stadbeest/stadbeest-autopilot.mls", 0xb5f8c51588c317a1ull},
     {"projects/stadbeest/stadbeest-eye-orb.mle", 0xfd590905cb2a4e0eull},
     {"projects/stadbeest/stadbeest-fire.mlp", 0x2707ecda19a0abc5ull},
     {"projects/stadbeest/stadbeest-frog-eye.mle", 0x9e1e030206e1a49full},

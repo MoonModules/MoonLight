@@ -1,123 +1,217 @@
 /// @module LissajousEffect
 
+/// A comet on a Lissajous curve, one algorithm on every layout: a thin unbroken line on a panel, one sweeping bar on a strip, a lit single light, a thin knot in a cube, a dot at length 0 and the whole figure at 255.
+
 #include "doctest.h"
-#include "light/layouts/Layouts.h"
+#include "golden_frame.h"
 #include "light/effects/LissajousEffect.h"
-#include "light/layouts/GridLayout.h"
 
-// A single frame paints part of the grid: the swept curve lights some pixels (not a black frame).
-TEST_CASE("LissajousEffect traces a lit curve on the grid") {
-    mm::Layouts layouts;
-    mm::GridLayout grid;
-    grid.width = 16;
-    grid.height = 16;
-    grid.depth = 1;
-    layouts.addChild(&grid);
+#include <cstddef>
+#include <cstdint>
+#include <vector>
 
-    mm::Layer layer;
-    layer.setLayouts(&layouts);
-    layer.setChannelsPerLight(3);
+using mm::golden::LayerFixture;
+using mm::golden::ScopedTestClock;
+using mm::LissajousEffect;
 
-    mm::LissajousEffect lissajous;
-    layer.addChild(&lissajous);
+namespace {
 
-    layer.applyState();
-    // Pin a colorful palette (Rainbow=0) so painted pixels are non-black regardless of prior tests mutating the process-wide active palette.
-    mm::Palettes::setActive(0);
-    layer.tick();
-
-    auto& buf = layer.buffer();
-    REQUIRE(buf.data() != nullptr);
-    REQUIRE(buf.count() == 256);
-
-    // The curve samples 256 points across a 16×16 grid, so at least one pixel is lit.
-    bool hasNonZero = false;
-    for (size_t i = 0; i < buf.bytes(); i++) {
-        if (buf.data()[i] != 0) { hasNonZero = true; break; }
-    }
-    CHECK(hasNonZero);
+// Which lights of the fixture's frame at `t` ms show any color.
+std::vector<bool> litAt(LayerFixture& fx, uint32_t t) {
+    fx.tickAt(t);
+    const std::vector<uint8_t> bytes = fx.frame();
+    std::vector<bool> lit(bytes.size() / 3);
+    for (size_t i = 0; i < lit.size(); i++) lit[i] = (bytes[i * 3] | bytes[i * 3 + 1] | bytes[i * 3 + 2]) != 0;
+    return lit;
 }
 
-// The curve is sparse: on a large grid it lights only some pixels, leaving others black.
-TEST_CASE("LissajousEffect leaves untouched pixels black") {
-    mm::Layouts layouts;
-    mm::GridLayout grid;
-    grid.width = 32;
-    grid.height = 32;
-    grid.depth = 1;
-    layouts.addChild(&grid);
+size_t count(const std::vector<bool>& lit) {
+    size_t n = 0;
+    for (const bool b : lit) n += b ? 1 : 0;
+    return n;
+}
 
-    mm::Layer layer;
-    layer.setLayouts(&layouts);
-    layer.setChannelsPerLight(3);
+// The index of (x, y, z) on a w x h x d grid, or -1 outside it.
+int indexOf(int x, int y, int z, int w, int h, int d) {
+    const bool inside = x >= 0 && y >= 0 && z >= 0 && x < w && y < h && z < d;
+    return inside ? x + y * w + z * w * h : -1;
+}
 
-    mm::LissajousEffect lissajous;
-    layer.addChild(&lissajous);
-
-    layer.applyState();
-    mm::Palettes::setActive(0);
-    layer.tick();
-
-    auto& buf = layer.buffer();
-    REQUIRE(buf.count() == 1024);
-
-    // A single 256-sample sweep cannot cover 1024 lights, so at least one pixel stays black, this distinguishes a traced curve from a full-buffer fill.
-    bool hasBlack = false;
-    for (mm::nrOfLightsType px = 0; px < buf.count(); px++) {
-        size_t idx = static_cast<size_t>(px) * 3;
-        if (buf.data()[idx] == 0 && buf.data()[idx + 1] == 0 && buf.data()[idx + 2] == 0) {
-            hasBlack = true;
-            break;
+// Clear the lit group `start` belongs to, a light touching its 26 neighbors.
+void clearGroup(std::vector<bool>& lit, int start, int w, int h, int d) {
+    std::vector<int> stack{start};
+    lit[start] = false;
+    while (!stack.empty()) {
+        const int i = stack.back();
+        stack.pop_back();
+        for (int n = 0; n < 27; n++) {
+            const int j = indexOf(i % w + n % 3 - 1, (i / w) % h + (n / 3) % 3 - 1, i / (w * h) + n / 9 - 1, w, h, d);
+            if (j < 0 || !lit[j]) continue;
+            lit[j] = false;
+            stack.push_back(j);
         }
     }
-    CHECK(hasBlack);
 }
 
-// On a 1×1 grid the whole curve collapses onto the single origin light without indexing out of bounds.
-TEST_CASE("LissajousEffect on a 1x1 grid maps the curve to the origin light") {
-    mm::Layouts layouts;
-    mm::GridLayout grid;
-    grid.width = 1;
-    grid.height = 1;
-    grid.depth = 1;
-    layouts.addChild(&grid);
-
-    mm::Layer layer;
-    layer.setLayouts(&layouts);
-    layer.setChannelsPerLight(3);
-
-    mm::LissajousEffect lissajous;
-    layer.addChild(&lissajous);
-
-    layer.applyState();
-    mm::Palettes::setActive(0);
-    layer.tick();
-
-    auto& buf = layer.buffer();
-    REQUIRE(buf.count() == 1);
-    // A size-1 axis maps to coordinate 0, so every sample lands on light 0: it must be lit.
-    CHECK((buf.data()[0] > 0 || buf.data()[1] > 0 || buf.data()[2] > 0));
+// The lit lights' groups on a w x h x d grid: an unbroken line is one.
+size_t groups(std::vector<bool> lit, int w, int h, int d) {
+    size_t n = 0;
+    for (int i = 0; i < static_cast<int>(lit.size()); i++) {
+        if (!lit[i]) continue;
+        n++;
+        clearGroup(lit, i, w, h, d);
+    }
+    return n;
 }
 
-// Effects must run at every grid size (hard rule): a 0×0×0 grid renders without crashing.
-TEST_CASE("LissajousEffect on a 0x0x0 grid does not crash") {
-    mm::Layouts layouts;
-    mm::GridLayout grid;
-    grid.width = 0;
-    grid.height = 0;
-    grid.depth = 0;
-    layouts.addChild(&grid);
+// Whether any light of a w x h x d grid is lit where `on(x, y, z)` holds.
+template <typename On>
+bool anyLit(const std::vector<bool>& lit, int w, int h, On on) {
+    for (int i = 0; i < static_cast<int>(lit.size()); i++)
+        if (lit[i] && on(i % w, (i / w) % h, i / (w * h))) return true;
+    return false;
+}
 
-    mm::Layer layer;
-    layer.setLayouts(&layouts);
-    layer.setChannelsPerLight(3);
+// A Lissajous on a fresh grid, with its controls set by `set`.
+template <typename Set>
+void lissajousOn(LayerFixture& fx, Set set) {
+    LissajousEffect& e = fx.own<LissajousEffect>();
+    set(e);
+    fx.add(e);
+    fx.layouts.prepare();
+}
 
-    mm::LissajousEffect lissajous;
-    layer.addChild(&lissajous);
+}  // namespace
 
-    layer.applyState();
-    // Degenerate grid: tick() bails on width/height <= 0, so this is a safe no-op frame.
-    layer.tick();
+TEST_CASE("Lissajous on a panel draws a thin unbroken line, the whole figure at length 255") {
+    ScopedTestClock clock(1000);
+    for (const uint32_t t : {1000u, 7300u, 25000u}) {
+        LayerFixture fx(32, 32);
+        lissajousOn(fx, [](LissajousEffect& e) { e.length = 255; });
+        const std::vector<bool> lit = litAt(fx, t);
+        CAPTURE(t);
+        CHECK(count(lit) > 60);     // a closed 3:2 figure across 32 x 32 runs well over a hundred lights
+        CHECK(count(lit) < 400);    // and stays a line, not a field
+        CHECK(groups(lit, 32, 32, 1) == 1);
+    }
+}
 
-    CHECK(layer.buffer().count() == 0);
+TEST_CASE("Lissajous lights its length's share of the curve: a dot at 0, more at 128, most at 255") {
+    ScopedTestClock clock(1000);
+    size_t lit[3];
+    const uint8_t lengths[3] = {0, 128, 255};
+    for (int i = 0; i < 3; i++) {
+        LayerFixture fx(32, 32);
+        lissajousOn(fx, [&](LissajousEffect& e) { e.length = lengths[i]; });
+        lit[i] = count(litAt(fx, 3000));
+    }
+    CHECK(lit[0] >= 1);
+    CHECK(lit[0] <= 6);
+    CHECK(lit[1] > lit[0]);
+    CHECK(lit[2] > lit[1]);
+}
+
+TEST_CASE("Lissajous on a strip lights one sweeping bar, not the whole strip") {
+    ScopedTestClock clock(1000);
+    for (const uint32_t t : {1000u, 4000u, 9000u}) {
+        LayerFixture fx(1, 64);   // a strip runs along y
+        lissajousOn(fx, [](LissajousEffect& e) { e.length = 16; });
+        const std::vector<bool> lit = litAt(fx, t);
+        CAPTURE(t);
+        CHECK(count(lit) >= 1);
+        CHECK(count(lit) < 64);
+        CHECK(groups(lit, 1, 64, 1) == 1);
+    }
+}
+
+TEST_CASE("Lissajous on a single light lights it, the curve passing through its one cell always") {
+    ScopedTestClock clock(1000);
+    LayerFixture fx(1, 1);
+    lissajousOn(fx, [](LissajousEffect& e) { e.length = 0; });
+    CHECK(count(litAt(fx, 2000)) == 1);
+}
+
+TEST_CASE("Lissajous in a cube draws a thin unbroken knot through the volume") {
+    ScopedTestClock clock(1000);
+    LayerFixture fx(16, 16, 16);
+    lissajousOn(fx, [](LissajousEffect& e) { e.length = 255; });
+    const std::vector<bool> lit = litAt(fx, 5000);
+    CHECK(count(lit) > 40);
+    CHECK(count(lit) < 4096 / 10);   // a line through the volume, under a tenth of the voxels
+    CHECK(groups(lit, 16, 16, 16) == 1);
+    // It reaches into depth: the front and the back layers are both lit.
+    CHECK(anyLit(lit, 16, 16, [](int, int, int z) { return z == 0; }));
+    CHECK(anyLit(lit, 16, 16, [](int, int, int z) { return z == 15; }));
+}
+
+TEST_CASE("Lissajous on a 0x0x0 grid renders nothing and does not crash") {
+    ScopedTestClock clock(1000);
+    LayerFixture fx(0, 0, 0);
+    lissajousOn(fx, [](LissajousEffect&) {});
+    CHECK(count(litAt(fx, 1000)) == 0);
+}
+
+TEST_CASE("Lissajous at a high frequency ratio keeps its line unbroken and reaches every edge") {
+    ScopedTestClock clock(1000);
+    LayerFixture fx(32, 32);
+    lissajousOn(fx, [](LissajousEffect& e) { e.length = 255; e.xFrequency = 8; e.yFrequency = 1; });
+    const std::vector<bool> lit = litAt(fx, 4000);
+    CHECK(groups(lit, 32, 32, 1) == 1);
+    CHECK(anyLit(lit, 32, 32, [](int x, int, int) { return x == 0; }));
+    CHECK(anyLit(lit, 32, 32, [](int x, int, int) { return x == 31; }));
+    CHECK(anyLit(lit, 32, 32, [](int, int y, int) { return y == 0; }));
+    CHECK(anyLit(lit, 32, 32, [](int, int y, int) { return y == 31; }));
+}
+
+TEST_CASE("Lissajous in a cube with a fast z keeps its knot unbroken through the volume") {
+    ScopedTestClock clock(1000);
+    LayerFixture fx(16, 16, 16);
+    lissajousOn(fx, [](LissajousEffect& e) { e.length = 255; e.zFrequency = 8; });
+    const std::vector<bool> lit = litAt(fx, 4000);
+    CHECK(groups(lit, 16, 16, 16) == 1);
+    CHECK(anyLit(lit, 16, 16, [](int, int, int z) { return z == 0; }));
+    CHECK(anyLit(lit, 16, 16, [](int, int, int z) { return z == 15; }));
+}
+
+TEST_CASE("Lissajous draws the same picture when memory refuses its chord table, each light computing its row's chords") {
+    struct CapGuard { ~CapGuard() { mm::platform::setTestMaxAllocBlock(0); } } guard;
+    ScopedTestClock clock(1000);
+    LayerFixture held(32, 32);
+    LissajousEffect& e = held.own<LissajousEffect>();
+    e.yFrequency = 3;
+    held.add(e);
+    held.tickAt(3000);
+    CHECK(e.dynamicBytes() > 0);   // the table is in use
+    const std::vector<uint8_t> withTable = held.frame();
+
+    LayerFixture refused(32, 32);
+    LissajousEffect& r = refused.own<LissajousEffect>();
+    mm::platform::setTestNowMs(1000);   // added at the first one's time, so both run the same elapsed time
+    refused.add(r);
+    r.yFrequency = 3;                        // a larger table than the one it holds
+    mm::platform::setTestMaxAllocBlock(1);   // every allocation refused while the effect prepares for it
+    r.prepare();
+    mm::platform::setTestMaxAllocBlock(0);
+    refused.tickAt(3000);
+    CHECK(r.frame().chords == nullptr);   // each light computed its row's chords
+    CHECK(refused.frame() == withTable);
+}
+
+TEST_CASE("Lissajous colors a light left of the picture as its first row, reading no row before the table") {
+    ScopedTestClock clock(1000);
+    LayerFixture fx(16, 16);
+    LissajousEffect& e = fx.own<LissajousEffect>();
+    e.length = 255;
+    fx.add(e);
+    fx.tickAt(2000);
+    const LissajousEffect::Frame f = e.frame();
+    REQUIRE(f.chords != nullptr);
+    // A wall's origin can trail a moved device by a second, so a coordinate can be negative: the row, along y here, holds to the first.
+    for (int16_t x = 0; x < 16; x++) {
+        const mm::RGB first = LissajousEffect::light(mm::Coord3D{x, 0, 0}, f);
+        for (int16_t y = -40; y < 0; y++) {
+            const mm::RGB before = LissajousEffect::light(mm::Coord3D{x, y, 0}, f);
+            CHECK((before.r == first.r && before.g == first.g && before.b == first.b));
+        }
+    }
 }

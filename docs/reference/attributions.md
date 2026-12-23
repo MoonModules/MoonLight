@@ -70,7 +70,7 @@ The people, projects and published algorithms whose work shaped MoonLight. Almos
 | [ldirko](https://github.com/ldirko) | 🧑 | The Distortion Waves effect. |
 | [librosa](https://librosa.org) | 🧰 | The log-normal tempo prior at 120 BPM the tempo harness's baseline uses. |
 | [Limpkin](https://github.com/limpkin) | 🧑 | The SE16 and LightCrafter boards, RGBW tuning. |
-| [Mark Kriegsman](https://github.com/kriegsman) | 🧑 | FastLED's Fire2012, DemoReel100, noise field and rainbow. |
+| [Mark Kriegsman](https://github.com/kriegsman) | 🧑 | FastLED's Fire2012, DemoReel100, TwinkleFox, noise field and rainbow. |
 | [McNemar's test](https://en.wikipedia.org/wiki/McNemar%27s_test) | 🧮 | The exact paired test the tempo harness compares two runs with. |
 | [Meshtastic](https://meshtastic.org) | 🧰 | The off-grid text mesh whose channel chat gives Talk its shape. |
 | [MONSOONO / Flavourdynamics](https://github.com/Flavourdynamics) | 🧑 | The Praxis effect. |

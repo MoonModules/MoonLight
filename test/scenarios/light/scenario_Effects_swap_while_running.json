@@ -55,8 +55,8 @@
   ],
   "steps": [
     {
-      "name": "the-boot-effect-is-there",
-      "description": "A device boots on Pulse, so that is what a scenario finds unless something changed it.",
+      "name": "the-fixture-effect-is-there",
+      "description": "The fixture put Pulse on the layer, so that is what the scenario finds before it changes anything.",
       "op": "expect_control",
       "id": "Pulse",
       "key": "bpm",

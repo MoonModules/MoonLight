@@ -111,7 +111,7 @@ They were learned by getting them wrong: a two-and-a-half-minute clip that was t
 
 ### Before the camera rolls
 
-- **Boot state.** `mtvideo.py` resets the device before it records: Layouts holds one grid, the Layer runs Pulse, and Drivers holds the two modules boot wires. The browser opens the app as a first visit, with nothing remembered from the last take. A clip builds what it needs and leaves it standing, so without this the next take opens on the last one's ending. It lives in the tool, so no clip can forget it and none spends screen time tidying on camera.
+- **Boot state.** `mtvideo.py` resets the device before it records: Layouts holds one grid, the Layer runs Twinkle, and Drivers holds the two modules boot wires. The browser opens the app as a first visit, its storage fresh. A clip builds what it needs and leaves it standing, so the reset is what keeps the next take from opening on the last one's ending. It lives in the tool, so no clip can forget it and none spends screen time tidying on camera.
 - **Setup, not demonstration.** What one clip needs beyond the boot state goes in a `setup` block, applied over REST before recording. A precondition is not a demonstration: the MoonLive clip spent its first three shots typing a grid size into two boxes.
 
 ```json

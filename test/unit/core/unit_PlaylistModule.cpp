@@ -46,11 +46,25 @@ TEST_CASE("Playlist with repeat all starts the next pass, and with repeat one ke
     CHECK(std::strcmp(s.effectType(), "NoiseEffect") == 0);
 }
 
-TEST_CASE("Playlist shuffled plays every item once per pass, and a pass opens on another item than the last closed on") {
+/// A saved preset's file as the device holds it.
+static std::string presetText(const char* name) {
+    char* body = mm::ControlModule::readPreset(name);
+    REQUIRE(body != nullptr);
+    const std::string text(body);
+    mm::platform::free(body);
+    return text;
+}
+
+TEST_CASE("Playlist shuffles by default, every item once per pass, and a pass opens on another item than the last closed on") {
     Show s;
-    s.load("[{\"preset\":\"noise\",\"duration\":1},{\"preset\":\"rainbow\",\"duration\":1},"
-           "{\"preset\":\"noise\",\"duration\":1},{\"preset\":\"rainbow\",\"duration\":1}]",
-           (",\"shuffle\":true" + repeatMember(mm::PlaylistModule::kRepeatAll)).c_str());
+    // Applied whole rather than through load(), which pins the order, so the default decides.
+    const std::string doc = "{\"Playlist\":{\"items\":[{\"preset\":\"noise\",\"duration\":1},{\"preset\":\"rainbow\",\"duration\":1},"
+                            "{\"preset\":\"noise\",\"duration\":1},{\"preset\":\"rainbow\",\"duration\":1}]" +
+                            repeatMember(mm::PlaylistModule::kRepeatAll) + "}}";
+    REQUIRE(mm::applyStateDocument(s.scheduler, doc.c_str()).ok);
+    s.frame();
+    s.save("defaults", "Playlist");
+    CHECK(presetText("defaults").find(R"("shuffle":true)") != std::string::npos);   // the default itself, which an in-order pass would also satisfy below
     std::vector<int> seen{s.playlist->playingItem()};
     for (int i = 0; i < 4 * 4 - 1; i++) {
         s.advance(1000);
@@ -215,14 +229,6 @@ TEST_CASE("Playlist follows a renamed preset in every item that names it") {
     CHECK(s.playlist->playingItem() == 2);
 }
 
-/// A saved preset's file as the device holds it.
-static std::string presetText(const char* name) {
-    char* body = mm::ControlModule::readPreset(name);
-    REQUIRE(body != nullptr);
-    const std::string text(body);
-    mm::platform::free(body);
-    return text;
-}
 
 // Bench (2026-12-22): a rename reached the playlist playing and left a playlist saved as a preset naming the old name, which then skipped it as missing.
 TEST_CASE("A renamed preset is renamed in every playlist saved as a preset, a longer name that starts the same left as it is") {

@@ -30,9 +30,9 @@
 ///
 /// MQTT bridges the light controls to a broker for Homebridge and Home Assistant. It uses TCP, so it runs over WiFi or Ethernet and stays disabled until a broker is set; systemModule gives the topic prefix, controlModule the effect list.
 ///
-/// ## Why the boot layer is one Pulse effect
+/// ## Why the boot layer is one Twinkle effect
 ///
-/// One default Pulse effect on a 16x16 grid, no modifier: a sparse shell shows that the lights work, the device runs and it hears the room. A catalog entry can replace it through `"$patch":"replace"` on the Layer.
+/// One default Twinkle effect on a 16x16 grid, no modifier: lights twinkling across the whole layout show that every light works and the device runs, on a strip, a panel or a cube alike. A catalog entry can replace it through `"$patch":"replace"` on the Layer.
 ///
 /// ## Why output drivers are not boot-wired
 ///
@@ -213,9 +213,9 @@ void mm_main(const std::atomic<bool>& keepRunning, uint16_t httpPort) {
     auto* layer = createOrDie<mm::Layer>("Layer");
     effectsContainer->addChild(layer);
 
-    // One default effect so a bare device still shows lights out of the box, but NO default modifier: @xref{why-the-boot-layer-is-one-pulse-effect}.
-    auto* pulse = createOrDie<mm::MoonModule>("PulseEffect");
-    layer->addChild(pulse);
+    // One default effect so a bare device still shows lights out of the box, but NO default modifier: @xref{why-the-boot-layer-is-one-twinkle-effect}.
+    auto* twinkle = createOrDie<mm::MoonModule>("TwinkleEffect");
+    layer->addChild(twinkle);
 
     // Drivers finds the top-level Effects itself when it prepares. Output drivers are added per board through the catalog, with the fixture-profile library and the preview wired in: @xref{why-output-drivers-are-not-boot-wired}.
     auto* drivers = static_cast<mm::Drivers*>(top("Drivers"));

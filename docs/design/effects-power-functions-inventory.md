@@ -30,7 +30,7 @@ One row per effect in the tree on 2026-09-03 (58), recording what each uses and 
 | GameOfLife | **A** | scratch rnd pal | `draw::pixel` only | | **kept as is**: the cautionary case; its logic is the effect |
 | LavaLamp | N | beat pal | `blobField`, `smin` | 16-bit falloff, `decay`, `Oscillators` for blob paths | |
 | Lines | U | | | | test effect; writes raw bytes |
-| Lissajous | N | sin fade pal | `sin16`, `splat` | `lineAA`, `decay`, `Oscillators` | it is a Trails emitter; may be superseded by Trails |
+| Lissajous | N | beat pal | `sin16`, `atan16` | | a reference effect: each row solves the curve once a frame and each light tests its row's chords, its trail the length behind the head |
 | Metaballs | N | beat pal | `blobField`, `smin` | 16-bit field, `Oscillators` | |
 | MovingHead | N | beat sin pal audio | `BeatPhase` | `Oscillators` for formations | fixture roles, not pixels |
 | NetworkReceive | U | scratch | | widens into the 16-bit Layer | writes raw bytes by design |
@@ -42,7 +42,6 @@ One row per effect in the tree on 2026-09-03 (58), recording what each uses and 
 | Pong | **A** | beat rnd pal audio | | | game |
 | Praxis | **A** | beat sin pal | | `Oscillators` | algorithmic palette pattern |
 | Rainbow | N | pal | | 16-bit gradient (no banding), `Oscillators` | writes raw bytes; the default effect |
-| Random | U | fade particles rnd pal | `hashInt` | | |
 | Raymarch | N | beat sin shader pal **float** | on `raymarch.h` (FPU-gated by design) | 16-bit output | float is the design here |
 | Rings | N | polar rnd pal | | `PolarLut`, `decay`, `Oscillators` | |
 | Ripples | N | pal **float** | `dist16`, `sin16` | `PolarLut`, 16-bit; float to fixed | a radial shader |
@@ -55,14 +54,14 @@ One row per effect in the tree on 2026-09-03 (58), recording what each uses and 
 | SphereMove | N | fade rnd pal **float** | `sdSphere` via `raymarch.h`/`shader.h` | 16-bit; float to fixed | |
 | SpriteFountain | N | beat sin particles scratch rnd audio | on `particles` already | `decay` | |
 | StarField | N | fade shader scratch rnd pal **float** | `shader::project` already | `splat`, `decay`; float to fixed | |
-| StarSky | N | fade scratch rnd pal | `hashInt` | `Oscillators` for the twinkle, `decay` | the earlier verdict "not a particle" stands; oscillation is its mechanism |
 | Tetrix | **A** | particles scratch rnd pal **float** | `FrameTime` | | state machine is the effect |
 | Text | U | pal | `scroll` | 16-bit anti-aliased glyphs later | |
 | Truchet | N | beat shader rnd pal | on `shader.h` already | `Oscillators` | |
+| Twinkle | N | beat pal | `hashInt` | | Random and StarSky folded in: a light's twinkle is a function of its place and fleet time |
 | VectorBalls | N | beat sin shader pal | on `shader.h` already | 16-bit | |
 | WaterRipple | N | scratch rnd pal | already a wide-state kernel | renders into the 16-bit Layer without narrowing; `disc` for drops; `decay` | |
 | Wave | N | noise beat sin scratch pal | `sin16` | gradient noise, `Oscillators` | |
 
-**Counts.** 54 rows remain of the 58 the table opened with, the difference being effects since rewritten on the kernels and deleted per the rule above. 11 still compute per light in float: Raymarch by design, on the FPU-gated `raymarch.h`, and the 10 migration candidates BouncingBalls, Blurz, DistortionWaves, PaintBrush, Ripples, RubiksCube, Sine, SphereMove, StarField and Tetrix. 17 effect headers write `buffer()` bytes directly rather than going through `draw::`; that is a measured OPTIMIZATION on the hot path rather than debt (a row pointer costs 0.26 ns/light where `draw::pixel` with known coordinates costs +170%), so it is not a migration target. The 16-bit phase that was to migrate them was reversed (top-down § 11).
+**Counts.** 53 rows remain of the 58 the table opened with, the difference being effects since rewritten on the kernels and deleted per the rule above. 11 still compute per light in float: Raymarch by design, on the FPU-gated `raymarch.h`, and the 10 migration candidates BouncingBalls, Blurz, DistortionWaves, PaintBrush, Ripples, RubiksCube, Sine, SphereMove, StarField and Tetrix. 17 effect headers write `buffer()` bytes directly rather than going through `draw::`; that is a measured OPTIMIZATION on the hot path rather than debt (a row pointer costs 0.26 ns/light where `draw::pixel` with known coordinates costs +170%), so it is not a migration target. The 16-bit phase that was to migrate them was reversed (top-down § 11).
 
-**What the sweep would look like when it becomes a plan.** Batches by kernel, as each lands: the noise effects with phase 0; the polar and oscillation effects with phase 1; Echo, Lissajous, PaintBrush and the trail effects with `advect`/`decay`/`lineAA`; BouncingBalls onto `particles` on its own, since it is a rework with a bench judgment. Each batch under ~100 files, each effect compared against how it ran, the golden re-baselined with the reason. Effects a showcase supersedes (Lissajous by Trails, possibly Echo) are deleted rather than kept beside it.
+**What the sweep would look like when it becomes a plan.** Batches by kernel, as each lands: the noise effects with phase 0; the polar and oscillation effects with phase 1; Echo, PaintBrush and the trail effects with `advect`/`decay`/`lineAA`; BouncingBalls onto `particles` on its own, since it is a rework with a bench judgment. Each batch under ~100 files, each effect compared against how it ran, the golden re-baselined with the reason. Effects a showcase supersedes (possibly Echo) are deleted rather than kept beside it.

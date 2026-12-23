@@ -351,17 +351,20 @@ private:
         uint32_t id = 0;   ///< the handle the editor addresses the item by
         char preset[ControlModule::kMaxNameLen] = {};
         uint16_t duration = kDefaultSeconds;   ///< seconds
-        uint8_t transition = static_cast<uint8_t>(Transition::Crossfade);
+        uint8_t transition = static_cast<uint8_t>(Transition::Random);   ///< a new item comes in by a style drawn each time
         uint8_t fade = kDefaultFadeSeconds;   ///< seconds the transition takes
         uint16_t angle = 0;   ///< degrees a wipe moves toward and a barn door opens along
         bool in = false;      ///< an iris or a barn door closes, a wipe runs back
     };
 
+    /// A playlist, the top one or one played as an item, varies its order unless it says otherwise.
+    static constexpr bool kDefaultShuffle = true;
+
     /// A nested playlist being played, in one heap block with its items after it: its pass's order and where in it the player stands.
     struct alignas(Item) Nested {
         uint8_t count = 0;
         uint8_t pos = 0;
-        bool shuffle = false;
+        bool shuffle = kDefaultShuffle;
         uint8_t order[kMaxItems] = {};
         Item* items() { return reinterpret_cast<Item*>(this + 1); }
         const Item* items() const { return reinterpret_cast<const Item*>(this + 1); }
@@ -585,7 +588,7 @@ private:
         json::forEachObject(doc, rows, [&](const json::JsonNode* el) {
             if (f->count < room) readItem(doc, el, *new (&f->items()[f->count++]) Item{});
         });
-        f->shuffle = json::readBool(json::member(doc, container, "shuffle"));
+        f->shuffle = json::readBool(json::member(doc, container, "shuffle"), kDefaultShuffle);
         nested_[depth_++] = f;
         newOrder(depth_);
         if (fromEnd) f->pos = static_cast<uint8_t>(f->count - 1);
@@ -831,7 +834,7 @@ private:
     uint8_t count_ = 0;
     uint8_t cap_ = 0;
     uint32_t nextId_ = 1;
-    bool shuffle_ = false;
+    bool shuffle_ = kDefaultShuffle;
     uint8_t repeat_ = kRepeatAll;
     bool playing_ = false;
     uint32_t endsAtStart_ = 0;   ///< the look's ends when the item started, which an item playing until its look ends waits past

@@ -104,9 +104,10 @@ struct Show {
         return fx ? fx->typeName() : "";
     }
 
-    /// Load a playlist as a preset brings one: `items` a JSON array, `extra` more members.
+    /// Load a playlist as a preset brings one: `items` a JSON array, `extra` more members. It plays in order, the order a test pins, unless `extra` shuffles it.
     void load(const char* items, const char* extra = "") {
-        const std::string doc = std::string("{\"Playlist\":{\"items\":") + items + extra + "}}";
+        // shuffle before the items, so the first item is the first from the start rather than drawn and then kept
+        const std::string doc = std::string("{\"Playlist\":{\"shuffle\":false,\"items\":") + items + extra + "}}";
         const mm::StateDocumentResult r = mm::applyStateDocument(scheduler, doc.c_str());
         REQUIRE_MESSAGE(r.ok, r.error, " at ", r.where);
         frame();

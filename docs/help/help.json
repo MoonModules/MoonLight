@@ -2033,24 +2033,30 @@
    "tests": "https://moonmodules.org/MoonLight/reference/tests.html#lineseffect"
   },
   "LissajousEffect": {
-   "line": "A Lissajous curve traced across the grid, palette-colored along its length, with a fading trail.",
-   "summary": "Sample points sweep an x and a y oscillator whose frequencies and shared phase drift, so the closed curve continuously morphs and rotates.",
+   "line": "A comet runs along a Lissajous curve through the picture: a swinging dot on a single light, a sweeping bar on a strip, a snake on a panel, a knot through a cube.",
+   "summary": "Three oscillators, one per axis, trace the curve; the figure turns slowly as their phases drift. `length` is the share of the curve lit behind the head, from a dot up to the whole figure, its trail fading and its colors running along the palette.",
    "attribution": "[Andrew Tuline](https://moonmodules.org/MoonLight/reference/attributions.html#andrew-tuline)",
    "image": "https://moonmodules.org/MoonLight/assets/light/effects/LissajousEffect.gif",
    "controls": {
     "xFrequency": {
-     "line": "The x-axis sweep frequency, which sets the curve's lobe count."
+     "line": "The x oscillator's frequency; with y and z it shapes the figure."
     },
-    "fadeRate": {
-     "line": "How fast the trail fades each frame."
+    "yFrequency": {
+     "line": "The y oscillator's frequency."
+    },
+    "zFrequency": {
+     "line": "The z oscillator's frequency, the knot's depth on a cube."
+    },
+    "length": {
+     "line": "How much of the curve is lit behind the head, a dot up to the figure."
     },
     "speed": {
-     "line": "How fast the curve's phase advances."
+     "line": "How fast the head runs and the figure turns."
     }
    },
    "role": "effect",
-   "tags": "🐙🧩",
-   "dim": 2,
+   "tags": "🐙🖌️🧩⭐",
+   "dim": 3,
    "doc": "light/effects.md#lissajous",
    "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/effects/LissajousEffect.h",
    "tests": "https://moonmodules.org/MoonLight/reference/tests.html#lissajouseffect"
@@ -2459,22 +2465,6 @@
    "doc": "light/effects.md#rainbow",
    "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/effects/RainbowEffect.h",
    "tests": "https://moonmodules.org/MoonLight/reference/tests.html#rainboweffect"
-  },
-  "RandomEffect": {
-   "line": "Lights one random light per frame in a random palette color over a fading background: a sparse, palette-tinted sparkle.",
-   "summary": "The buffer dims a little, then one light takes a random palette color, and over many frames that scatters fading sparkles across the whole volume. `fade` sets the density: less lets them linger and fill, more leaves quick specks.",
-   "image": "https://moonmodules.org/MoonLight/assets/light/effects/RandomEffect.gif",
-   "controls": {
-    "fade": {
-     "line": "How fast prior sparkles fade to black."
-    }
-   },
-   "role": "effect",
-   "tags": "💫✨",
-   "dim": 3,
-   "doc": "light/effects.md#random",
-   "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/effects/RandomEffect.h",
-   "tests": "https://moonmodules.org/MoonLight/reference/tests.html#randomeffect"
   },
   "RingsEffect": {
    "line": "Expanding concentric rings from random centers, with additive overlap and calm defaults.",
@@ -3671,29 +3661,6 @@
    "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/effects/StarFieldEffect.h",
    "tests": "https://moonmodules.org/MoonLight/reference/tests.html#starfieldeffect"
   },
-  "StarSkyEffect": {
-   "line": "Twinkling stars at random light positions, each fading in and out independently over a dark background.",
-   "summary": "A pool of stars, sized from the light count, each taking a random cell and brightness. A small per-frame chance flips a star's direction early, so the field never pulses in sync.",
-   "attribution": "[Limpkin](https://moonmodules.org/MoonLight/reference/attributions.html#limpkin)",
-   "image": "https://moonmodules.org/MoonLight/assets/light/effects/StarSkyEffect.gif",
-   "controls": {
-    "speed": {
-     "line": "Fade rate: how fast each star brightens and dims."
-    },
-    "star_fill_ratio": {
-     "line": "How many stars, as a fraction of the light count."
-    },
-    "usePalette": {
-     "line": "Color the stars from the active palette instead of white."
-    }
-   },
-   "role": "effect",
-   "tags": "💫",
-   "dim": 3,
-   "doc": "light/effects.md#starsky",
-   "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/effects/StarSkyEffect.h",
-   "tests": "https://moonmodules.org/MoonLight/reference/tests.html#starskyeffect"
-  },
   "TetrixEffect": {
    "line": "Falling Tetris-style blocks: each column drops a brick that lands on the growing stack, fills the column, then clears and restarts.",
    "summary": "At speed 0 each brick picks its own fall rate; otherwise all fall at the set speed. Every column runs its own state machine, so they desync into a rain of stacking bricks.",
@@ -3764,6 +3731,32 @@
    "doc": "light/effects.md#text",
    "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/effects/TextEffect.h",
    "tests": "https://moonmodules.org/MoonLight/reference/tests.html#texteffect"
+  },
+  "TwinkleEffect": {
+   "line": "Lights twinkle on their own clocks in palette colors: sparkles, a twinkling field or a night sky, on any layout.",
+   "summary": "Each light twinkles on its own clock, and each cycle the twinkles land on other lights. A mode is the curve over a cycle: random flashes and fades fast, twinklefox swells and fades, twinklecat snaps on and fades slowly, colortwinkles rises and falls evenly.\n\n`density` is the share of lights that twinkle in a cycle, and `floor` the glow of as many fixed lights. A night sky: twinklefox, a low `bpm`, `density` near 10, `floor` near 40, the Starlight palette, and a Rotate modifier to turn it.",
+   "attribution": "[Mark Kriegsman](https://moonmodules.org/MoonLight/reference/attributions.html#mark-kriegsman), [Limpkin](https://moonmodules.org/MoonLight/reference/attributions.html#limpkin)",
+   "image": "https://moonmodules.org/MoonLight/assets/light/effects/TwinkleEffect.gif",
+   "controls": {
+    "mode": {
+     "line": "The curve over each light's cycle."
+    },
+    "bpm": {
+     "line": "Twinkles per minute, before each light's own rate."
+    },
+    "density": {
+     "line": "The share of lights that twinkle each cycle and glow at the floor."
+    },
+    "floor": {
+     "line": "The glow of the fixed lights between their twinkles."
+    }
+   },
+   "role": "effect",
+   "tags": "💫🖌️🧩⭐",
+   "dim": 3,
+   "doc": "light/effects.md#twinkle",
+   "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/effects/TwinkleEffect.h",
+   "tests": "https://moonmodules.org/MoonLight/reference/tests.html#twinkleeffect"
   },
   "WaveEffect": {
    "line": "An oscilloscope waveform scrolls across the grid with a fading trail.",

@@ -30,12 +30,12 @@ TEST_CASE("Playlist item whose look only starts with replace in its $patch comes
     CHECK(rec.asked.empty());   // read as an overlay, as the applier reads it: no fade
 }
 
-TEST_CASE("Playlist item comes in by its transition: a crossfade asks the light domain to fade over its seconds, a cut asks for no fade") {
+TEST_CASE("Playlist item comes in by its transition: one drawn at random by default, a crossfade over its seconds, a cut asks for no fade") {
     look_test::LookRecorder rec;
     Show s;
     s.load(R"([{"preset":"noise","duration":2,"transition":"cut"},{"preset":"rainbow","duration":2,"fade":3},{"preset":"noise","duration":2,"transition":"crossfade","fade":1}])");
     CHECK(rec.asked.empty());
-    s.advance(2000);   // rainbow: crossfade by default
+    s.advance(2000);   // rainbow: a random style by default, over its 3 seconds
     REQUIRE(rec.asked.size() == 1);
     CHECK(rec.asked[0].fadeMs == 3000);
     s.advance(2000);
@@ -44,7 +44,8 @@ TEST_CASE("Playlist item comes in by its transition: a crossfade asks the light 
     CHECK(std::strcmp(s.effectType(), "NoiseEffect") == 0);   // the look player declined, so a cut
     const std::string file = s.ownFile();
     CHECK(file.find(R"("transition":"cut","fade":2)") != std::string::npos);
-    CHECK(file.find(R"("transition":"crossfade","fade":3)") != std::string::npos);
+    CHECK(file.find(R"("transition":"random","fade":3)") != std::string::npos);
+    CHECK(file.find(R"("transition":"crossfade","fade":1)") != std::string::npos);
 }
 
 TEST_CASE("Playlist item asks for its style, angle and direction, and keeps them in its file") {

@@ -19,7 +19,7 @@ The plans being built, each counted from its own step markers by `moondeck/repor
 | [HDMI scaled by the display controller](Plan-20261123%20-%20HDMI%20scaled%20by%20the%20display%20controller.md) | 20261123 | 1 | 0 | 0 | 2 | 3 |
 | [LEDs from a Pi's own pins](Plan-20261123%20-%20LEDs%20from%20a%20Pi%27s%20own%20pins.md) | 20261123 | 8 | 0 | 0 | 0 | 8 |
 | [MoonShine, the running device seen as its pipeline](Plan-20261124%20-%20MoonShine%2C%20the%20running%20device%20seen%20as%20its%20pipeline.md) | 20261124 | 6 | 2 | 0 | 1 | 9 |
-| [The effect set](Plan-20261129%20-%20The%20effect%20set.md) | 20261129 | 40 | 0 | 0 | 4 | 44 |
+| [The effect set](Plan-20261129%20-%20The%20effect%20set.md) | 20261129 | 41 | 0 | 0 | 4 | 45 |
 | [Passwords encrypted at rest](Plan-20261203%20-%20Passwords%20encrypted%20at%20rest.md) | 20261203 | 0 | 0 | 0 | 0 | 0 |
 | [ESP-IDF v6.2](Plan-20261209%20-%20ESP-IDF%20v6.2.md) | 20261209 | 7 | 0 | 0 | 0 | 7 |
 | [v9, one architecture from the top down](Plan-20261214%20-%20v9%2C%20one%20architecture%20from%20the%20top%20down.md) | 20261214 | 34 | 8 | 0 | 1 | 43 |

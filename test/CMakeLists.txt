@@ -230,14 +230,13 @@ add_executable(mm_tests
     unit/light/unit_RainEffect.cpp
     unit/light/unit_PictureEffect.cpp
     unit/light/unit_PraxisEffect.cpp
-    unit/light/unit_RandomEffect.cpp
     unit/light/unit_RippleXZModifier.cpp
     unit/light/unit_RubiksCubeEffect.cpp
     unit/light/unit_SolidEffect.cpp
     unit/light/unit_SphereMoveEffect.cpp
     unit/light/unit_StarFieldEffect.cpp
-    unit/light/unit_StarSkyEffect.cpp
     unit/light/unit_TetrixEffect.cpp
+    unit/light/unit_TwinkleEffect.cpp
     unit/light/unit_TransposeModifier.cpp
     unit/light/unit_DemoReelEffect.cpp
     unit/light/unit_TextEffect.cpp

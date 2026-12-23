@@ -34,6 +34,30 @@ v9.0.0 drops the network settings move, the config file conversion and the migra
 
 ## v8.1.0
 
+### Random and StarSky are Twinkle
+
+**Action: *re-add a module*: add a Twinkle where a Random or a StarSky ran, or restore a backup through the File Manager, which brings each back as a Twinkle in its mode.**
+
+Twinkle merges both: `mode` random is Random's look, and twinklefox with `floor` 40 is StarSky's. Random's `fade` and StarSky's `star_fill_ratio`, `usePalette` and `speed` retire; set `density` and `bpm` instead. A night sky is twinklefox, a low `bpm`, `density` near 10, `floor` near 40, the Starlight palette on the Drivers card, and a Rotate modifier. Twinkle is the effect a fresh device starts with.
+
+### Lissajous runs a comet along its curve
+
+**Action: *re-set a control*: set `length`, and the frequencies if you had changed `xFrequency`.**
+
+`length` replaces `fadeRate`: it sets how much of the curve is lit behind the head, from a dot to the whole figure. `xFrequency` runs 1 to 8 beside the new `yFrequency` and `zFrequency`, so a saved value above 8 clamps to 8; the old default was 64.
+
+### The live palettes number one higher
+
+**Action: *update a file*: a script that picks a live palette by number adds one.**
+
+The Starlight palette joins the built-in palettes, which number before the live ones, so live palette 66 is 67. A palette saved on a card is stored by its name and stays as it was.
+
+### A new playlist shuffles and draws its transitions
+
+**Action: *none*: a saved playlist keeps the shuffle and the transitions it was saved with.**
+
+A new playlist plays its items in a fresh order each pass, and a new item comes in by a transition drawn at random each time. Turn `shuffle` off for a fixed order, and pick an item's transition to fix its style.
+
 ### The FSEQ Player plays one file
 
 **Action: *re-set a control*: pick the file in the FSEQ Player's `file` control. A show of several files becomes a playlist: save a look per file and give each item a duration of 0, which plays it until its file ends.**

@@ -29,6 +29,11 @@ export const FILE_RENAMES = {
 // Old module type value (any "type" / "N.type" key) → new type. `set` writes a control the
 // merge made explicit when its value is deterministic; `review` flags what a map cannot decide.
 export const TYPE_RENAMES = {
+    // Random and StarSky folded into Twinkle, whose modes are the curves over a light's cycle and whose density and floor replace their own controls.
+    "RandomEffect": { type: "TwinkleEffect", date: "2026-12-23", set: { "mode": "random" },
+                      review: "set density and bpm: Random's fade has no equivalent" },
+    "StarSkyEffect": { type: "TwinkleEffect", date: "2026-12-23", set: { "mode": "twinklefox", "floor": 40 },
+                       review: "a night sky: density near 10, a low bpm and the Starlight palette" },
     // Every service is named for its role, so OSC takes the Service suffix its siblings carry.
     "OscModule": { type: "OscService", date: "2026-10-15" },
     // The scanner became the board's I2C bus, which every device on it shares; its sda and scl carry over.
@@ -156,6 +161,13 @@ export const CONTROL_RENAMES = {
 
 // A control removed on purpose → why, scoped like the renames. Its stored value is dropped, since nothing carries it.
 export const CONTROL_RETIREMENTS = {
+    // Random's and StarSky's own controls, which Twinkle's density, bpm and floor replace.
+    "fade": { date: "2026-12-23", onTypes: ["TwinkleEffect"], detail: "density and bpm set the sparkle now" },
+    "star_fill_ratio": { date: "2026-12-23", onTypes: ["TwinkleEffect"], detail: "now density, the share of lights that twinkle" },
+    "usePalette": { date: "2026-12-23", onTypes: ["TwinkleEffect"], detail: "Twinkle always reads the palette: pick Starlight for white stars" },
+    "speed": { date: "2026-12-23", onTypes: ["TwinkleEffect"], detail: "now bpm, twinkles per minute" },
+    // Lissajous colors each light from its place on the curve, so its trail is the length behind the head rather than a fade.
+    "fadeRate": { date: "2026-12-23", onTypes: ["LissajousEffect"], detail: "now length, the share of the curve lit behind the head" },
     // HUB75 derives panel size and chain length from the layout (nextPanel()); only parallel lanes stay on Pi.
     "rows": { date: "2026-12-02", onTypes: HUB75_DRIVER, detail: "the layout owns panel height now" },
     "cols": { date: "2026-12-02", onTypes: HUB75_DRIVER, detail: "the layout owns panel width now" },

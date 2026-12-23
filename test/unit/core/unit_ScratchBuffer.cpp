@@ -125,7 +125,7 @@ TEST_CASE("ScratchBuffer is freed by the owner's release()") {
     CHECK(o.dynamicBytes() == 300);
 }
 
-// Multiple buffers on one module each report independently; the owner's total is their sum, and release() frees them all (the StarSky/GameOfLife multi-buffer case).
+// Multiple buffers on one module each report independently; the owner's total is their sum, and release() frees them all (the multi-buffer case of GameOfLife and Lissajous).
 TEST_CASE("ScratchBuffer multiple buffers on one module sum and release together") {
     struct MultiOwner : MoonModule {
         ScratchBuffer<uint8_t> a{*this};

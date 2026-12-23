@@ -101,9 +101,7 @@ TEST_CASE("every effect behaves the same at any framerate") {
         static constexpr Band kWider[] = {
             {"BlurzEffect", 3.70},          // a compounding per-frame blur, the open case: draw::blur has to become time-aware
             {"FireworksEffect", 2.10},      // a moving light's trail is dots at 60 fps and a filled line at 1200: the sharpness a faster device buys; about 2 in suite order
-            {"LissajousEffect", 1.90},      // the same filled trail
-            {"StarFieldEffect", 1.95},      // the same filled trail
-            {"RandomEffect", 2.40},         // its spawns are discrete, and how many cells it lights follows the shared RNG's state
+            {"StarFieldEffect", 1.95},      // the same filled trail as Fireworks
             {"FluidEffect", 1.45},          // at a low rate it pours its moving jet in batches, so the dye takes a slightly different path
             {"NebulaEffect", 1.60},         // its births are placed in batches by an oscillator on fleet time, as Fluid's pours are; measured 1.57
             {"BouncingBallsEffect", 1.40},  // its motion is wall-clock; its trail rounds differently between the two rates
