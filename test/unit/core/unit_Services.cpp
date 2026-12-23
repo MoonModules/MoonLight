@@ -1,6 +1,6 @@
 /// @module Services
 
-/// Pins the Services container's one job: it accepts user-added `service`-role children (the core-domain twin of Effects/Drivers), while System, now fixed infrastructure, accepts none. Together these two checks are the device-side half of the System/Services split: the UI's add/delete affordance follows acceptsChildRoles, so "Services is where you add Audio/IR, System is fixed" reduces to these two strings.
+/// Pins the Services container's one job: it accepts user-added `service`-role children (core's twin of Effects and Drivers), while System, fixed infrastructure, accepts none. These two checks are the device half of the System/Services split: the UI's add/delete affordance follows acceptsChildRoles, so "Services is where you add Audio/IR, System is fixed" reduces to these two strings.
 
 #include "doctest.h"
 #include "core/services/Services.h"

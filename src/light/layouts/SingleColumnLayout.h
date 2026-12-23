@@ -5,7 +5,7 @@
 
 namespace mm {
 
-/// A vertical line of lights at a fixed x, the 1D column.
+/// A vertical line of lights at a fixed x, the 1D column: a strip, along the y that 1D effects run along.
 /// @card SingleColumnLayout.gif
 ///
 /// @attribution Limpkin

@@ -103,6 +103,8 @@ public:
 
     /// Cold path: size the box from the layouts, build the mapping, and clear the buffer.
     void prepare() override;
+    /// A change of its effects and modifiers rebuilds the Effects holding it, whose stack it is part of.
+    PrepareScope prepareScope() const MM_NONBLOCKING override { return PrepareScope::Parent; }
     /// Free the buffer, the mapping and the live snapshot, then release the children: a switched-off layer holds no pixels.
     void release() override;
 
@@ -133,12 +135,12 @@ public:
                 fadeCarry_ -= amt * particles::FrameTime::kOne;
             }
             if (amt > 0) {
-                draw::fade(buffer_, static_cast<uint8_t>(amt));
+                draw::fade(canvasBuffer(), static_cast<uint8_t>(amt));
                 bufferGen_++;
             }
         }
         // Gated once here, so every effect may assume the box is at least 1 on every axis.
-        const bool hasGrid = width_ > 0 && height_ > 0 && depth_ > 0 && buffer_.count() > 0;
+        const bool hasGrid = width_ > 0 && height_ > 0 && depth_ > 0 && buffer_.count() > 0 && canvasBuffer().count() > 0;
         for (uint8_t i = 0; hasGrid && i < childCount(); i++) {
             if (child(i)->role() != ModuleRole::Effect) continue;
             if (!child(i)->enabled()) continue;
@@ -163,6 +165,13 @@ public:
         // One rebuild however many modifiers asked, applied on the render loop before the next frame renders, since layers share the layout a rebuild places lights through.
         if (rebuild) { rebuildPending_ = true; return; }
 
+        // The volume rendered into the frame, which the live pass and the mapping then carry like any frame.
+        if (hasGrid && projector_) {
+            const uint32_t start = platform::micros();
+            projector_->project(volume_.data(), volumeBox_, buffer_.data(), Coord3D{width_, height_, depth_}, channelsPerLight_);
+            addChildTimeUs(projector_, platform::micros() - start);
+            bufferGen_++;
+        }
         // Skipped when nothing is live, so a static-only chain pays nothing for this.
         if (hasGrid && hasLive_) {
             const uint32_t start = platform::micros();
@@ -179,7 +188,7 @@ public:
     void ensureLiveScratch();
 
     /// The heap this layer holds: the buffer, the mapping and the live-pass snapshot.
-    HeapBytes heldBytes() const { return buffer_.heap() + lut_.heap() + heapOf(liveScratch_, liveScratchBytes_); }
+    HeapBytes heldBytes() const { return buffer_.heap() + lut_.heap() + volume_.heap() + heapOf(liveScratch_, liveScratchBytes_); }
 
     /// Remap the buffer through the live modifiers, once per frame, by a backward gather so no destination tears.
     void applyLivePass();
@@ -200,16 +209,24 @@ public:
 
     /// Copy the effect's written slice across the axes it does not iterate; real work only when the effect declares fewer axes than the layout has.
     void extrude(Dim effectDim) MM_NONBLOCKING {
-        if (effectDim == Dim::D3 || !buffer_.data()) return;
-        if ((effectDim == Dim::D1 && width_ > 1) || depth_ > 1) extrudeCopy(effectDim);
+        const Coord3D box = canvasBox();
+        if (effectDim == Dim::D3 || !canvasBuffer().data()) return;
+        if ((effectDim == Dim::D1 && box.x > 1) || box.z > 1) extrudeCopy(effectDim);
     }
     /// The copy itself, run only when the effect declares fewer axes than the layout has.
     void extrudeCopy(Dim effectDim) MM_NONBLOCKING;
 
-    /// The logical light data every effect writes into.
+    /// The frame: the logical light data the mapping carries to the lights, which the effects draw into unless a modifier gives them a volume.
     Buffer& buffer() { return buffer_; }
-    /// The logical light data, for a reader that does not write it.
+    /// The frame, for a reader that does not write it.
     const Buffer& buffer() const { return buffer_; }
+
+    /// What the effects draw into: the volume a projecting modifier gave them, or the frame.
+    Buffer& canvasBuffer() MM_NONBLOCKING { return projector_ ? volume_ : buffer_; }
+    /// The box the effects draw into.
+    Coord3D canvasBox() const MM_NONBLOCKING { return projector_ ? volumeBox_ : Coord3D{width_, height_, depth_}; }
+    /// Whether a modifier renders a volume into the frame, so the effects draw a box of their own rather than this device's part of a wall.
+    bool projects() const MM_NONBLOCKING { return projector_ != nullptr; }
     /// The mapping from logical cells to physical light positions.
     const MappingLUT& lut() const { return lut_; }
 
@@ -349,20 +366,28 @@ private:
     uint32_t fadeDue_ = 0;                 // the reference frames' share elapsed since the last pass, 256 a whole one
     particles::FrameTime fadeTime_{60};    // elapsed-to-scale, the shared conversion
     uint32_t bufferGen_ = 0;   // bumped by every write to buffer_; see bufferGen()
-    char statusBuf_[20] = {};  // "999×999×999" fits; owned (setStatus borrows the pointer)
+    char statusBuf_[40] = {};  // "999×999×999 in 999×999×999" fits; owned (setStatus borrows the pointer)
     bool     hasLive_ = false;          // any enabled modifier animates per frame (gates the live pass)
     bool     rebuildPending_ = false;   // a modifier asked for a rebuild, which applyPending applies before the next frame
     uint8_t  staticCount_ = 0;          // enabled modifiers folded into the mapping at build time
     uint8_t* liveScratch_ = nullptr;    // snapshot for the live pass; allocated only when hasLive_
+    Buffer   volume_;                   // what the effects draw into when a modifier projects; empty otherwise
+    Coord3D  volumeBox_{};              // the volume's box
+    ModifierBase* projector_ = nullptr; // the enabled modifier that renders the volume into the frame, set on the cold path
     size_t   liveScratchBytes_ = 0;
     std::atomic<uint32_t> workerAccumUs_{0};   ///< worker time since the last publish, added from the worker's thread
     uint32_t workerUs_ = 0;                    ///< the worker time per frame the last second averaged
 
-    /// Whether the heap can afford an allocation: true when unlimited or the budget suffices.
-    static bool canAllocate(size_t bytesNeeded);
-
     /// The empty box: no buffer, no mapping, no live snapshot, no status, which a layer with no lights and a switched-off one both are.
     void freeFrame();
+    /// The card's status after a prepare: the box's size, or a warning when a 1D effect meets a row.
+    void showBoxStatus();
+    /// Give the effects the volume the first enabled projecting modifier asks for, or the frame when none does or the volume does not fit.
+    void prepareVolume();
+    /// The first enabled modifier that projects, or null.
+    ModifierBase* firstProjector();
+    /// Whether an effect that is on declares `dim`, which the box's status warns about when a 1D one meets a row.
+    bool hasEnabledEffectOf(Dim dim) const;
 
     /// The channel count this layer's fixtures need, or 0 when nothing in the rig moves.
     uint8_t requiredChannels() const;
@@ -370,7 +395,7 @@ private:
     /// Allocate the buffer for `count` lights, halving the box until it fits, and say so in the status when it shrank or failed.
     void allocateBuffer(nrOfLightsType count);
     /// Whether the buffer of `count` lights is held or allocated, false when the heap cannot afford it.
-    bool tryAllocate(nrOfLightsType count);
+    bool tryAllocate(nrOfLightsType count, platform::MemoryTier tier);
     /// Whether all box dimensions have reached the degradation floor (8).
     bool atMinimumBox() const { return width_ <= 8 && height_ <= 8 && depth_ <= 8; }
     /// Halve each box dimension, down to 1, and return the light count of the smaller box.
@@ -380,10 +405,10 @@ private:
 // EffectBase accessor implementations
 
 inline Layer* EffectBase::layer() const { return static_cast<Layer*>(parent()); }
-inline uint8_t* EffectBase::buffer() { return layer()->buffer().data(); }
-inline lengthType EffectBase::width() const { return layer()->width(); }
-inline lengthType EffectBase::height() const { return layer()->height(); }
-inline lengthType EffectBase::depth() const { return layer()->depth(); }
+inline uint8_t* EffectBase::buffer() { return layer()->canvasBuffer().data(); }
+inline lengthType EffectBase::width() const { return layer()->canvasBox().x; }
+inline lengthType EffectBase::height() const { return layer()->canvasBox().y; }
+inline lengthType EffectBase::depth() const { return layer()->canvasBox().z; }
 inline uint8_t EffectBase::channelsPerLight() const { return layer()->channelsPerLight(); }
 
 /// Write one non-color channel of light `index`, such as pan or tilt; never scaled by brightness, and a missing channel makes the write a no-op.
@@ -391,7 +416,7 @@ inline void effectSetChannel(Layer* l, nrOfLightsType index, uint8_t offset, uin
     if (offset == FixtureChannels::kAbsent || !l) return;
     const uint8_t cpl = l->channelsPerLight();
     if (offset >= cpl) return;
-    Buffer& b = l->buffer();
+    Buffer& b = l->canvasBuffer();
     if (index >= b.count() || !b.data()) return;
     b.data()[static_cast<size_t>(index) * cpl + offset] = value;
 }
@@ -419,13 +444,14 @@ inline bool EffectBase::hasBeam() const {
     const FixtureChannels& fc = l->fixtureChannels();
     return fc.gobo != FixtureChannels::kAbsent || fc.rotate != FixtureChannels::kAbsent;
 }
-inline nrOfLightsType EffectBase::nrOfLights() const { return layer()->buffer().count(); }
+inline nrOfLightsType EffectBase::nrOfLights() const { return layer()->canvasBuffer().count(); }
 inline uint32_t EffectBase::elapsed() const { return layer()->elapsed(); }
 inline uint32_t EffectBase::frameMs() const MM_NONBLOCKING { return layer()->frameMs(); }
 inline draw::Canvas EffectBase::canvas() {
     Layer* l = layer();
-    draw::Canvas cv = draw::Canvas::of(l->buffer(), l->width(), l->height(), l->depth());
-    if (footprint() == Footprint::Region) {   // a mirrored effect draws its own lights as their own whole, wherever the device sits
+    const Coord3D box = l->canvasBox();
+    draw::Canvas cv = draw::Canvas::of(l->canvasBuffer(), box.x, box.y, box.z);
+    if (footprint() == Footprint::Region && !l->projects()) {   // a mirrored effect draws its own lights as their own whole, wherever the device sits; a volume is its own whole
         cv.origin = l->origin();
         cv.whole = l->whole();
     }

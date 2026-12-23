@@ -92,7 +92,7 @@
 #include "light/effects/GEQ3DEffect.h"
 #include "light/effects/PaintBrushEffect.h"
 #include "light/effects/SolidEffect.h"
-#include "light/effects/StarSkyEffect.h"
+#include "light/effects/TwinkleEffect.h"
 #include "light/effects/StringsEffect.h"
 #include "light/effects/SdfShapesEffect.h"
 #include "light/effects/AuroraEffect.h"
@@ -125,7 +125,6 @@
 #include "light/effects/StarFieldEffect.h"
 #include "light/effects/PraxisEffect.h"
 #include "light/effects/FixedRectangleEffect.h"
-#include "light/effects/RandomEffect.h"
 #include "light/effects/LissajousEffect.h"
 #include "light/effects/RubiksCubeEffect.h"
 #include "light/effects/BouncingBallsEffect.h"
@@ -148,6 +147,7 @@
 #include "light/modifiers/CircleModifier.h"
 #include "light/modifiers/BlockModifier.h"
 #include "light/modifiers/PinwheelModifier.h"
+#include "light/modifiers/ProjectionModifier.h"
 #include "light/modifiers/RippleXZModifier.h"
 #include "light/layers/MoonShineModule.h"   // the render pipeline as a flow (a System child, wired below)
 #include "light/drivers/Drivers.h"   // the Drivers container (registered + wired below); driver subclasses include DriverBase.h directly
@@ -240,6 +240,12 @@
 #include "core/system/NetworkModule.h"
 
 
+/// Wire core's hooks to the light domain, function pointers so core needs no light include: @xref{why-the-quiesce-render-hook-is-a-function-pointer}.
+static void wireLightHooks() {
+    // The quiesce-render hook to the encode worker.
+    mm::MoonModule::setQuiesceRenderHook([] { if (auto* d = mm::Drivers::active()) d->quiesceRenderSplit(); });
+}
+
 void mm::registerModuleTypes() {
     // Containers first, the second argument being the module's spec page: @xref{what-registertype-captures}.
     mm::ModuleFactory::registerType<mm::Layouts>("Layouts", "light/supporting.md#layouts");
@@ -249,8 +255,7 @@ void mm::registerModuleTypes() {
     mm::ModuleFactory::registerType<mm::FixtureProfilesModule>("FixtureProfilesModule", "light/supporting.md#fixtureprofiles");
     mm::ModuleFactory::registerType<mm::MoonShineModule>("MoonShineModule", "light/supporting.md#moonshine");
 
-    // Wire the core quiesce-render hook to the light domain's encode worker: @xref{why-the-quiesce-render-hook-is-a-function-pointer}.
-    mm::MoonModule::setQuiesceRenderHook([] { if (auto* d = mm::Drivers::active()) d->quiesceRenderSplit(); });
+    wireLightHooks();
     // Concrete modules, layouts first, alphabetical by display name: @xref{what-registertype-captures}.
     mm::ModuleFactory::registerType<mm::CarLightsLayout>("CarLightsLayout", "light/layouts.md#carlights");
     mm::ModuleFactory::registerType<mm::CubeLayout>("CubeLayout", "light/layouts.md#cube");
@@ -313,7 +318,6 @@ void mm::registerModuleTypes() {
     mm::ModuleFactory::registerType<mm::PlanesEffect>("PlanesEffect", "light/effects.md#planes");
     mm::ModuleFactory::registerType<mm::RainEffect>("RainEffect", "light/effects.md#rain");
     mm::ModuleFactory::registerType<mm::RainbowEffect>("RainbowEffect", "light/effects.md#rainbow");
-    mm::ModuleFactory::registerType<mm::RandomEffect>("RandomEffect", "light/effects.md#random");
     mm::ModuleFactory::registerType<mm::RingsEffect>("RingsEffect", "light/effects.md#rings");
     mm::ModuleFactory::registerType<mm::RipplesEffect>("RipplesEffect", "light/effects.md#ripples");
     mm::ModuleFactory::registerType<mm::RubiksCubeEffect>("RubiksCubeEffect", "light/effects.md#rubikscube");
@@ -354,9 +358,9 @@ void mm::registerModuleTypes() {
     mm::ModuleFactory::registerType<mm::SphereMoveEffect>("SphereMoveEffect", "light/effects.md#spheremove");
     mm::ModuleFactory::registerType<mm::SpiralEffect>("SpiralEffect", "light/effects.md#spiral");
     mm::ModuleFactory::registerType<mm::StarFieldEffect>("StarFieldEffect", "light/effects.md#starfield");
-    mm::ModuleFactory::registerType<mm::StarSkyEffect>("StarSkyEffect", "light/effects.md#starsky");
     mm::ModuleFactory::registerType<mm::TetrixEffect>("TetrixEffect", "light/effects.md#tetrix");
     mm::ModuleFactory::registerType<mm::TextEffect>("TextEffect", "light/effects.md#text");
+    mm::ModuleFactory::registerType<mm::TwinkleEffect>("TwinkleEffect", "light/effects.md#twinkle");
     mm::ModuleFactory::registerType<mm::WaveEffect>("WaveEffect", "light/effects.md#wave");
     // Modifiers, alphabetical by display name.
     mm::ModuleFactory::registerType<mm::BlockModifier>("BlockModifier", "light/modifiers.md#block");
@@ -367,6 +371,7 @@ void mm::registerModuleTypes() {
     mm::ModuleFactory::registerType<mm::MirrorModifier>("MirrorModifier", "light/modifiers.md#mirror");
     mm::ModuleFactory::registerType<mm::MultiplyModifier>("MultiplyModifier", "light/modifiers.md#multiply");
     mm::ModuleFactory::registerType<mm::PinwheelModifier>("PinwheelModifier", "light/modifiers.md#pinwheel");
+    mm::ModuleFactory::registerType<mm::ProjectionModifier>("ProjectionModifier", "light/modifiers.md#projection");
     mm::ModuleFactory::registerType<mm::RandomMapModifier>("RandomMapModifier", "light/modifiers.md#randommap");
     mm::ModuleFactory::registerType<mm::RegionModifier>("RegionModifier", "light/modifiers.md#region");
     mm::ModuleFactory::registerType<mm::RippleXZModifier>("RippleXZModifier", "light/modifiers.md#ripplexz");

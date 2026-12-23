@@ -26,9 +26,11 @@ namespace mm {
 ///
 /// Each walk ends by setting the controls a script declared as it compiled.
 ///
+/// A change rebuilds as far as its module's `prepareScope` reaches, whether a control, `enabled` or a document's structure changed. That is the whole tree unless the module knows its change stays closer; a reader of what it reshaped re-prepares itself in `onTreePrepared`.
+///
 /// ## Driving one control from anywhere
 ///
-/// `setControl` names a module and a control, and applies the whole control-change reaction: it parses, rebuilds the control list, fires the hook, marks dirty, and rebuilds the tree.
+/// `setControl` names a module and a control, and applies the whole control-change reaction: it parses, rebuilds the control list, fires the hook, marks dirty, and rebuilds what the change reaches.
 ///
 /// `getControlWide` reads at the control's own width and `getControl` converts that to a byte. Clamping suits a surface and breaks arithmetic, so an input mapping reads the wide one.
 class Scheduler {
@@ -79,6 +81,10 @@ public:
         }
         requestPrepareTree();
     }
+    /// Ask for the rebuild a change to `target` needs, as far as its prepareScope reaches: @xref{rebuilding-derived-state}.
+    void requestPrepareFor(MoonModule* target) MM_NONBLOCKING;
+    /// Ask for the rebuild switching `target` on or off needs: as far as its prepareScope reaches, and its container at least, which composes one module more or less.
+    void requestPrepareForFlip(MoonModule* target) MM_NONBLOCKING;
     /// Ask for one module's own prepare at the next frame boundary, its children left as they are, safe from any task; a full set of slots widens to its subtree.
     void requestPrepareSelf(MoonModule* m) MM_NONBLOCKING {
         for (auto& slot : prepareSelfPending_) {
@@ -95,6 +101,8 @@ public:
     void prepareSubtree(MoonModule* scope) { prepareSubtrees(&scope, 1); }
     /// Run what was asked for since the last frame, at the frame boundary: the calls, the queued documents, then the rebuild of the tree or the subtrees.
     void preparePending();
+    /// Rebuild what was asked for, the tree, the subtrees or a module's own state, now, then settle the demands, as a document applied outside the boundary needs at once.
+    void prepareRequested();
 
     /// What a document queued for the frame boundary reports, with the tag its caller gave.
     using BoundaryDone = void (*)(uintptr_t tag, const StateDocumentResult& result);
@@ -144,7 +152,7 @@ public:
 
     /// What the tree's modules demand of the providers of type `provider`, a bit per feature, of the one named `instance` when given (`isDefault`: it serves needs naming none).
     uint8_t demandsOf(const char* provider, const char* instance = nullptr, bool isDefault = true) const;
-    /// Mark that a demand on the modules of type `provider` changed; they count them again at the next frame boundary, so a release and a prepare in one frame settle once and nothing switches on the render path: Demand.h.
+    /// Mark that a demand on the modules of type `provider` changed; they count them again at the next frame boundary, so a release and a prepare in one frame settle once and every switch happens off the render path: Demand.h.
     void demandChanged(const char* provider);
     /// Tell every provider a demand changed on since the last frame boundary, which `preparePending` runs.
     void settleDemands();
@@ -168,8 +176,10 @@ public:
 
     /// Set one control by module and control name, applying the whole control-change reaction: @xref{driving-one-control-from-anywhere}.
     SetControlResult setControl(const char* moduleName, const char* controlName, const char* valueJson, bool live = false);
+    /// The module-level `enabled` pseudo-control: a flip rebuilds what it reaches, the same value leaves the tree as it is; a `live` write leaves it unsaved.
+    SetControlResult setEnabled(MoonModule* target, bool on, bool live = false);
 
-    /// The reaction to a control that changed: visibility rebuilt, the module told, and the tree re-prepared when the control reshapes it.
+    /// The reaction to a control that changed: visibility rebuilt, the module told, and what it reshapes re-prepared, as far as its module reaches.
     void reactToControlChange(MoonModule* target, const char* controlName);
 
     /// Read one control as a byte, in the units a surface speaks, or false when there is none.
@@ -197,7 +207,7 @@ private:
     std::array<std::atomic<const char*>, kPendingScopes> demandPending_{};
     /// Set when a demand changed with every slot taken, so the next boundary tells every module.
     std::atomic<bool> demandOverflow_{false};
-    /// A live write is under way, so a write it makes in turn, a slot driving its target, is live too and saves nothing.
+    /// A live write is under way, so a write it makes in turn, a slot driving its target, is live too and leaves the configuration unsaved.
     bool liveWrite_ = false;
     /// Documents waiting for the frame boundary, from the loop's own task only: a show builds a look in one or two, a group member takes one.
     struct PendingAtBoundary { char* text = nullptr; BoundaryDone done = nullptr; uintptr_t tag = 0; StateSource source = StateSource::Live; };
@@ -212,6 +222,11 @@ private:
     uint32_t tickTimeUs_ = 0;
     uint32_t frameUs_ = 0;
     uint32_t worstFrameUs_ = 0;
+    /// Once a second, at the frame boundary: a heap under HEAP_RESERVE, or a largest block under MIN_FREE_BLOCK, for kLowMemorySeconds asks every module to give back what is optional, and again every kLowMemorySeconds while it lasts.
+    void checkLowMemory();
+    bool lowMemoryCheckDue_ = false;   ///< the tick's second came round; the boundary checks the heap
+    static constexpr uint8_t kLowMemorySeconds = 2;   ///< one second short is a passing peak, as an HTTP response being sent
+    uint8_t lowMemorySeconds_ = 0;   ///< how long the heap has been short since the modules were last asked
     /// Keep the longest frame of the window, the one ending at `tickEnd` included.
     void notePeakFrame(uint32_t tickEnd) MM_NONBLOCKING;
     uint32_t peakFrameUs_ = 0;       ///< the longest frame in the current window

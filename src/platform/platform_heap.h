@@ -15,13 +15,26 @@
 ///
 /// A PSRAM firmware on a board whose PSRAM did not come up gets the higher floor, since lwIP falls back to internal RAM there.
 ///
+/// ## Memory tiers
+///
+/// A buffer allocates in its owner's tier, `MoonModule::memoryTier`, which follows the module's role: a driver the lights, a layer all its lights, an effect, a modifier the mapping, a service the optional tier.
+///
+/// A layer reduced for memory allocates in the lights tier, so a board short of memory still lights its lights; the preview sizes itself to the block every tier above the lights keeps, with a floor of 256 points past it.
+///
+/// Every tier above the lights also keeps MIN_FREE_BLOCK as its largest free block, since the network needs that block whoever splits it. Which block a piece comes out of the heap decides, so `allocInTier` allocates, then checks, and gives back a piece that cut it. The lights take from it, so a board that lights its lights only that way still does.
+///
+/// The low-memory signal fires where the network's own room is gone, and asks every module to give back what is optional. Above that, the optional tier refuses new optional memory under its reserve and keeps what already runs.
+///
 
 #include "platform/platform_base.h"   // target flags, MM_NONBLOCKING and the compiler macros
+#include <cstdint>  // SIZE_MAX: fitsWithReserve's whole-allocation block
 #include <new>      // std::nothrow_t, for InternalRamObject's allocation
 
 namespace mm::platform {
 
 #ifndef ESP_PLATFORM   // host-test seams, which no ESP32 code calls
+/// Report this much free heap, as a board short of memory would; 0 restores the host's unreported figure.
+void setTestFreeHeap(size_t bytes);
 /// Report this much free internal RAM, as a PSRAM-less board under load would; 0 restores the host's unreported figure.
 void setTestFreeInternalHeap(size_t bytes);
 /// Report this much free in the pool lwIP queues TCP segments into, as a board whose segments sit in PSRAM would; 0 restores the host's unreported figure.
@@ -99,19 +112,53 @@ size_t maxExecAllocBlock();
 void setTestMaxAllocBlock(size_t bytes);
 /// Refuse every allocation of at least `bytes`, 0 being none refused, so a test meets out-of-memory on a growing buffer. Host only.
 void setTestAllocRefusedFrom(size_t bytes);
+/// The largest piece the heap holds outside its largest block, 0 being none set: a larger allocation is cut from the block maxAllocBlock caps, which shrinks by it until it is freed, so a test meets a fragmented heap. Host only.
+void setTestOutsidePiece(size_t bytes);
 /// Total heap capacity, internal plus PSRAM.
 size_t totalHeap();
 /// Total internal heap capacity.
 size_t totalInternalHeap();
 
-/// Heap to keep free for stack, HTTP, WiFi and overhead; any allocator checks against this before committing.
+/// Heap to keep free for stack, HTTP, WiFi and overhead: the reserve of the most needed tier, which every other tier keeps more than.
 constexpr size_t HEAP_RESERVE = 32768;
-/// Whether `bytes` fits one free block with the reserve left intact, the check every growing allocation makes first; a platform reporting 0 for a figure sets no limit there.
-inline bool fitsWithReserve(size_t bytes) {
-    const size_t block = maxAllocBlock();
-    if (block != 0 && block < bytes) return false;
-    const size_t free = freeHeap();
-    return free == 0 || (free > HEAP_RESERVE && free - HEAP_RESERVE >= bytes);
+/// The largest free block to keep: a TLS record, an HTTP response and a WiFi burst each need one contiguous block, so free heap in small pieces is short of memory too.
+constexpr size_t MIN_FREE_BLOCK = 40 * 1024;
+
+/// The memory tiers, the most needed first. Each leaves more free than the one above it, as Linux keeps a watermark per memory zone, so the room a higher tier needs stays free of a lower one: @xref{memory-tiers}.
+enum class MemoryTier : uint8_t {
+    Lights,      ///< the drivers and a layer at its floor: the lights stay on
+    AllLights,   ///< a layer's buffer at full size
+    Effect,      ///< what an effect holds
+    Mapping,     ///< the mapping tables of a layer and its modifiers
+    Optional,    ///< what a board gives back first: services, a picture, a crossfade, a look read ahead
+};
+/// The free heap each tier leaves, one per MemoryTier: 8 KB apart, which separates the tiers and still leaves a board of 4 MB its room.
+inline constexpr size_t kTierReserve[] = {HEAP_RESERVE, 40 * 1024, 48 * 1024, 56 * 1024, 64 * 1024};
+/// Whether `bytes` fit with `tier`'s reserve left, its largest piece `blockBytes` (all of it, by default) in one free block: the check before an allocation. A platform reporting 0 for a figure sets no limit there.
+inline bool fitsWithReserve(size_t bytes, MemoryTier tier = MemoryTier::Lights, size_t blockBytes = SIZE_MAX) {
+    const size_t piece = blockBytes < bytes ? blockBytes : bytes;
+    const size_t free = freeHeap(), block = maxAllocBlock();
+    if (block != 0 && block < piece) return false;
+    const size_t reserve = kTierReserve[static_cast<uint8_t>(tier)];
+    return free == 0 || (free > reserve && free - reserve >= bytes);
+}
+/// `bytes` from `allocate` for `tier`, or null: checked before, and above the lights tier given back when it cut the largest block under MIN_FREE_BLOCK, which no figure foretells on a fragmented heap.
+inline void* allocInTier(size_t bytes, MemoryTier tier, void* (*allocate)(size_t) = alloc) {
+    if (!fitsWithReserve(bytes, tier)) return nullptr;
+    if (tier == MemoryTier::Lights) return allocate(bytes);
+    const size_t before = maxAllocBlock();
+    void* p = allocate(bytes);
+    const size_t after = p ? maxAllocBlock() : 0;
+    if (after != 0 && after < MIN_FREE_BLOCK && after < before) {
+        free(p);
+        return nullptr;
+    }
+    return p;
+}
+/// Whether the network's own room is gone, the heap under HEAP_RESERVE or its largest block under MIN_FREE_BLOCK: what the low-memory signal answers. A platform reporting 0 for a figure sets no limit there.
+inline bool shortOfMemory() {
+    const size_t free = freeHeap(), block = maxAllocBlock();
+    return (free != 0 && free < HEAP_RESERVE) || (block != 0 && block < MIN_FREE_BLOCK);
 }
 /// The internal RAM a board keeps free, which an allocator that takes what is left stops at: WiFi, HTTP and the UI need it. @xref{the-floor-follows-the-network-stack}
 size_t internalFreeFloor();

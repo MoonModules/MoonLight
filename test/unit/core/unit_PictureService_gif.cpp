@@ -362,9 +362,8 @@ TEST_CASE("a release while a reader holds the one picture ends the worker withou
     REQUIRE(svc.selectSourceByName("gif"));
     svc.defineControls();
     svc.setShownForTest(true);
-    mm::platform::setTestMaxAllocBlock(8u * 8u * 3u - 1u);   // no block for the second picture: the writer takes the lock
+    svc.setOnePictureForTest(true);   // no room for the second picture: the writer takes the lock
     svc.prepare();
-    mm::platform::setTestMaxAllocBlock(0);
     REQUIRE_FALSE(svc.twoBuffers());
     {
         const mm::PictureService::Reader held;   // the effect's read, held while the worker wants to write
@@ -399,6 +398,94 @@ TEST_CASE("a GIF too large for the free memory says so in the status") {
     REQUIRE(svc.status() != nullptr);
     CHECK(std::string(svc.status()) == "not enough memory for a 300x300 GIF");
     CHECK(svc.severity() == mm::MoonModule::Severity::Error);
+    svc.release();
+}
+
+// Bench (2026-12-22): a GIF on a classic ESP32 that has only internal RAM took the heap down to 12 KB, and the UI stopped loading. A GIF that would eat into the network's room says so and leaves the memory where it is.
+TEST_CASE("a GIF that would eat into the heap reserve says so, holds no picture, and leaves the memory to the network") {
+    TempFs fs;
+    const uint8_t red[3] = {220, 10, 20};
+    fs.writeGif("/gifs/a.gif", makeSolidGif(32, 32, red, red));
+
+    mm::PictureService svc;
+    REQUIRE(svc.selectSourceByName("gif"));
+    svc.defineControls();
+    svc.setShownForTest(true);
+    mm::platform::setTestMaxAllocBlock(mm::GifDecoder::workspaceNeed() - 1);   // the decoder's workspace would not fit
+    svc.prepare();
+    mm::platform::setTestMaxAllocBlock(0);
+    CHECK(readNamed().w == 0);   // no picture
+    REQUIRE(svc.status() != nullptr);
+    CHECK(std::string(svc.status()) == "not enough memory for the GIF decoder");
+    CHECK(svc.severity() == mm::MoonModule::Severity::Error);
+    CHECK(svc.dynamicBytes() == mm::MediaFileList::kPathCap + sizeof(const char*));   // the file list alone, one file found
+    svc.release();
+}
+
+namespace {
+/// A GIF service showing an 8x8 red GIF, the picture published.
+struct RedGifShown {
+    TempFs fs;                ///< the GIF's filesystem
+    mm::PictureService svc;   ///< the service showing it
+    RedGifShown() {
+        const uint8_t red[3] = {220, 10, 20};
+        fs.writeGif("/gifs/a.gif", makeSolidGif(8, 8, red, red));
+        REQUIRE(svc.selectSourceByName("gif"));
+        svc.defineControls();
+        svc.setShownForTest(true);
+        svc.prepare();
+        REQUIRE(readNamed().w == 8);
+    }
+};
+}  // namespace
+
+// Bench (2026-12-22): a GIF playing while the layout grew from 8x8 to 32x32 took a classic ESP32's heap to 17 KB, and the UI stopped loading. Short of memory, the service closes the GIF and says why; a change opens it again.
+TEST_CASE("a GIF service short of memory closes its GIF once, says why, keeps its file menu, and opens again at the next change") {
+    RedGifShown g;
+    mm::PictureService& svc = g.svc;
+
+    svc.onLowMemory();
+    svc.prepare();   // the frame boundary the service asked for
+    CHECK(readNamed().w == 0);   // no picture
+    REQUIRE(svc.status() != nullptr);
+    CHECK(std::string(svc.status()) == "stopped: the board ran short of memory; a change opens it again");
+    CHECK(svc.severity() == mm::MoonModule::Severity::Error);
+    CHECK(svc.dynamicBytes() == mm::MediaFileList::kPathCap + sizeof(const char*));   // the file list alone, for the card's menu
+
+    svc.onLowMemory();   // the heap still short, 2 s later: closed already, it keeps only its file list
+    svc.prepare();   // a change
+    CHECK(readNamed().w == 8);
+    svc.release();
+}
+
+// A low-memory request queued at the same frame boundary as a disable met a release, not a prepare: the request goes with the source, so the next enable opens the GIF.
+TEST_CASE("a GIF service asked to give back memory and then disabled opens its GIF when enabled again") {
+    RedGifShown g;
+    mm::PictureService& svc = g.svc;
+
+    svc.onLowMemory();
+    svc.release();   // the disable reached the frame boundary first
+    svc.defineControls();
+    svc.prepare();   // enabled again
+    CHECK(readNamed().w == 8);
+    svc.release();
+}
+
+// The file list feeds the card's file menu, so an idle service keeps it: sized to the files found, where it held room for 64 paths (8448 bytes) whatever the folders held.
+TEST_CASE("an idle GIF service holds its file list sized to the files found") {
+    TempFs fs;
+    const uint8_t red[3] = {220, 10, 20};
+    fs.writeGif("/gifs/a.gif", makeSolidGif(4, 4, red, red));
+    fs.writeGif("/gifs/b.gif", makeSolidGif(4, 4, red, red));
+    mm::PictureService svc;
+    REQUIRE(svc.selectSourceByName("gif"));
+    svc.rebuildControls();
+    svc.setShownForTest(false);   // no effect shows it
+    svc.prepare();
+    CHECK(svc.dynamicBytes() == 2 * mm::MediaFileList::kPathCap + 2 * sizeof(const char*));
+    const int i = controlIndex(svc, "file");
+    REQUIRE(i >= 0);
+    CHECK(svc.controls()[static_cast<uint8_t>(i)].max == 2);   // both files on the menu
     svc.release();
 }
 
@@ -460,7 +547,7 @@ TEST_CASE("a folder full of other files hides no media file") {
     list.release(selected);
 }
 
-// A scan that runs out of memory for a folder's workspace has read part of the tree at most, so the list stays stale and the next open scans again.
+// A scan that runs out of memory for a folder's list has read part of the tree at most, so the list stays stale and the next open scans again.
 TEST_CASE("a file scan cut short by memory stays stale, and the next scan fills the list") {
     TempFs fs;
     fs.writeBytes("/gifs/a.gif", {'G'});
@@ -468,8 +555,7 @@ TEST_CASE("a file scan cut short by memory stays stale, and the next scan fills 
     ListOwner owner;
     mm::MediaFileList list(owner);
     uint8_t selected = 0;
-    // Room for the list's own path storage, none for the larger workspace a folder is read into.
-    mm::platform::setTestAllocRefusedFrom(static_cast<size_t>(mm::MediaFileList::kMaxFiles) * mm::MediaFileList::kPathCap + 8);
+    mm::platform::setTestAllocRefusedFrom(1);   // no memory at all, so the subfolder to walk is lost
     list.rescan(&isGifName, selected);
     mm::platform::setTestAllocRefusedFrom(0);
     CHECK(list.count() == 0);
@@ -478,6 +564,47 @@ TEST_CASE("a file scan cut short by memory stays stale, and the next scan fills 
     list.rescan(&isGifName, selected);
     CHECK(list.count() == 1);
     CHECK_FALSE(list.needsScan());
+    list.release(selected);
+}
+
+// A pick kept across a release survives a scan memory cut short, so the retry returns to it rather than to the file at the held index.
+TEST_CASE("a file scan cut short by memory keeps the pick for the next scan") {
+    TempFs fs;
+    fs.writeBytes("/gifs/a.gif", {'G'});
+    fs.writeBytes("/gifs/b.gif", {'G'});
+
+    ListOwner owner;
+    mm::MediaFileList list(owner);
+    uint8_t selected = 0;
+    std::strcpy(list.keptPath(), "/gifs/b.gif");   // as a boot load sets it, before the first scan
+    mm::platform::setTestAllocRefusedFrom(1);
+    list.rescan(&isGifName, selected);
+    mm::platform::setTestAllocRefusedFrom(0);
+    REQUIRE(list.needsScan());
+    CHECK(std::strcmp(list.keptPath(), "/gifs/b.gif") == 0);
+
+    list.rescan(&isGifName, selected);
+    REQUIRE(list.count() == 2);
+    CHECK(std::strcmp(list.path(selected), "/gifs/b.gif") == 0);
+    list.release(selected);
+}
+
+// Bench (2026-12-22): a scan took 8.3 KB per folder level while it ran, whatever the folders held, which a classic ESP32 short of memory could not spare. It takes what the paths it finds take.
+TEST_CASE("a file scan of nested folders needs no block larger than the paths it finds") {
+    TempFs fs;
+    fs.writeBytes("/a/b/c/deep.gif", {'G'});
+    fs.writeBytes("/a/top.gif", {'G'});
+
+    ListOwner owner;
+    mm::MediaFileList list(owner);
+    uint8_t selected = 0;
+    mm::platform::setTestAllocRefusedFrom(1024);
+    list.rescan(&isGifName, selected);
+    mm::platform::setTestAllocRefusedFrom(0);
+    CHECK(list.count() == 2);
+    CHECK_FALSE(list.needsScan());
+    CHECK(std::string(list.path(0)) == "/a/b/c/deep.gif");
+    CHECK(std::string(list.path(1)) == "/a/top.gif");
     list.release(selected);
 }
 

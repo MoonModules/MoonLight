@@ -160,6 +160,7 @@
 #include <atomic>
 #include <limits>
 #include <cerrno>
+#include <sys/stat.h>   // fstat: a stream's size from its handle
 
 #ifdef _WIN32
 // The handle stays an int in the shared header: the narrowing is well-defined for handles in the practical range, and is the standard pattern.
@@ -362,13 +363,22 @@ std::atomic<size_t> g_allocatedPeak{0};
 std::atomic<uint32_t> g_allocCount{0};
 
 namespace {
-// The requested size, kept before the block; sized so the returned pointer keeps the alignment the allocator promised.
+// The requested size and whether the test heap cut it from its block, kept before the block; sized so the returned pointer keeps the alignment the allocator promised.
 constexpr size_t kAllocHeader = 16;
+static_assert(2 * sizeof(size_t) <= kAllocHeader, "the header holds the size and the cut flag");
+
+// The test heap's fragments: the largest piece outside its largest block, and how much of the block what is cut from it holds.
+std::atomic<size_t> testOutsidePiece{0};
+std::atomic<size_t> testBlockCut{0};
 
 void* trackedAlloc(size_t bytes) {
     void* raw = std::malloc(bytes + kAllocHeader);
     if (!raw) return nullptr;
     *static_cast<size_t*>(raw) = bytes;
+    const size_t outside = testOutsidePiece.load(std::memory_order_relaxed);
+    const bool cut = outside != 0 && bytes > outside;   // the second header word marks a piece cut from the block
+    static_cast<size_t*>(raw)[1] = cut;
+    if (cut) testBlockCut.fetch_add(bytes, std::memory_order_relaxed);
     const size_t now = g_allocatedBytes.fetch_add(bytes, std::memory_order_relaxed) + bytes;
     // The peak is advisory, so a lost race costs a slightly low high-water mark rather than anything a caller depends on.
     if (now > g_allocatedPeak.load(std::memory_order_relaxed))
@@ -380,6 +390,7 @@ void* trackedAlloc(size_t bytes) {
 
 static std::atomic<size_t> testAllocRefusedFrom{0};
 void setTestAllocRefusedFrom(size_t bytes) { testAllocRefusedFrom.store(bytes, std::memory_order_relaxed); }
+void setTestOutsidePiece(size_t bytes) { testOutsidePiece.store(bytes, std::memory_order_relaxed); }
 
 void* alloc(size_t bytes) {
     const size_t refused = testAllocRefusedFrom.load(std::memory_order_relaxed);
@@ -409,6 +420,7 @@ void free(void* ptr) {
     if (!ptr) return;
     void* raw = static_cast<uint8_t*>(ptr) - kAllocHeader;
     g_allocatedBytes.fetch_sub(*static_cast<size_t*>(raw), std::memory_order_relaxed);
+    if (static_cast<size_t*>(raw)[1]) testBlockCut.fetch_sub(*static_cast<size_t*>(raw), std::memory_order_relaxed);
     // Decremented, so the count is live blocks rather than allocations ever: otherwise it only climbs and reads as a leak.
     g_allocCount.fetch_sub(1, std::memory_order_relaxed);
     std::free(raw);
@@ -487,8 +499,11 @@ size_t allocatedBytes() { return g_allocatedBytes.load(std::memory_order_relaxed
 size_t allocatedPeak()  { return g_allocatedPeak.load(std::memory_order_relaxed); }
 uint32_t allocatedCount() { return g_allocCount.load(std::memory_order_relaxed); }
 
+static std::atomic<size_t> testFreeHeap{0};
+void setTestFreeHeap(size_t bytes) { testFreeHeap.store(bytes, std::memory_order_relaxed); }
+
 size_t freeHeap() {
-    return 0; // Not meaningful on host (0 = unlimited)
+    return testFreeHeap.load(std::memory_order_relaxed);   // 0 = not meaningful on host (unlimited), unless a test sets it
 }
 
 static std::atomic<size_t> testFreeInternal{0};
@@ -513,7 +528,9 @@ static std::atomic<size_t> testMaxBlock{0};
 void setTestMaxAllocBlock(size_t bytes) { testMaxBlock.store(bytes, std::memory_order_relaxed); }
 
 size_t maxAllocBlock() {
-    return testMaxBlock.load(std::memory_order_relaxed); // 0 = unlimited
+    const size_t cap = testMaxBlock.load(std::memory_order_relaxed), cut = testBlockCut.load(std::memory_order_relaxed);
+    if (cap == 0) return 0;   // unlimited
+    return cap > cut ? cap - cut : 1;   // 1, as 0 would read as unlimited
 }
 
 size_t maxInternalAllocBlock() {
@@ -1447,6 +1464,19 @@ int fsReadStreamRead(FsReadStream& h, char* buf, size_t len) {
     const size_t n = std::fread(buf, 1, len, rh->f);
     if (n == 0 && std::ferror(rh->f)) return -1;
     return static_cast<int>(n);
+}
+
+int64_t fsReadStreamSize(FsReadStream& h) {
+    auto* rh = static_cast<HostReadHandle*>(h.impl);
+    if (!rh) return -1;
+    // The handle's own size, as the contract asks: the path may have gone since it opened.
+#ifdef _WIN32
+    struct _stat64 st;
+    return ::_fstat64(::_fileno(rh->f), &st) == 0 ? static_cast<int64_t>(st.st_size) : -1;
+#else
+    struct stat st;
+    return ::fstat(::fileno(rh->f), &st) == 0 ? static_cast<int64_t>(st.st_size) : -1;
+#endif
 }
 
 void fsReadStreamClose(FsReadStream& h) {

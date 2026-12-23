@@ -3,7 +3,7 @@
 
 /// Regression test for the persistence-overlay bug that silently zeroed a control's non-zero default when a saved JSON file omitted that control's key.
 ///
-/// The bug: applyControlValue() called mm::json::parseInt(json, key), which returns 0 for an ABSENT key, indistinguishable from a real 0, and then wrote that 0 into the control (Clamp policy). So loading an older/partial NetworkModule.json (one written before a control existed, or that simply didn't include it) clobbered the control's chip default. On the ESP32-P4 this zeroed eth `ethType` (default 2 = IP101) to 0 (= none), so ethInit() dispatched to "no Ethernet" and the board got a link but never a DHCP lease. The fix: applyControlValue() skips absent keys (mm::json::hasKey guard), leaving the control at its current value.
+/// applyControlValue() skips a key the document lacks, so an older or partial file keeps each control it does not name at its current value: on an ESP32-P4 a zero there turned Ethernet off and the board got no DHCP lease.
 ///
 /// These tests pin the contract at the unit level so the regression can't recur: an absent key must NEVER mutate a control; a present key still applies.
 
@@ -88,7 +88,7 @@ TEST_CASE("applyControlValue applies an explicit zero when the key is present") 
     CHECK(ethType == 0);    // explicit 0 IS applied
 }
 
-// A per-control validator (ControlDescriptor::validate) runs on EVERY write path, the backend home for input rules that used to live in a bespoke per-transport RPC (e.g. deviceModel's printable-ASCII check, formerly the SET_DEVICE_MODEL Improv RPC). A reject returns Malformed and leaves the stored value untouched (no partial write); any transport (HTTP, APPLY_OP over serial, persistence) gets the check for free.
+// A control's validator runs on every write path (HTTP, serial, persistence), so a rule lives once beside the control; a rejected value returns Malformed and leaves the stored value as it was.
 static bool acceptPrintableAscii(const char* v) {
     if (!v) return false;
     size_t n = std::strlen(v);
@@ -123,7 +123,7 @@ TEST_CASE("a per-control validator accepts a valid value and rejects bad input")
     CHECK(std::strcmp(deviceModel, "LOLIN D32") == 0);
 }
 
-// Length boundary of the deviceModel validator (accepts 1..31). Uses a buffer wider than the validator's limit so the 32-char value reaches the validator intact (parseString truncates to bufSize-1, so the buffer must exceed 32 for the validator's own length check, not parse truncation, to be what rejects it). The scratch buffer in applyControlValue is sized to bufSize, so a long value isn't truncated before validation.
+// The deviceModel validator accepts 1 to 31 characters. The parse buffer is wider than that, so the validator's own length check is what rejects a 32-character value, not a truncating parse.
 TEST_CASE("the validator enforces its length limit on the long end") {
     mm::ControlList controls;
     char label[64] = "init";   // wider than the validator's 31-char limit
@@ -180,7 +180,7 @@ TEST_CASE("applyControlValue: a palette takes a name as well as an index, and an
     CHECK(palette == 1);
 }
 
-// The complement: a Select's aux IS the options array, so a string LABEL value matches an option by name (the board-portable catalog path, a peripheral label is stable while its filtered index is not). This keeps the label-match feature working where it is safe.
+// A Select's options name its values, so a label matches an option by name: a peripheral's label is stable across boards where its filtered index is not.
 TEST_CASE("applyControlValue: a Select accepts an option label as a string value") {
     mm::ControlList controls;
     uint8_t sel = 0;
@@ -224,7 +224,7 @@ TEST_CASE("writeControlValue: a palette saved by name round-trips, and an unflag
     CHECK(palette == 2);
 }
 
-// An empty option list (max == 0) has no valid index, applying a value must not manufacture index 0. Strict rejects; Lenient (Clamp) leaves the bound value untouched. Guards a board-filtered Select that filtered down to zero options (e.g. a peripheral list on a chip that supports none).
+// An empty option list has no valid index, so a value leaves the control as it is: Strict rejects it and Clamp keeps the bound value, as on a peripheral list filtered to zero options.
 TEST_CASE("applyControlValue: an empty Select rejects/no-ops instead of accepting index 0") {
     mm::ControlList controls;
     uint8_t sel = 7;                       // a sentinel that a spurious index-0 write would clobber
@@ -241,7 +241,7 @@ TEST_CASE("applyControlValue: an empty Select rejects/no-ops instead of acceptin
                                 mm::ApplyPolicy::Strict) == mm::ApplyResult::OutOfRange);
 }
 
-// The Palette twin of the empty-Select guard: an empty palette (addPalette(..., 0)) has no valid index, so a value must not write index 0, and critically must not let `hi = c.max - 1` underflow to -1 and clamp the stored value up to 255. Lenient leaves the sentinel untouched; Strict returns OutOfRange.
+// An empty palette list has no valid index either, and `hi = c.max - 1` must stay unevaluated there, or it wraps and clamps the value to 255: Clamp keeps the sentinel, Strict returns OutOfRange.
 TEST_CASE("applyControlValue: an empty Palette rejects/no-ops and never underflows to 255") {
     mm::ControlList controls;
     uint8_t pal = 7;                       // sentinel: a spurious index-0 OR a 255 underflow would clobber it
@@ -258,15 +258,33 @@ TEST_CASE("applyControlValue: an empty Palette rejects/no-ops and never underflo
                                 mm::ApplyPolicy::Strict) == mm::ApplyResult::OutOfRange);
 }
 
-// A label longer than any real option (here, longer than the parse buffer) must NOT match a real option by prefix, it is "no such option", so Lenient keeps the default and Strict rejects. Guards against a truncated value spuriously equalling a shorter option that shares its leading characters.
+// A file name may hold ", " too, and a missing file must not land on another that shares its start; only options with a live detail match by name.
+TEST_CASE("applyControlValue: a Select label matches whole unless its options carry a live detail") {
+    mm::ControlList controls;
+    uint8_t sel = 0;
+    static const char* const files[] = {"/gifs/a.gif", "/gifs/sky, other.gif"};
+    controls.addSelect("file", sel, files, 2);
+    CHECK(mm::applyControlValue(controls[0], "{\"file\":\"/gifs/sky, missing.gif\"}", "file",
+                                mm::ApplyPolicy::Clamp) == mm::ApplyResult::Unlisted);
+    CHECK(sel == 0);
+
+    static const char* const nics[] = {"en-alpha, 1 Gb", "en-beta, 2.5 Gb"};
+    controls.addSelect("interface", sel, nics, 2);
+    controls.setLiveDetail(1);
+    CHECK(mm::applyControlValue(controls[1], "{\"interface\":\"en-beta, 100 Mb\"}", "interface",
+                                mm::ApplyPolicy::Clamp) == mm::ApplyResult::Ok);
+    CHECK(sel == 1);
+}
+
+// A label longer than any option, past the parse buffer, matches no option by prefix: Clamp keeps the default and Strict rejects, so a truncated value equals no shorter option.
 TEST_CASE("applyControlValue: an overlong Select label does not prefix-match a real option") {
     mm::ControlList controls;
     uint8_t sel = 0;
     static const char* const opts[] = {"i80", "MoonI80", "Parlio"};
     controls.addSelect("peripheral", sel, opts, 3);
 
-    // 80 'M' chars, far past any option and past the parse buffer; must not match "MoonI80" by prefix.
-    std::string longVal(80, 'M');
+    // Past any option and past the parse buffer; must not match "MoonI80" by prefix.
+    std::string longVal(mm::kMaxLabel + 17, 'M');
     std::string json = "{\"peripheral\":\"" + longVal + "\"}";
     CHECK(mm::applyControlValue(controls[0], json.c_str(), "peripheral",
                                 mm::ApplyPolicy::Clamp) == mm::ApplyResult::Ok);
@@ -275,28 +293,28 @@ TEST_CASE("applyControlValue: an overlong Select label does not prefix-match a r
                                 mm::ApplyPolicy::Strict) == mm::ApplyResult::OutOfRange);
 }
 
-// The exact boundary of the overlong guard: a label of the longest length a name is kept at (63) matches, and one longer was truncated by the parse, so it matches nothing even when an option shares its first 63 characters.
+// The overlong guard's boundary: a label of kMaxLabel characters matches, and a longer one was truncated by the parse, so it matches no option even when one shares its first kMaxLabel characters.
 TEST_CASE("applyControlValue: the Select overlong-label boundary is the longest name kept") {
     mm::ControlList controls;
     uint8_t sel = 0;
-    static const std::string at63(63, 'a');
-    static const std::string at64(64, 'b');
-    static const char* const opts[] = {"i80", at63.c_str(), at64.c_str()};
+    static const std::string atMax(mm::kMaxLabel, 'a');
+    static const std::string pastMax(mm::kMaxLabel + 1, 'b');
+    static const char* const opts[] = {"i80", atMax.c_str(), pastMax.c_str()};
     controls.addSelect("peripheral", sel, opts, 3);
 
-    // 63 characters, the longest kept: matches option index 1.
-    const std::string j63 = "{\"peripheral\":\"" + at63 + "\"}";
-    CHECK(mm::applyControlValue(controls[0], j63.c_str(), "peripheral",
+    // The longest kept: matches option index 1.
+    const std::string jMax = "{\"peripheral\":\"" + atMax + "\"}";
+    CHECK(mm::applyControlValue(controls[0], jMax.c_str(), "peripheral",
                                 mm::ApplyPolicy::Clamp) == mm::ApplyResult::Ok);
     CHECK(sel == 1);
 
-    // 64 characters: past the longest kept, so it is skipped even though an option of that exact text exists. Lenient keeps the current value; Strict rejects.
+    // One more: past the longest kept, so it is skipped even though an option of that exact text exists. Lenient keeps the current value; Strict rejects.
     sel = 0;
-    const std::string j64 = "{\"peripheral\":\"" + at64 + "\"}";
-    CHECK(mm::applyControlValue(controls[0], j64.c_str(), "peripheral",
+    const std::string jPast = "{\"peripheral\":\"" + pastMax + "\"}";
+    CHECK(mm::applyControlValue(controls[0], jPast.c_str(), "peripheral",
                                 mm::ApplyPolicy::Clamp) == mm::ApplyResult::Ok);
     CHECK(sel == 0);
-    CHECK(mm::applyControlValue(controls[0], j64.c_str(), "peripheral",
+    CHECK(mm::applyControlValue(controls[0], jPast.c_str(), "peripheral",
                                 mm::ApplyPolicy::Strict) == mm::ApplyResult::OutOfRange);
 }
 
@@ -325,7 +343,7 @@ TEST_CASE("a palette named with the longest name kept round-trips by name") {
     CHECK(palette == 1);
 }
 
-// A Select over ENUMERATED options (a NIC list, an audio device list) persists by LABEL when flagged: the index shifts when the machine's device list reorders, but the name is what the user chose. Both directions of robustness: a label round-trips, and an old index-persisted value still applies (the apply path always accepted both).
+// A Select over a device's own list (NICs, audio devices) persists by label when flagged, since the index moves when the list reorders: a label round-trips, and an index-persisted value still applies.
 TEST_CASE("a persist-label Select saves the option string and loads by it") {
     static constexpr const char* kNics[] = {"none (capture only)", "Ethernet 5GbE", "WiFi"};
     uint8_t sel = 1;

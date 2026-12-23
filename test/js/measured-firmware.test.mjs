@@ -35,10 +35,9 @@ test("an S3 is named by its in-package PSRAM and its flash", () => {
     assert.equal(fw("ESP32-S3", "ESP32-S3 (revision v0.2)", ["Embedded PSRAM 16MB (AP_1v8)"], "32MB"), "esp32s3-opi-oflash");
 });
 
-test("an S3 whose PSRAM sits outside the package names no firmware, so its device is picked", () => {
-    const r = measuredFirmware("ESP32-S3", factsFromEsptool({ description: "ESP32-S3 (revision v0.2)", features: ["Wi-Fi"], flashSize: "8MB" }));
-    assert.equal(r.firmware, null);
-    assert.match(r.note, /pick the device/);
+test("an S3 package of flash alone runs the quad build, which boots on internal RAM and reads a quad part beside the chip", () => {
+    assert.equal(fw("ESP32-S3", "ESP32-S3 (revision v0.2)", ["Wi-Fi"], "8MB"), "esp32s3-qspi");
+    assert.equal(fw("ESP32-S3", "ESP32-S3 (revision v0.2)", ["Wi-Fi"], "4MB"), "esp32s3-qspi-lite");
 });
 
 test("the P4 is named by its revision line, and the single-firmware chips by their chip", () => {

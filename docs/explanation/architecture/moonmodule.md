@@ -78,8 +78,9 @@ A MoonModule that owns children gets the standard lifecycle methods propagated t
 - `setup()` and `release()`: chain into children. Teardown reverse-iterates so children clean up before the parent does.
 - `tick()`, `tick20ms()`, `tick1s()`: tick each child under the same gate the Scheduler applies to top-level modules, `!respectsEnabled() || enabled()`. Modules that opted out of the enabled gate keep ticking; the rest tick only when enabled. Per-child timing accumulates into the child's own `tickTimeUs()`.
 - `defineControls()` and `prepare()`: chain into children.
+- `onLowMemory()`: reaches the children under the same gate; a module holding optional memory overrides it ([adaptive allocation](moonlight.md#adaptive-allocation)).
 
-This means a container module gets correct lifecycle handling for its children without writing the iteration itself. Leaf modules (no children) pay one predicted-not-taken branch per call, sub-nanosecond. When a container overrides one of these methods to add its own work, the chain-to-base convention (parent-before vs child-before per callback) lives in [coding-standards.md § Override-and-chain convention](../../contributing/coding-standards.md#override-and-chain-convention).
+Leaf modules (no children) pay one predicted-not-taken branch per call, sub-nanosecond. When a container overrides one of these methods to add its own work, the chain-to-base convention (parent-before vs child-before per callback) lives in [coding-standards.md § Override-and-chain convention](../../contributing/coding-standards.md#override-and-chain-convention).
 
 **ModuleFactory** is a static registry mapping type names (strings) to create functions. The HTTP API uses it to create modules at runtime (`POST /api/modules {"type":"NoiseEffect"}`); the main pipeline in `main.cpp` constructs modules directly. Registration captures `sizeof(T)` for memory reporting:
 

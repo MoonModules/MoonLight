@@ -1,6 +1,7 @@
 /// The per-type JSON writing and parsing every consumer shares, so adding a ControlType is one edit here. Kept out of Control.h, which the module headers include only to call addX(), and ControlList's setters and grow, one copy for every defineControls.
 
 #include "core/module/Control.h"
+#include "core/util/fnv.h"   // Fnv1a: the list's signature
 
 #include "core/util/JsonSink.h"
 #include "core/util/JsonUtil.h"
@@ -141,7 +142,31 @@ void ControlList::addButton(const char* name, bool confirm) {
     controls_[count_++] = {nullptr, name, confirm ? 1u : 0u, ControlType::Button, 0, 0};
 }
 
+uint32_t ControlList::computeSignature() const {
+    Fnv1a f;
+    auto mix = [&f](uint32_t v) { f.add(&v, sizeof(v)); };
+    auto mixStr = [&f](const char* s) { if (s) f.add(s, std::strlen(s)); f.add(0); };
+    mix(count_);
+    for (uint8_t i = 0; i < count_; i++) {
+        const ControlDescriptor& c = controls_[i];
+        mixStr(c.name);
+        mix(static_cast<uint32_t>(c.type));
+        mix(static_cast<uint32_t>(c.min));
+        mix(static_cast<uint32_t>(c.max));
+        mix((c.hidden ? 1u : 0u) | (c.readonly ? 2u : 0u) | (static_cast<unsigned>(c.minMode) << 2));
+        mixStr(c.surfaceTarget);   // a surface control's target reaches other clients only in the full state
+        if (c.type == ControlType::Select && c.aux) {
+            const char* const* opts = reinterpret_cast<const char* const*>(c.aux);
+            for (int32_t o = 0; o < c.max; o++) mixStr(opts[o]);
+        } else {
+            mix(static_cast<uint32_t>(c.aux));   // a Progress total or another aux value, so a change differs
+        }
+    }
+    return f.h;
+}
+
 void ControlList::shrinkToFit() {
+    signature_ = computeSignature();
     if (count_ == capacity_) return;
     auto* fitted = count_ ? new (std::nothrow) ControlDescriptor[count_] : nullptr;
     if (count_ && !fitted) return;
@@ -197,6 +222,10 @@ void ControlList::setUnit(uint8_t i, const char* unit) {
 
 void ControlList::setPersistLabel(uint8_t i, bool persistLabel) {
     if (i < count_) controls_[i].persistLabel = persistLabel;
+}
+
+void ControlList::setLiveDetail(uint8_t i, bool liveDetail) {
+    if (i < count_) controls_[i].liveDetail = liveDetail;
 }
 
 void ControlList::setFader(uint8_t i, bool fader, const char* target) {
@@ -685,11 +714,11 @@ ApplyResult applyControlValue(const ControlDescriptor& c,
                     for (int i = 0; i <= hi; i++)
                         if (options[i] && std::strcmp(options[i], label) == 0)
                             return clampInto(static_cast<uint8_t*>(c.ptr), i, 0, hi);
-                    // Then on the head before ", " on both sides, since a live detail after it, such as a link speed, changes.
+                    // Then on the head before ", " on both sides, for options whose live detail after it, such as a link speed, changes; any other label, a file path among them, matches whole.
                     const char* lsep = std::strstr(label, ", ");
                     const size_t lhead = lsep ? static_cast<size_t>(lsep - label)
                                               : std::strlen(label);
-                    for (int i = 0; i <= hi; i++) {
+                    for (int i = 0; c.liveDetail && i <= hi; i++) {
                         if (!options[i]) continue;
                         const char* sep = std::strstr(options[i], ", ");
                         const size_t head = sep ? static_cast<size_t>(sep - options[i])

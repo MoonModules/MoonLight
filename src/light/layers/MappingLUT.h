@@ -43,10 +43,6 @@ public:
     static constexpr nrOfLightsType kPageMask = kPageEntries - 1;
     /// How many pages the table can hold, capping it at 256K destinations.
     static constexpr int kMaxPages = 64;
-    /// Whether `bytes` fit in the heap above the reserve, so the table is refused rather than starving the stacks; a free heap of 0 is the host's, unlimited.
-    static bool fitsAboveReserve(size_t freeHeap, size_t bytes) {
-        return freeHeap == 0 || (freeHeap > platform::HEAP_RESERVE && freeHeap - platform::HEAP_RESERVE >= bytes);
-    }
     static_assert((kPageEntries & kPageMask) == 0, "kPageEntries must be a power of two");
 
     /// Fast path: logical == physical, no table needed. `hasLUT` returns false.
@@ -74,11 +70,11 @@ public:
             free();
             return false;
         }
-        // Only the destinations array can hit the fragmentation cliff; offsets is small.
+        // In the mapping tier, as the destinations are: a light's run start each.
         const size_t offsetBytes = (static_cast<size_t>(logicalCount) + 1) * sizeof(nrOfLightsType);
         if (!(offsets_ && offsetsBytes_ == offsetBytes)) {
             platform::free(offsets_);
-            offsets_ = static_cast<nrOfLightsType*>(platform::alloc(offsetBytes));
+            offsets_ = static_cast<nrOfLightsType*>(platform::allocInTier(offsetBytes, platform::MemoryTier::Mapping));
             if (!offsets_) { free(); return false; }
             offsetsBytes_ = offsetBytes;
         }
@@ -236,7 +232,7 @@ private:
         paged_ = false;
     }
 
-    /// Tier the destinations allocation, false only on tier 3. @xref{paged-destinations}
+    /// Allocate the destinations in one block, else in pages, in the mapping tier; false when the pages do not fit either. @xref{paged-destinations}
     bool allocateDestinations(size_t destBytes, nrOfLightsType maxDestinations) {
         if (destBytes == 0) {   // nothing to map, so no block is held for it
             platform::free(destinations_);
@@ -250,21 +246,18 @@ private:
         destinations_ = nullptr;
         destinationsBytes_ = 0;
 
-        // A zero maxAllocBlock means unlimited, so the host exercises the flat path too.
-        size_t maxBlock = platform::maxAllocBlock();
-        if (maxBlock == 0 || maxBlock >= destBytes) {
-            destinations_ = static_cast<nrOfLightsType*>(platform::alloc(destBytes));
-            if (destinations_) { destinationsBytes_ = destBytes; paged_ = false; return true; }
-            // Fall through to paging if the single alloc lost a race.
-        }
+        // One block when the largest free one holds it with the mapping tier's reserve left; a host reports no limit, so it takes the flat path too.
+        destinations_ = static_cast<nrOfLightsType*>(platform::allocInTier(destBytes, platform::MemoryTier::Mapping));
+        if (destinations_) { destinationsBytes_ = destBytes; paged_ = false; return true; }
 
-        // Tier 2: page it, the reserve checked against the whole pages it allocates.
+        // Else page it, the reserve checked against the whole pages it allocates, each in a block of its own.
         int needed = static_cast<int>((maxDestinations + kPageEntries - 1) / kPageEntries);
         if (needed > kMaxPages) return false;
-        if (!fitsAboveReserve(platform::freeHeap(), static_cast<size_t>(needed) * kPageEntries * sizeof(nrOfLightsType))) return false;
+        constexpr size_t kPageBytes = static_cast<size_t>(kPageEntries) * sizeof(nrOfLightsType);
+        if (!platform::fitsWithReserve(static_cast<size_t>(needed) * kPageBytes, platform::MemoryTier::Mapping, kPageBytes)) return false;
         for (int p = 0; p < needed; p++) {
-            pages_[p] = static_cast<nrOfLightsType*>(
-                platform::alloc(static_cast<size_t>(kPageEntries) * sizeof(nrOfLightsType)));
+            // Each page checked as it is taken, since the pages may all come out of the one large block.
+            pages_[p] = static_cast<nrOfLightsType*>(platform::allocInTier(kPageBytes, platform::MemoryTier::Mapping));
             if (!pages_[p]) {
                 // Partial failure: unwind the pages we got (reverse order).
                 for (int q = p - 1; q >= 0; q--) { platform::free(pages_[q]); pages_[q] = nullptr; }

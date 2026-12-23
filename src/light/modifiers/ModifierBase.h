@@ -50,6 +50,12 @@ struct LiveAffine {
 /// Three hooks do it, each a no-op by default, so a modifier implements only what it needs. The build walks physical lights, so several folding onto one logical cell is the fan-out, which costs nothing, and the mapping cannot overflow. Float math is fine in a static fold, since it runs while the mapping builds, never per frame.
 ///
 /// Most modifiers are not affine, a mask being a predicate and a tile a modulo; rotation is the exception, written as an integer rotation matrix. It is the textbook image-warping pattern: a transform baked into a spatial table, built backward.
+///
+/// ## A projection gives the effects a volume
+///
+/// A projecting modifier gives the effects a box of its own, a volume, and renders that volume into the layer's frame every frame, as a camera renders a scene: render to texture, the effects drawing the texture.
+///
+/// The frame stays the box the other modifiers fold the layout into, so they shape the rendered picture as they shape any other, and the projection reads only the volume, whatever the effects draw.
 class ModifierBase : public MoonModule {
 public:
     /// A modifier, so a layer accepts it as a child.
@@ -58,7 +64,7 @@ public:
     /// Whether a control change rebuilds the mapping, which every modifier control does.
     bool affectsPrepare(const char* /*controlName*/) const override { return true; }
     /// The layer holding it: the mapping it shapes is that layer's alone, and Drivers re-prepares only if the layer's shape changed.
-    PrepareScope prepareScope() const override { return PrepareScope::Parent; }
+    PrepareScope prepareScope() const MM_NONBLOCKING override { return PrepareScope::Parent; }
 
     /// Which axes this modifier can transform, advisory only: unlike an effect's dimensions, the render path never reads it.
     virtual Dim dimensions() const { return Dim::D3; }
@@ -80,6 +86,13 @@ public:
 
     /// Whether this modifier's mapping changed and wants a rebuild, clearing the flag; polled once per frame across every enabled modifier, so several coalesce into one rebuild.
     virtual bool consumeNeedsRebuild() { return false; }
+
+    /// Whether this modifier gives the effects a volume and renders it into the frame, rather than shaping the frame: @xref{a-projection-gives-the-effects-a-volume}.
+    virtual bool projects() const MM_NONBLOCKING { return false; }
+    /// The volume the effects draw into, for a frame of this size.
+    virtual Coord3D volumeBox(const Coord3D& frame) const { return frame; }
+    /// Render the volume into the frame, once a frame after the effects drew it.
+    virtual void project(const uint8_t* /*volume*/, const Coord3D& /*box*/, uint8_t* /*frame*/, const Coord3D& /*frameBox*/, uint8_t /*cpl*/) const MM_NONBLOCKING {}
 };
 
 } // namespace mm

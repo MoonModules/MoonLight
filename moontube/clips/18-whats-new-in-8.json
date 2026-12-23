@@ -57,7 +57,7 @@
     },
     {
       "action": "replace_module",
-      "module": "Pulse",
+      "module": "Twinkle",
       "type": "MoonManEffect",
       "as": "moonman",
       "caption": "New effects too: MoonMan chomps across the wall while the invaders drift past.",

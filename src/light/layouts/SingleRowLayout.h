@@ -4,7 +4,7 @@
 
 namespace mm {
 
-/// A horizontal line of lights at a fixed y: the 1D row, a bare strip laid straight.
+/// A horizontal line of lights at a fixed y, which 2D effects read along x; a strip for 1D effects is a SingleColumnLayout, since 1D runs along y.
 /// @card SingleRowLayout.gif
 ///
 /// @attribution Limpkin

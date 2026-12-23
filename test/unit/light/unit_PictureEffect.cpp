@@ -132,10 +132,22 @@ TEST_CASE("PictureEffect without a Picture service says so and shows black") {
     PictureRig r(8, 3, 8, 3);
     r.layer.tick();
     REQUIRE(r.cell(0, 0)[0] == 255);   // the white bar, while the service publishes
-    r.pic.release();
+    r.fx.selectPicture("Gone");   // a service by a name no service has
     r.layer.tick();
     REQUIRE(r.fx.status() != nullptr);
     CHECK(std::string(r.fx.status()) == "no picture: add a Picture service under Services");
+    CHECK(r.cell(0, 0)[0] == 0);
+}
+
+// Bench (2026-12-22): a Picture service stopped for memory left the effect asking for a service that was there. One that holds no picture is named as the place to look.
+TEST_CASE("PictureEffect with a Picture service that holds no picture points to that service's card") {
+    PictureRig r(8, 3, 8, 3);
+    r.layer.tick();
+    REQUIRE(r.cell(0, 0)[0] == 255);
+    r.pic.release();   // the service drops its pictures, as one short of memory does
+    r.layer.tick();
+    REQUIRE(r.fx.status() != nullptr);
+    CHECK(std::string(r.fx.status()) == "no picture: the Picture service holds none, its card says why");
     CHECK(r.cell(0, 0)[0] == 0);
 }
 

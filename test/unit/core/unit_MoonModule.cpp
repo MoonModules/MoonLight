@@ -140,13 +140,43 @@ public:
 }  // namespace
 
 TEST_CASE("schemaSignature: value change is invisible, schema change is not") {
-    SelectModule m; m.defineControls();
+    SelectModule m; m.rebuildControls();
     const uint32_t base = m.schemaSignature();
     // A bound-value change (the slider-drag path) must NOT move the signature, it rides the value patch.
     m.value = 200;
+    m.rebuildControls();
     CHECK(m.schemaSignature() == base);
-    // An in-place option RENAME (same array pointer, same count, changed string) MUST move it, the signature hashes the option strings, not the array pointer (F2: the stable-address bind pattern).
+    // An in-place option RENAME (same array pointer, same count, changed string) MUST move it at the next declaration, the signature hashes the option strings, not the array pointer (F2: the stable-address bind pattern).
     std::strcpy(m.opt0, "gamma");
+    m.rebuildControls();
+    CHECK(m.schemaSignature() != base);
+}
+
+// A rebuild compares against the signature taken as the controls were declared, so it reads only options alive at the declaration, before a file rescan frees its list: ASan caught a read of a freed list on the GIF and video rescans.
+TEST_CASE("schemaSignature: a rebuild after the option strings were freed reads only the signature taken at declaration") {
+    SelectModule m; m.rebuildControls();
+    const uint32_t base = m.schemaSignature();
+    std::memset(m.opt0, 0x55, sizeof(m.opt0) - 1);   // the old strings overwritten, as freed memory reused would be
+    CHECK(m.schemaSignature() == base);              // read from the cache, not the strings
+}
+
+namespace {
+struct FaderModule : mm::MoonModule {
+    uint8_t level = 0;
+    char target[24] = "Layer.brightness";
+    void defineControls() override {
+        controls_.addControl("fader1", level, 0, 255);
+        controls_.setFader(controls_.count() - 1, true, target);
+    }
+};
+}  // namespace
+
+// A surface control's target reaches other clients only in the full state, so a reassignment moves the signature and the schema hook resends it.
+TEST_CASE("schemaSignature: a fader driving another control moves the signature") {
+    FaderModule m; m.rebuildControls();
+    const uint32_t base = m.schemaSignature();
+    std::strcpy(m.target, "Layer.speed");
+    m.rebuildControls();
     CHECK(m.schemaSignature() != base);
 }
 
@@ -154,10 +184,11 @@ TEST_CASE("schemaSignature: recurses into children (a child schema change is cau
     auto* parent = new mm::MoonModule();
     auto* child = new SelectModule();
     parent->addChild(child);
-    child->defineControls();
+    parent->rebuildControls();
     const uint32_t base = parent->schemaSignature();
     // The parent's own controls are unchanged; only the CHILD's Select is renamed. The parent's signature must still change (F1: rebuildControls rebuilds the subtree, so the signature recurses).
     std::strcpy(child->opt1, "delta");
+    parent->rebuildControls();
     CHECK(parent->schemaSignature() != base);
     delete parent;   // deletes the child too (owns the subtree)
 }

@@ -63,7 +63,11 @@ private:
     static uint32_t clampedDelayMs(uint32_t rawDelayMs);
 
     void closeStreamAndDecoder();
+    /// Close the file stream alone, the decoder keeping its workspace.
+    void closeStream();
     bool openStreamAtStart(const char* path, const char*& outErr);
+    /// Size the canvas and the pictures to the open GIF, leaving the heap reserve; false, closed and the status set, when memory refuses.
+    bool sizeCanvas(PictureSourceHost& host);
     void publishCanvas(PictureSourceHost& host, uint16_t w, uint16_t h);
     void handleEndOfFile(PictureSourceHost& host, uint64_t posMs, uint32_t now);
     void failWorker(const char* err);

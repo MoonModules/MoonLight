@@ -36,31 +36,19 @@ char toLowerAscii(char c) {
     return (c >= 'A' && c <= 'Z') ? static_cast<char>(c + ('a' - 'A')) : c;
 }
 
-struct ScanLevel {
-    static constexpr uint8_t kMax = 64;
-    static constexpr size_t kCap = 128;
-    char names[kMax][kCap];
-    bool isDir[kMax];
-    MediaFileList::MatchFn match = nullptr;
-    uint8_t count = 0;
-    bool skipped = false;
-};
-
-void collectScanEntry(const char* name, bool isDir, uint32_t, void* user) {
-    auto* lvl = static_cast<ScanLevel*>(user);
-    if (!name || name[0] == '.') return;
-    if (!isDir && !(lvl->match && lvl->match(name))) return;   // only a folder or a matching file takes a slot, so a folder full of other files hides none
-    if (lvl->count >= ScanLevel::kMax) { lvl->skipped = true; return; }
-    if (std::strlen(name) >= sizeof(lvl->names[0])) { lvl->skipped = true; return; }
-    copyBounded(lvl->names[lvl->count], sizeof(lvl->names[0]), name);
-    lvl->isDir[lvl->count] = isDir;
-    lvl->count++;
-}
-
 }  // namespace
 
+/// One folder being listed: its path, what matches, and its subfolders' paths packed one after the other, sized to what it holds.
+struct MediaFileList::ScanLevel {
+    MediaFileList& list;
+    const char* dir;
+    MatchFn match;
+    ScratchBuffer<char> subdirs;
+    size_t used = 0;
+};
+
 MediaFileList::MediaFileList(MoonModule& owner)
-    : fileNames_(owner), fileOpts_(owner) {}
+    : owner_(owner), fileNames_(owner), fileOpts_(owner) {}
 
 const char* MediaFileList::baseName(const char* path) MM_NONBLOCKING {
     if (!path) return "";
@@ -85,30 +73,34 @@ const char* MediaFileList::path(uint8_t index) const MM_NONBLOCKING {
     return fileNames_.data() + static_cast<size_t>(index) * kPathCap;
 }
 
-void MediaFileList::visitEntry(const char* dir, const char* name, bool isDir, uint8_t depth, MatchFn match) {
-    char child[kPathCap];
-    if (!joinPath(dir, name, child, sizeof(child))) { scanSkipped_ = true; return; }
-    if (isDir) { scanDir(child, static_cast<uint8_t>(depth + 1), match); return; }
-    copyBounded(fileNames_.data() + static_cast<size_t>(fileCount_) * kPathCap, kPathCap, child);
+bool MediaFileList::addFile(const char* path) {
+    if (fileCount_ >= kMaxFiles) { scanSkipped_ = true; return false; }
+    if (!fileNames_.ensure((static_cast<size_t>(fileCount_) + 1) * kPathCap)) { scanned_ = false; return false; }   // memory refused: the list stays stale, so the next open scans again
+    copyBounded(fileNames_.data() + static_cast<size_t>(fileCount_) * kPathCap, kPathCap, path);
     fileCount_++;
+    return true;
+}
+
+void MediaFileList::collectEntry(const char* name, bool isDir, uint32_t, void* user) {
+    auto& lvl = *static_cast<ScanLevel*>(user);
+    if (!name || name[0] == '.') return;
+    if (!isDir && !(lvl.match && lvl.match(name))) return;   // a folder full of other files costs a name compare each
+    char child[kPathCap];
+    if (!joinPath(lvl.dir, name, child, sizeof(child))) { lvl.list.scanSkipped_ = true; return; }
+    if (!isDir) { lvl.list.addFile(child); return; }
+    // A folder is walked once this listing closes, since a listing open inside another is what a filesystem may refuse.
+    const size_t len = std::strlen(child) + 1;
+    if (!lvl.subdirs.ensure(lvl.used + len)) { lvl.list.scanned_ = false; return; }
+    std::memcpy(lvl.subdirs.data() + lvl.used, child, len);
+    lvl.used += len;
 }
 
 void MediaFileList::scanDir(const char* dir, uint8_t depth, MatchFn match) {
     if (depth > kMaxScanDepth || fileCount_ >= kMaxFiles) return;
-    void* raw = platform::alloc(sizeof(ScanLevel));
-    if (!raw) { scanned_ = false; return; }   // a folder left unread: the list stays stale, so the next open scans again
-    auto& lvl = *static_cast<ScanLevel*>(raw);
-    lvl.match = match;
-    lvl.count = 0;
-    lvl.skipped = false;
-    struct Freer { void* p; ~Freer() { platform::free(p); } } freer{raw};
-
-    platform::fsList(dir, &collectScanEntry, &lvl);
-    if (lvl.skipped) scanSkipped_ = true;
-
-    for (uint8_t i = 0; i < lvl.count && fileCount_ < kMaxFiles; i++) {
-        visitEntry(dir, lvl.names[i], lvl.isDir[i], depth, match);
-    }
+    ScanLevel lvl{*this, dir, match, ScratchBuffer<char>(owner_)};
+    platform::fsList(dir, &collectEntry, &lvl);
+    for (size_t at = 0; at < lvl.used && fileCount_ < kMaxFiles; at += std::strlen(lvl.subdirs.data() + at) + 1)
+        scanDir(lvl.subdirs.data() + at, static_cast<uint8_t>(depth + 1), match);
 }
 
 void MediaFileList::restoreSelection(const char* previous, uint8_t& selectedIndex) const {
@@ -121,19 +113,31 @@ void MediaFileList::restoreSelection(const char* previous, uint8_t& selectedInde
     if (fileCount_ > 0 && selectedIndex >= fileCount_) selectedIndex = 0;
 }
 
+void MediaFileList::keepAway(const char* previous) {
+    if (!previous[0]) return;
+    for (uint8_t i = 0; i < fileCount_; i++)
+        if (std::strcmp(path(i), previous) == 0) return;
+    if (fileCount_ >= kMaxFiles) { fileCount_--; scanSkipped_ = true; }   // a full list gives its last place to the pick, and says a file is left out
+    addFile(previous);
+}
+
 void MediaFileList::rescan(MatchFn match, uint8_t& selectedIndex) {
     char previous[kPathCap] = {};
     const char* cur = path(selectedIndex);
-    copyBounded(previous, sizeof(previous), cur ? cur : kept_);
+    copyBounded(previous, sizeof(previous), kept_[0] ? kept_ : cur ? cur : "");
     fileCount_ = 0;
     scanSkipped_ = false;
     scanned_ = true;
-    if (!fileNames_.resize(static_cast<size_t>(kMaxFiles) * kPathCap) || !fileOpts_.resize(kMaxFiles)) {
+    fileNames_.resize(0);
+    fileOpts_.resize(0);
+    scanDir("/", 0, match);
+    keepAway(previous);
+    if (fileCount_ > 0 && !fileOpts_.resize(fileCount_)) {   // one label per file found
         fileNames_.resize(0);
-        fileOpts_.resize(0);
+        fileCount_ = 0;
+        scanned_ = false;
         return;
     }
-    scanDir("/", 0, match);
     if (fileCount_ > 1) {
         std::qsort(fileNames_.data(), fileCount_, kPathCap,
                    [](const void* a, const void* b) {
@@ -142,6 +146,7 @@ void MediaFileList::rescan(MatchFn match, uint8_t& selectedIndex) {
     }
     for (uint8_t i = 0; i < fileCount_; i++) fileOpts_[i] = path(i);
     restoreSelection(previous, selectedIndex);
+    if (scanned_) kept_[0] = '\0';   // the list holds the pick now; a scan memory cut short keeps it for the retry
 }
 
 void MediaFileList::release(uint8_t selectedIndex) {

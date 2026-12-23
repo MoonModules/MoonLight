@@ -14,13 +14,15 @@ class MoonModule;
 
 /// Recursive sorted file list shared by local media PictureSources (GIF, Video).
 ///
-/// Allocates path storage in ScratchBuffers bound to `owner` only while scanned, and frees all dynamic memory on `release()`.
+/// Path storage grows in ScratchBuffers bound to `owner` as a scan finds files, so it holds what the folders hold, and `release()` frees it all.
 class MediaFileList {
 public:
     /// Maximum number of matching files kept in the list.
     static constexpr uint8_t kMaxFiles = 64;
     /// Maximum byte length of a stored file path, including NUL.
     static constexpr size_t kPathCap = 128;
+    /// A listed path is a select's label, so it fits one.
+    static_assert(kPathCap - 1 <= kMaxLabel, "a listed path is a select's label, saved and matched whole");
     /// Maximum directory recursion depth during a filesystem scan.
     static constexpr uint8_t kMaxScanDepth = 6;
 
@@ -30,7 +32,7 @@ public:
     /// Construct an empty file list bound to `owner`.
     explicit MediaFileList(MoonModule& owner);
 
-    /// Rescan `/` for files matching `match`, sort alphabetically, and keep `selectedIndex` on its file, the one held, or the one kept at the release, when it still exists.
+    /// Rescan `/` for files matching `match`, sort alphabetically, and keep `selectedIndex` on its file: the one kept, else the one held. A pick the scan misses stays listed.
     void rescan(MatchFn match, uint8_t& selectedIndex);
 
     /// Free all dynamic buffers and reset scan state, keeping the path at `selectedIndex` as the selection a disabled service shows, saves and returns to.
@@ -39,17 +41,17 @@ public:
     /// Mark the list stale so the next enabled defineControls()/open() triggers a rescan.
     void markStale() { scanned_ = false; }
 
-    /// Return true when the list has yet to be scanned or was released.
-    bool needsScan() const { return !scanned_ || !fileNames_; }
+    /// Return true when the list has yet to be scanned, was released, or lost its storage to the module's release.
+    bool needsScan() const { return !scanned_ || (fileCount_ > 0 && !fileNames_); }
     /// Return the number of files stored in the list.
     uint8_t count() const { return fileCount_; }
-    /// Return true when a scan left an entry out: a name or path of `kPathCap` bytes or more, or more folders and matching files in one folder than a scan level holds.
+    /// Return true when a scan left an entry out: a path of `kPathCap` bytes or more, or a matching file past `kMaxFiles`.
     bool skipped() const { return scanSkipped_; }
     /// Return the full path at `index`, or nullptr when out of range.
     const char* path(uint8_t index) const MM_NONBLOCKING;
     /// Return the array of display option labels matching `count()`.
     const char* const* options() const { return fileOpts_.data(); }
-    /// The path a released list keeps, which the `file` control holds while the list is gone: kept at the release or loaded from the saved state, and the selection the next scan returns to.
+    /// The path the next scan selects: kept at the release, loaded from the saved state while the list is gone, or a label no option names; the `file` control holds it while the list is gone.
     char* keptPath() { return kept_; }
 
     /// Return the filename component after the last '/'.
@@ -62,10 +64,17 @@ public:
     static int readFsStream(void* ctx, uint8_t* dst, size_t maxLen);
 
 private:
-    void visitEntry(const char* dir, const char* name, bool isDir, uint8_t depth, MatchFn match);
+    struct ScanLevel;
+    /// Take one entry of the folder being listed: a matching file joins the list, a folder waits for the walk after the listing.
+    static void collectEntry(const char* name, bool isDir, uint32_t size, void* user);
+    /// Add a file's path, false when memory refuses or the list is full.
+    bool addFile(const char* path);
     void scanDir(const char* dir, uint8_t depth, MatchFn match);
     void restoreSelection(const char* previous, uint8_t& selectedIndex) const;
+    /// List the pick the scan missed, so a pick that is away stays the selection and fails to open rather than another file playing in its place.
+    void keepAway(const char* previous);
 
+    MoonModule& owner_;   ///< what the scan's folder lists are accounted to
     ScratchBuffer<char> fileNames_;
     ScratchBuffer<const char*> fileOpts_;
     char kept_[kPathCap] = {};
@@ -123,7 +132,7 @@ struct PlaybackKnobs {
     enum State : uint8_t { kPlaying, kPaused, kStill, kFinished, kError };
 
     /// The media file to play, from the filesystem.
-    /// @guide The list holds the matching files under the filesystem root, sorted by name: up to 64 files, in folders up to six deep, each path under 128 characters. A file added or removed shows on the next rescan, and the selection follows its file. A disabled service lists the picked file alone and plays it again once enabled.
+    /// @guide The list holds the matching files under the filesystem root, sorted by name: up to 64 files, in folders up to six deep, each path under 128 characters. A file added or removed shows on the next rescan, and the selection follows its file; a picked file that is gone stays listed, so its open fails rather than another file playing. A disabled service lists the picked file alone and plays it again once enabled.
     uint8_t fileIndex = 0;
     /// Playback speed in percent of the file's own.
     uint16_t speed = 100;

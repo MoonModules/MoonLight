@@ -3,7 +3,7 @@
 #include "core/util/ScratchBuffer.h"
 
 #include "core/module/MoonModule.h"    // full definition: the dynamic-bytes readout
-#include "platform/platform_heap.h"   // free, alloc, fitsWithReserve
+#include "platform/platform_heap.h"   // free, allocInTier in the owner's tier
 
 #include <cstring>              // memset, memcpy
 
@@ -14,11 +14,20 @@ ScratchBufferBase::~ScratchBufferBase() {
 }
 
 namespace {
-// Internal RAM where `ram` asks for it, else, or when internal RAM refuses, the heap's default.
-void* allocPlaced(std::size_t bytes, ScratchRam ram) {
-    const bool internal = ram == ScratchRam::Internal || (ram == ScratchRam::AboveFloor && platform::internalAboveFloor() >= bytes);
-    void* p = internal ? platform::allocInternal(bytes) : nullptr;
+// Internal RAM, or the heap's default when internal RAM refuses.
+void* allocInternalFirst(std::size_t bytes) {
+    void* p = platform::allocInternal(bytes);
     return p ? p : platform::alloc(bytes);
+}
+// Internal RAM while the bytes leave its floor, else the heap's default.
+void* allocAboveFloor(std::size_t bytes) {
+    return platform::internalAboveFloor() >= bytes ? allocInternalFirst(bytes) : platform::alloc(bytes);
+}
+// The allocator that places a buffer where `ram` asks.
+void* allocPlaced(std::size_t bytes, ScratchRam ram, platform::MemoryTier tier) {
+    void* (*allocate)(std::size_t) = ram == ScratchRam::Internal ? allocInternalFirst
+                                   : ram == ScratchRam::AboveFloor ? allocAboveFloor : platform::alloc;
+    return platform::allocInTier(bytes, tier, allocate);
 }
 }  // namespace
 
@@ -29,8 +38,9 @@ bool ScratchBufferBase::resizeBytes(std::size_t bytes, ScratchRam ram) {
     if (raw_) { platform::free(raw_); raw_ = nullptr; }
     bytes_ = 0;
 
+    // Allocated after the free, so a buffer resized in place counts only what it grows by.
     if (bytes > 0) {
-        raw_ = allocPlaced(bytes, ram);
+        raw_ = allocPlaced(bytes, ram, owner_.memoryTier());
         if (raw_) {
             std::memset(raw_, 0, bytes);
             bytes_ = bytes;
@@ -51,8 +61,7 @@ bool ScratchBufferBase::ensureBytes(std::size_t bytes, std::size_t minBytes) {
 }
 
 bool ScratchBufferBase::growTo(std::size_t want) {
-    if (!platform::fitsWithReserve(want)) return false;
-    void* fresh = platform::alloc(want);
+    void* fresh = platform::allocInTier(want, owner_.memoryTier());
     if (!fresh) return false;
     if (raw_) std::memcpy(fresh, raw_, bytes_);
     std::memset(static_cast<uint8_t*>(fresh) + bytes_, 0, want - bytes_);

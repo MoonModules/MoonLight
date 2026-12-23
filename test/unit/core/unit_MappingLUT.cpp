@@ -8,8 +8,17 @@
 
 // Restores the maxAllocBlock cap to 0 (unlimited) on scope exit so a forced-paging case can't leak the cap into later tests.
 struct BlockCapGuard {
-    ~BlockCapGuard() { mm::platform::setTestMaxAllocBlock(0); }
+    ~BlockCapGuard() {
+        mm::platform::setTestMaxAllocBlock(0);
+        mm::platform::setTestOutsidePiece(0);
+    }
 };
+/// Cap the largest block at one page above the network's block, with page-sized fragments outside it: a single table of more than a page is cut from the block and given back, and the pages fit the fragments.
+static void capBlockAtOnePage() {
+    const size_t page = static_cast<size_t>(mm::MappingLUT::kPageEntries) * sizeof(mm::nrOfLightsType);
+    mm::platform::setTestMaxAllocBlock(page + mm::platform::MIN_FREE_BLOCK);
+    mm::platform::setTestOutsidePiece(page);
+}
 
 // A fresh LUT carries no mapping (hasLUT==false, logicalCount==0); BlendMap takes the fast identity copy path.
 TEST_CASE("MappingLUT default is identity (no LUT)") {
@@ -93,8 +102,7 @@ TEST_CASE("MappingLUT 1:N mapping") {
 // Where no single block fits (the test cap forces it), build() pages the destinations, and the mapping reads back as a single block's does; isPaged() confirms the paging engaged.
 TEST_CASE("MappingLUT paged destinations read back identically") {
     BlockCapGuard guard;
-    // Cap the largest block well below a 5000-destination array (5000 × sizeof(nrOfLightsType)) so tier-1 fails and tier-2 pages.
-    mm::platform::setTestMaxAllocBlock(4096);
+    capBlockAtOnePage();   // a 5000-destination array cut from the block is refused, and the table pages
 
     mm::MappingLUT lut;
     REQUIRE(lut.build(3, 5000));
@@ -185,10 +193,17 @@ TEST_CASE("MappingLUT rebuild at the same size keeps its blocks") {
 // A layer's fold meets its lights in wire order, so the table is built in place (counted, turned into runs, each light placed in its cell's run) and maps as one filled in logical order does.
 TEST_CASE("MappingLUT built in place maps as one filled in logical order") {
     BlockCapGuard guard;
-    for (const size_t cap : {size_t{1} << 20, size_t{16}}) {   // a single block, then pages: 20 bytes of destinations above a 16-byte block
+    const size_t page = static_cast<size_t>(mm::MappingLUT::kPageEntries) * sizeof(mm::nrOfLightsType);
+    for (const size_t cap : {size_t{1} << 20, page + mm::platform::MIN_FREE_BLOCK}) {   // a single block, then pages: one page past the network's block, under more than a page of destinations
         mm::platform::setTestMaxAllocBlock(cap);
-        // Wire order (logical, physical): cell 2 first, cell 0 split around it, cell 1 empty.
-        const std::vector<std::pair<mm::nrOfLightsType, mm::nrOfLightsType>> wire = {{2, 7}, {0, 3}, {2, 8}, {0, 4}, {3, 9}};
+        mm::platform::setTestOutsidePiece(cap == page + mm::platform::MIN_FREE_BLOCK ? page : 0);   // the pages fit the fragments outside the block
+        // Wire order (logical, physical): cell 2 first, cell 0 split around it, cell 1 empty, and cell 3 past a page.
+        std::vector<std::pair<mm::nrOfLightsType, mm::nrOfLightsType>> wire = {{2, 7}, {0, 3}, {2, 8}, {0, 4}, {3, 9}};
+        std::vector<mm::nrOfLightsType> run3 = {9};
+        for (mm::nrOfLightsType k = 0; k < mm::MappingLUT::kPageEntries; k++) {
+            wire.push_back({3, static_cast<mm::nrOfLightsType>(100 + k)});
+            run3.push_back(static_cast<mm::nrOfLightsType>(100 + k));
+        }
         mm::MappingLUT lut;
         REQUIRE(lut.beginBuild(4));
         for (const auto& [li, dest] : wire) lut.count(li);
@@ -197,9 +212,9 @@ TEST_CASE("MappingLUT built in place maps as one filled in logical order") {
         lut.endBuild();
 
         CHECK(lut.hasLUT());
-        CHECK(lut.isPaged() == (cap == 16));
-        CHECK(lut.destinationCount() == 5);
-        const std::vector<std::vector<mm::nrOfLightsType>> want = {{3, 4}, {}, {7, 8}, {9}};
+        CHECK(lut.isPaged() == (cap != size_t{1} << 20));
+        CHECK(lut.destinationCount() == wire.size());
+        const std::vector<std::vector<mm::nrOfLightsType>> want = {{3, 4}, {}, {7, 8}, run3};
         for (mm::nrOfLightsType li = 0; li < 4; li++) {
             std::vector<mm::nrOfLightsType> got;
             lut.forEachDestination(li, [&](mm::nrOfLightsType idx) { got.push_back(idx); });
@@ -209,11 +224,16 @@ TEST_CASE("MappingLUT built in place maps as one filled in logical order") {
 }
 
 // The reserve is checked against the whole pages a paged table allocates: 4,097 destinations take two pages, not 4,097 entries.
-TEST_CASE("MappingLUT refuses pages that would reach into the heap reserve") {
+TEST_CASE("MappingLUT refuses pages that would reach into the mapping tier's reserve") {
+    BlockCapGuard guard;
     const size_t page = static_cast<size_t>(mm::MappingLUT::kPageEntries) * sizeof(mm::nrOfLightsType);
-    const size_t free = mm::platform::HEAP_RESERVE + page + 1;   // room for one page above the reserve, not two
-    CHECK(mm::MappingLUT::fitsAboveReserve(free, page));
-    CHECK_FALSE(mm::MappingLUT::fitsAboveReserve(free, 2 * page));
-    CHECK_FALSE(mm::MappingLUT::fitsAboveReserve(mm::platform::HEAP_RESERVE, 1));   // a heap that is all reserve
-    CHECK(mm::MappingLUT::fitsAboveReserve(0, 2 * page));   // the host: unlimited
+    const size_t reserve = mm::platform::kTierReserve[static_cast<uint8_t>(mm::platform::MemoryTier::Mapping)];
+    mm::platform::setTestMaxAllocBlock(page);   // no block holds two pages, so the table pages, each page from the heap outside the largest block
+    mm::platform::setTestFreeHeap(reserve + page + 1024);   // room for one page above the reserve, not two
+    mm::MappingLUT lut;
+    CHECK_FALSE(lut.build(4, mm::MappingLUT::kPageEntries + 1));
+    mm::platform::setTestFreeHeap(reserve + 2 * page + 1024);   // room for both
+    CHECK(lut.build(4, mm::MappingLUT::kPageEntries + 1));
+    CHECK(lut.isPaged());
+    mm::platform::setTestFreeHeap(0);
 }

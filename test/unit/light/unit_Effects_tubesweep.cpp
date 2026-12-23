@@ -56,7 +56,7 @@ TEST_CASE("an effect reaches past the first tube of a 1x60x10 rig") {
 
         CAPTURE(effectName);
         CAPTURE(litTubes);
-        // Reaching some tubes suffices: sparse effects (Random, StarSky, SphereMove) fill few in eight frames, and an effect confined to the first tube (ignoring z) leaves nine dark; input-driven effects with a dark frame are skipped.
+        // Reaching some tubes suffices: sparse effects (Twinkle, SphereMove) fill few in eight frames, and an effect confined to the first tube (ignoring z) leaves nine dark; input-driven effects with a dark frame are skipped.
         if (litTubes > 0) {
             CHECK_MESSAGE(litTubes > 1,
                           effectName << " lit only " << litTubes << " of " << kD

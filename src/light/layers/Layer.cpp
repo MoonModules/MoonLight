@@ -61,20 +61,75 @@ void Layer::prepare() {
     physicalDepth_ = dctx.maxZ + 1;
 
     rebuildLUT();
+    prepareVolume();
     // One clear on the cold path, so a freshly added effect starts black rather than inheriting.
     buffer_.clear();
     ensureLiveScratch();   // size the live-pass snapshot here, on the cold path
 
-    // Only when rebuildLUT left the status clear: a degrade path's warning must win over this.
-    if (status() == nullptr) {
-        std::snprintf(statusBuf_, sizeof(statusBuf_), "%u×%u×%u",
-                      static_cast<unsigned>(width_),
-                      static_cast<unsigned>(height_),
-                      static_cast<unsigned>(depth_));
-        setStatus(statusBuf_);
-    }
+    showBoxStatus();
 
     // applyState() recurses to the effects next, which allocate against the LUT built here.
+}
+
+ModifierBase* Layer::firstProjector() {
+    for (uint8_t i = 0; i < childCount(); i++) {
+        if (child(i)->role() != ModuleRole::Modifier || !child(i)->enabled()) continue;
+        auto* m = static_cast<ModifierBase*>(child(i));
+        if (m->projects()) return m;
+    }
+    return nullptr;
+}
+
+void Layer::prepareVolume() {
+    projector_ = firstProjector();
+    if (!projector_ || !buffer_.data()) {
+        projector_ = nullptr;
+        volume_.free();
+        volumeBox_ = {};
+        setDynamicBytes(heldBytes());
+        return;
+    }
+    volumeBox_ = projector_->volumeBox({width_, height_, depth_});
+    // A box past the light index would be clamped and indexed past its end, so it is refused whole, as a box with no cells is.
+    const uint64_t exact = exactCellCount(volumeBox_);
+    const bool indexable = exact > 0 && exact <= std::numeric_limits<nrOfLightsType>::max();
+    if (!indexable || !volume_.allocate(static_cast<nrOfLightsType>(exact), channelsPerLight_, memoryTier())) {
+        projector_ = nullptr;   // the effects draw the frame, so the layer still lights
+        volume_.free();
+        setStatus(indexable ? "projection paused: not enough memory" : "projection paused: the volume is too large", Severity::Warning);
+    } else {
+        volume_.clear();
+    }
+    setDynamicBytes(heldBytes());
+}
+
+void Layer::showBoxStatus() {
+    if (status() != nullptr) return;   // only when rebuildLUT left the status clear: a degrade path's warning must win over this
+    if (projector_) {
+        std::snprintf(statusBuf_, sizeof(statusBuf_), "%u×%u×%u in %u×%u×%u",
+                      static_cast<unsigned>(volumeBox_.x), static_cast<unsigned>(volumeBox_.y), static_cast<unsigned>(volumeBox_.z),
+                      static_cast<unsigned>(width_), static_cast<unsigned>(height_), static_cast<unsigned>(depth_));
+        setStatus(statusBuf_);
+        return;
+    }
+    if (height_ == 1 && width_ > 1 && hasEnabledEffectOf(Dim::D1)) {
+        // 1D runs along y (moonlight.md, Why 1D runs along Y), so on a row it fills x=0 and the extrude copies that one light across.
+        setStatus("1D effects run along y: lay the strip out as width 1, height its length", Severity::Warning);
+        return;
+    }
+    std::snprintf(statusBuf_, sizeof(statusBuf_), "%u×%u×%u",
+                  static_cast<unsigned>(width_),
+                  static_cast<unsigned>(height_),
+                  static_cast<unsigned>(depth_));
+    setStatus(statusBuf_);
+}
+
+bool Layer::hasEnabledEffectOf(Dim dim) const {
+    for (uint8_t i = 0; i < childCount(); i++) {
+        const MoonModule* c = child(i);
+        if (c->role() == ModuleRole::Effect && c->enabled() && static_cast<const EffectBase*>(c)->dimensions() == dim) return true;
+    }
+    return false;
 }
 
 void Layer::release() {
@@ -88,6 +143,9 @@ void Layer::freeFrame() {
     width_ = height_ = depth_ = 0;
     lut_.free();
     buffer_.free();
+    volume_.free();
+    volumeBox_ = {};
+    projector_ = nullptr;
     if (liveScratch_) { platform::free(liveScratch_); liveScratch_ = nullptr; }
     liveScratchBytes_ = 0;
     setDynamicBytes({});
@@ -113,8 +171,9 @@ void Layer::ensureLiveScratch() {
     if (liveScratch_) { platform::free(liveScratch_); liveScratch_ = nullptr; }
     liveScratchBytes_ = 0;
     if (bytes != 0) {   // no live modifier → no scratch held
-        liveScratch_ = static_cast<uint8_t*>(platform::alloc(bytes));
-        if (liveScratch_) liveScratchBytes_ = bytes;  // alloc-fail → applyLivePass no-ops, static frame shows
+        liveScratch_ = static_cast<uint8_t*>(platform::allocInTier(bytes, platform::MemoryTier::Mapping));
+        if (liveScratch_) liveScratchBytes_ = bytes;
+        else setStatus("live modifier paused: not enough memory", Severity::Warning);   // applyLivePass no-ops, the static frame shows
     }
     setDynamicBytes(heldBytes());                  // the readout counts the snapshot beside the buffer and the mapping, after every change to it
 }
@@ -210,24 +269,25 @@ void Layer::warpRow(const LiveAffine& t, lengthType y, const uint8_t* src, uint8
 }
 
 void Layer::extrudeCopy(Dim effectDim) MM_NONBLOCKING {
-    uint8_t* buf = buffer_.data();
+    uint8_t* buf = canvasBuffer().data();
+    const Coord3D box = canvasBox();
     const size_t cpl = channelsPerLight_;
-    const size_t rowBytes = static_cast<size_t>(width_) * cpl;
-    const size_t sliceBytes = rowBytes * height_;
+    const size_t rowBytes = static_cast<size_t>(box.x) * cpl;
+    const size_t sliceBytes = rowBytes * box.y;
 
     // A 1D effect expands into 2D by adding columns: its output is the first column.
-    if (effectDim == Dim::D1 && width_ > 1) {
-        for (lengthType y = 0; y < height_; y++) {
+    if (effectDim == Dim::D1 && box.x > 1) {
+        for (lengthType y = 0; y < box.y; y++) {
             const uint8_t* src = buf + static_cast<size_t>(y) * rowBytes;   // the x=0 pixel
-            for (lengthType x = 1; x < width_; x++) {
+            for (lengthType x = 1; x < box.x; x++) {
                 std::memcpy(buf + static_cast<size_t>(y) * rowBytes + static_cast<size_t>(x) * cpl,
                             src, cpl);
             }
         }
     }
     // A 2D effect expands into 3D by adding depth slices behind the front face.
-    if (depth_ > 1) {
-        for (lengthType z = 1; z < depth_; z++) {
+    if (box.z > 1) {
+        for (lengthType z = 1; z < box.z; z++) {
             std::memcpy(buf + z * sliceBytes, buf, sliceBytes);
         }
     }
@@ -257,6 +317,7 @@ Coord3D Layer::foldBox() {
         if (child(i)->role() != ModuleRole::Modifier || !child(i)->enabled()) continue;
         auto* m = static_cast<ModifierBase*>(child(i));
         if (m->hasModifyLive()) { hasLive_ = true; continue; }   // dynamic: per-frame, not baked
+        if (m->projects()) continue;                              // renders into the frame rather than folding it
         m->modifyLogicalSize(box);
         clampLogical(box);
         staticCount_++;
@@ -363,15 +424,6 @@ bool Layer::buildFoldedLUT(const Coord3D& logical,
     return true;
 }
 
-bool Layer::canAllocate(size_t bytesNeeded) {
-    size_t availableHeap = platform::freeHeap();
-    if (availableHeap == 0) return true; // host: unlimited
-    size_t internalHeap = platform::freeInternalHeap();
-    if (internalHeap > 0 && internalHeap <= platform::HEAP_RESERVE) return false;
-    size_t budget = availableHeap > platform::HEAP_RESERVE ? availableHeap - platform::HEAP_RESERVE : 0;
-    return budget >= bytesNeeded && platform::maxAllocBlock() >= bytesNeeded;
-}
-
 uint8_t Layer::requiredChannels() const {
     const FixtureChannels& f = fixture_;
     uint8_t top = 0;
@@ -380,13 +432,12 @@ uint8_t Layer::requiredChannels() const {
     return top;
 }
 
-bool Layer::tryAllocate(nrOfLightsType count) {
+bool Layer::tryAllocate(nrOfLightsType count, platform::MemoryTier tier) {
     if (channelsPerLight_ == 0 || static_cast<size_t>(count) > std::numeric_limits<size_t>::max() / channelsPerLight_) return false;
-    if (!buffer_.holds(count, channelsPerLight_) && !canAllocate(static_cast<size_t>(count) * channelsPerLight_)) return false;
-    if (buffer_.allocate(count, channelsPerLight_)) return true;
-    // allocate refused despite the canAllocate check, so degrade
-    std::printf("  DEGRADE  buffer_.allocate failed for %u lights\n", static_cast<unsigned>(count));
-    return false;
+    // Internal RAM at its reserve refuses even a buffer bound for PSRAM: the network stack lives there.
+    const size_t internalHeap = platform::freeInternalHeap();
+    if (!buffer_.holds(count, channelsPerLight_) && internalHeap > 0 && internalHeap <= platform::HEAP_RESERVE) return false;
+    return buffer_.allocate(count, channelsPerLight_, tier);
 }
 
 nrOfLightsType Layer::halveBox() {
@@ -407,7 +458,8 @@ void Layer::allocateBuffer(nrOfLightsType count) {
     constexpr uint64_t kMaxCells = std::numeric_limits<nrOfLightsType>::max();
     while (exactCellCount({width_, height_, depth_}) > kMaxCells) { count = halveBox(); reduced = true; }
     while (count > 0) {
-        if (tryAllocate(count)) {
+        // The whole box in the all-lights tier; a reduced one in the lights tier, so a board short of memory still lights a smaller picture.
+        if (tryAllocate(count, reduced ? platform::MemoryTier::Lights : memoryTier())) {
             setDynamicBytes(heldBytes());
             if (reduced) setStatus("buffer reduced: not enough memory", Severity::Warning);
             return;

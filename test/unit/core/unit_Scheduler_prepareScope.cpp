@@ -20,7 +20,7 @@ struct Node : public mm::MoonModule {
     void prepare() override { prepares++; }
     void quiesce() override { quiesces++; }
     bool affectsPrepare(const char*) const override { return true; }
-    mm::PrepareScope prepareScope() const override { return scope; }
+    mm::PrepareScope prepareScope() const MM_NONBLOCKING override { return scope; }
     mm::PrepareScope scope;
     uint8_t x = 0;
     int prepares = 0;
@@ -126,6 +126,8 @@ TEST_CASE("a live write marks nothing dirty, and the same write from a person do
     t.leaf[1].clearDirty();
     t.s.setControl("l1", "enabled", "{\"value\":false}", /*live=*/true);   // a switch a service flips
     CHECK_FALSE(t.leaf[1].dirty());
+    t.s.setControl("l1", "enabled", "{\"value\":false}");   // a person writing the value the service left: saved, or a reboot brings back the old one
+    CHECK(t.leaf[1].dirty());
 }
 
 // A module re-acquiring what it alone owns, as Drivers re-engages its split after a stall, must leave its children's peripherals alone.
@@ -191,4 +193,34 @@ TEST_CASE("Scheduler runs the calls asked for at the frame boundary before a que
     t.s.preparePending();
     CHECK(runs == 1);
     CHECK(t.s.firstByName("doomed") == nullptr);   // and the document removed it after
+}
+
+// Bench (2026-12-22): every look a playlist stepped to rebuilt the whole tree, since its document writes `enabled` on each module it names, to the value it holds.
+TEST_CASE("enabled written with the value it holds keeps the tree as it is, and a flip rebuilds as far as its module reaches") {
+    Tree t;
+    t.zero();
+    REQUIRE(t.s.setControl("l0", "enabled", "{\"value\":true}") == mm::Scheduler::SetControlResult::Ok);
+    t.s.tick();
+    CHECK(t.top.prepares == 0);
+    CHECK(t.box[0].prepares == 0);
+    REQUIRE(t.s.setControl("l0", "enabled", "{\"value\":false}") == mm::Scheduler::SetControlResult::Ok);
+    t.s.tick();
+    CHECK(t.box[0].prepares == 1);   // the leaf reaches its container
+    CHECK(t.top.prepares == 0);
+}
+
+// Bench (review 2026-12-22): an audio effect, which prepares itself alone for a control, switched off held its layer's last frame, since only the layer's prepare clears it.
+TEST_CASE("a module that prepares itself alone for a control reaches its container when switched on or off") {
+    Tree t;
+    t.leaf[1].scope = mm::PrepareScope::Self;
+    t.zero();
+    t.move(1);
+    t.s.tick();
+    CHECK(t.leaf[1].prepares == 1);
+    CHECK(t.box[1].prepares == 0);   // a control stays with the module
+    t.zero();
+    REQUIRE(t.s.setControl("l1", "enabled", "{\"value\":false}") == mm::Scheduler::SetControlResult::Ok);
+    t.s.tick();
+    CHECK(t.box[1].prepares == 1);   // the container composes one module less
+    CHECK(t.top.prepares == 0);
 }

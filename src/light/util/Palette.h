@@ -152,6 +152,8 @@ inline constexpr uint8_t kYelbluHot[]   = {0,4,2,9, 58,16,0,47, 122,24,0,16, 158
 inline constexpr uint8_t kYelblu[]      = {0,0,0,0, 42,0,0,45, 84,0,0,255, 127,42,0,255, 170,255,0,255, 212,255,55,255, 255,255,255,255};   // GMT_drywet-adjacent yelblu lineage
 inline constexpr uint8_t kYelmag[]      = {0,4,1,70, 31,55,1,30, 63,255,4,7, 95,59,2,29, 127,11,3,50, 159,39,8,60, 191,112,19,40, 223,78,11,39, 255,29,8,59};   // rgi_15
 inline constexpr uint8_t kYellowout[]   = {0,0,1,255, 63,0,55,255, 127,0,255,255, 191,42,255,45, 255,255,0,0};
+/// Star colors by spectral class, as the eye sees a clear sky: mostly white and blue-white (A, F), some blue (B), pale yellow (G), a rare orange (K) and red (M); after Mitchell Charity, "What color is a star?" (2001).
+inline constexpr uint8_t kStarlight[]   = {0,202,215,255, 70,248,247,255, 130,255,255,255, 175,248,247,255, 200,170,191,255, 222,255,244,234, 240,255,210,161, 255,255,150,90};
 
 /// A built-in palette: its name, its gradient ({stops,len}) or the special "rainbow" generated via hsvToRgb, and the tags the picker filters on.
 ///
@@ -193,7 +195,7 @@ inline constexpr Builtin kBuiltins[] = {
     MM_PAL_T("Tiamat", kTiamat, "💫"),      MM_PAL_T("Toxy Reaf", kToxyReaf, "💫"),
     MM_PAL_T("Vintage", kVintage, "💫"),     MM_PAL_T("Yelblu Hot", kYelbluHot, "💫"),
     MM_PAL_T("Yelblu", kYelblu, "💫"),      MM_PAL_T("Yelmag", kYelmag, "💫"),
-    MM_PAL_T("Yellowout", kYellowout, "💫"),
+    MM_PAL_T("Yellowout", kYellowout, "💫"),  MM_PAL_T("Starlight", kStarlight, "❄️💫"),
 };
 #undef MM_PAL
 inline constexpr uint8_t kCount = sizeof(kBuiltins) / sizeof(kBuiltins[0]);

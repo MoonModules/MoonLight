@@ -125,9 +125,14 @@ CONFIG_PARLIO_OBJ_CACHE_SAFE=y
 CONFIG_SPI_MASTER_ISR_IN_IRAM=n
 
 # Internal RAM is kept for what DMA and the cache-off paths need (Plan Internal RAM on the ESP32).
-# WiFi, lwIP and TLS buffers in PSRAM; both depend on PSRAM in Kconfig, so a board without it drops them.
+# WiFi and lwIP buffers in PSRAM; the option depends on PSRAM in Kconfig, so a build without it drops it.
 CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
-CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y
+# A board without PSRAM boots on every PSRAM build: ESP-IDF finds none and goes on, rather than panicking, so an S3 or a classic
+# ESP32 without PSRAM runs the plain firmware of its chip. mbedTLS allocates through malloc, which asks PSRAM first where the heap
+# has it (SPIRAM_MALLOC_ALWAYSINTERNAL below); PSRAM only (MBEDTLS_EXTERNAL_MEM_ALLOC) fails psa_crypto_init on such a board and
+# the boot aborts in a loop.
+CONFIG_SPIRAM_IGNORE_NOTFOUND=y
+CONFIG_MBEDTLS_DEFAULT_MEM_ALLOC=y
 # A chain served through a cross-signed root, as every Google Trust Services site serves GTS Root R4 under GlobalSign, verifies against the bundled root anywhere in the chain rather than only the last issuer.
 CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_CROSS_SIGNED_VERIFY=y
 # The common roots rather than the full bundle: half the size, about 99% of sites, and it gives the C3's app slot its room.

@@ -4,10 +4,10 @@ Plan of 2026-12-14, a Restructure, end state picked by the product owner the sam
 
 ## Context
 
-- **Where v9 comes from.** The product owner's post-v8 list (Discord, 2026-12-01): the Funkelfetisch fork's work, the effect set with its modifiers and layouts ([the effect-set plan](Plan-20261129%20-%20The%20effect%20set%2C%20on%20strips%2C%20panels%20and%20cubes.md), written for v9), user interaction and sensors, a full architecture walkthrough with code and docs aligned to it, and beat detection. v9 puts the walkthrough first and lets the rest ride on it.
+- **Where v9 comes from.** The product owner's post-v8 list (Discord, 2026-12-01): the Funkelfetisch fork's work, the effect set with its modifiers and layouts ([the effect-set plan](Plan-20261129%20-%20The%20effect%20set.md), written for v9), user interaction and sensors, a full architecture walkthrough with code and docs aligned to it, and beat detection. v9 puts the walkthrough first and lets the rest ride on it.
 - **What exists.** Ten architecture pages hold about 75 rule sections ([index](../explanation/architecture/index.md)). Nine files in `src`, `test` and `moondeck/check` cite one of them. MoonDeck's checks automate many rules (`check_code`'s boundaries and hot path, `check_nonblocking`, `check_docgen`, `check_specs`, `check_prose`), each with its rule in its own docstring rather than pointing at the architecture. No check covers the MoonModule lifecycle, a module family's test coverage, or MoonWalk's YAML against the code; MoonShine has no architecture page.
 - **There is a lot of it.** Documentation and code have grown past what a person holds in mind (MoonShine's first purpose, 2026-11-24), and so have the gates: `check_docgen`, `check_prose` and `check_code` each carry rules of their own, and the [gates plan](Plan-20261117%20-%20Faster%20commit%20and%20merge%20gates.md) holds 25 open steps about running them faster. v9 asks first which of it is needed, then aligns what stays.
-- **v8 is frozen to fixes**, so the effect-set plan's unbuilt v8 steps (4 to 8, 10, 39) move into v9 with it.
+- **v8 is frozen to fixes**, so the effect-set plan's unbuilt v8 steps (5, 25, 26, 36 to 39, 45) move into v9 with it.
 
 ## The textbook
 
@@ -113,15 +113,15 @@ v9's main aim (the product owner, 2026-12-16). MoonDeck is a script wrapper in v
 
 ### MoonLight, stage by stage
 
-13. ⏳ **v9 Layouts**: the walk of the layout sections of [moonlight.md](../explanation/architecture/moonlight.md); hollow layouts that hold their lights rather than their box (effect-set step 37, the 15 x 7 x 2.5 m club of 2026-12-07); a path through the field (31); a network receiver's light count from its layout, so `lightsPerReceiver` covers every receiver `receivers` takes (#291's follow-up).
-14. ⏳ **v9 Layers, SuperSync by default**: effect-set steps 11 to 14, 16, 17, 19 and 40.
-15. ⏳ **v9 Effects, the review acted on**: effect-set steps 22 to 29 and 39, the v8 cube effects 4 to 8 and their bench run 10, and the cards "The catalog sweep: every natural-motion effect onto the power functions", "BouncingBalls onto the particle kernel" and "FixedPoint fades outside the Layer's aggregation".
-16. ⏳ **v9 Modifiers**: effect-set steps 20 and 21.
+13. ⏳ **v9 Layouts**: the walk of the layout sections of [moonlight.md](../explanation/architecture/moonlight.md); hollow layouts that hold their lights rather than their box ([Layers that hold only their lights](Plan-20261223%20-%20Layers%20that%20hold%20only%20their%20lights.md), the 15 x 7 x 2.5 m club of 2026-12-07); a path through the field (effect-set step 32); a network receiver's light count from its layout, so `lightsPerReceiver` covers every receiver `receivers` takes (#291's follow-up).
+14. ⏳ **v9 Layers, SuperSync by default**: effect-set steps 8 to 11, 13 to 16 and 33.
+15. ⏳ **v9 Effects, the review acted on**: effect-set steps 5 to 7, 17, 18 and 20 to 29, the v8 cube effects 36 to 39, and their bench run 45, and the cards "The catalog sweep: every natural-motion effect onto the power functions", "BouncingBalls onto the particle kernel" and "FixedPoint fades outside the Layer's aggregation".
+16. ⏳ **v9 Modifiers**: effect-set steps 42 to 44.
 17. ⏳ **v9 Drivers**: the DriverBase cards ("An identity correction is one copy", the palette and profile lists sent once, ParallelLed's reinit split, the self-describing preview header, Hue on ScratchBuffer).
 
 ### MoonLive
 
-18. ⏳ **v9 One syntax**: effect-set steps 15 and 18, and the one place [moonlive.md](../explanation/architecture/moonlive.md) says the lifecycle does not fit yet.
+18. ⏳ **v9 One syntax**: effect-set steps 12 and 19, and the one place [moonlive.md](../explanation/architecture/moonlive.md) says the lifecycle does not fit yet.
 
 ### What users and developers see
 
@@ -143,12 +143,12 @@ v9's main aim (the product owner, 2026-12-16). MoonDeck is a script wrapper in v
 31. ⏳ **v9 Fewer strings**: MoonLight's own log lines behind a compile-time level, so a small firmware keeps warnings and errors; status texts and names judged for length; a string written twice shared once.
 32. ⏳ **v9 A lighter UI image**: what the page rarely needs loads when it is needed, the MoonLive editor's syntax highlighting (14 KB) and the Backup migration (6.6 KB) first; and the question whether a small board serves its UI from the published site, with an embedded fallback for setup without internet.
 33. ⏳ **v9 Code as data**: module registration as a table rather than 161 template instantiations (14 KB of code), and the template thunks of the card "`ListSource` methods compile twice" (8.6 KB).
-34. ⏳ **v9 The -lite effect set**: the effect-set plan's merges, moves to script and -lite tier (steps 23 to 25 there, about 45 KB from the merges and moves and up to 116 KB from the tier), weighed against the MoonLive compiler they lean on.
+34. ⏳ **v9 The -lite effect set**: the effect-set plan's merges, moves to script and -lite tier (steps 17, 18 and 20 there, about 45 KB from the merges and moves and up to 116 KB from the tier), weighed against the MoonLive compiler they lean on.
 35. ⏳ **v9 Partition sizes per chip**: the app slot against the filesystem's share on the 4 MB boards, the last lever, since presets and scripts live in the filesystem.
 
 ## Riding v9, outside the walk
 
-Features that land on v9's branches when the product owner picks them, each in its own plan: the new effects (effect-set 30, 32 to 36, 38), input and sensors (Input mapping 3 to 5), beat detection (Audio that answers the music 6, Tempo evaluation harness 3 to 5), the Funkelfetisch fork's generic fixes (`new (std::nothrow)`, LittleFS saves in place, WiFi joining a mesh's strongest access point, the timer service with NTP and sunrise, which meets the DHCP NTP card), and the club on one P4.
+Features that land on v9's branches when the product owner picks them, each in its own plan: the new effects (effect-set 30, 31, 34, 35, 40 and 41), input and sensors (Input mapping 3 to 5), beat detection (Audio that answers the music 6, Tempo evaluation harness 3 to 5), the Funkelfetisch fork's generic fixes (`new (std::nothrow)`, LittleFS saves in place, WiFi joining a mesh's strongest access point, the timer service with NTP and sunrise, which meets the DHCP NTP card), and the club on one P4.
 
 ## Subtractions
 

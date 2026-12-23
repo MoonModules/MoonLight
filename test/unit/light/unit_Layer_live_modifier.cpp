@@ -10,6 +10,7 @@
 #include "light/modifiers/RandomMapModifier.h"
 #include "light/effects/EffectBase.h"
 #include "platform/platform_clock.h"   // setTestNowMs
+#include "platform/platform_heap.h"    // setTestFreeHeap: a heap the mapping tier refuses
 #include "golden_frame.h"   // LayerFixture, the shared grid and layer
 
 #include <vector>
@@ -240,4 +241,25 @@ TEST_CASE("Layer live pass: the stepped affine warp matches the per-light map") 
         }
     CHECK(differ == 0);   // the stepped sum and the per-light product are the same integers
     mm::platform::setTestNowMs(0);
+}
+
+// The live pass needs a snapshot of the buffer in the mapping tier; refused, the static frame shows and the card says why.
+TEST_CASE("Layer live pass: a snapshot the heap refuses pauses the live modifier with a warning, and the next prepare with room brings it back") {
+    struct Heap {
+        Heap() { mm::platform::setTestFreeHeap(54 * 1024); }   // the layer's buffer fits its 40 KB reserve, the mapping tier's 56 KB refuses
+        ~Heap() { mm::platform::setTestFreeHeap(0); }
+    };
+    mm::golden::LayerFixture fx(16, 16);
+    fx.add(fx.own<GradientEffect>());
+    SlowLive& live = fx.own<SlowLive>();
+    {
+        Heap heap;
+        fx.add(live);
+        REQUIRE(fx.layer.status() != nullptr);
+        CHECK(std::strcmp(fx.layer.status(), "live modifier paused: not enough memory") == 0);
+        CHECK(fx.layer.severity() == mm::MoonModule::Severity::Warning);
+    }
+    fx.layer.applyState();
+    REQUIRE(fx.layer.status() != nullptr);
+    CHECK(std::strcmp(fx.layer.status(), "16×16×1") == 0);
 }

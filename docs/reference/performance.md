@@ -577,7 +577,7 @@ Tick µs; FPS in parens for the 16K row:
 
 All curves scale **about linearly** in pixel count, which rules out a realloc or fragmentation pathology. The heavy effect is the 16K bottleneck on every board. On heavy compute the ranking is P4 ≫ S3 > classic, the P4's 400 MHz dual core being ~3× the S3. At light-16K the **classic (4,360 µs) beats the S3 (7,949 µs)**. The S3's PSRAM buffer has higher access latency than the classic's internal RAM, and the classic's uint16 LUT is half the size. On the heavy effect compute dominates and the S3 leads.
 
-Pulse, the boot default, costs 250 to 280 µs at 16² on an S3, which boots its defaults at 373 fps (v5.0.0, 2026-09-22).
+Pulse costs 250 to 280 µs at 16² on an S3, which boots its defaults at 373 fps (v5.0.0, 2026-09-22).
 
 ### MultiplyModifier: compute down, memory up (Noise effect)
 

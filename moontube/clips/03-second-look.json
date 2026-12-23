@@ -81,7 +81,7 @@
     },
     {
       "action": "replace_module",
-      "module": "Pulse",
+      "module": "Twinkle",
       "type": "RipplesEffect",
       "caption": "✎ swaps the effect inside this layer for another type. Same slot in the pipeline.",
       "speech": 10.0
@@ -89,7 +89,7 @@
     {
       "action": "replace_module",
       "module": "Ripples",
-      "type": "PulseEffect",
+      "type": "TwinkleEffect",
       "caption": "Swap it back. Nothing else in the tree noticed.",
       "speech": 6.0
     },
@@ -109,7 +109,7 @@
     {
       "action": "add_module",
       "parent": "Layer",
-      "type": "PulseEffect",
+      "type": "TwinkleEffect",
       "caption": "With its effect, and the lights are running again.",
       "speech": 4.4
     },

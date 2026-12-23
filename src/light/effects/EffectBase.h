@@ -38,6 +38,9 @@ public:
     /// Which axes the effect iterates, read at frame time: a hardcoded bound is a buffer overrun.
     virtual Dim dimensions() const { return Dim::D3; }
 
+    /// How many times the effect reached its own end, as a recorded show its last frame, which a playlist item playing until its look ends moves on at; an endless effect answers 0.
+    virtual uint32_t ends() const MM_NONBLOCKING { return 0; }
+
     /// Whether the frame arrives in the order the lights are wired, so a layer showing it alone hands it to the output unmapped.
     virtual bool deliversWiringOrder() const MM_NONBLOCKING { return false; }
     /// Copy that wiring-order frame into the output, all of it when `force` says the output holds something else.

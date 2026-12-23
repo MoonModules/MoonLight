@@ -3,9 +3,9 @@
 
 #include "core/module/Scheduler.h"
 #include "platform/platform_clock.h"
-#include "platform/platform_heap.h"
 
 #include <cstring>
+#include <utility>   // std::exchange in prepare
 
 namespace mm {
 
@@ -209,21 +209,32 @@ void PictureService::prepare() {
     shownApplied_ = shown();
     if (!stopWorker()) return;   // tick1s retries once the worker is gone
     if (activeSource_) activeSource_->close(*this);
-    if (!shownApplied_) {
-        if (activeSource_) {
-            clearControlsRecursive();   // the file select's option strings live in the list released next
-            activeSource_->releaseResources();
-            rebuildControls();
-        }
-        freePictures();
-        return;
-    }
-    if (!activeSource_) {
-        freePictures();
+    const bool trim = std::exchange(trimAsked_, false);
+    parkedShort_ = trim;
+    if (!shownApplied_ || trim || !activeSource_) {
+        parkSource(trim);
         return;
     }
     // A source that failed to open, or to get a task to run in, has no frame to fill the pictures with: its status stays and the pictures go.
-    if (!activeSource_->open(*this) || (activeSource_->runsInTask() && !startWorker())) dropPictures();
+    if (!openSource() || (activeSource_->runsInTask() && !startWorker())) dropPictures();
+}
+
+bool PictureService::openSource() {
+    const bool held = a_.data() != nullptr;   // the source before held its pictures through the open, room a smaller one may need
+    if (activeSource_->open(*this)) return true;
+    if (!held) return false;   // no room to give back, so one more try fails the same way
+    dropPictures();
+    return activeSource_->open(*this);
+}
+
+void PictureService::parkSource(bool trimmed) {
+    if (activeSource_) {
+        clearControlsRecursive();   // the file select's option strings live in the list released next
+        activeSource_->releaseResources();
+        rebuildControls();
+    }
+    freePictures();
+    if (trimmed) setStatus("stopped: the board ran short of memory; a change opens it again", Severity::Error);
 }
 
 void PictureService::dropPictures() {
@@ -240,7 +251,7 @@ void PictureService::freePictures() {
 }
 
 void PictureService::allocateBackBuffer(size_t bytes, bool writerTask) {
-    const bool wantBack = writerTask && platform::fitsWithReserve(bytes);
+    const bool wantBack = writerTask && !onePictureForTest_;   // the resize checks the service's tier
     back_ = (wantBack && b_.resize(bytes)) ? b_.data() : nullptr;
     if (!back_) b_.resize(0);
     if (writerTask && !back_) {
@@ -363,6 +374,12 @@ void PictureService::tick1s() MM_NONBLOCKING {
     activeSource_->tick1s(*this);
 }
 
+void PictureService::onLowMemory() MM_NONBLOCKING {
+    if (!shownApplied_ || !activeSource_ || parkedShort_) return;   // a closed source holds only its file list, which the card's menu needs
+    trimAsked_ = true;
+    requestServicePrepare();
+}
+
 void PictureService::dropStalePicture() MM_NONBLOCKING {
     if (!staleMs) return;
     // The lock first, then the age: a source marks its frame before it publishes under this lock, so the age read here is the age of the frame cleared.
@@ -385,6 +402,7 @@ void PictureService::release() {
         activeSource_->releaseResources();
     }
     shownApplied_ = false;
+    trimAsked_ = parkedShort_ = false;   // what memory asked of the source it held: the next enable opens it afresh
     freePictures();
     MoonModule::release();
     // A disabled service stays, so its card publishes again, with the list empty until it opens; a removed one is deleted next.

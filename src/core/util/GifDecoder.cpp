@@ -21,6 +21,12 @@ GifDecoder::GifDecoder(MoonModule& owner)
     : work_(owner), prevCanvas_(owner) {}
 
 void GifDecoder::close() {
+    resetStream();
+    work_.resize(0);
+    prevCanvas_.resize(0);
+}
+
+void GifDecoder::resetStream() {
     open_ = false;
     src_ = {};
     readPos_ = readLen_ = 0;
@@ -34,8 +40,6 @@ void GifDecoder::close() {
     prevDisposal_ = kDisposeNone;
     prevHadTrans_ = false;
     prevLeft_ = prevTop_ = prevW_ = prevH_ = 0;
-    work_.resize(0);
-    prevCanvas_.resize(0);
 }
 
 bool GifDecoder::fail(const char* msg) {
@@ -105,7 +109,7 @@ bool GifDecoder::readGlobalPalette(uint8_t packed, uint8_t bgIdx) {
 }
 
 bool GifDecoder::open(ByteSource src, uint16_t maxWidth, uint16_t maxHeight) {
-    close();
+    resetStream();   // the workspace stays: a loop opens the same file again, and a free and an allocation per loop fragment the heap
     error_ = nullptr;
     if (!src.read) return fail("no GIF byte source");
     src_ = src;

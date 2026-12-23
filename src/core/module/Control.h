@@ -160,6 +160,8 @@ struct ControlDescriptor {
     bool hidden : 1 = false;
     /// Whether persistence writes this Select's label, for options enumerated fresh each boot.
     bool persistLabel : 1 = false;
+    /// Whether each option is a name with a live detail after ", ", such as a link speed, so a saved label also matches an option by its name alone.
+    bool liveDetail : 1 = false;
     /// Whether the UI renders this display-only, for a value tooling pushes rather than a user.
     bool readonly : 1 = false;
     /// The mode a reader needs before this control is shown: 0 everyone, 1 expert, 2 developer.
@@ -283,8 +285,10 @@ public:
 
     /// Drop every control, which a rebuild does before redeclaring them.
     void clear() { count_ = 0; }
-    /// Size the array to the controls declared, so the doubling that declaring them took leaves no empty slots; a list that cannot move keeps its slack, and a rebuild declaring as many fills it without moving.
+    /// Size the array to the controls declared, so the doubling that declaring them took leaves no empty slots; a list that cannot move keeps its slack, and a rebuild declaring as many fills it in place. Takes the list's signature too.
     void shrinkToFit();
+    /// The hash of the controls as last declared, values excluded, taken while their option strings were alive: a rebuild compares against it, so it reads only options alive at the declaration.
+    uint32_t signature() const { return signature_; }
     /// How many controls the array holds room for.
     uint8_t capacity() const { return capacity_; }
     /// How many controls are declared.
@@ -326,6 +330,8 @@ public:
 
     /// Persist a Select by its label, for options enumerated fresh each boot.
     void setPersistLabel(uint8_t i, bool persistLabel = true);
+    /// Mark a Select's options as names with a live detail after ", ", so a saved label matches by the name when the detail changed.
+    void setLiveDetail(uint8_t i, bool liveDetail = true);
 
     /// Render a numeric as a vertical fader, for a level a user rides rather than sets once.
     void setFader(uint8_t i, bool fader = true, const char* target = nullptr);
@@ -349,6 +355,9 @@ private:
     ControlDescriptor* controls_ = nullptr;
     uint8_t count_ = 0;
     uint8_t capacity_ = 0;
+    uint32_t signature_ = 0;   ///< taken at shrinkToFit, the end of every declaration
+    /// Hash the controls declared, values excluded, the option strings included so an in-place rename changes it.
+    uint32_t computeSignature() const;
 
     /// Double the descriptor array when the next control would not fit, false when it cannot. The control `name` is then left out and the log says so, rather than a board out of memory aborting.
     bool grow(const char* name);
@@ -396,8 +405,8 @@ bool writtenInPieces(const ControlDescriptor& c);
 /// Append the next piece of what writeControlValue then writeControlMetadata write whole, false once the last is out. One piece is a row or an option, so no piece needs a large buffer.
 bool writeControlPiece(JsonSink& sink, const ControlDescriptor& c, ControlCursor& at);
 
-/// The longest option or palette name a value is saved and matched by; a parsed value longer than this was truncated, so it matches no option.
-inline constexpr size_t kMaxLabel = 63;
+/// The longest option or palette name a value is saved and matched by, a file path a picker lists among them; a parsed value longer than this was truncated, so it matches no option.
+inline constexpr size_t kMaxLabel = 127;
 
 /// What an apply did, which each caller maps onto its own reporting.
 enum class ApplyResult : uint8_t {

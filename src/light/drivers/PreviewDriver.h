@@ -5,6 +5,7 @@
 
 #include "light/util/light_types.h"  // lengthType, nrOfLightsType
 #include "core/util/BinaryBroadcaster.h"
+#include "core/module/Scheduler.h"   // requestPrepare, when the board runs short of memory
 #include "platform/platform_clock.h"   // millis
 #include "platform/platform_heap.h"   // maxAllocBlock
 
@@ -520,6 +521,13 @@ private:
         }
     }
 
+    /// Short of memory: size the preview again at the next frame boundary, which measures the largest block anew and coarsens the stride to fit it; one already at its floor stays as it is.
+    void onLowMemory() MM_NONBLOCKING override {
+        if (staging_.bytes() > kFloorPoints * 3u)
+            if (Scheduler* s = Scheduler::instance()) s->requestPrepare(this);
+        MoonModule::onLowMemory();
+    }
+
     /// Refresh the watcher count in the status when it changes, and only then.
     void tick1s() MM_NONBLOCKING override {
         const int c = broadcaster_ ? broadcaster_->subscriberCount() : 0;
@@ -549,22 +557,22 @@ private:
 
     /// How many points the table may hold: memory is the only bound, with a floor so any board previews something.
     nrOfLightsType maxPreviewPoints() const {
-        // NO display cap: memory is the only bound, and everything else self-degrades where it binds.
-        constexpr size_t kReserve = 32u * 1024u;     // leave this much contiguous headroom
+        // Memory is the only bound: the network's block stays free, and the floor of 256 points goes past it.
+        constexpr size_t kReserve = platform::MIN_FREE_BLOCK;
         // RGB in staging, plus the position cache and its index on a mapped layout.
         const size_t kBytesPerPoint = identityMapped() ? 3u : 3u + kPosBytes + sizeof(nrOfLightsType);
-        constexpr nrOfLightsType kFloor = 1024;      // always previewable (hard-downsampled) on any board
         constexpr uint32_t kTypeMax = static_cast<uint32_t>(std::numeric_limits<nrOfLightsType>::max());
         const size_t block = platform::maxAllocBlock();
         // maxAllocBlock() returns 0 = "unlimited / not reported" (host, test default).
         if (block == 0) return static_cast<nrOfLightsType>(kTypeMax);
         const size_t usable = block > kReserve ? block - kReserve : 0;
         uint32_t memPts = static_cast<uint32_t>(usable / kBytesPerPoint);
-        if (memPts < kFloor) memPts = kFloor;
+        if (memPts < kFloorPoints) memPts = kFloorPoints;
         if (memPts > kTypeMax) memPts = kTypeMax;
         return static_cast<nrOfLightsType>(memPts);
     }
 
+    static constexpr nrOfLightsType kFloorPoints = 256;   ///< always previewable (hard-downsampled) on any board: a 32x32 grid at 1/2
     Buffer* sourceBuffer_ = nullptr;
     BinaryBroadcaster* broadcaster_ = nullptr;
     bool aimTurn_ = false;          ///< alternates color/aim so each gets its own send slot

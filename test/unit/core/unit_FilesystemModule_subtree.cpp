@@ -46,7 +46,11 @@ struct Tree {
         REQUIRE(std::string(layers->name()) == "Effects");   // a document addresses the module by this name
     }
 
-    ~Tree() { std::filesystem::remove_all(root_); }   // don't leave a directory per test behind
+    // Released, so no module of this tree stays seated as the active one for the next test, and no directory per test left behind.
+    ~Tree() {
+        scheduler.release();
+        std::filesystem::remove_all(root_);
+    }
 
     /// Add a child at runtime, driving the lifecycle the caller owns (MoonModule.h's contract).
     mm::MoonModule* add(mm::MoonModule* parent, const char* type) { return mm::addModule(parent, type); }

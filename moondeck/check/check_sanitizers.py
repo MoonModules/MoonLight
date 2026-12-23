@@ -114,8 +114,11 @@ def run_one(kind: str, filt: str | None, junit: Path | None = None) -> bool:
          f"-DCMAKE_CXX_FLAGS={flags}", f"-DCMAKE_EXE_LINKER_FLAGS=-fsanitize={kind}"],
         check=True, stdout=subprocess.DEVNULL,
     )
-    subprocess.run(["cmake", "--build", str(build), "--target", "mm_tests", "--parallel", str(build_jobs())],
-                   check=True, stdout=subprocess.DEVNULL)
+    built = subprocess.run(["cmake", "--build", str(build), "--target", "mm_tests", "--parallel", str(build_jobs())],
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    if built.returncode:   # the compiler's own error is the finding: quiet on success, all of it on failure, since its first error can sit far above the tail
+        print(built.stdout)
+        built.check_returncode()
 
     env = dict(os.environ)
     # Leak detection is a separate concern from the races/UAF this gate is for, and it fires on

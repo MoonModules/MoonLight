@@ -7,7 +7,6 @@
 
 #include "light/effects/FseqPlayerEffect.h"
 #include "light/layouts/GridLayout.h"
-#include "core/util/JsonSink.h"
 #include "platform/platform_fs.h"   // fsSetRoot, SdPinConfig, sdMount
 
 #include <filesystem>
@@ -131,20 +130,9 @@ std::vector<uint8_t> makeFseqV2ZlibBytes(uint32_t channelCount, uint32_t frameCo
     return b;
 }
 
-// Two tracks written, scanned and added as playlist rows, for the two tests exercising a second row.
-void twoTrackPlaylist(SdFixture& sd, FseqPlayerEffect& e, uint32_t& id1, uint32_t& id2) {
-    sd.writeFseq("/sd/a.fseq", makeFseqV1Bytes(10, 2));
-    sd.writeFseq("/sd/b.fseq", makeFseqV1Bytes(10, 2));
-    e.setup();
-    e.addListRow(id1);
-    e.addListRow(id2);
-}
-
-// Scans the fixture, adds its first file as the only playlist row and presses play.
+// Scans the fixture and presses play on its first file.
 void playFirstScannedFile(FseqPlayerEffect& e) {
     e.setup();
-    uint32_t id = 0;
-    REQUIRE(e.addListRow(id));
     e.onControlChanged("play");
     REQUIRE(e.stateForTest() == FseqPlayerEffect::PlayState::Playing);
 }
@@ -165,10 +153,8 @@ TEST_CASE("rescan finds a real .fseq file at the flash root, with no SD mount at
     Scene s;
     auto& e = s.effect;
     e.setup();
-    uint32_t id = 0;
-    REQUIRE(e.addListRow(id));
-    // addListRow defaults to the first scanned file, so a non-empty default proves the scan found it at the flash root.
-    CHECK(e.listRowCount() == 1);
+    REQUIRE(e.fileCountForTest() == 1);
+    CHECK(std::string(e.filePathForTest(0)) == "/show.fseq");
 }
 
 TEST_CASE("playing a flash-found file decodes and blits its frames, same as an SD one") {
@@ -195,12 +181,12 @@ TEST_CASE("playing a flash-found file decodes and blits its frames, same as an S
     for (size_t i = 0; i < bytes; i++) CHECK(buf[i] == 1);
 }
 
-TEST_CASE("setup with a mounted but empty card scans cleanly to an empty playlist") {
+TEST_CASE("setup with a mounted but empty card scans cleanly to an empty file list") {
     SdFixture sd;
     Scene s;
     auto& e = s.effect;
     e.setup();
-    CHECK(e.listRowCount() == 0);
+    CHECK(e.fileCountForTest() == 0);
 }
 
 TEST_CASE("rescan finds a real .fseq file, case-insensitively, in a nested folder, skipping dotfiles") {
@@ -213,10 +199,9 @@ TEST_CASE("rescan finds a real .fseq file, case-insensitively, in a nested folde
     auto& e = s.effect;
     e.setup();   // rescans once on its own
 
-    uint32_t id = 0;
-    REQUIRE(e.addListRow(id));
-    // addListRow defaults to the first scanned file, so a non-empty default proves the scan found something real.
-    CHECK(e.listRowCount() == 1);
+    REQUIRE(e.fileCountForTest() == 2);   // the dotfile and the .txt left out
+    CHECK(std::string(e.filePathForTest(0)) == "/sd/show.FSEQ");
+    CHECK(std::string(e.filePathForTest(1)) == "/sd/shows/nested.fseq");
 }
 
 TEST_CASE("onFileChanged rescans only for a .fseq path, skipping an unrelated upload") {
@@ -228,34 +213,24 @@ TEST_CASE("onFileChanged rescans only for a .fseq path, skipping an unrelated up
     sd.writeFseq("/sd/new.fseq", makeFseqV1Bytes(9, 3));
     // An unrelated file changed (and names no real file either): no crash, and no whole-tree rescan, so new.fseq stays unseen.
     e.onFileChanged("/.config/SomeModule.json");
-    {
-        JsonSink sink;
-        e.writeListOptionSets(sink);
-        CHECK(std::string(sink.data()).find("new.fseq") == std::string::npos);
-    }
+    CHECK(e.fileCountForTest() == 0);
 
     e.onFileChanged("/sd/new.fseq");   // the show's own path: this one does rescan
-    {
-        JsonSink sink;
-        e.writeListOptionSets(sink);
-        CHECK(std::string(sink.data()).find("new.fseq") != std::string::npos);
-    }
+    CHECK(e.fileCountForTest() == 1);
 }
 
-TEST_CASE("prepare() starts playing on its own once there is a playlist to play") {
+TEST_CASE("prepare() starts playing on its own once there is a file to play") {
+    SdFixture sd;
     Scene s;
     auto& e = s.effect;
-    // Empty playlist: nothing to start, and no crash from trying anyway.
+    // No file: nothing to start, and no crash from trying anyway.
     e.prepare();
     CHECK(e.stateForTest() == FseqPlayerEffect::PlayState::Stopped);
 
-    uint32_t id = 0;
-    e.addListRow(id);
+    sd.writeFseq("/sd/show.fseq", makeFseqV1Bytes(9, 3));
+    e.onFileChanged("/sd/show.fseq");
     e.prepare();
-    // The row's file is empty: nothing was ever scanned. An error status (not silence) proves prepare() tried to auto-start.
-    CHECK(e.stateForTest() == FseqPlayerEffect::PlayState::Stopped);
-    REQUIRE(e.status() != nullptr);
-    CHECK(e.severity() == MoonModule::Severity::Error);
+    CHECK(e.stateForTest() == FseqPlayerEffect::PlayState::Playing);
 }
 
 TEST_CASE("playing a real file decodes and blits its frames in order") {
@@ -264,11 +239,7 @@ TEST_CASE("playing a real file decodes and blits its frames in order") {
     Scene s;
     auto& e = s.effect;
     e.setup();
-    e.prepare();   // sizes the sink; empty playlist here, so this alone does not start playback
-    uint32_t id = 0;
-    REQUIRE(e.addListRow(id));
-
-    e.onControlChanged("play");
+    e.prepare();   // sizes the sink and starts playing on its own
     REQUIRE(e.stateForTest() == FseqPlayerEffect::PlayState::Playing);
     // Pins a real bug: loadTrack's own refreshStatus() must see the state this call transitions to, not the one it leaves, or a successful play reports "stopped".
     REQUIRE(e.status() != nullptr);
@@ -296,7 +267,7 @@ TEST_CASE("playing a real file decodes and blits its frames in order") {
     e.copyWiringFrame(buf.data(), buf.size(), /*force=*/true);
     for (size_t i = 0; i < bytes; i++) CHECK(buf[i] == 2);
 
-    // Frame 3 does not exist: the call above rendered frame 2, ran handleEndOfFile (loopAll default: reloads the track) and read frame 0 in the same step.
+    // Frame 3 does not exist: the call above rendered frame 2, ran handleEndOfFile (loop on by default: reloads the file) and read frame 0 in the same step.
     CHECK(e.frameIndexForTest() == 1);
 
     // Pause updates the status line too, not just the state.
@@ -314,28 +285,13 @@ std::vector<uint8_t> makeRampFseq() {
     return b;
 }
 
-// Play the ramp show with a crossfade of `fadeSteps` frames and `loopMode`.
-void playRamp(Scene& s, uint16_t fadeSteps, uint8_t loopMode) {
+// Play the ramp show, looped or not.
+void playRamp(Scene& s, bool loop) {
     auto& e = s.effect;
+    e.setLoopForTest(loop);
     e.setup();
     e.prepare();
-    uint32_t id = 0;
-    REQUIRE(e.addListRow(id));
-    e.setCrossfadeForTest(static_cast<uint16_t>(fadeSteps * e.effectiveStepMsForTest()));
-    e.setLoopModeForTest(loopMode);
-    e.onControlChanged("play");
     REQUIRE(e.stateForTest() == FseqPlayerEffect::PlayState::Playing);
-}
-
-// Play a.fseq then b.fseq, the two files on the card, as one playlist from its start.
-void playTwoTracks(FseqPlayerEffect& e) {
-    e.setup();
-    e.prepare();
-    uint32_t ids[2] = {};
-    for (uint32_t& id : ids) REQUIRE(e.addListRow(id));
-    REQUIRE(e.setListRowField(ids[0], "file", "{\"value\":0}"));
-    REQUIRE(e.setListRowField(ids[1], "file", "{\"value\":1}"));
-    e.onControlChanged("play");
 }
 
 // The first byte of each of `steps` frames the player shows, after priming its one-step-ahead read.
@@ -357,35 +313,16 @@ std::vector<int> showFrames(Scene& s, int steps) {
 }  // namespace
 
 // A loop shows each frame for one step, the seam too: the step after the last frame shows the first, or the last holds for two and the loop jerks (Macho_roller, 2026-12-02).
-TEST_CASE("a looping track shows its first frame on the step after its last, holding none twice") {
+TEST_CASE("a looping file shows its first frame on the step after its last, holding none twice") {
     SdFixture sd;
     sd.writeFseq("/sd/ramp.fseq", makeRampFseq());
     Scene s;
-    playRamp(s, /*fadeSteps=*/0, FseqPlayerEffect::kLoopAll);
+    playRamp(s, /*loop=*/true);
     CHECK(showFrames(s, 7) == std::vector<int>{0, 60, 120, 0, 60, 120, 0});
 }
 
-// The frame a track ends on keeps its own track's step though the next track runs at another rate: its first frame lands when the old step ends.
-TEST_CASE("a track that follows one of another frame rate shows the old track's last frame for the old step") {
-    platform::setTestNowMs(1000);   // a frozen clock, so a deadline compares exactly
-    struct Thaw { ~Thaw() { platform::setTestNowMs(0); } } thaw;
-    SdFixture sd;
-    sd.writeFseq("/sd/a.fseq", makeFseqV1Bytes(/*channelCount=*/48, /*frameCount=*/2, /*stepTimeMs=*/50));
-    sd.writeFseq("/sd/b.fseq", makeFseqV1Bytes(/*channelCount=*/48, /*frameCount=*/2, /*stepTimeMs=*/25));
-    Scene s;
-    auto& e = s.effect;
-    playTwoTracks(e);
-    REQUIRE(e.effectiveStepMsForTest() == 50);
-    e.decodeOneFrameForTest();   // primes frame 0
-    e.decodeOneFrameForTest();   // shows frame 0
-    const uint32_t oldStepEnds = e.nextDueForTest();   // a's step from now: 50 ms
-    e.decodeOneFrameForTest();   // shows frame 1, the last, and loads b in the same step
-    REQUIRE(e.effectiveStepMsForTest() == 25);
-    CHECK(e.nextDueForTest() == oldStepEnds);   // b's first frame waits out a's 50 ms, not b's 25
-}
-
-// A track of fewer channels than the one before writes only its own: the old track's extra lights go dark rather than holding their last color.
-TEST_CASE("a track with fewer channels than the last darkens the last track's extra lights") {
+// A file of fewer channels than the one before writes only its own: the old file's extra lights go dark rather than holding their last color.
+TEST_CASE("a file picked while playing plays at once, and darkens the last file's extra lights") {
     SdFixture sd;
     std::vector<uint8_t> wide = makeFseqV1Bytes(/*channelCount=*/48, /*frameCount=*/2);
     std::vector<uint8_t> narrow = makeFseqV1Bytes(/*channelCount=*/12, /*frameCount=*/2);
@@ -395,39 +332,39 @@ TEST_CASE("a track with fewer channels than the last darkens the last track's ex
     sd.writeFseq("/sd/b.fseq", narrow);
     Scene s;
     auto& e = s.effect;
-    playTwoTracks(e);
+    e.setup();
+    e.prepare();   // plays a.fseq, the first by name
     std::vector<uint8_t> buf(static_cast<size_t>(s.layer.physicalLightCount()) * 3);
     REQUIRE(buf.size() == 48);
-    e.decodeOneFrameForTest();   // primes a's first frame
-    for (int step = 0; step < 3; step++) {   // a's two frames, then b's first
+    const auto showNext = [&]() {
         e.decodeOneFrameForTest();
         e.tick();
         e.copyWiringFrame(buf.data(), buf.size(), /*force=*/true);
-        if (step == 1) CHECK(buf[47] == 200);   // a lights every channel
-    }
+    };
+    e.decodeOneFrameForTest();   // primes a's first frame
+    showNext();
+    CHECK(buf[47] == 200);   // a lights every channel
+
+    e.setFileIndexForTest(1);
+    e.onControlChanged("file");
+    REQUIRE(e.stateForTest() == FseqPlayerEffect::PlayState::Playing);
+    e.decodeOneFrameForTest();   // primes b's first frame
+    showNext();
     CHECK(buf[0] == 50);
     CHECK(buf[11] == 50);
     CHECK(buf[12] == 0);   // past b's channels: dark, not a's 200
     CHECK(buf[47] == 0);
 }
 
-// A crossfade blends a track's last frame into the frames that follow, its share falling a third each step over a three-step fade: 120 into 0 shows 80, then 120 into 60 shows 80.
-TEST_CASE("a crossfade blends the end of a track into its start when it loops, a third a step") {
+// An unlooped file keeps its last frame for its own step, then goes dark, and a play starts it again from its first frame.
+TEST_CASE("an unlooped file stops dark after its last frame's step, and plays again from its start") {
     SdFixture sd;
     sd.writeFseq("/sd/ramp.fseq", makeRampFseq());
     Scene s;
-    playRamp(s, /*fadeSteps=*/3, FseqPlayerEffect::kLoopAll);
-    CHECK(showFrames(s, 7) == std::vector<int>{0, 60, 120, 80, 80, 120, 80});
-}
-
-// A pass that ends dark starts the next play from its first frame, with nothing of the last pass blended in.
-TEST_CASE("a crossfade at the end of a pass leaves the next play starting clean") {
-    SdFixture sd;
-    sd.writeFseq("/sd/ramp.fseq", makeRampFseq());
-    Scene s;
-    playRamp(s, /*fadeSteps=*/3, FseqPlayerEffect::kLoopOff);
-    CHECK(showFrames(s, 4) == std::vector<int>{0, 60, 120, 0});   // the last frame keeps its step, then the pass ends dark
+    playRamp(s, /*loop=*/false);
+    CHECK(showFrames(s, 4) == std::vector<int>{0, 60, 120, 0});
     REQUIRE(s.effect.stateForTest() == FseqPlayerEffect::PlayState::Stopped);
+    CHECK(s.effect.ends() == 1);
     s.effect.onControlChanged("play");
     CHECK(showFrames(s, 2) == std::vector<int>{0, 60});
 }
@@ -451,8 +388,6 @@ TEST_CASE("playing on a serpentine layout keeps the frame in wiring order") {
     e.setup();
     e.defineControls();
     layer.applyState();   // builds the serpentine LUT too, not just this effect's own prepare()
-    uint32_t id = 0;
-    REQUIRE(e.addListRow(id));
     e.onControlChanged("play");
     REQUIRE(e.deliversWiringOrder());
     REQUIRE(layer.lut().hasLUT());         // serpentine: the mapping is not the identity
@@ -485,7 +420,7 @@ TEST_CASE("a stopped player owns its background (clears to black), but a paused 
     constexpr uint8_t kStale = 0xA7;   // a value no real frame would coincidentally produce
 
     std::memset(buf, kStale, bytes);
-    REQUIRE(e.stateForTest() == FseqPlayerEffect::PlayState::Stopped);   // the default, no playlist
+    REQUIRE(e.stateForTest() == FseqPlayerEffect::PlayState::Stopped);   // the default, no file
     e.tick();
     for (size_t i = 0; i < bytes; i++) CHECK(buf[i] == 0);   // owns its background: goes black
 
@@ -496,47 +431,72 @@ TEST_CASE("a stopped player owns its background (clears to black), but a paused 
     for (size_t i = 0; i < bytes; i++) CHECK(buf[i] == kStale);
 }
 
-TEST_CASE("the playlist is an editable list: add, delete, move, edit") {
-    Scene s;
-    auto& e = s.effect;
-    uint32_t id1 = 0, id2 = 0, id3 = 0;
-    CHECK(e.isEditableList());
-    CHECK(e.addListRow(id1));
-    CHECK(e.addListRow(id2));
-    CHECK(e.listRowCount() == 2);
-    CHECK(id1 != id2);
-
-    CHECK(e.deleteListRow(id1));
-    CHECK(e.listRowCount() == 1);
-    CHECK_FALSE(e.deleteListRow(id1));   // already gone
-
-    CHECK(e.addListRow(id3));
-    CHECK(e.listRowCount() == 2);
-    CHECK(e.moveListRow(id3, 0));        // id3 now row 0, id2 row 1
-
-    // No SD files have been scanned, so the file picker's option index is out of range.
-    CHECK_FALSE(e.setListRowField(id2, "file", "{\"value\":0}"));
-    CHECK_FALSE(e.setListRowField(999999, "file", "{\"value\":0}"));   // an unknown id
-    CHECK_FALSE(e.setListRowField(id2, "nonsense", "{\"value\":0}"));  // an unknown field
-}
-
-TEST_CASE("play with an empty playlist does nothing") {
+TEST_CASE("play with no .fseq file does nothing") {
     Scene s;
     auto& e = s.effect;
     e.onControlChanged("play");
     CHECK(e.stateForTest() == FseqPlayerEffect::PlayState::Stopped);
 }
 
-TEST_CASE("play with no real file to open fails gracefully rather than pretending to start") {
+TEST_CASE("play of a file gone from disk fails gracefully rather than pretending to start, and counts as an end a playlist moves on at") {
+    SdFixture sd;
+    sd.writeFseq("/sd/a.fseq", makeFseqV1Bytes(10, 2));
     Scene s;
     auto& e = s.effect;
-    uint32_t id = 0;
-    e.addListRow(id);
+    e.setup();
+    REQUIRE(e.fileCountForTest() == 1);
+    std::filesystem::remove(std::string(sd.root) + "/sd/a.fseq");   // gone, with no rescan to say so
     e.onControlChanged("play");
-    // The row's file is empty: loadTrack's open fails, so playback never actually starts.
+    // loadTrack's open fails, so playback never actually starts.
     CHECK(e.stateForTest() == FseqPlayerEffect::PlayState::Stopped);
     REQUIRE(e.status() != nullptr);
     CHECK(e.severity() == MoonModule::Severity::Error);
+    CHECK(e.ends() == 0);   // counted at the next tick, after a playlist applying this look took its count
+    e.tick20ms();
+    CHECK(e.ends() == 1);
+}
+
+// A playlist item of 0 seconds waits for its look's end; a player with no show to play ends at once rather than holding the playlist.
+TEST_CASE("a player with no .fseq file to play counts an end at its first tick") {
+    SdFixture sd;
+    Scene s;
+    auto& e = s.effect;
+    e.setup();
+    REQUIRE(e.fileCountForTest() == 0);
+    e.prepare();
+    CHECK(e.ends() == 0);
+    e.tick20ms();
+    CHECK(e.ends() == 1);
+}
+
+// An end owed when the player was switched off is not counted after it is switched on again.
+TEST_CASE("a released player counts no end it owed before the release") {
+    SdFixture sd;
+    Scene s;
+    auto& e = s.effect;
+    e.setup();
+    e.prepare();   // no file to play: an end is owed at the next tick
+    e.release();
+    e.tick20ms();
+    CHECK(e.ends() == 0);
+}
+
+// The file select's options live in the list a release frees, so a state save after a disable reads the kept path, not freed options.
+TEST_CASE("a released player shows its file as the kept path") {
+    SdFixture sd;
+    sd.writeFseq("/sd/a.fseq", makeFseqV1Bytes(10, 2));
+    Scene s;
+    auto& e = s.effect;
+    e.setup();
+    const auto fileType = [&e]() {
+        for (uint8_t i = 0; i < e.controls().count(); i++)
+            if (std::strcmp(e.controls()[i].name, "file") == 0) return e.controls()[i].type;
+        FAIL("no file control");
+        return ControlType::Bool;
+    };
+    REQUIRE(fileType() == ControlType::Select);
+    e.release();
+    CHECK(fileType() == ControlType::Text);
 }
 
 TEST_CASE("pause only takes effect while playing") {
@@ -567,70 +527,13 @@ TEST_CASE("stop resets the frame position and only applies while playing or paus
     CHECK(e.frameIndexForTest() == 0);
 }
 
-TEST_CASE("previous and next move the cursor only, while the transport is stopped") {
-    Scene s;
-    auto& e = s.effect;
-    uint32_t id1 = 0, id2 = 0, id3 = 0;
-    e.addListRow(id1);
-    e.addListRow(id2);
-    e.addListRow(id3);
-    REQUIRE(e.cursorForTest() == 0);
-
-    e.onControlChanged("next");
-    CHECK(e.cursorForTest() == 1);
-    e.onControlChanged("next");
-    CHECK(e.cursorForTest() == 2);
-    e.onControlChanged("next");       // wraps past the last row
-    CHECK(e.cursorForTest() == 0);
-    e.onControlChanged("previous");   // wraps back
-    CHECK(e.cursorForTest() == 2);
-
-    // Stopped, so moving the cursor never touches playback state.
-    CHECK(e.stateForTest() == FseqPlayerEffect::PlayState::Stopped);
-}
-
-TEST_CASE("shuffle's cursor never repeats the row it just left") {
-    Scene s;
-    auto& e = s.effect;
-    uint32_t ids[5] = {};
-    for (uint32_t& id : ids) e.addListRow(id);
-    e.setShuffleForTest(true);
-
-    uint8_t prev = e.cursorForTest();
-    for (int i = 0; i < 200; i++) {
-        e.onControlChanged("next");
-        const uint8_t now = e.cursorForTest();
-        CHECK(now < 5);
-        CHECK(now != prev);   // the do-while non-repeat guard in advanceCursor
-        prev = now;
-    }
-}
-
-TEST_CASE("the recursive scan's path join never doubles the slash at the SD root, and truncates safely") {
-    char out[32];
-    CHECK(FseqPlayerEffect::joinPathForTest("/sd", "show.fseq", out, sizeof(out)));
-    CHECK(std::string(out) == "/sd/show.fseq");
-
-    CHECK(FseqPlayerEffect::joinPathForTest("/sd/shows", "intro.fseq", out, sizeof(out)));
-    CHECK(std::string(out) == "/sd/shows/intro.fseq");
-
-    CHECK(FseqPlayerEffect::joinPathForTest("/sd/shows/", "intro.fseq", out, sizeof(out)));
-    CHECK(std::string(out) == "/sd/shows/intro.fseq");   // trailing slash on dir: no double "//"
-
-    char small[6];
-    CHECK_FALSE(FseqPlayerEffect::joinPathForTest("/sd/shows", "averylongname.fseq", small, sizeof(small)));
-    CHECK(std::strlen(small) < sizeof(small));   // truncated, still NUL-terminated, never overrun
-}
-
-// Plays `bytes` as the only playlist row and checks loadTrack refuses it: transport stopped, `status` named, severity Error.
+// Plays `bytes` as the only file and checks loadTrack refuses it: transport stopped, `status` named, severity Error.
 static void expectRefused(const char* path, const std::vector<uint8_t>& bytes, const char* status) {
     SdFixture sd;
     sd.writeFseq(path, bytes);
     Scene s;
     auto& e = s.effect;
     e.setup();
-    uint32_t id = 0;
-    REQUIRE(e.addListRow(id));
 
     e.onControlChanged("play");
     CHECK(e.stateForTest() == FseqPlayerEffect::PlayState::Stopped);
@@ -651,21 +554,20 @@ TEST_CASE("a zlib file declaring no compression blocks is refused by name, befor
     expectRefused("/sd/z0.fseq", makeFseqV2ZlibBytes(/*channelCount=*/10, /*frameCount=*/5, /*blockCount=*/0), "zlib file declares no compression blocks");
 }
 
-TEST_CASE("a scanned name past kPathCap is skipped, not truncated into a different file, with a named warning") {
+TEST_CASE("a scanned path past kPathCap is skipped, not truncated into a different file, with a named warning") {
     SdFixture sd;
     sd.writeFseq("/sd/good.fseq", makeFseqV1Bytes(10, 2));
-    const std::string longName(184, 'x');   // "/sd/" + name + ".fseq" is 193 bytes, one past kPathCap (192): the shortest such name, so the file stays under Windows' 260-character path limit with a temp folder of up to 47 characters and ".tmp" added
+    const std::string longName(119, 'x');   // "/sd/" + name + ".fseq" is 128 characters, which with its NUL is one past MediaFileList::kPathCap (128)
     sd.writeFseq(("/sd/" + longName + ".fseq").c_str(), makeFseqV1Bytes(10, 2));
 
     Scene s;
     auto& e = s.effect;
     e.setup();   // rescans once on its own
 
-    uint32_t id = 0;
-    REQUIRE(e.addListRow(id));
-    CHECK(e.listRowCount() == 1);   // the oversized name was skipped; the short one still scanned
+    CHECK(e.fileCountForTest() == 1);   // the oversized path was skipped; the short one still scanned
     REQUIRE(e.status() != nullptr);
-    CHECK(std::string(e.status()).find("too long") != std::string::npos);
+    CHECK(e.severity() == MoonModule::Severity::Warning);
+    CHECK(std::string(e.status()).find("left out") != std::string::npos);
 }
 
 TEST_CASE("fpsSource=manual: the fps slider sets the playback rate directly, ignoring the file's own step time") {
@@ -747,8 +649,6 @@ TEST_CASE("a manual-mode load never warns about the file's own rate, however fas
     auto& e = s.effect;
     e.setup();
     e.setFpsSourceForTest(FseqPlayerEffect::kFpsManual);
-    uint32_t id = 0;
-    REQUIRE(e.addListRow(id));
 
     e.onControlChanged("play");
     REQUIRE(e.stateForTest() == FseqPlayerEffect::PlayState::Playing);
@@ -756,59 +656,34 @@ TEST_CASE("a manual-mode load never warns about the file's own rate, however fas
     CHECK(e.severity() != MoonModule::Severity::Warning);
 }
 
-TEST_CASE("loopOne restarts the same track at frame 0 without advancing the cursor") {
+// Each end counts, looped or not: a playlist item of duration 0 moves on at the next one.
+TEST_CASE("a looped file starts again at frame 0 at its end, and counts the end") {
     SdFixture sd;
     sd.writeFseq("/sd/show.fseq", makeFseqV1Bytes(10, 3));
     Scene s;
     auto& e = s.effect;
-    e.setup();
-    uint32_t id = 0;
-    e.addListRow(id);
-    e.setLoopModeForTest(FseqPlayerEffect::kLoopOne);
-    e.onControlChanged("play");
-    REQUIRE(e.stateForTest() == FseqPlayerEffect::PlayState::Playing);
+    playFirstScannedFile(e);
+    REQUIRE(e.ends() == 0);
 
     e.handleEndOfFileForTest();
     CHECK(e.frameIndexForTest() == 0);
-    CHECK(e.stateForTest() == FseqPlayerEffect::PlayState::Playing);   // stays playing: it is the same track
-    CHECK(e.cursorForTest() == 0);                                     // never advanced
+    CHECK(e.stateForTest() == FseqPlayerEffect::PlayState::Playing);
+    CHECK(e.ends() == 1);
+    e.handleEndOfFileForTest();
+    CHECK(e.ends() == 2);
 }
 
-TEST_CASE("loopOff stops once every row has already played this pass, with no further read needed") {
+TEST_CASE("an unlooped file stops at its end with no further read, and counts the end") {
     Scene s;
     auto& e = s.effect;
-    uint32_t ids[3] = {};
-    for (uint32_t& id : ids) e.addListRow(id);
     e.setStateForTest(FseqPlayerEffect::PlayState::Playing);
-    e.setLoopModeForTest(FseqPlayerEffect::kLoopOff);
+    e.setLoopForTest(false);
     e.setHeaderForTest(makeHeader(10, 50));
-    // Simulate a pass that already touched every row (as loadTrack would have, had the reads succeeded).
-    e.markVisitedForTest(0);
-    e.markVisitedForTest(1);
-    e.markVisitedForTest(2);
-    REQUIRE(e.allTracksVisitedForTest());
 
-    e.handleEndOfFileForTest();   // this branch returns before ever touching loadTrack/the card
+    e.handleEndOfFileForTest();   // returns before ever touching loadTrack or the card
     CHECK(e.stateForTest() == FseqPlayerEffect::PlayState::Stopped);
     CHECK(e.frameIndexForTest() == 0);
-    CHECK_FALSE(e.allTracksVisitedForTest());   // the bitset is cleared for the next pass
-}
-
-TEST_CASE("loopAll advances to the next real track and keeps playing") {
-    SdFixture sd;
-    Scene s;
-    auto& e = s.effect;
-    uint32_t id1 = 0, id2 = 0;
-    twoTrackPlaylist(sd, e, id1, id2);
-    e.setLoopModeForTest(FseqPlayerEffect::kLoopAll);
-    e.onControlChanged("play");
-    REQUIRE(e.stateForTest() == FseqPlayerEffect::PlayState::Playing);
-    REQUIRE(e.cursorForTest() == 0);
-
-    e.handleEndOfFileForTest();
-    CHECK(e.stateForTest() == FseqPlayerEffect::PlayState::Playing);   // the next row's open succeeded
-    CHECK(e.cursorForTest() == 1);
-    CHECK(e.frameIndexForTest() == 0);
+    CHECK(e.ends() == 1);
 }
 
 TEST_CASE("a channelDataOffset past the buffered header region is skipped, landing frame data correctly") {
@@ -831,83 +706,77 @@ TEST_CASE("a channelDataOffset past the buffered header region is skipped, landi
     for (size_t i = 0; i < bytes; i++) CHECK(buf[i] == 1);
 }
 
-TEST_CASE("a playlist row whose file no longer scans is rendered with no selection, not the first file") {
+// A show cue names its file: the pick follows it through a rescan, and when that file is away the cue fails visibly rather than another show playing in its place.
+TEST_CASE("the picked file stays the pick as files leave the disk") {
+    SdFixture sd;
+    sd.writeFseq("/sd/a.fseq", makeFseqV1Bytes(10, 2));
+    sd.writeFseq("/sd/b.fseq", makeFseqV1Bytes(10, 2));
+    Scene s;
+    auto& e = s.effect;
+    e.setup();
+    e.setFileIndexForTest(1);   // b.fseq
+
+    SUBCASE("another file leaves: the pick moves up a place with its file") {
+        std::filesystem::remove(std::string(sd.root) + "/sd/a.fseq");
+        e.onFileChanged("/sd/a.fseq");
+        REQUIRE(e.fileCountForTest() == 1);
+        CHECK(e.fileIndexForTest() == 0);
+    }
+    SUBCASE("the picked file leaves: it stays listed and fails to read, rather than another file playing") {
+        std::filesystem::remove(std::string(sd.root) + "/sd/b.fseq");
+        e.onFileChanged("/sd/b.fseq");
+        REQUIRE(e.fileCountForTest() == 2);
+        CHECK(std::strcmp(e.filePathForTest(e.fileIndexForTest()), "/sd/b.fseq") == 0);
+        e.onControlChanged("play");
+        CHECK(e.stateForTest() == FseqPlayerEffect::PlayState::Stopped);
+        CHECK(e.severity() == MoonModule::Severity::Error);
+    }
+}
+
+TEST_CASE("a saved file no option names becomes the listed pick, rather than another file") {
     SdFixture sd;
     sd.writeFseq("/sd/a.fseq", makeFseqV1Bytes(10, 2));
     Scene s;
     auto& e = s.effect;
     e.setup();
-    uint32_t id = 0;
-    REQUIRE(e.addListRow(id));   // defaults to the one scanned file, "/sd/a.fseq"
-
-    std::filesystem::remove(std::string(sd.root) + "/sd/a.fseq");   // gone from disk; a rescan drops it from the option set
-    e.onFileChanged("/sd/a.fseq");
-    CHECK(e.listRowCount() == 1);   // the row survives rescans; only the file options shrink
-
-    JsonSink sink;
-    e.writeListRowDetail(sink, 0);
-    CHECK(std::string(sink.data()).find("\"value\":-1,\"optionsRef\":\"files\"") != std::string::npos);
+    e.onUnlistedLabel("file", "/sd/gone.fseq");
+    REQUIRE(e.fileCountForTest() == 2);
+    CHECK(std::strcmp(e.filePathForTest(e.fileIndexForTest()), "/sd/gone.fseq") == 0);
 }
 
-TEST_CASE("a playlist row's own play field jumps to that row and starts a fresh pass") {
-    SdFixture sd;
-    Scene s;
-    auto& e = s.effect;
-    uint32_t id1 = 0, id2 = 0;
-    twoTrackPlaylist(sd, e, id1, id2);
-    e.markVisitedForTest(0);   // pretend row 0 already played this pass
-
-    e.setListRowField(id2, "play", "{}");
-    CHECK(e.cursorForTest() == 1);
-    CHECK(e.stateForTest() == FseqPlayerEffect::PlayState::Playing);   // the row's own file opened fine
-}
-
-TEST_CASE("a released player holds no scan cache or buffers, keeps its playlist, and rebuilds the cache when enabled again") {
+TEST_CASE("a released player holds no buffers, keeps its picked file, and scans again when enabled") {
     SdFixture sd;
     sd.writeFseq("/sd/a.fseq", makeFseqV1Bytes(10, 3));
+    sd.writeFseq("/sd/b.fseq", makeFseqV1Bytes(10, 3));
     Scene s;
     auto& e = s.effect;
     e.setup();
-    uint32_t id = 0;
-    REQUIRE(e.addListRow(id));
+    e.setFileIndexForTest(1);
     e.onControlChanged("play");
     REQUIRE(e.stateForTest() == FseqPlayerEffect::PlayState::Playing);
     CHECK(e.scratchBytesForTest() > 0);
 
     e.release();
     CHECK(e.scratchBytesForTest() == 0);
-    CHECK(e.listRowCount() == 1);   // the playlist is the module's settings and survives a disable
-    mm::JsonSink row;
-    e.writeListRow(row, 0);
-    CHECK(std::string(row.data(), row.size()).find("/sd/a.fseq") != std::string::npos);
+    CHECK(e.fileCountForTest() == 0);   // the list is freed, its picked path kept
 
-    e.prepare();   // enabled again: the scan cache comes back and the stopped player starts on its own
+    e.prepare();   // enabled again: the list comes back and the stopped player starts on its own, on the file it had
     CHECK(e.scratchBytesForTest() > 0);
     CHECK(e.stateForTest() == FseqPlayerEffect::PlayState::Playing);
+    REQUIRE(e.status() != nullptr);
+    CHECK(std::string(e.status()) == "playing: /sd/b.fseq");
 }
 
-TEST_CASE("deleting and moving playlist rows keeps each row's own path") {
+TEST_CASE("the file picker lists the files sorted by name, whatever order the filesystem gives") {
     SdFixture sd;
-    sd.writeFseq("/sd/b.fseq", makeFseqV1Bytes(10, 2));   // written second-name first: the picker sorts, whatever order the filesystem lists
+    sd.writeFseq("/sd/b.fseq", makeFseqV1Bytes(10, 2));   // written second-name first
     sd.writeFseq("/sd/a.fseq", makeFseqV1Bytes(10, 2));
     Scene s;
     auto& e = s.effect;
     e.setup();
-    uint32_t id1 = 0, id2 = 0, id3 = 0;
-    REQUIRE(e.addListRow(id1));
-    REQUIRE(e.addListRow(id2));
-    REQUIRE(e.addListRow(id3));
-    REQUIRE(e.setListRowField(id2, "file", "{\"value\":1}"));
-    const auto path = [&e](uint8_t row) { mm::JsonSink j; e.writeListRow(j, row); const std::string t(j.data(), j.size()); return t.substr(t.find("/sd/"), 10); };
-    CHECK(path(0) == "/sd/a.fseq");
-    CHECK(path(1) == "/sd/b.fseq");
-    REQUIRE(e.moveListRow(id2, 0));
-    CHECK(path(0) == "/sd/b.fseq");
-    CHECK(path(1) == "/sd/a.fseq");
-    REQUIRE(e.deleteListRow(id1));
-    CHECK(e.listRowCount() == 2);
-    CHECK(path(0) == "/sd/b.fseq");
-    CHECK(path(1) == "/sd/a.fseq");
+    REQUIRE(e.fileCountForTest() == 2);
+    CHECK(std::string(e.filePathForTest(0)) == "/sd/a.fseq");
+    CHECK(std::string(e.filePathForTest(1)) == "/sd/b.fseq");
 }
 
 // An effect built as a probe, as the type list builds one of each type, has no layer: preparing it sizes zero lights rather than reading a missing layer. GCC 16 in Release found the path.

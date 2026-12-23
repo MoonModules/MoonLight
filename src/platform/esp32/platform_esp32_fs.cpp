@@ -265,6 +265,14 @@ int fsReadStreamRead(FsReadStream& h, char* buf, size_t len) {
     return static_cast<int>(n);
 }
 
+int64_t fsReadStreamSize(FsReadStream& h) {
+    auto* impl = static_cast<StreamImpl*>(h.impl);
+    if (!impl) return -1;
+    if constexpr (hasSdCard) { if (impl->isSd) return sdCardReadStreamSize(impl->sdHandle); }
+    struct stat st;
+    return ::fstat(::fileno(impl->file), &st) == 0 ? static_cast<int64_t>(st.st_size) : -1;
+}
+
 void fsReadStreamClose(FsReadStream& h) {
     auto* impl = static_cast<StreamImpl*>(h.impl);
     if (!impl) return;

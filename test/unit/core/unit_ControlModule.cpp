@@ -19,6 +19,8 @@
 #include "core/module/Scheduler.h"
 #include "light/drivers/Drivers.h"
 #include "module_tree.h"   // registerLookTypes, addModule
+#include "unit/core/conditional_controls.h"   // setControlValue: the pad transition
+#include "unit/core/look_recorder.h"   // LookRecorder: the transition a pad asks for
 #include "platform/platform_fs.h"   // fsSetRoot, fsMkdir, fsWriteAtomic
 #include "platform/platform_net.h"   // mdnsAdvertisedPort
 #include "platform/platform_io.h"   // takeTestUsbMidiSent, setTestUsbMidiDesk, injectTestUsbMidi
@@ -731,6 +733,26 @@ TEST_CASE("a live look stays on this device and is not told to the surfaces") {
     CHECK(std::string(d.control->currentLook()) == "look");
     CHECK(listener.looks.empty());
     d.control->removeSurface(&listener);
+}
+
+// A pad comes in as a lighting console fades a cue: by the pad transition over its fade, a cut by default.
+TEST_CASE("a look applied from a pad comes in by the pad transition, a cut by default") {
+    look_test::LookRecorder rec;   // before the Device, so it takes the look player's seat first
+    Device d;
+    d.add(d.layers, "Layer");
+    d.writePreset("look", R"({"Effects":{"$patch":"replace","enabled":true}})");
+    d.rescan();
+    d.apply("look");
+    CHECK(rec.asked.empty());   // a cut asks for no fade
+    CHECK(isHidden(*d.control, "padFade"));   // a cut takes no time
+    REQUIRE(setControlValue<uint8_t>(*d.control, "padTransition", static_cast<uint8_t>(mm::Transition::Iris)));
+    REQUIRE(setControlValue<uint8_t>(*d.control, "padFade", 3));
+    d.control->rebuildControls();
+    CHECK(isVisible(*d.control, "padFade"));
+    d.apply("look");
+    REQUIRE(rec.asked.size() == 1);
+    CHECK(rec.asked[0].style == mm::Transition::Iris);
+    CHECK(rec.asked[0].fadeMs == 3000);
 }
 
 // A preset may hold the pads list itself, which re-sorts the presets while it applies, so the name the apply reports is the one it was asked for.

@@ -2523,7 +2523,7 @@ void HttpServerModule::queueFrame(int client, uint8_t opcode, const char* payloa
 }
 
 bool HttpServerModule::backlogFits(size_t bytes) {
-    return bytes <= kFrameBacklogMax && platform::fitsWithReserve(bytes);
+    return bytes <= kFrameBacklogMax && platform::fitsWithReserve(bytes);   // the page's own state: a refusal closes its socket, so it takes the lights tier
 }
 
 bool HttpServerModule::growBacklog(Send& s, size_t bytes) {

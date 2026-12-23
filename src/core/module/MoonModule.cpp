@@ -50,24 +50,8 @@ uint32_t MoonModule::schemaSignature() const {
 }
 
 void MoonModule::mixSchema(Fnv1a& f) const {
-    auto mix = [&f](uint32_t v) { f.add(&v, sizeof(v)); };
-    auto mixStr = [&f](const char* s) { if (s) f.add(s, std::strlen(s)); f.add(0); };
-    mix(controls_.count());
-    for (uint8_t i = 0; i < controls_.count(); i++) {
-        const ControlDescriptor& c = controls_[i];
-        mixStr(c.name);
-        mix(static_cast<uint32_t>(c.type));
-        mix(static_cast<uint32_t>(c.min));
-        mix(static_cast<uint32_t>(c.max));
-        mix((c.hidden ? 1u : 0u) | (c.readonly ? 2u : 0u) | (static_cast<unsigned>(c.minMode) << 2));
-        if (c.type == ControlType::Select && c.aux) {
-            // Hash the strings, so an in-place rename still changes the signature.
-            const char* const* opts = reinterpret_cast<const char* const*>(c.aux);
-            for (int32_t o = 0; o < c.max; o++) mixStr(opts[o]);
-        } else {
-            mix(static_cast<uint32_t>(c.aux));   // a Progress total or another aux value, so a change differs
-        }
-    }
+    const uint32_t own = controls_.signature();   // taken as the controls were declared, so the read stays on strings alive then
+    f.add(&own, sizeof(own));
     for (uint8_t i = 0; i < childCount_; i++) children_[i]->mixSchema(f);
 }
 

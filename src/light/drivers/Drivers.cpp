@@ -2,6 +2,7 @@
 
 #include "light/drivers/Drivers.h"
 
+#include <algorithm>   // min, max: the layout's box
 #include <atomic>
 #include <cstdio>
 #include <cstring>
@@ -22,6 +23,7 @@ void Drivers::release() {
     // BEFORE the children release: the worker ticks them, so it must stop before they free.
     stopEncodeTask();
     renderSplitActive_ = false;
+    fadeFrame_.free();
     seat_.vacate();
     outputSeat_.vacate();
     // Effects::tick runs this every frame, so a dead Drivers would keep executing its script.
@@ -362,7 +364,7 @@ void Drivers::setup() {
 }
 
 void Drivers::prepare() {
-    rescanLivePalettes();
+    listPalettesOnce();
     bindSource();
     // The split wants a buffer even in the identity case: core 1 reads it while core 0 renders.
     publishFixtureChannels();
@@ -380,6 +382,7 @@ void Drivers::prepare() {
 
     // Decided from the alloc OUTCOME, so a board that cannot claim the buffer runs inline.
     settleSplit(splitWanted && outputBuffer_.data(), needOutput);
+    sizeFadeFrame(shape);
     // One POD, overwritten in place, pulled by the domain-neutral consumers.
     summary_.lightCount = static_cast<uint32_t>(shape.lights);
     summary_.channelsPerLight = shape.out ? shape.channels : 3;
@@ -389,8 +392,13 @@ void Drivers::prepare() {
     preparedShape_ = sourceShape();
 }
 
+void Drivers::listPalettesOnce() {
+    if (palettesListed_) return;   // from here a file change rescans
+    rescanLivePalettes();
+    palettesListed_ = true;
+}
+
 void Drivers::rescanLivePalettes() {
-    // A rescan here picks up a script written since the last one.
     const uint8_t hadLive = live_.count;
     refreshLivePalettes();
     LivePalettes::set(live_.ptrs, live_.tags, live_.count, live_.present);
@@ -406,8 +414,8 @@ void Drivers::bindSource() {
     if (effects_) layer_ = effects_->activeLayer();
 }
 
-bool Drivers::needsOutput(const SourceShape& shape) {
-    return shape.out && (shape.layers > 1 || shape.mapped);
+bool Drivers::needsOutput(const SourceShape& shape) const {
+    return shape.out && (shape.layers > 1 || shape.mapped || fading());   // a crossfade mixes into the output
 }
 
 void Drivers::allocateOutput(const SourceShape& shape, bool want) {
@@ -422,7 +430,7 @@ void Drivers::allocateOutput(const SourceShape& shape, bool want) {
         outputBuffer_.free();   // leaves data_=nullptr, bytes()=0
         setStatus(kOutputShort, Severity::Error);
     }
-    setDynamicBytes(outputBuffer_.heap());
+    countBytes();
     wiredLast_ = false;   // a reallocated output holds no frame yet
 }
 
@@ -433,7 +441,7 @@ void Drivers::settleSplit(bool shouldSplit, bool needOutput) {
         // An identity layer needs the shared buffer only for the split, so the inline path gives its memory and its copy back.
         if (!renderSplitActive_ && !needOutput) {
             outputBuffer_.free();
-            setDynamicBytes(outputBuffer_.heap());
+            countBytes();
         }
     } else if (!shouldSplit && renderSplitActive_) {
         stopEncodeTask();                  // drains core 1 before we leave split mode
@@ -505,6 +513,60 @@ bool Drivers::anyDriver() const {
     return false;
 }
 
+void Drivers::sizeFadeFrame(const SourceShape& shape) {
+    if (status() == kFadeShort) clearStatus();
+    if (!fading()) {
+        fadeFrame_.free();
+        fadeKeys_.resize(0);
+    } else if (!outputBuffer_.data() || !fadeFrame_.allocate(shape.lights, shape.channels, platform::MemoryTier::Optional) || !buildFadeKeys(shape)) {
+        fadeFrame_.free();
+        fadeKeys_.resize(0);
+        if (outputBuffer_.data()) setStatus(kFadeShort, Severity::Warning);   // a missing output says so itself
+        effects_->endFade();   // at the frame boundary, where prepare runs: the outgoing look goes at once
+    }
+    countBytes();
+}
+
+namespace {
+
+/// The box the layout's lights span, which a positional style's keys are relative to.
+transition::Box layoutBox(const Layouts& layouts) {
+    struct Walk { transition::Box box; bool first = true; } walk;
+    layouts.placeLights(CoordSink{[](void* c, nrOfLightsType, lengthType x, lengthType y, lengthType z) {
+        if (!validLayoutSlot(x, y, z)) return;   // a slot the layout leaves unplaced stays out of the box
+        auto& w = *static_cast<Walk*>(c);
+        const float p[3] = {static_cast<float>(x), static_cast<float>(y), static_cast<float>(z)};
+        for (int a = 0; a < 3; a++) {
+            w.box.lo[a] = w.first ? p[a] : std::min(w.box.lo[a], p[a]);
+            w.box.hi[a] = w.first ? p[a] : std::max(w.box.hi[a], p[a]);
+        }
+        w.first = false;
+    }, nullptr, &walk});
+    return walk.box;
+}
+
+}  // namespace
+
+bool Drivers::buildFadeKeys(const SourceShape& shape) {
+    const LookTransition& t = effects_->transition();
+    if (!transition::keyed(t.style)) { fadeKeys_.resize(0); return true; }
+    if (fadeKeys_.count() != shape.lights && !fadeKeys_.resize(shape.lights)) return false;
+    std::memset(fadeKeys_.data(), 0, fadeKeys_.count());
+    const Layouts* layouts = shape.out ? shape.out->layouts() : nullptr;
+    if (!layouts) {   // no layout to place the lights: a strip in wiring order
+        const nrOfLightsType n = static_cast<nrOfLightsType>(fadeKeys_.count());
+        const transition::Sweep strip = transition::sweepOf(t, {{0, 0, 0}, {static_cast<float>(n ? n - 1 : 0), 0, 0}});
+        for (nrOfLightsType i = 0; i < n; i++) fadeKeys_[i] = transition::keyOf(strip, i, static_cast<lengthType>(i), 0, 0);
+        return true;
+    }
+    struct Walk { transition::Sweep sweep; ScratchBuffer<uint8_t>* keys; } walk{transition::sweepOf(t, layoutBox(*layouts)), &fadeKeys_};
+    layouts->placeLights(CoordSink{[](void* c, nrOfLightsType idx, lengthType x, lengthType y, lengthType z) {
+        auto& w = *static_cast<Walk*>(c);
+        if (idx < w.keys->count() && validLayoutSlot(x, y, z)) (*w.keys)[idx] = transition::keyOf(w.sweep, idx, x, y, z);
+    }, nullptr, &walk});
+    return true;
+}
+
 void Drivers::startEncodeTask() {
     if (!renderSplitActive_ || encodeTask_.impl) return;
     encodeStop_.store(false, std::memory_order_release);
@@ -525,6 +587,8 @@ Drivers::SourceShape Drivers::sourceShape() const {
     SourceShape s;
     s.out = effects_ ? effects_->firstEnabledLayer() : layer_;
     s.layers = effects_ ? effects_->enabledLayerCount() : (layer_ ? 1 : 0);
+    // Fading to a look with no layer lit, the outgoing look sizes the output it fades down to black in.
+    if (!s.out && fading()) effects_->forEachOutgoingLayer([&](Layer* L, bool first) { if (first) s.out = L; });
     if (s.out) {
         s.mapped = s.out->lut().hasLUT();
         s.lights = s.out->physicalLightCount();
@@ -537,8 +601,7 @@ Drivers::SourceShape Drivers::sourceShape() const {
 void Drivers::passBufferToDrivers() {
     // Keyed off the buffer prepare() allocated, so ONE decision rather than two that disagree.
     Layer* const out = effects_ ? effects_->firstEnabledLayer() : layer_;
-    Buffer* buf = out ? (outputBuffer_.data() ? &outputBuffer_ : &out->buffer())
-                      : nullptr;
+    Buffer* buf = outputBuffer_.data() ? &outputBuffer_ : out ? &out->buffer() : nullptr;   // the output, whenever it exists, is what goes out
     source_ = buf;
     for (uint8_t i = 0; i < childCount(); i++) {
         // The non-driver child has no source buffer or correction to wire.

@@ -6,7 +6,7 @@ time the clip is not about and shows the tidying rather than the subject, so it 
 the camera rolls, and every run file starts on the same picture.
 
 The target is what `src/main.cpp` wires at boot: Layouts holds one GridLayout at its default size,
-Effects holds one Layer running PulseEffect, and Drivers holds the two modules the boot path adds
+Effects holds one Layer running TwinkleEffect, and Drivers holds the two modules the boot path adds
 (FixtureProfilesModule and PreviewDriver) and nothing else.
 
 Usage: uv run moondeck/moontube/reset_device.py [--host localhost:8080]
@@ -31,7 +31,7 @@ BOOT_CHILDREN = {
     # behind, and the next take opens with one more than the one before: five of them after four
     # takes, every one compositing into the shot.
     "Effects": ["Layer"],
-    "Layer": ["PulseEffect"],
+    "Layer": ["TwinkleEffect"],
     "Drivers": ["FixtureProfilesModule", "PreviewDriver"],
     # Services holds ONE AudioService at boot, which main.cpp wires. Everything else under it is a
     # take's leftover: the services clip opened on an Analog and a MoonLive service it had added
@@ -242,7 +242,7 @@ def reset(host: str) -> int:
     # ADD BACK what boot wires and the take removed.
     added = 0
     for container, keep_types in BOOT_CHILDREN.items():
-        # Read again per container: a Layer added a step ago is where the Pulse goes.
+        # Read again per container: a Layer added a step ago is where the Twinkle goes.
         mods = _get(host, "/api/state").get("modules", [])
         node = next((m for m, _ in _walk(mods) if m.get("name") == container
                      or m.get("type") == container), None)

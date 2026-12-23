@@ -130,7 +130,7 @@ public:
         const Layer* l = layer();
         const uint32_t layerGen = l ? l->bufferGen() : 0;
         if (!f->rgb || !cols_ || !rows_) {
-            setStatus("no picture: add a Picture service under Services");
+            setStatus(reader.hasService() ? "no picture: the Picture service holds none, its card says why" : "no picture: add a Picture service under Services");
             // An effect owns its background, so a missing picture shows as black rather than the last frame.
             if (lastGen_ != kNoPicture || layerGen != lastLayerGen_) draw::fill(canvas(), RGB{0, 0, 0});
             lastGen_ = kNoPicture;

@@ -148,3 +148,28 @@ test("every slider's number box comes from one helper that sizes it to its range
     assert.equal((app.match(/className = "control-value-input"/g) || []).length, 1,
                  "a number box built outside the helper would keep the fixed width");
 });
+
+// A playlist step rebuilds Effects, which reshapes the tree and sends every page a full state: the File Manager, shown meanwhile, was rebuilt on each step and lost its open folders (2026-12-22).
+test("a full state rebuilds the cards only when the shown root's shape changed, values and telemetry left to the patch path", () => {
+    const decl = app.match(/const PATCHED_FIELDS = [^\n]+\n/)[0];
+    const shapeOf = new Function(`${decl}${fnSource("shapeOf")}; return shapeOf;`)();
+    const card = (value, extra = {}) => ({ name: "Probe", type: "ProbeModule", tickTimeUs: value, dynamicBytes: value, status: `${value}`, severity: "status",
+        controls: [{ name: "showHidden", type: "bool", value: value % 2 === 0 }, { name: "rows", type: "list", value: [value], detail: [value] }], ...extra });
+    assert.equal(shapeOf(card(1)), shapeOf(card(2)), "values, list detail and header telemetry are no part of the shape");
+    assert.notEqual(shapeOf(card(1)), shapeOf(card(1, { children: [{ name: "Layer", type: "Layer", controls: [] }] })), "a child added reshapes it");
+    assert.equal(shapeOf(null), null);
+    const render = fnSource("renderStructure");
+    const compares = render.indexOf("shapeOf(root) === renderedShape_"), rebuilds = render.indexOf("renderCards()");
+    assert.ok(compares >= 0 && rebuilds >= 0 && compares < rebuilds, "renderStructure compares the shape before it rebuilds");
+    assert.ok(fnSource("buildCards").includes("renderedShape_ = shapeOf(root)"), "every build records the shape it drew");
+});
+
+// The patch's header fields have their home in the device's state wire; the UI's list of what a patch updates in place follows it.
+test("the fields a shape leaves out are the ones the device patches", () => {
+    const wire = readFileSync(join(ROOT, "src", "core", "system", "HttpServerState.cpp"), "utf8");
+    const header = [...wire.matchAll(/"%s\/@(\w+)"/g)].map(m => m[1]);
+    assert.ok(header.length > 0, "the wire names its header leaves");
+    const listed = new Function(`${app.match(/const PATCHED_FIELDS = [^\n]+\n/)[0]}; return PATCHED_FIELDS;`)();
+    assert.deepEqual([...listed].sort(), [...header, "value", "detail"].sort());
+    assert.ok(fnSource("loadTypes").includes("renderedShape_ = null"), "a new type catalog rebuilds the cards whatever their shape");
+});

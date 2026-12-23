@@ -7,6 +7,9 @@
 #include "core/util/JsonSink.h"
 #include "core/module/Scheduler.h"
 #include "core/module/StateDocument.h"   // a preset is a state document
+#include "core/system/LookTransition.h"   // how an applied look comes in
+#include "core/system/FilesystemModule.h"   // readWholeFile: a preset read through one open
+#include "core/system/PresetPrefetch.h"   // the next look read ahead, off the render loop
 #include "core/util/JsonUtil.h"
 #include "core/util/InputMapping.h"   // kTargetTypeMaxNumber: the bank sizes an input row may name
 #include "platform/platform_clock.h"   // millis, micros
@@ -61,9 +64,21 @@ namespace mm {
 ///
 /// Hand assignments persist with Control, so a look saved from Effects leaves them as they are, since a pad re-mapping them mid-set surprises a performer; an automapped slot follows the look's effect. A preset saved from the Control card holds them.
 ///
+/// ## A transition between looks
+///
+/// A look that replaces the Effects container's layers can come in by a transition, a playlist item's or, from a pad, the pad transition.
+///
+/// Core knows presets and time, the light domain knows layers, so the fade goes through the `LookPlayer` the light domain seats: hold moves the look playing aside before the apply, restore puts it back when the apply fails. With no look player, every look comes in by a cut.
+///
+/// ## Reading a look ahead
+///
+/// A player that knows its next look, a playlist, names it through `readAhead`: a background task reads the file while the current look plays, and the apply takes it from memory, so the file read, most of an apply on an ESP32, leaves the frame.
+///
+/// The apply reads the file itself when the look read ahead is another one, is still being read, or was read before a save, rename or delete. What is read ahead is optional memory: a short heap skips the read ahead, and the low-memory signal stops the task.
+///
 /// ## Why files
 ///
-/// One file per preset, free-form names: deleting is deleting a file, backing up is copying a folder. Applying one is applying a document, as every other writer does. On an ESP32 a folder walk costs about 15 ms per preset and a read about 60 ms.
+/// One file per preset, free-form names: deleting is deleting a file, backing up is copying a folder. Applying one is applying a document, as every other writer does. On an ESP32 a folder walk costs about 15 ms per preset and a read about 20 ms, one lookup by path.
 class ControlModule : public MoonModule, public ListSource {
 public:
     /// Where the preset files live, one per preset: @xref{why-files}.
@@ -102,6 +117,12 @@ public:
     static constexpr uint8_t kDriversRole = 2;
     static_assert(kCapturable[kDriversRole][0] == 'D' && kCapturable[kDriversRole][1] == 'r',
                   "kDriversRole must index Drivers");
+    /// Index of "Playlist" within kCapturable, the role a playlist preset occupies.
+    static constexpr uint8_t kPlaylistRole = 4;
+    static_assert(kCapturable[kPlaylistRole][0] == 'P' && kCapturable[kPlaylistRole][1] == 'l',
+                  "kPlaylistRole must index Playlist");
+    /// What roleNamed answers for a name absent from the device's presets.
+    static constexpr uint8_t kNoPreset = 0xFF;
     /// The control holding each container's active preset, index-aligned with kCapturable.
     static constexpr const char* kActiveNames[] = {"activeLayouts", "activeEffects", "activeDrivers", "activeServices", "activePlaylist"};
     static_assert(sizeof(kActiveNames) / sizeof(kActiveNames[0]) == kCaptureCount, "kActiveNames and kCapturable are index-aligned");
@@ -166,10 +187,13 @@ public:
         return kPadEmpty;
     }
 
+    /// How a look applied from a pad comes in: the pad transition over its fade.
+    LookTransition padTransition() const { return {static_cast<Transition>(padTransition_), padFade_ * 1000u}; }
+
     /// Apply the preset on grid cell `slot`, as a click on its pad does; false for an empty cell.
     bool pressPad(uint8_t slot) {
         for (uint8_t r = 0; r < presetCount_; r++)
-            if (presets_[r].slot == slot) return applyPreset(presets_[r].name);
+            if (presets_[r].slot == slot) return applyPreset(presets_[r].name, StateSource::Request, padTransition());
         return false;
     }
 
@@ -351,6 +375,12 @@ public:
             controls_.setHidden(controls_.count() - 1, true);
             controls_.setDeviceState(controls_.count() - 1);
         }
+        /// How a look applied from a pad comes in, as a lighting console fades a cue: a cut by default.
+        controls_.addSelect("padTransition", padTransition_, kTransitionNames, static_cast<uint8_t>(Transition::Count));
+        /// How many seconds a pad's transition takes.
+        controls_.addControl("padFade", padFade_, 1, 60);
+        controls_.setUnit(controls_.count() - 1, "s");
+        controls_.setHidden(controls_.count() - 1, padTransition_ == static_cast<uint8_t>(Transition::Cut));   // a cut takes no time
         // The save form: input for the next save rather than configuration, so none of it is written to flash.
         controls_.addText("name", name_, sizeof(name_), validPresetName);
         controls_.setHidden(controls_.count() - 1, true);
@@ -516,15 +546,46 @@ public:
     /// Monotonic revision of the preset SET, bumped by every save, delete, rename and rescan.
     uint32_t presetsRevision() const { return presetsRevision_; }
 
-    /// Apply a LOOK by name, false for any other preset; a live apply, a playlist's step, leaves what it changes unmarked for saving.
-    bool applyLookByName(const char* name, StateSource source = StateSource::Request) {
+    /// Apply a LOOK by name, coming in by `transition`, false for any other preset; a live apply, a playlist's step, leaves what it changes unmarked for saving.
+    bool applyLookByName(const char* name, StateSource source = StateSource::Request, const LookTransition& transition = {}) {
         if (!name || !name[0]) return false;
         for (uint8_t i = 0; i < presetCount_; i++) {
             if (std::strcmp(presets_[i].name, name) != 0) continue;
             if (!isLookOnly(i)) return false;
-            return applyPreset(presets_[i].name, source);
+            return applyPreset(presets_[i].name, source, transition);
         }
         return false;
+    }
+
+    /// Read the look `name` ahead, off the render loop, so applying it next takes it from memory: @xref{reading-a-look-ahead}. Any other preset, or none, is left out.
+    void readAhead(const char* name) {
+        if (!effectivelyEnabled()) return;   // a disabled Control holds no task; the apply reads its file
+        const Preset* p = name ? presetNamed(name) : nullptr;
+        if (!p || !isLookOnly(static_cast<uint8_t>(p - presets_))) return;
+        char path[128];
+        pathFor(name, path, sizeof(path));
+        if (prefetch_.request(path, kStateDocumentMax)) prefetchRevision_ = presetsRevision_;
+    }
+
+    /// What is read ahead, for a test.
+    const PresetPrefetch& readAheadState() const { return prefetch_; }
+
+    /// Disabled: the read-ahead task and what it read go with the module, and the next request starts it again.
+    void release() override {
+        prefetch_.stop();
+        MoonModule::release();
+    }
+
+    /// Short of memory: the read-ahead task and what it read go at the frame boundary, and the next apply reads its file.
+    void onLowMemory() MM_NONBLOCKING override {
+        if (Scheduler* s = Scheduler::instance(); s && prefetch_.running()) s->callAtFrameBoundary(*this, &stopReadAhead);
+        MoonModule::onLowMemory();
+    }
+
+    /// The one role the preset called `name` carries, kCaptureCount when it sets none or several, kNoPreset for a name absent from the device's presets.
+    uint8_t roleNamed(const char* name) const {
+        const Preset* p = name ? presetNamed(name) : nullptr;
+        return p ? roleOf(static_cast<uint8_t>(p - presets_)) : kNoPreset;
     }
 
     /// The look applied most recently, or "" when none is.
@@ -904,7 +965,7 @@ public:
     /// A pad's action applies its preset.
     bool applyListRow(uint32_t id) override {
         for (uint8_t i = 0; i < presetCount_; i++)
-            if (presets_[i].id == id) return applyPreset(presets_[i].name);
+            if (presets_[i].id == id) return applyPreset(presets_[i].name, StateSource::Request, padTransition());
         return false;
     }
 
@@ -939,6 +1000,7 @@ private:
         uint8_t fileSlot = kNoSlot;   // the pad an older file names at its root, until adoptFileSlots moves it here
         bool seen = false;        // found by the folder walk syncFolder is running
         uint8_t counts[2] = {};   // the layers it sets in Effects, and the effects and modifiers inside them
+        bool replacesLook = false;   // it replaces the Effects container's layers, so the look playing can fade out beside it
     };
 
     /// A stored preset's pad: applied when it is the current preset of any role.
@@ -1138,6 +1200,7 @@ private:
         p.older = false;
         p.counts[0] = p.counts[1] = 0;
         p.fileSlot = kNoSlot;
+        p.replacesLook = false;
         char path[128];
         pathFor(p.name, path, sizeof(path));
         char* body = readFile(path);
@@ -1160,7 +1223,9 @@ private:
             if (std::strcmp(m.key, kCapturable[r]) == 0) {
                 p.roles |= 1u << r;
                 // The Effects container alone: its layers and their modules are what an effects pad names.
-                if (r == kEffectsRole) countModules(p, doc, m);
+                if (r != kEffectsRole) continue;
+                countModules(p, doc, m);
+                p.replacesLook = replacesChildren(doc, &m);   // the applier's own predicate, so the fade and the apply agree
             }
     }
 
@@ -1182,17 +1247,11 @@ private:
         }
     }
 
-    /// A preset file whole, on the heap (caller frees), or null when absent, empty or past the cap.
-    static char* readFile(const char* path) {
-        const int64_t size = platform::fsSize(path);
-        if (size <= 0 || static_cast<size_t>(size) > kStateDocumentMax) return nullptr;
-        char* body = static_cast<char*>(platform::alloc(static_cast<size_t>(size) + 1));
-        if (!body) return nullptr;
-        const int n = platform::fsRead(path, body, static_cast<size_t>(size) + 1);
-        if (n <= 0) { platform::free(body); return nullptr; }
-        body[n] = '\0';
-        return body;
-    }
+    /// The low-memory signal's call at the frame boundary, where stopping a task may wait for it.
+    static void stopReadAhead(MoonModule& m) { static_cast<ControlModule&>(m).prefetch_.stop(); }
+
+    /// A preset file whole, on the heap (caller frees), or null when absent, empty or past the largest state document; one open, FilesystemModule::readWholeFile.
+    static char* readFile(const char* path) { return FilesystemModule::readWholeFile(path, kStateDocumentMax); }
 
     /// What a row says the preset sets: the containers by name, or that it predates documents.
     static void writeCaptured(JsonSink& sink, const Preset& p) {
@@ -1255,6 +1314,7 @@ private:
         struct AimOnce { uint8_t& slot; ~AimOnce() { slot = kNoSlot; } } aimOnce{saveSlot_};
         MoonModule* m = saveSource();
         if (!m) return;
+        if (const char* why = m->refuseSaveAs(name_)) { setStatusf(Severity::Warning, "%s", why); return; }
         // A pad can hold one preset:
         if (const Preset* holder = padHolder(saveSlot_); holder && std::strcmp(holder->name, name_) != 0) {
             setStatusf(Severity::Warning, "pad %u is taken by %s", static_cast<unsigned>(saveSlot_ + 1), holder->name);
@@ -1316,8 +1376,8 @@ private:
         setStatusf(Severity::Status, "applied %s in %s ms: read %s, apply %s, prepare %s", presetName, partMs[0], partMs[1], partMs[2], partMs[3]);
     }
 
-    /// Put the device into a preset's state, by applying its document; a look also goes to this device's groups: @xref{a-device-group}. A live apply leaves what it changes unmarked for saving and stays on this device.
-    bool applyPreset(const char* requested, StateSource source = StateSource::Request) {
+    /// Apply a preset's document; a look goes to this device's groups too and comes in by `transition`, a live one unsaved and here alone: @xref{a-transition-between-looks}.
+    bool applyPreset(const char* requested, StateSource source = StateSource::Request, const LookTransition& transition = {}) {
         auto* sched = Scheduler::instance();
         if (!sched) return false;
         const Preset* p = presetNamed(requested);
@@ -1330,21 +1390,29 @@ private:
         std::snprintf(presetName, sizeof(presetName), "%s", requested);
         const uint8_t roles = p ? p->roles : 0;
         const bool lookOnly = p && isLookOnly(static_cast<uint8_t>(p - presets_));
+        const bool fades = lookOnly && p->replacesLook && transition.style != Transition::Cut && transition.fadeMs > 0;
         char path[128];
         pathFor(presetName, path, sizeof(path));
         // Each part timed, so the status names where an apply spends its time: reading the file, changing the tree, rebuilding it.
         const uint32_t readAt = platform::micros();
-        char* body = readFile(path);
+        char* body = prefetch_.take(path);   // read ahead while the look before played
+        if (body && prefetchRevision_ != presetsRevision_) { platform::free(body); body = nullptr; }   // a preset saved, renamed or deleted since
+        if (!body) body = readFile(path);
         if (!body) { setStatusf(Severity::Error, "could not read %s", presetName); return false; }
+        if (fades && source == StateSource::Live) MoonModule::saveWaiting();   // a change by hand to the look playing saves before it steps aside, as the apply saves it otherwise
+        transitionRng_.seed(transitionRng_.next16() ^ static_cast<uint32_t>(platform::micros()));   // a fresh draw each apply
+        LookPlayer* player = fades ? LookPlayer::active() : nullptr;
+        const bool held = player && player->holdOutgoing(drawn(transition, transitionRng_));   // the look playing steps aside, to fade out while this one comes in
         const uint32_t applyAt = platform::micros();
         const StateDocumentResult r = applyStateDocument(*sched, body, source);
         platform::free(body);
         if (!r.ok) {
+            if (held) player->restoreOutgoing();
             setStatusf(Severity::Error, "%s: %s%s%s", presetName, r.error, r.where[0] ? " at " : "", r.where);
             return false;
         }
         const uint32_t prepareAt = platform::micros();
-        sched->prepareTree();
+        sched->prepareRequested();   // the subtrees the look changed, as the document asked
         const uint32_t doneAt = platform::micros();
         reportApplied(presetName, {doneAt - readAt, applyAt - readAt, prepareAt - applyAt, doneAt - prepareAt});
         // A live look lights its pad and stays out of the file; a saved apply holds each role it sets, the others keeping their holders.
@@ -1357,7 +1425,7 @@ private:
             markDirty();   // the active presets are this module's file, so the pads light the same after a reboot
         }
         padsRevision_++;
-        // Only a look leaves the board, the rule Home Assistant follows, and only a saved one: a live step stays on this device.
+        // Only a look leaves the board, the rule Home Assistant follows, and only a saved one: a live step stays on this device. @xref{a-device-group}
         if (lookOnly && source != StateSource::Live)
             for (uint8_t s = 0; s < surfaceCount_; s++) surfaces_[s]->lookApplied(presetName);
         writeStrip("applied %s", presetName);
@@ -1388,6 +1456,7 @@ private:
             if (platform::fsRemove(src)) {
                 renameCurrent(from, to);   // the active look follows its new name
                 if (auto* sched = Scheduler::instance()) sched->notifyPresetRenamed(from, to);   // a playlist item naming it follows
+                renameInSavedPlaylists(from, to);   // and so does one in a playlist saved as a preset
                 ok = true;
             } else {
                 platform::fsRemove(dst);   // roll back, so a half-rename never ships
@@ -1401,6 +1470,50 @@ private:
             sortBySlot();
         }
         return ok;
+    }
+
+    /// A rename reaches every playlist saved as a preset, each item naming `from` by value then naming `to`; one the new name carries past the document limit keeps its file, said so.
+    void renameInSavedPlaylists(const char* from, const char* to) {
+        for (uint8_t i = 0; i < presetCount_; i++) {
+            if (!(presets_[i].roles & (1u << kPlaylistRole))) continue;
+            char path[128];
+            pathFor(presets_[i].name, path, sizeof(path));
+            char* body = readFile(path);
+            if (!body) continue;
+            json::JsonDoc doc;
+            const bool parsed = json::parse(body, doc);   // the document keeps its own copy
+            platform::free(body);
+            const Renamed r = parsed ? renameItems(doc, from, to) : Renamed::None;
+            if (r == Renamed::None) continue;
+            if (r == Renamed::Failed) { setStatusf(Severity::Warning, "%s still names %s: out of memory renaming it", presets_[i].name, from); continue; }
+            JsonSink out;
+            json::write(out, doc, doc.rootNode());
+            if (out.overflowed() || out.size() > kStateDocumentMax)
+                setStatusf(Severity::Warning, "%s still names %s: renamed, it would pass the document limit", presets_[i].name, from);
+            else if (!platform::fsWriteAtomic(path, out.data(), out.size()))
+                setStatusf(Severity::Warning, "%s still names %s: its file could not be written", presets_[i].name, from);
+        }
+    }
+    /// What renaming a document's items came to: none matched, all renamed, or an edit failed, which leaves the file as it was.
+    enum class Renamed : uint8_t { None, All, Failed };
+    /// Set `to` on every item of the document's playlist whose preset is `from`.
+    static Renamed renameItems(json::JsonDoc& doc, const char* from, const char* to) {
+        const json::JsonNode* items = json::member(doc, json::member(doc, doc.rootNode(), "Playlist"), "items");
+        if (!items || items->type != json::JsonType::Array) return Renamed::None;
+        bool any = false;
+        int index = 0;
+        for (int i = items->firstChild; i >= 0; index++) {
+            const json::JsonNode* item = doc.node(i);
+            if (!item) break;
+            i = item->next;   // read before the edit, which may reuse nodes
+            const json::JsonNode* preset = json::member(doc, item, "preset");
+            if (!preset || preset->type != json::JsonType::String || std::strcmp(preset->str, from) != 0) continue;
+            char pointer[40];
+            mm::formatTo(pointer, sizeof(pointer), "/Playlist/items/%d/preset", index);
+            if (!json::setString(doc, pointer, to)) return Renamed::Failed;
+            any = true;
+        }
+        return any ? Renamed::All : Renamed::None;
     }
 
     /// Report through the base's status, the way every module does, so the UI shows it in the card's status chip.
@@ -1545,6 +1658,9 @@ private:
     uint32_t displayRevision_ = 1;   ///< bumped by every change to the display line
     uint32_t displayMirrored_ = 0;   ///< the displayRevision_ surfaces were last sent
     uint32_t nextId_ = 0;
+    Random8 transitionRng_;   ///< draws a random transition
+    uint8_t padTransition_ = static_cast<uint8_t>(Transition::Cut);   ///< how a pad's look comes in
+    uint8_t padFade_ = 2;                                            ///< seconds a pad's transition takes
     /// The name the next save gives its preset.
     /// @guide Printable characters, up to 31, without slash, backslash or dot: it becomes the file name.
     char name_[kMaxNameLen] = {};
@@ -1555,6 +1671,8 @@ private:
     char current_[kCaptureCount][kMaxNameLen] = {};
     /// The look a live step applied, held in memory: it lights its pad and leaves current_, and so the file, naming the configured look.
     char liveLook_[kMaxNameLen] = {};
+    PresetPrefetch prefetch_;          ///< the next look, read ahead: @xref{reading-a-look-ahead}
+    uint32_t prefetchRevision_ = 0;   ///< presetsRevision_ when the read ahead was asked
     /// Backing store for the status text: setStatus borrows the pointer, so it must outlive the call; sized for a preset name, an error and its full path.
     char statusBuf_[kMaxNameLen + 128] = {};
 };

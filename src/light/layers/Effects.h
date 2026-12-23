@@ -1,7 +1,9 @@
 #pragma once
 
 #include "core/module/MoonModule.h"
+#include "core/system/LookTransition.h"   // how the incoming look comes in
 #include "core/module/Scheduler.h"   // topOfType: the Layouts it finds by type, when unset
+#include "core/util/ActiveInstance.h"   // the LookPlayer seat core reaches the look through
 #include "core/util/WorkerPool.h"    // the layers rendered side by side
 #include "light/moonlive/MoonLivePalette.h"   // the scripted palette, run before the layers
 #include "light/layers/Layer.h"
@@ -21,8 +23,21 @@ namespace mm {
 /// **Why a container.** Multi-layer composition needs one place that walks every layer in order. With a single child this is a pass-through, matching the one-layer pipeline exactly.
 ///
 /// **It owns no buffer.** Each layer owns its buffer and `Drivers` owns the composited output. Three queries serve the compositor: the active layer, the enabled count, and a walk in order.
-class Effects : public MoonModule {
+///
+/// ## A crossfade
+///
+/// An A/B mix, as a video mixer's two buses. Before a look applies, the layers playing step aside into a holder this container hosts, outside its children. The incoming look takes their names and a replace leaves them alone.
+///
+/// A walk over the tree still reaches the held layers, so a feature they read, such as the audio analysis, keeps running. They render beside the incoming layers, and `Drivers` mixes the two composites by the level this container keeps, `(1−t)·A + t·B`. At the end of the fade they are deleted at the frame boundary.
+///
+/// Both looks render during a fade, so render time and layer memory double, plus one output-sized frame. A fade starts only when the free heap holds about the look once more and that frame; otherwise the step is a cut, said on this card.
+class Effects : public MoonModule, public LookPlayer {
 public:
+    /// The outgoing layers go with the container.
+    ~Effects() override { endFade(); }
+    /// A change of its layers rebuilds this container alone: Drivers, which composites them, re-prepares itself in onTreePrepared.
+    PrepareScope prepareScope() const MM_NONBLOCKING override { return PrepareScope::Self; }
+
     /// The child role this container accepts, which is layers alone.
     const char* acceptsChildRoles() const override { return "layer"; }
 
@@ -39,19 +54,73 @@ public:
     /// The shared `Layouts` this container hands to its children.
     Layouts* layouts() const { return layouts_; }
 
-    /// Re-wire the children before they build, so a layer added through the API is wired too.
+    /// Re-wire the children before they build, so a layer added through the API is wired too, and take the seat back after a release.
     void prepare() override {
+        seat_.claim();   // idempotent: a no-op while this Effects holds the seat
         // Found by type when unset, so a tree built from a document wires itself.
         if (!layouts_)
             if (Scheduler* s = Scheduler::instance()) layouts_ = static_cast<Layouts*>(s->topOfType("Layouts"));
         setLayouts(layouts_);
     }
 
+    /// Let the outgoing layers go with the layers, so a switched-off container holds no look, and give up the look player's seat.
+    void release() override {
+        endFade();
+        seat_.vacate();
+        MoonModule::release();
+    }
+
+    /// Step the layers playing aside to go out by `t`, before a look replaces them: @xref{a-crossfade}. False, the step being a cut, when no layer plays or the fade does not fit.
+    bool holdOutgoing(const LookTransition& t) override;
+    /// Put the layers stepped aside back, when the look that was to replace them did not apply.
+    void restoreOutgoing() override;
+    /// Delete the outgoing layers, which ends the fade.
+    void endFade();
+    /// Whether a crossfade is under way.
+    bool fading() const MM_NONBLOCKING { return outgoing_.childCount() > 0; }
+    /// How far the fade has run this frame, 0 the outgoing look alone and 255 the incoming one.
+    uint8_t fadeLevel() const MM_NONBLOCKING { return fadeLevel_; }
+    /// The transition the fade under way runs.
+    const LookTransition& transition() const MM_NONBLOCKING { return transition_; }
+    /// Walk the outgoing layers that are on, bottom to top, as forEachEnabledLayer walks the playing ones.
+    template <typename Fn>
+    void forEachOutgoingLayer(Fn cb) const {
+        bool first = true;
+        for (uint8_t i = 0; i < outgoing_.childCount(); i++) {
+            MoonModule* c = outgoing_.child(i);
+            if (!c->enabled()) continue;
+            cb(static_cast<Layer*>(c), first);
+            first = false;
+        }
+    }
+    /// Short of memory, a fade under way becomes a cut: the outgoing look goes at the next frame boundary.
+    void onLowMemory() MM_NONBLOCKING override {
+        if (fading()) askFadeEnd();
+        MoonModule::onLowMemory();
+    }
+    /// The outgoing layers' holder, so a walk over the tree reaches them while they fade.
+    const MoonModule* hosted() const override { return fading() ? &outgoing_ : nullptr; }
+
     /// Start the render workers: one thread a core, the render loop among them.
     void setup() override {
         MoonModule::setup();
+        seat_.claim();   // the first Effects is the look player core reaches
         // The stack and core a FreeRTOS worker would take, on the second core; no board starts one yet (renderThreads 1).
         pool_.start(static_cast<uint8_t>(platform::cpuCores() - 1), 12288, platform::TaskPriority::RenderWorker, 1);
+    }
+
+    /// How many times the effects of the look playing reached their own end; the layers fading out are the look before it.
+    uint32_t lookEnds() const MM_NONBLOCKING override {
+        uint32_t n = 0;
+        for (uint8_t i = 0; i < childCount(); i++) {
+            const MoonModule* l = child(i);
+            if (!isOnLayer(l)) continue;
+            for (uint8_t j = 0; j < l->childCount(); j++) {
+                const MoonModule* c = l->child(j);
+                if (c->enabled() && c->role() == ModuleRole::Effect) n += static_cast<const EffectBase*>(c)->ends();
+            }
+        }
+        return n;
     }
 
     /// How many render workers run beside the render loop: a computer's cores less one, none on a device.
@@ -78,11 +147,12 @@ public:
         // First, so every layer this frame samples the same entries: Drivers ticks too late for it.
         Palettes::applyRequest();
         MoonLivePalette::tickActive(platform::millis());
-        // A rebuild a modifier asked for, and an effect's own structural work, run here, one layer at a time, before the layers render side by side.
-        for (uint8_t i = 0; i < childCount(); i++)
-            if (MoonModule* c = child(i); c && c->role() == ModuleRole::Layer) static_cast<Layer*>(c)->applyPending();
+        // A rebuild a modifier asked for, and an effect's own structural work, run here, one layer at a time, before the layers render side by side: the playing layers and the ones fading out.
+        applyPendingOfLayers();
         composited_ = enabledLayerCount() > 1;
-        pool_.run(childCount(), &tickChild, this);   // returns once every layer has rendered, so the composite reads finished buffers
+        if (fading()) stepFade();
+        // The outgoing layers after the playing ones, in the same pool.
+        pool_.run(static_cast<uint8_t>(childCount() + outgoing_.childCount()), &tickChild, this);   // returns once every layer has rendered, so the composite reads finished buffers
     }
 
     /// The first enabled layer, which `Drivers` reads for the physical dimensions; falls back to a disabled layer so the drivers keep a layer to bind while everything is off; its box is empty.
@@ -128,14 +198,44 @@ private:
     /// A layer child that is on, under an Effects that is on: a switched-off Effects frees its layers' pixels, so none of them is a source.
     bool isOnLayer(const MoonModule* c) const { return enabled() && c && c->role() == ModuleRole::Layer && c->enabled(); }
 
-    /// Render child `i` when it is a layer due this frame, timing it; `worker` says which lane its time is booked to.
+    /// Name the transition under way on the card, its angle and side where the style has them.
+    void showTransition();
+    /// Run the pending work of every layer, the playing ones and the ones fading out, one at a time.
+    void applyPendingOfLayers() {
+        for (const MoonModule* holder : {static_cast<const MoonModule*>(this), static_cast<const MoonModule*>(&outgoing_)})
+            for (uint8_t i = 0; i < holder->childCount(); i++)
+                if (MoonModule* c = holder->child(i); c && c->role() == ModuleRole::Layer) static_cast<Layer*>(c)->applyPending();
+    }
+
+    /// Move the fade on by the time since its first frame, and ask the frame boundary to end it once it has run.
+    void stepFade() MM_NONBLOCKING {
+        const uint32_t now = platform::millis();
+        if (!fadeStarted_) { fadeStartMs_ = now; fadeStarted_ = true; }   // from the first frame the incoming look renders, after its apply
+        const uint32_t in = now - fadeStartMs_;
+        const uint32_t ms = transition_.fadeMs;
+        fadeLevel_ = in >= ms ? 255 : static_cast<uint8_t>(static_cast<uint64_t>(in) * 255u / ms);
+        if (in >= ms) askFadeEnd();
+    }
+    /// Ask the frame boundary to end the fade, once.
+    void askFadeEnd() MM_NONBLOCKING {
+        if (fadeEndAsked_) return;
+        if (Scheduler* s = Scheduler::instance(); s && s->callAtFrameBoundary(*this, &endFadeAtBoundary)) fadeEndAsked_ = true;
+    }
+    /// The boundary's call, where deleting the outgoing layers may block; a fade started since it was asked clears the ask, so the call is spent.
+    static void endFadeAtBoundary(MoonModule& m) {
+        auto& e = static_cast<Effects&>(m);
+        if (e.fadeEndAsked_) e.endFade();
+    }
+
+    /// Render layer `i`, the playing ones first and then the outgoing ones, when it is due this frame, timing it; `worker` says which lane its time is booked to.
     static void tickChild(void* ctx, uint8_t i, bool worker) MM_NONBLOCKING {
         auto& self = *static_cast<Effects*>(ctx);
-        MoonModule* c = self.child(i);
+        const bool playing = i < self.childCount();
+        MoonModule* c = playing ? self.child(i) : self.outgoing_.child(static_cast<uint8_t>(i - self.childCount()));
         if (!c || c->role() != ModuleRole::Layer) return;
         if (c->respectsEnabled() && !c->enabled()) return;
         // An invisible layer of a composite is skipped; a lone layer is read as it is, so it always renders.
-        if (self.composited_ && !static_cast<Layer*>(c)->contributes()) return;
+        if (playing && self.composited_ && !static_cast<Layer*>(c)->contributes()) return;
         const uint32_t start = platform::micros();
         c->tick();
         const uint32_t us = platform::micros() - start;
@@ -145,7 +245,17 @@ private:
     }
 
     Layouts* layouts_ = nullptr;
+    /// A fade under way: the holder of the outgoing layers, bottom to top, its transition and start, and its level this frame.
+    MoonModule outgoing_;
+    LookTransition transition_;   ///< the style, length and direction of the fade
+    char fadeStatus_[32] = {};    ///< the transition under way, on the card while it fades
+    uint32_t fadeStartMs_ = 0;
+    uint8_t fadeLevel_ = 0;
+    bool fadeStarted_ = false;   ///< the incoming look rendered its first frame, which starts the fade
+    bool fadeEndAsked_ = false;  ///< the end of the fade waits at the frame boundary
+    bool heldEnabled_ = true;    ///< Effects' own switch as the held look had it, which a failed apply may have flipped
     WorkerPool pool_;           ///< the render workers beside the render loop
+    ActiveInstance<LookPlayer> seat_{*this};   ///< the look player core reaches
     LayerLoad load_;            ///< the layer load of the last second
     bool composited_ = false;   ///< whether this frame blends several layers, set before they render
 };

@@ -880,7 +880,7 @@
    "tests": "https://moonmodules.org/MoonLight/reference/tests.html#rings241layout"
   },
   "SingleColumnLayout": {
-   "line": "A vertical line of lights at a fixed x, the 1D column.",
+   "line": "A vertical line of lights at a fixed x, the 1D column: a strip, along the y that 1D effects run along.",
    "attribution": "[Limpkin](https://moonmodules.org/MoonLight/reference/attributions.html#limpkin)",
    "image": "https://moonmodules.org/MoonLight/assets/light/layouts/SingleColumnLayout.gif",
    "controls": {
@@ -920,7 +920,7 @@
    "tests": "https://moonmodules.org/MoonLight/reference/tests.html#singlecolumnlayout"
   },
   "SingleRowLayout": {
-   "line": "A horizontal line of lights at a fixed y: the 1D row, a bare strip laid straight.",
+   "line": "A horizontal line of lights at a fixed y, which 2D effects read along x; a strip for 1D effects is a SingleColumnLayout, since 1D runs along y.",
    "attribution": "[Limpkin](https://moonmodules.org/MoonLight/reference/attributions.html#limpkin)",
    "image": "https://moonmodules.org/MoonLight/assets/light/layouts/SingleRowLayout.gif",
    "controls": {
@@ -1797,13 +1797,17 @@
    "tests": "https://moonmodules.org/MoonLight/reference/tests.html#freqsawseffect"
   },
   "FseqPlayerEffect": {
-   "line": "Plays FSEQ animation files from the filesystem onto this effect's layer, with a playlist and the standard transport controls.",
-   "summary": "FSEQ is the Falcon Player/xLights sequence format: a flat, per-frame byte stream with no pixel semantics of its own. The playlist follows `FixtureProfilesModule`'s `EditableListSource` shape, the transport `DemoReelEffect`'s cycle/shuffle logic.",
+   "line": "Plays one FSEQ animation file from the filesystem onto this effect's layer, with the standard transport controls.",
+   "summary": "FSEQ is the Falcon Player/xLights sequence format: a flat, per-frame byte stream with no pixel semantics of its own. The file picker is the one the GIF and video sources use, `MediaFileList`; a show of several files is a playlist of looks, one file each.",
    "attribution": "[FPP](https://moonmodules.org/MoonLight/reference/attributions.html#fpp)",
    "guide": [
     {
+     "title": "A show of several files is a playlist",
+     "text": "The player plays one file. For several in a row, save a look per file and put them in a playlist with a duration of 0: each item plays until its file ends or fails to read, then the playlist moves on, with its own order, shuffle and transitions. With `loop` off the file stops dark at its end."
+    },
+    {
      "title": "Compressed files need ESP32",
-     "text": "A zlib-compressed FSEQ (xLights/FPP's default) plays only on ESP32 boards; host and Teensy builds show a clean error instead of playing it.\n\nZstd-compressed files do not play on any target yet.\n\nExport a track uncompressed if it needs to play everywhere."
+     "text": "A zlib-compressed FSEQ (xLights/FPP's default) plays only on ESP32 boards; host and Teensy builds show a clean error instead of playing it.\n\nZstd-compressed files do not play on any target yet.\n\nExport a show uncompressed if it needs to play everywhere."
     },
     {
      "title": "The layout numbers its lights as the xLights model does",
@@ -1821,21 +1825,11 @@
     "stop": {
      "line": "Stops playback, resets the position and blanks the lights."
     },
-    "previous": {
-     "line": "Jumps to the previous track in the playlist."
+    "file": {
+     "line": "the .fseq files under the filesystem root, sorted; held while enabled"
     },
-    "next": {
-     "line": "Jumps to the next track in the playlist."
-    },
-    "shuffle": {
-     "line": "Picks the next track at random instead of in playlist order."
-    },
-    "loopMode": {
-     "line": "At a track's end: stop, repeat it, or repeat the playlist."
-    },
-    "crossfade": {
-     "line": "How long a track's end blends into the next track's start; 0 cuts.",
-     "more": "A loop fades into its own beginning, while the previous and next buttons jump at once."
+    "loop": {
+     "line": "start the file again after its last frame"
     },
     "fpsSource": {
      "line": "where the rate comes from: the file's step time, or fps_"
@@ -1843,19 +1837,8 @@
     "fps": {
      "line": "the manual playback rate; 1000/fps milliseconds per frame"
     },
-    "playlist": {
-     "line": "The tracks to play, in order; each row picks a scanned .fseq file.",
-     "fields": {
-      "file": {
-       "line": "The .fseq file the track plays, from those the scan found."
-      },
-      "play": {
-       "line": "Plays this track now."
-      }
-     }
-    },
     "position": {
-     "line": "How far into the current track playback is, in frames."
+     "line": "How far into the file playback is, in frames."
     },
     "rescan": {
      "line": "Looks through the filesystem for .fseq files again."
@@ -2050,24 +2033,30 @@
    "tests": "https://moonmodules.org/MoonLight/reference/tests.html#lineseffect"
   },
   "LissajousEffect": {
-   "line": "A Lissajous curve traced across the grid, palette-colored along its length, with a fading trail.",
-   "summary": "Sample points sweep an x and a y oscillator whose frequencies and shared phase drift, so the closed curve continuously morphs and rotates.",
+   "line": "A comet runs along a Lissajous curve through the picture: a swinging dot on a single light, a sweeping bar on a strip, a snake on a panel, a knot through a cube.",
+   "summary": "Three oscillators, one per axis, trace the curve; the figure turns slowly as their phases drift. `length` is the share of the curve lit behind the head, from a dot up to the whole figure, its trail fading and its colors running along the palette.",
    "attribution": "[Andrew Tuline](https://moonmodules.org/MoonLight/reference/attributions.html#andrew-tuline)",
    "image": "https://moonmodules.org/MoonLight/assets/light/effects/LissajousEffect.gif",
    "controls": {
     "xFrequency": {
-     "line": "The x-axis sweep frequency, which sets the curve's lobe count."
+     "line": "The x oscillator's frequency; with y and z it shapes the figure."
     },
-    "fadeRate": {
-     "line": "How fast the trail fades each frame."
+    "yFrequency": {
+     "line": "The y oscillator's frequency."
+    },
+    "zFrequency": {
+     "line": "The z oscillator's frequency, the knot's depth on a cube."
+    },
+    "length": {
+     "line": "How much of the curve is lit behind the head, a dot up to the figure."
     },
     "speed": {
-     "line": "How fast the curve's phase advances."
+     "line": "How fast the head runs and the figure turns."
     }
    },
    "role": "effect",
-   "tags": "🐙🧩",
-   "dim": 2,
+   "tags": "🐙🖌️🧩⭐",
+   "dim": 3,
    "doc": "light/effects.md#lissajous",
    "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/effects/LissajousEffect.h",
    "tests": "https://moonmodules.org/MoonLight/reference/tests.html#lissajouseffect"
@@ -2477,22 +2466,6 @@
    "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/effects/RainbowEffect.h",
    "tests": "https://moonmodules.org/MoonLight/reference/tests.html#rainboweffect"
   },
-  "RandomEffect": {
-   "line": "Lights one random light per frame in a random palette color over a fading background: a sparse, palette-tinted sparkle.",
-   "summary": "The buffer dims a little, then one light takes a random palette color, and over many frames that scatters fading sparkles across the whole volume. `fade` sets the density: less lets them linger and fill, more leaves quick specks.",
-   "image": "https://moonmodules.org/MoonLight/assets/light/effects/RandomEffect.gif",
-   "controls": {
-    "fade": {
-     "line": "How fast prior sparkles fade to black."
-    }
-   },
-   "role": "effect",
-   "tags": "💫✨",
-   "dim": 3,
-   "doc": "light/effects.md#random",
-   "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/effects/RandomEffect.h",
-   "tests": "https://moonmodules.org/MoonLight/reference/tests.html#randomeffect"
-  },
   "RingsEffect": {
    "line": "Expanding concentric rings from random centers, with additive overlap and calm defaults.",
    "summary": "Each ring grows continuously and respawns somewhere fresh once it leaves the grid. Several overlap, and where two rings cross their brightness sums. [Ripples](https://moonmodules.org/MoonLight/moonmodules/light/effects.html#ripples) holds the sine-wave water surface, where this one is the concentric form.",
@@ -2540,8 +2513,8 @@
    "tests": "https://moonmodules.org/MoonLight/reference/tests.html#rippleseffect"
   },
   "RubiksCubeEffect": {
-   "line": "A 3D Rubik's Cube projected onto the volume: it scrambles, then plays its solution back one turn at a time, the six faces in their standard colors.",
-   "summary": "Every voxel takes the color of the nearest outer face, which is what makes a solid read as a cube. The cube is a full six-face model with the real face, row and column rotations, and `cubeSize` of 2 through 8 gives real cubes where 1 is a single block.",
+   "line": "A Rubik's Cube on the lights: it scrambles, then solves itself by the beginner's method one turn at a time, the six faces in their standard colors.",
+   "summary": "The cube's outer layer of lights carries the stickers and the inside stays dark, so a see-through LED cube reads as a cube. Every sticker is the same number of lights, and the planes left over stay dark. `cubeSize` of 2 through 8 gives real cubes where 1 is a single block; order 3 solves itself, and the others turn at random.",
    "attribution": "[Brandon502](https://moonmodules.org/MoonLight/reference/attributions.html#brandon502)",
    "image": "https://moonmodules.org/MoonLight/assets/light/effects/RubiksCubeEffect.gif",
    "controls": {
@@ -2552,7 +2525,7 @@
      "line": "The cube order, its side in cells."
     },
     "randomTurning": {
-     "line": "Turn endlessly at random instead of scramble-then-solve."
+     "line": "Turn at random rather than solve; every order but 3 does."
     },
     "usePalette": {
      "line": "Color the faces from the palette, not the classic colors."
@@ -3688,29 +3661,6 @@
    "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/effects/StarFieldEffect.h",
    "tests": "https://moonmodules.org/MoonLight/reference/tests.html#starfieldeffect"
   },
-  "StarSkyEffect": {
-   "line": "Twinkling stars at random light positions, each fading in and out independently over a dark background.",
-   "summary": "A pool of stars, sized from the light count, each taking a random cell and brightness. A small per-frame chance flips a star's direction early, so the field never pulses in sync.",
-   "attribution": "[Limpkin](https://moonmodules.org/MoonLight/reference/attributions.html#limpkin)",
-   "image": "https://moonmodules.org/MoonLight/assets/light/effects/StarSkyEffect.gif",
-   "controls": {
-    "speed": {
-     "line": "Fade rate: how fast each star brightens and dims."
-    },
-    "star_fill_ratio": {
-     "line": "How many stars, as a fraction of the light count."
-    },
-    "usePalette": {
-     "line": "Color the stars from the active palette instead of white."
-    }
-   },
-   "role": "effect",
-   "tags": "💫",
-   "dim": 3,
-   "doc": "light/effects.md#starsky",
-   "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/effects/StarSkyEffect.h",
-   "tests": "https://moonmodules.org/MoonLight/reference/tests.html#starskyeffect"
-  },
   "TetrixEffect": {
    "line": "Falling Tetris-style blocks: each column drops a brick that lands on the growing stack, fills the column, then clears and restarts.",
    "summary": "At speed 0 each brick picks its own fall rate; otherwise all fall at the set speed. Every column runs its own state machine, so they desync into a rain of stacking bricks.",
@@ -3781,6 +3731,32 @@
    "doc": "light/effects.md#text",
    "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/effects/TextEffect.h",
    "tests": "https://moonmodules.org/MoonLight/reference/tests.html#texteffect"
+  },
+  "TwinkleEffect": {
+   "line": "Lights twinkle on their own clocks in palette colors: sparkles, a twinkling field or a night sky, on any layout.",
+   "summary": "Each light twinkles on its own clock, and each cycle the twinkles land on other lights. A mode is the curve over a cycle: random flashes and fades fast, twinklefox swells and fades, twinklecat snaps on and fades slowly, colortwinkles rises and falls evenly.\n\n`density` is the share of lights that twinkle in a cycle, and `floor` the glow of as many fixed lights. A night sky: twinklefox, a low `bpm`, `density` near 10, `floor` near 40, the Starlight palette, and a Rotate modifier to turn it.",
+   "attribution": "[Mark Kriegsman](https://moonmodules.org/MoonLight/reference/attributions.html#mark-kriegsman), [Limpkin](https://moonmodules.org/MoonLight/reference/attributions.html#limpkin)",
+   "image": "https://moonmodules.org/MoonLight/assets/light/effects/TwinkleEffect.gif",
+   "controls": {
+    "mode": {
+     "line": "The curve over each light's cycle."
+    },
+    "bpm": {
+     "line": "Twinkles per minute, before each light's own rate."
+    },
+    "density": {
+     "line": "The share of lights that twinkle each cycle and glow at the floor."
+    },
+    "floor": {
+     "line": "The glow of the fixed lights between their twinkles."
+    }
+   },
+   "role": "effect",
+   "tags": "💫🖌️🧩⭐",
+   "dim": 3,
+   "doc": "light/effects.md#twinkle",
+   "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/effects/TwinkleEffect.h",
+   "tests": "https://moonmodules.org/MoonLight/reference/tests.html#twinkleeffect"
   },
   "WaveEffect": {
    "line": "An oscilloscope waveform scrolls across the grid with a fading trail.",
@@ -3989,6 +3965,33 @@
    "doc": "light/modifiers.md#pinwheel",
    "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/modifiers/PinwheelModifier.h",
    "tests": "https://moonmodules.org/MoonLight/reference/tests.html#pinwheelmodifier"
+  },
+  "ProjectionModifier": {
+   "line": "Shows a 3D effect on a 2D panel: the effects draw into a cube of their own, and the panel shows that cube as a camera circling it sees it.",
+   "summary": "`size` is the cube's lights per side, at three bytes a light: 16 takes 12 KB, 32 takes 96 KB and wants PSRAM. `pitch` tilts the camera down onto the top, `spin` circles it, and `depth` dims what lies further back, so the faces read as solid.",
+   "attribution": "[Ray casting](https://moonmodules.org/MoonLight/reference/attributions.html#ray-casting), [Kay–Kajiya slabs](https://moonmodules.org/MoonLight/reference/attributions.html#timothy-kay), [Amanatides–Woo voxel traversal](https://moonmodules.org/MoonLight/reference/attributions.html#john-amanatides)",
+   "image": "https://moonmodules.org/MoonLight/assets/light/modifiers/ProjectionModifier.gif",
+   "controls": {
+    "size": {
+     "line": "The cube's lights per side."
+    },
+    "pitch": {
+     "line": "How far the camera looks down onto the top."
+    },
+    "spin": {
+     "line": "How fast the camera circles the cube; 0 holds it at a corner."
+    },
+    "depth": {
+     "line": "How much the far side dims: 0 none."
+    }
+   },
+   "role": "modifier",
+   "tags": "💫",
+   "dim": 2,
+   "kind": "static",
+   "doc": "light/modifiers.md#projection",
+   "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/modifiers/ProjectionModifier.h",
+   "tests": "https://moonmodules.org/MoonLight/reference/tests.html#projectionmodifier"
   },
   "RandomMapModifier": {
    "line": "Moves every light to another, each one exactly once, and reshuffles on a beat: the arrangement scrambles while the content stays.",
@@ -5214,6 +5217,12 @@
     "current": {
      "line": "Which preset currently holds each capturable role, index-aligned with kCapturable."
     },
+    "padTransition": {
+     "line": "how a pad's look comes in"
+    },
+    "padFade": {
+     "line": "seconds a pad's transition takes"
+    },
     "name": {
      "line": "The name the next save gives its preset.",
      "more": "Printable characters, up to 31, without slash, backslash or dot: it becomes the file name."
@@ -5237,32 +5246,56 @@
    "tests": "https://moonmodules.org/MoonLight/reference/tests.html#controlmodule"
   },
   "PlaylistModule": {
-   "line": "Presets on a timeline: a list of items, each an effects preset played for its duration, in order or shuffled, once or repeating.",
+   "line": "Presets on a timeline: a list of items, each an effects preset played for its duration or a playlist played whole, in order or shuffled, once or repeating.",
    "summary": "The cue list of a lighting console (QLC+'s Chaser), with WLED's playlist as the device-side precedent: it knows preset names and time, and the light domain stays its own.",
    "guide": [
     {
      "title": "Playing",
-     "text": "Add items, each an effects preset and how many seconds it plays. `playing` starts and pauses, `next` and `previous` step, `stop` goes back to the first item. A step taken while paused applies as play starts. Applying a playlist preset loads it here and starts it."
+     "text": "Add items: an effects preset and its seconds, or a playlist played whole. `playing` starts and pauses, `next` and `previous` step, `stop` goes back to the first item. A step taken while paused applies as play starts. Applying a playlist preset loads and starts it."
+    },
+    {
+     "title": "Until the look ends",
+     "text": "An item of 0 seconds plays until its look reaches its own end, such as an FSEQ show its last frame or a read failure: how. A look that runs forever holds the item until `next`."
     },
     {
      "title": "Shuffle and repeat",
-     "text": "Shuffle plays every item once per pass, in a fresh order each pass. Repeat `off` stops after the last item, `one` keeps the item playing, `all` starts the next pass."
+     "text": "Shuffle plays each item once per pass, in a fresh order. Repeat `off` stops after the last item, `one` keeps the item playing, `all` starts the next pass."
     },
     {
      "title": "Saving a playlist",
-     "text": "The card's `{}` saves the playlist as a preset, which a pad starts. Play state stays on the device and out of the preset. A renamed preset moves the items of this playlist, and a playlist saved as a preset keeps the names it was saved with: an item naming a missing preset warns when it plays."
+     "text": "The card's `{}` saves the playlist as a preset, which a pad starts, its play state left out. A playlist that would play itself, even through another, is refused. Renaming a preset renames it in every item and saved playlist."
+    },
+    {
+     "title": "Transitions",
+     "text": "Each item comes in by its transition over its `fade` seconds: cut, crossfade, wipe, iris, barn door, dissolve, dip to black, or one drawn at random. `angle` and `in` steer the styles that move."
+    },
+    {
+     "title": "Skipped items",
+     "text": "An item naming a missing preset, another kind of preset, or a playlist nested more than three deep is skipped, and the status line names it. A playlist whose every item is skipped stops."
     }
    ],
    "image": "https://moonmodules.org/MoonLight/assets/core/PlaylistModule.png",
    "controls": {
     "items": {
-     "line": "The presets in play order, each with how long it plays.",
+     "line": "The presets in play order, each with how long it plays and how it comes in.",
      "fields": {
       "preset": {
-       "line": "The effects preset this item applies."
+       "line": "The effects preset or playlist this item plays."
       },
       "duration": {
-       "line": "How many seconds the item plays."
+       "line": "How many seconds an effects preset plays, 0 until its look ends; a playlist plays its whole pass."
+      },
+      "transition": {
+       "line": "How the item's look comes in: one of the transitions below."
+      },
+      "fade": {
+       "line": "How many seconds the transition takes."
+      },
+      "angle": {
+       "line": "Which way a wipe moves and a barn door opens, in degrees: 0 along x, 90 along y."
+      },
+      "in": {
+       "line": "An iris or a barn door closes from the edges, and a wipe runs back."
       }
      }
     },
@@ -5285,13 +5318,7 @@
      "line": "The item after this one."
     },
     "nowPlaying": {
-     "line": "The item playing and the time it has left, or why the player is idle."
-    },
-    "startItem": {
-     "line": "The item playback started from, so a reboot resumes it: @xref{resuming-after-a-reboot}."
-    },
-    "startedAt": {
-     "line": "wall-clock seconds, 0 when unknown"
+     "line": "two names, the place and the time left"
     }
    },
    "role": "generic",

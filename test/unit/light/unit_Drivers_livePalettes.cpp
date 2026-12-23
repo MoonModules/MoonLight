@@ -162,7 +162,7 @@ TEST_CASE("a scripted palette chosen by name survives a script added before it")
     const uint8_t oldIndex = drv.palette;
 
     writePalette(mm::moonlive::kFactoryScriptDir, "a-first.mlp");   // sorts ahead of m-chosen
-    drv.prepare();
+    drv.onFileChanged(mm::moonlive::kFactoryScriptDir);
     applyPalette(drv, saved);
 
     CHECK(savedPalette(drv) == "\"m-chosen.mlp\"");
@@ -186,16 +186,16 @@ TEST_CASE("a factory palette keeps its number whether the device holds it or not
     CHECK(std::strstr(buf.data(), "\"absent\":true") != nullptr);
 
     writePalette(mm::moonlive::kFactoryScriptDir, mm::moonlive::kPaletteCatalog[1]);
-    drv.prepare();
+    drv.onFileChanged(mm::moonlive::kFactoryScriptDir);
     CHECK(std::string(mm::LivePalettes::nameAt(1)) == mm::moonlive::kPaletteCatalog[1]);   // the same number, now held
     CHECK(mm::LivePalettes::presentAt(1));
 }
 
 // The StadBeest autopilot picks its fire palette by number, so a palette added before it in the list must move this test and that script together.
-TEST_CASE("the StadBeest fire palette is number 66, the one its autopilot picks") {
+TEST_CASE("the StadBeest fire palette is number 67, the one its autopilot picks") {
     int index = -1;
     for (size_t c = 0; c < mm::moonlive::kPaletteCatalogCount; c++)
         if (std::strcmp(mm::moonlive::kPaletteCatalog[c], "stadbeest-fire.mlp") == 0) index = static_cast<int>(c);
     REQUIRE(index >= 0);
-    CHECK(mm::palettes::kCount + index == 66);   // moonlive/projects/stadbeest/stadbeest-autopilot.mls: palette = 66
+    CHECK(mm::palettes::kCount + index == 67);   // moonlive/projects/stadbeest/stadbeest-autopilot.mls: palette = 67
 }

@@ -17,7 +17,7 @@ public:
     /// `bands` decides whether the notes run, so its change prepares this effect again, as the audio switches do.
     bool affectsPrepare(const char* name) const override { return AudioEffectBase::affectsPrepare(name) || std::strcmp(name, "bands") == 0; }
     /// Only this effect's demand follows it.
-    PrepareScope prepareScope() const override { return PrepareScope::Self; }
+    PrepareScope prepareScope() const MM_NONBLOCKING override { return PrepareScope::Self; }
     /// Need the notes while what this effect shows reads them; an effect's own prepare chains this first.
     void prepare() override {
         AudioEffectBase::prepare();

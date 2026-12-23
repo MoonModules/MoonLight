@@ -39,7 +39,7 @@ inline const char* roleName(ModuleRole role) {
     }
 }
 
-/// How far a reshaping control change's rebuild reaches: the module itself, the container holding it, or the whole tree.
+/// How far a reshaping control change's rebuild reaches: the module itself, the container holding it, or the whole tree; a switch on or off reaches the container at least, which composes one module more or less.
 enum class PrepareScope : uint8_t { Self, Parent, Tree };
 
 /// The base class for everything in the system, from effects and drivers to system services.
@@ -90,6 +90,8 @@ public:
     virtual void tick20ms() MM_NONBLOCKING { tickChildren(&MoonModule::tick20ms); }
     /// The once-a-second tick for housekeeping, which by default ticks the children.
     virtual void tick1s() MM_NONBLOCKING { tickChildren(&MoonModule::tick1s); }
+    /// The heap stayed short: give back what is optional, as Android's onTrimMemory asks; by default the children do. It runs at the frame boundary before the calls asked there, so a freeing asked for runs in the same frame.
+    virtual void onLowMemory() MM_NONBLOCKING { tickChildren(&MoonModule::onLowMemory); }
     /// Free everything this module holds, buffers and hardware alike, then the children; a released module reports nothing, so its status clears.
     virtual void release();
 
@@ -113,7 +115,7 @@ public:
     /// Whether this control's change reshapes dimensions, and so triggers the build sweep.
     virtual bool affectsPrepare(const char* /*controlName*/) const { return false; }
     /// How far that build sweep reaches: the whole tree unless this module knows its change stays closer, a reader of what changed re-preparing itself in onTreePrepared.
-    virtual PrepareScope prepareScope() const { return PrepareScope::Tree; }
+    virtual PrepareScope prepareScope() const MM_NONBLOCKING { return PrepareScope::Tree; }
 
     /// Declare every control, purely and idempotently, since this is re-run whenever a Select changes.
     virtual void defineControls() { for (uint8_t i = 0; i < childCount_; i++) children_[i]->defineControls(); }
@@ -148,6 +150,7 @@ public:
     using QuiesceRenderFn = void (*)();
     /// Install the hook that stops the render worker before a structural mutation.
     static void setQuiesceRenderHook(QuiesceRenderFn fn) { hooks_.quiesceRender = fn; }
+
     /// Fire the resync directly, for a change the control rebuild does not cover.
     static void notifySchemaChanged() { if (hooks_.schemaChanged) hooks_.schemaChanged(); }
 
@@ -251,6 +254,19 @@ public:
     /// Role for type identification (no RTTI needed).
     virtual ModuleRole role() const MM_NONBLOCKING { return ModuleRole::Generic; }
 
+    /// The memory tier its buffers allocate in, from its role (platform_heap.h, Memory tiers). A module whose memory is optional against its role overrides it.
+    virtual platform::MemoryTier memoryTier() const {
+        switch (role()) {
+            case ModuleRole::Layer:       return platform::MemoryTier::AllLights;
+            case ModuleRole::Effect:      return platform::MemoryTier::Effect;
+            case ModuleRole::Modifier:
+            case ModuleRole::Layout:      return platform::MemoryTier::Mapping;
+            case ModuleRole::Service:
+            case ModuleRole::DeviceGroup: return platform::MemoryTier::Optional;
+            default:                      return platform::MemoryTier::Lights;   // a driver, and a module of no role, keep the reserve
+        }
+    }
+
     /// Emoji tags for the module picker, beyond the chip the UI derives from the role.
     virtual const char* tags() const { return ""; }
 
@@ -274,6 +290,9 @@ public:
 
     /// A preset was renamed from `from` to `to`; a module that keeps a preset's name, such as a playlist item, rewrites it.
     virtual void onPresetRenamed(const char* /*from*/, const char* /*to*/) {}
+
+    /// Why this module refuses to be saved as the preset called `presetName`, such as a playlist that would play itself; null to accept.
+    virtual const char* refuseSaveAs(const char* /*presetName*/) { return nullptr; }
 
     /// Whether the user may delete or replace this module, which a load-bearing child declines.
     virtual bool userEditable() const { return true; }

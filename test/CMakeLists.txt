@@ -80,6 +80,8 @@ add_executable(mm_tests
     unit/core/unit_ControlModule.cpp
     unit/core/unit_ControlModule_rename.cpp
     unit/core/unit_PlaylistModule.cpp
+    unit/core/unit_PlaylistModule_transitions.cpp
+    unit/core/unit_PresetPrefetch.cpp
     unit/core/unit_FilesystemModule_subtree.cpp
     unit/core/unit_FirmwareUpdateModule.cpp
     unit/core/unit_FirmwareImage.cpp
@@ -139,6 +141,8 @@ add_executable(mm_tests
     unit/core/unit_Sort.cpp
     unit/core/unit_sanitizeHostname.cpp
     unit/core/unit_platform_clock.cpp
+    unit/core/unit_platform_fs.cpp
+    unit/core/unit_platform_heap.cpp
     unit/core/unit_platform_hdmi.cpp
     unit/core/unit_platform_worker.cpp
     unit/core/unit_platform_httpfetch.cpp
@@ -226,14 +230,13 @@ add_executable(mm_tests
     unit/light/unit_RainEffect.cpp
     unit/light/unit_PictureEffect.cpp
     unit/light/unit_PraxisEffect.cpp
-    unit/light/unit_RandomEffect.cpp
     unit/light/unit_RippleXZModifier.cpp
     unit/light/unit_RubiksCubeEffect.cpp
     unit/light/unit_SolidEffect.cpp
     unit/light/unit_SphereMoveEffect.cpp
     unit/light/unit_StarFieldEffect.cpp
-    unit/light/unit_StarSkyEffect.cpp
     unit/light/unit_TetrixEffect.cpp
+    unit/light/unit_TwinkleEffect.cpp
     unit/light/unit_TransposeModifier.cpp
     unit/light/unit_DemoReelEffect.cpp
     unit/light/unit_TextEffect.cpp
@@ -267,6 +270,8 @@ add_executable(mm_tests
     unit/light/unit_MovingHeadEffect.cpp
     unit/light/unit_FixedPointEffect.cpp
     unit/light/unit_Drivers_container.cpp
+    unit/light/unit_Effects_crossfade.cpp
+    unit/light/unit_transition.cpp
     unit/light/unit_MoonShineModule.cpp
     unit/light/unit_Drivers_livePalettes.cpp
     unit/light/unit_Drivers_rendersplit.cpp
@@ -312,6 +317,7 @@ add_executable(mm_tests
     unit/light/unit_MultiplyModifier.cpp
     unit/light/unit_CheckerboardModifier.cpp
     unit/light/unit_RandomMapModifier.cpp
+    unit/light/unit_ProjectionModifier.cpp
     unit/light/unit_RotateModifier.cpp
     unit/light/unit_RegionModifier.cpp
     unit/light/unit_RegionModifier_prepareScope.cpp

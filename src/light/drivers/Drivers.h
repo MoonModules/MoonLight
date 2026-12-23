@@ -10,6 +10,7 @@
 #include "light/layers/Layer.h"
 #include "light/layers/Effects.h"
 #include "light/layers/BlendMap.h"
+#include "light/powerfunctions/transition.h"   // the positional styles: a key per light and its mix
 #include "light/drivers/Correction.h"
 #include "light/util/Palette.h"   // the global active palette + its select control
 #include "light/moonlive/MoonLivePalette.h"   // a palette computed per frame by a script
@@ -42,6 +43,14 @@ namespace mm {
 /// Blend and map write to arbitrary physical positions through a LUT, so the output is readable only once whole. One enabled layer with a 1:1 unshuffled mapping is the exception: drivers read that layer's buffer directly, giving up parallelism.
 ///
 /// Two or more enabled layers composite in Effects order, bottom to top. Drivers owns that because only it sees both the stack order and the output buffer.
+///
+/// ## Mixing a crossfade
+///
+/// While Effects fades one look into the next, the outgoing layers composite into a frame of their own and the output mixes with it by Effects' level. That frame is one output-sized buffer, held only during the fade; one that does not fit is a cut, said on this card. A fade mixes color alone, so motion channels take the incoming aim at once.
+///
+/// ## More transitions
+///
+/// A positional style mixes each light at its own level: a key per light, one byte, built at the fade's start from where the layout places it (transition.h), so one style covers a strip, a panel and a cube. A dip to black fades the outgoing frame down, then the incoming one up. The keys are held only during the fade, as the frame is.
 class Drivers : public MoonModule, public LightOutput {
 public:
     /// Which child roles the "+ add" picker offers under Drivers, so it is not buried under every generic system module.
@@ -78,6 +87,9 @@ public:
         renderSplitActive_ = false;
         drainDrivers();
     }
+    /// Whether Effects is fading one look into the next, which this container mixes.
+    bool fading() const MM_NONBLOCKING { return effects_ && effects_->fading(); }
+
     /// Reach the live Drivers (the one that owns the encode worker) to quiesce it around a mutation.
     static Drivers* active() { return ActiveInstance<Drivers>::active(); }
 
@@ -291,14 +303,22 @@ public:
 
     /// Size the composition buffer, engage or drop the core-1 split, publish the summary.
     void prepare() override;
+    /// List the palette scripts at the first prepare, with the filesystem mounted, so the list holds every script.
+    void listPalettesOnce();
     /// Rescan the palette scripts, publish them, and rebuild the controls when their count changed.
     void rescanLivePalettes();
     /// Find the Effects container when none was bound, and re-resolve the source Layer from it.
     void bindSource();
 
-    /// Prepare again when a rebuild of one layer changed what this container sized from; a rebuild of the tree already did.
+    /// Prepare again when a rebuild changed what this container sized from: itself alone when only the layer is new, as a new look brings, since the drivers keep their setup; with its drivers otherwise.
     void onTreePrepared() override {
-        if (effectivelyEnabled() && sourceShape() != preparedShape_) applyState();
+        if (!effectivelyEnabled()) return;
+        const SourceShape now = sourceShape();
+        if (now == preparedShape_) return;
+        SourceShape moved = preparedShape_;
+        moved.out = now.out;
+        if (now == moved) prepare();
+        else applyState();
     }
 
     /// Composite the layers into the output buffer, then hand it to the drivers, on the encode core when the render is split.
@@ -318,6 +338,7 @@ public:
         EffectBase* const wired = outputBuffer_.data() && srcLayer ? srcLayer->wiringSource() : nullptr;
         composite(srcLayer, wired);
         wiredLast_ = wired != nullptr;
+        if (fadeFrame_.data()) mixOutgoing(srcLayer);
         // Split: the encode task ticks the drivers, and the other children tick here.
         if (renderSplitActive_) {
             encodeDone_.store(false, std::memory_order_release);
@@ -328,22 +349,53 @@ public:
         }
     }
 
-    /// Blend one layer into the shared output, each per its own mode and opacity, an invisible one above the bottom skipped. The bottom one lies over black: a plain overwrite at full opacity, faded by alpha below it, so any look can be the one faded out.
-    void blendLayer(const Layer& L, bool first) {
+    /// Blend one layer into `into`, each per its own mode and opacity, an invisible one above the bottom skipped. The bottom one lies over black: a plain overwrite at full opacity, faded by alpha below it, so any look can be the one faded out.
+    static void blendLayer(const Layer& L, bool first, Buffer& into) MM_NONBLOCKING {
         if (!first && !L.contributes()) return;
         const BlendOp op = !first ? L.blendOp() : L.opacity == 255 ? BlendOp::Overwrite : BlendOp::Alpha;
-        blendMap(L.buffer(), outputBuffer_, L.lut(), L.channelsPerLight(), op, L.opacity, /*clearFirst=*/first);
+        blendMap(L.buffer(), into, L.lut(), L.channelsPerLight(), op, L.opacity, /*clearFirst=*/first);
         // Opacity fades color; the bottom layer's moving heads keep their aim however far it is faded.
         if (first && op != BlendOp::Overwrite)
-            copyChannelsFrom(L.buffer(), outputBuffer_, L.lut(), L.channelsPerLight(), FixtureChannels::kMotionBase);
+            copyChannelsFrom(L.buffer(), into, L.lut(), L.channelsPerLight(), FixtureChannels::kMotionBase);
     }
 
+    /// Composite the outgoing layers into their own frame and mix the output with it by Effects' level: @xref{mixing-a-crossfade}. The frame goes at the next prepare once the fade ended.
+    void mixOutgoing(const Layer* incoming) MM_NONBLOCKING {
+        if (!fading()) {
+            if (Scheduler* s = Scheduler::instance()) s->requestPrepareSelf(this);
+            return;
+        }
+        if (fadeFrame_.bytes() != outputBuffer_.bytes()) return;   // a reshaped output shows the incoming look alone: a cut
+        bool any = false;
+        effects_->forEachOutgoingLayer([&](Layer* L, bool first) { blendLayer(*L, first, fadeFrame_); any = true; });
+        if (!any) fadeFrame_.clear();
+        if (!incoming) {   // an incoming look with no layer lit is black, which the fade comes down to, the heads keeping their aim
+            std::memcpy(outputBuffer_.data(), fadeFrame_.data(), outputBuffer_.bytes());
+            transition::clearColors(outputBuffer_, outputBuffer_.channelsPerLight(), colorChannels());
+        }
+        mixByStyle(effects_->transition().style, effects_->fadeLevel());
+        wiredLast_ = false;   // the output holds a mix, so the next wiring-order copy writes it whole
+    }
+    /// The channels a fade mixes of each light: its colors, the ones before the motion channels, whose aim stays the incoming look's.
+    uint8_t colorChannels() const MM_NONBLOCKING {
+        const uint8_t cpl = outputBuffer_.channelsPerLight();
+        return cpl < FixtureChannels::kMotionBase ? cpl : FixtureChannels::kMotionBase;
+    }
+    /// Mix the outgoing frame into the output by `style` at `level`, color alone: @xref{more-transitions}.
+    void mixByStyle(Transition style, uint8_t level) MM_NONBLOCKING {
+        const uint8_t cpl = outputBuffer_.channelsPerLight(), colors = colorChannels();
+        if (style == Transition::DipToBlack) transition::dipToBlack(fadeFrame_, outputBuffer_, cpl, colors, level);
+        else if (transition::keyed(style) && fadeKeys_.data())
+            transition::mixKeyed(fadeFrame_, outputBuffer_, fadeKeys_.data(), fadeKeys_.count(), cpl, colors, level);
+        else if (colors == cpl) crossfade(fadeFrame_, outputBuffer_, level);   // a light of colors alone mixes whole, the fast way
+        else transition::mixColors(fadeFrame_, outputBuffer_, cpl, colors, [level](size_t) { return static_cast<unsigned>(level); });
+    }
     /// Fill the shared output from the layers: blended when several, a wiring-order frame as it is, else the one layer mapped. @xref{the-shared-output-buffer}
     void composite(Layer* srcLayer, EffectBase* wired) MM_NONBLOCKING {
         if (!outputBuffer_.data()) return;   // the drivers read the layer's buffer directly
         if (effects_ && effects_->enabledLayerCount() > 1) {
             // The bottom layer lies over black, faded by its opacity; each one above blends per its own mode and opacity.
-            effects_->forEachEnabledLayer([&](Layer* L, bool first) { blendLayer(*L, first); });
+            effects_->forEachEnabledLayer([&](Layer* L, bool first) { blendLayer(*L, first, outputBuffer_); });
             return;
         }
         if (wired) {
@@ -377,6 +429,17 @@ private:
     Effects* effects_ = nullptr;  // bound container; layer_ re-resolved from it at prepareTree
     Layer* layer_ = nullptr;
     Buffer outputBuffer_;
+
+    Buffer fadeFrame_;   ///< the outgoing look's composite, during a crossfade
+    ScratchBuffer<uint8_t> fadeKeys_{*this};   ///< a positional style's key per light, from the layout at the fade's start
+    bool palettesListed_ = false;   ///< the first prepare listed the palette scripts; a file change lists them again
+    /// The output, the outgoing frame and the transition's keys in the card's memory readout.
+    void countBytes() {
+        HeapBytes bytes = outputBuffer_.heap();
+        bytes += fadeFrame_.heap();
+        bytes += heapOf(fadeKeys_.data(), fadeKeys_.count());
+        setDynamicBytes(bytes);
+    }
 
     /// The live summary and the seats that publish this container. The RAII vacate is the same dangling-static guard the mic and registry seats use.
     LightSummary summary_;
@@ -456,8 +519,12 @@ private:
     };
     SourceShape preparedShape_;
     SourceShape sourceShape() const;
-    /// Whether the composition needs its own output buffer: several layers composite, or the first one is mapped.
-    static bool needsOutput(const SourceShape& shape);
+    /// Size the outgoing frame for a fade under way, or free it.
+    void sizeFadeFrame(const SourceShape& shape);
+    /// Key each light for the fade's positional style, from where the layout places it; false when the keys do not fit.
+    bool buildFadeKeys(const SourceShape& shape);
+    /// Whether the composition needs its own output buffer: several layers composite, the first one is mapped, or a crossfade mixes into it.
+    bool needsOutput(const SourceShape& shape) const;
     /// Size the output buffer for `shape` when `want`, free it otherwise, and degrade visibly when the allocation fails.
     void allocateOutput(const SourceShape& shape, bool want);
     /// Engage or drop the core-1 split to match `shouldSplit`, giving an identity layer's buffer back when the inline path needs none.

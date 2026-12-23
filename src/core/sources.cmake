@@ -26,6 +26,7 @@ set(MM_CORE_SOURCES
     system/SharedControls.cpp
     system/HttpServerWled.cpp
     system/FilesystemModule.cpp
+    system/PresetPrefetch.cpp
     system/FileManagerModule.cpp
     system/MqttModule.cpp
     services/PictureService.cpp

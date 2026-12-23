@@ -72,9 +72,14 @@ TEST_CASE("blendMap 1:N mapping duplicates pixels") {
     CHECK(dst.data()[11] == 0);
 }
 
-// A paged LUT (forced via the maxAllocBlock test cap) must produce a byte-identical dst to a single-alloc LUT with the same mapping. Paging is an allocation detail; blendMap output must not depend on it. This is the end-to-end pin for the no-PSRAM-fragmentation fix.
+// A paged LUT, forced by the largest-block cap, blends a frame byte-identical to a single-block one: paging is an allocation detail, which a fragmented heap on a board with internal RAM alone takes.
 TEST_CASE("blendMap is identical for single-alloc and paged LUTs") {
-    struct Cap { ~Cap() { mm::platform::setTestMaxAllocBlock(0); } } cap;
+    struct Cap {
+        ~Cap() {
+            mm::platform::setTestMaxAllocBlock(0);
+            mm::platform::setTestOutsidePiece(0);
+        }
+    } cap;
 
     // 200 logical → up to 5000 physical destinations: large enough that paging spans multiple 4096-entry pages, with a run crossing a page boundary.
     const mm::nrOfLightsType logical = 200, physical = 5000;
@@ -100,7 +105,9 @@ TEST_CASE("blendMap is identical for single-alloc and paged LUTs") {
     mm::platform::setTestMaxAllocBlock(0);          // unlimited → single block
     fill(single);
     CHECK_FALSE(single.isPaged());
-    mm::platform::setTestMaxAllocBlock(4096);       // tiny block → force paging
+    const size_t page = static_cast<size_t>(mm::MappingLUT::kPageEntries) * sizeof(mm::nrOfLightsType);
+    mm::platform::setTestMaxAllocBlock(page + mm::platform::MIN_FREE_BLOCK);   // one page past the network's block
+    mm::platform::setTestOutsidePiece(page);   // the single table cut from it is given back, and the pages fit the fragments outside it
     fill(paged);
     CHECK(paged.isPaged());
 
@@ -111,7 +118,7 @@ TEST_CASE("blendMap is identical for single-alloc and paged LUTs") {
     CHECK(std::memcmp(dstSingle.data(), dstPaged.data(), dstSingle.bytes()) == 0);
 }
 
-// An additive (overwrites=false) LUT folding two sources onto one physical light adds and clamps at 255 (no overflow). overwrites=false is the opt-in for the within-layer overlap case; the default copy path would instead overwrite, and a full-opacity Overwrite op still routes through this additive accumulate, so this pins the contract explicitly (the regression after the multi-layer rewrite).
+// An additive LUT (overwrites=false) folding two sources onto one light adds and clamps at 255: the opt-in for overlap within a layer, which a full-opacity Overwrite op also routes through.
 TEST_CASE("blendMap additive clamping (overwrites=false)") {
     mm::Buffer src, dst;
     src.allocate(1, 3);
@@ -157,7 +164,7 @@ TEST_CASE("blendMap overwrite path: last write wins, no add") {
     CHECK(dst.data()[2] == 50);
 }
 
-// Sparse overwrite mapping clears untouched physical cells. A sphere-style layout maps only a subset of the physical box to a source; the rest must end up black, not retain stale data from a previous frame. Pre-fills dst dirty and asserts unmapped cells are zeroed, fails if BlendMap's dst.clear() is removed (the regression target).
+// A sparse overwrite mapping clears the cells it leaves: a sphere-style layout maps part of the box, and the rest is black rather than last frame's, from a destination filled dirty first.
 TEST_CASE("blendMap overwrite path clears untouched cells (sparse mapping)") {
     mm::Buffer src, dst;
     src.allocate(2, 3);   // 2 logical lights
@@ -268,8 +275,7 @@ TEST_CASE("blendMap clearFirst=false accumulates onto existing frame") {
     CHECK(dst.data()[4] == 255);  // bottom layer's green preserved (not cleared)
 }
 
-// --- No-LUT (dense grid, identity 1:1) blend paths. blendMap has a SEPARATE
-// implementation for a layer with no LUT (logical index == physical index, no lookup), the common dense-grid case that composites directly. These mirror the LUT blend tests above but on the no-LUT branch (an empty MappingLUT, so hasLUT()==false). This is the path that runs on a real grid layer; it was the one that initially failed to composite, so each op is pinned here explicitly.
+// The no-LUT blend paths: a dense grid layer composites by index with no lookup, a separate implementation, so each op the LUT tests above pin is pinned on it too.
 
 // No-LUT alpha-over at half opacity: dst = div255(src*α + dst*(255-α)). dst=200, src=100, α=128 → div255(100*128 + 200*127) = div255(38200) = 149.
 TEST_CASE("blendMap no-LUT alpha-over blends 1:1 by opacity") {
@@ -324,11 +330,7 @@ TEST_CASE("blendMap no-LUT additive clamps at 255") {
     CHECK(dst.data()[0] == 255); CHECK(dst.data()[1] == 255); CHECK(dst.data()[2] == 255);
 }
 
-// A mapping outliving the buffer it was built for must not write past that buffer.
-//
-// This is the resize window: prepareTree rebuilds the layer's mapping and the driver's output buffer in separate steps, and a render tick landing between them sees the NEW mapping's physical indices with the OLD, smaller buffer. Unbounded, the write ran off the end and corrupted the heap, the crash then surfaced later inside an unrelated allocation, which is why resizing a scripted layout looked intermittently fatal rather than pointing at the real writer.
-//
-// A mapped light the destination cannot hold is skipped. The frame is briefly wrong (the window is an ordering problem, not fixed here); it cannot corrupt memory, which is the property that counts.
+// A mapping outliving its buffer, as a tick between a resize's two rebuilds sees it, skips the lights the smaller destination cannot hold: one frame is wrong and memory stays whole.
 TEST_CASE("a mapping larger than its destination writes only what the buffer holds") {
     mm::Buffer src, dst;
     src.allocate(8, 3);        // eight logical lights

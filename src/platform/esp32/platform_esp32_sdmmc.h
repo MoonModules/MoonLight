@@ -27,6 +27,8 @@ void sdCardList(const char* apiDir, FsListCb cb, void* user);
 bool sdCardReadStreamOpen(void*& handle, const char* apiPath);
 /// Pull up to `len` bytes from where the last read left off; 0 at EOF, -1 on error.
 int  sdCardReadStreamRead(void* handle, char* buf, size_t len);
+/// The open stream's file size in bytes, -1 on error.
+int64_t sdCardReadStreamSize(void* handle);
 /// Close a read handle; safe on one that failed to open.
 void sdCardReadStreamClose(void* handle);
 

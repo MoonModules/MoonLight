@@ -12,6 +12,8 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
+import { fnSource } from "./app-source.mjs";
+
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const app = readFileSync(join(ROOT, "src", "ui", "app.js"), "utf8");
 
@@ -38,37 +40,56 @@ test("MoonTalk adds no special case to the shared control path", () => {
                  "the stats cache must be keyed on the active filter");
 });
 
-test("the card re-reads only on a write that changed the server, once", () => {
-    // Pressing `send` publishes a message and answering `consent` sends a report. Typing in
-    // `message` or toggling `shareName` changes only the device, and re-reading after those showed
-    // exactly what was already on screen.
-    const i = app.indexOf('mod?.type === "MoonTalkModule" ? (controlName === "send"');
-    assert.ok(i > 0, "no MoonCloud refresh rule keyed on the write that changes the server");
-
-    // BOTH members rebuild on their own consent: the rebuild is what shows or hides the data, and
-    // without it a Talk consent change did nothing until the page was reloaded.
-    const trigger = app.slice(i, i + 260);
-    assert.match(trigger, /controlName === "send" \|\| controlName === "consent"/,
-                 "Talk must rebuild on its own consent, not only on send");
-    assert.match(trigger, /"MoonStatsModule" \? \(controlName === "consent" \|\| controlName === "send update"\)/,
-                 "Stats rebuilds on its consent, and on the button that re-sends its report");
+// Since a full state rebuilds the cards only when the tree changes shape (2026-12-22), a write that changes only values left both cards as drawn: switching consent on showed empty charts, and a message sent stayed off the board, until a reload.
+test("a consent write redraws the card, and a post settling on the device re-reads the server", () => {
+    const i = app.indexOf('(mod?.type === "MoonTalkModule" || mod?.type === "MoonStatsModule") && controlName === "consent"');
+    assert.ok(i > 0, "consent, the write that decides whether a card reads at all, has a rule of its own");
     const rule = app.slice(i, app.indexOf("\n        }", i) + 1);
-    assert.ok(rule.includes("refetchState"), "the rule must refresh the card");
-    assert.ok(!/\.value\s*=\s*""/.test(rule), "it must not reach into the DOM");
-    assert.ok(!app.includes('["MoonStatsModule", "MoonTalkModule"].includes(mod?.type)'),
-              "matching the whole module type re-reads on every keystroke in `message`");
+    assert.ok(rule.includes("refetchState({ rebuild: true })"), "the consent write redraws the card whatever the shape");
+    assert.ok(rule.includes("bumpMoonCloud(mod.name)"), "answers read before the write are dropped");
+    assert.ok(!/controlName === "send"/.test(rule) && !rule.includes("setTimeout"),
+              "a send waits for the device's outcome rather than a guessed delay");
+    assert.ok(fnSource("refetchState").includes("if (rebuild) renderedShape_ = null"),
+              "a rebuild asked for forgets the shape the cards were built from");
 
-    // Switching consent OFF changes nothing on the server, so the card redraws from what it has.
-    assert.match(rule, /if \(!turnedOn\) \{ moonCloudGeneration\+\+; refetchState\(\); return true; \}/,
-                 "switching off must not clear the cache or re-read");
+    // The device says when its post settled: a send and its outcome set the status, and an automatic report sets reportedVersion.
+    const marker = new Function(`${fnSource("moonCloudMarker")}; return moonCloudMarker;`)();
+    const card = (status, reported, message) => ({ status, controls: [
+        { name: "reportedVersion", value: reported }, { name: "message", value: message }] });
+    assert.notEqual(marker(card("Sending...", "", "hi")), marker(card(null, "", "")), "a message delivered settles");
+    assert.notEqual(marker(card(null, "", "")), marker(card(null, "8.1.0", "")), "an automatic report settles");
+    assert.equal(marker(card(null, "8.1.0", "h")), marker(card(null, "8.1.0", "hi")), "typing in the box keeps the marker");
+    assert.ok(fnSource("updateValues").includes("rereadSettledMoonCloud(mod)"), "the value patch looks at every card");
+    const reread = fnSource("rereadSettledMoonCloud");
+    assert.ok(reread.includes("card.marker === moonCloudMarker(mod)) return") && reread.includes("card.reload()"),
+              "it re-reads a card only when its device settled a post");
+    assert.ok(fnSource("buildCards").includes("moonCloudCards.clear()"), "a rebuild forgets the cards it replaces");
+});
 
-    // Switching ON reads ONCE, after a delay: the report leaves from tick1s rather than during the
-    // write, so an immediate read shows the totals without this device's own install. An earlier
-    // shape read three times and rebuilt the card three times with it.
-    assert.ok(!/for \(const delay of \[/.test(rule),
-              "one read, not a retry loop: each one rebuilds the card");
-    assert.equal((rule.match(/refetchState\(\)/g) || []).length, 2,
-                 "exactly two call sites: the off path and the single delayed on path");
+// A board read over days showed 00:23 next to 16:01 with no day: the order of the rows was the only clue to when.
+test("a MoonTalk message shows its day, and its year when it is not this one", () => {
+    const when = new Function(`${fnSource("moonTalkWhen")}; return moonTalkWhen;`)();
+    const now = new Date(2026, 11, 22, 20, 0);
+    const thisYear = when(new Date(2026, 11, 1, 15, 1).toISOString(), now);
+    assert.match(thisYear, /1/);
+    const december = new Date(2026, 11, 1).toLocaleString([], { month: "short" });   // the month as this host's locale names it
+    assert.ok(thisYear.includes(december), `${thisYear} names ${december}`);
+    assert.ok(!thisYear.includes(new Date(2026, 0, 1).toLocaleString([], { year: "numeric" })), "no year for this year's messages");
+    const lastYear = new Date(2025, 10, 17).toLocaleString([], { year: "numeric" });
+    assert.ok(when(new Date(2025, 10, 17, 8, 43).toISOString(), now).includes(lastYear), "the year when it is not this one");
+});
+
+// A card kept across a value patch holds the module as it was drawn: Talk re-reading must not drop Stats' answer, and consent turned off elsewhere must stop both reads.
+test("each MoonCloud card drops only its own older answers, and reads consent from the current state", () => {
+    const bump = new Function(`const moonCloudGenerations = new Map(); ${fnSource("bumpMoonCloud")}; return [bumpMoonCloud, moonCloudGenerations];`)();
+    const [bumpMoonCloud, generations] = bump;
+    bumpMoonCloud("MoonStats");
+    const stats = generations.get("MoonStats");
+    bumpMoonCloud("MoonTalk");
+    assert.equal(generations.get("MoonStats"), stats, "Talk reading again leaves Stats' answer standing");
+    assert.ok(fnSource("rereadSettledMoonCloud").includes("bumpMoonCloud(mod.name)"), "a settled post bumps its own card");
+    const loads = app.match(/consented\(liveMoonCloud\(mod\.name\)\)/g) || [];
+    assert.equal(loads.length, 2, "both loaders ask the current state for consent, not the module the card was drawn with");
 });
 
 test("both MoonCloud fetches use one compiled-in address", () => {
@@ -179,7 +200,7 @@ test("without consent nothing is fetched, and the card still shows its shape", (
     for (const fn of ["renderMoonCloudStats", "renderMoonTalk"]) {
         const i = app.indexOf("const load = ", app.indexOf("function " + fn + "("));
         const load = app.slice(i, app.indexOf("\n    };", i));
-        assert.match(load, /if \(!consented\(mod\)\)/,
+        assert.match(load, /if \(!consented\(liveMoonCloud\(mod\.name\)\)\)/,
                      `${fn} must not fetch without consent`);
     }
 
@@ -200,7 +221,7 @@ test("without consent the board says it was not read, not that it is empty", () 
 
     assert.match(fn, /const draw = \(messages, reached = true, asked = true\)/,
                  "draw must be able to tell `not asked` from `empty`");
-    assert.match(fn, /if \(!consented\(mod\)\) \{[^}]*draw\(\[\], true, false\); return; \}/,
+    assert.match(fn, /if \(!consented\(liveMoonCloud\(mod\.name\)\)\) \{[^}]*draw\(\[\], true, false\); return; \}/,
                  "the unconsented path must say it did not ask");
     assert.ok(fn.includes("Turn on consent to read the board."),
               "and say so in words a reader can act on");
@@ -209,7 +230,7 @@ test("without consent the board says it was not read, not that it is empty", () 
 
     // The unconsented draw must not be CACHED: a cached `[]` survived the rebuild that consenting
     // triggers, the cache hit returned it, and the board stayed blank until a manual refresh.
-    assert.match(fn, /if \(!consented\(mod\)\) \{ moonTalkCache = null;/,
+    assert.match(fn, /if \(!consented\(liveMoonCloud\(mod\.name\)\)\) \{ moonTalkCache = null;/,
                  "an empty draw from an unconsented card is not an answer to remember");
 });
 

@@ -1,31 +1,45 @@
 #pragma once
 
-#include "light/effects/EffectBase.h"
+#include "core/util/math16.h"
+#include "light/effects/LightEffectBase.h"
+#include "light/effects/RubiksCube.h"
+
+#include <cstring>
 
 namespace mm {
 
-/// A 3D Rubik's Cube projected onto the volume: it scrambles, then plays its solution back one turn at a time, the six faces in their standard colors.
+/// A Rubik's Cube on the lights: it scrambles, then solves itself by the beginner's method one turn at a time, the six faces in their standard colors.
 /// @card RubiksCubeEffect.gif
 ///
-/// Every voxel takes the color of the nearest outer face, which is what makes a solid read as a cube. The cube is a full six-face model with the real face, row and column rotations, and `cubeSize` of 2 through 8 gives real cubes where 1 is a single block.
+/// The cube's outer layer of lights carries the stickers and the inside stays dark, so a see-through LED cube reads as a cube. Every sticker is the same number of lights, and the planes left over stay dark. `cubeSize` of 2 through 8 gives real cubes where 1 is a single block; order 3 solves itself, and the others turn at random.
 ///
 /// @attribution Brandon502
 ///
 /// @technical
 ///
-/// Without a per-cell mapping mask every in-bounds voxel counts as mapped, so the projection uses the extent less one, floored at 1.
-class RubiksCubeEffect : public EffectBase {
+/// ## A light looks up its sticker as a cube map does
+///
+/// A sticker is `floor(L / n)` lights wide, `L` the shortest side longer than one light and `n` the order, and the cube of `n` stickers is centered on each axis that holds it; an axis shorter than the cube shows its near side.
+///
+/// A light on the cube's outer layer takes the face its direction from the center points to most, the major axis as the OpenGL cube map selection picks it, and on that face the sticker its place falls in. Where two faces meet, the front and back win over the sides, and the sides over the top and bottom. A sticker 4 lights or wider keeps its outer light dark, the black plastic between stickers.
+///
+/// ## A turn rotates its slice back
+///
+/// While a turn is under way the cube holds the pose before it, and a light in the turning slice is rotated back by the angle so far, eased in and out, then looks up its sticker: the inverse mapping a textbook rotation draws with, so the slice sweeps through its turn.
+///
+/// The light keeps the face it shows at rest and follows it through the turn. A face across the turn axis stays that face, and a side face becomes the other side axis once that one is the longer, so a light on an edge, where the tie rule picks a face, shows at the turn's end the face it shows at rest.
+class RubiksCubeEffect : public LightEffectBase<RubiksCubeEffect> {
 public:
-    /// Catalog tags: MoonLight origin, and 3D-native.
+    /// Catalog tags: MoonLight origin.
     const char* tags() const override { return "💫"; }
-    /// A cube needs all three axes, so this effect is volumetric.
-    Dim dimensions() const override { return Dim::D3; }
+    /// Each device draws its own whole cube: its scramble and turns are its own until the fleet clock drives them.
+    Footprint footprint() const MM_NONBLOCKING override { return Footprint::Mirrored; }
 
     /// How fast the cube turns.
     uint8_t turnsPerSecond = 2;
     /// The cube order, its side in cells.
     uint8_t cubeSize       = 3;
-    /// Turn endlessly at random instead of scramble-then-solve.
+    /// Turn at random rather than solve; every order but 3 does.
     bool    randomTurning  = false;
     /// Color the faces from the palette, not the classic colors.
     bool    usePalette     = false;
@@ -38,262 +52,208 @@ public:
         controls_.addControl("usePalette", usePalette);
     }
 
-    /// The six face colors: the classic Rubik's set, or six evenly spaced palette samples.
-    std::array<RGB, 6> faceColors() const {
-        if (!usePalette)
-            return {{{255, 0, 0}, {255, 140, 0}, {0, 0, 255}, {0, 128, 0}, {255, 255, 0}, {255, 255, 255}}};
-        std::array<RGB, 6> pal{};
-        const Palette& active = *Palettes::active();
-        for (int i = 0; i < 6; i++)
-            pal[i] = colorFromPalette(active, static_cast<uint8_t>(i * 255 / 5));
-        return pal;
-    }
-
-    /// Re-scramble when the cube's order or its turning changes, since neither rebuilds any state.
+    /// Re-scramble when the cube's order or its turning changes, since both leave the cube's state as it was.
     void onControlChanged(const char* name) override {
         if (std::strcmp(name, "cubeSize") == 0 || std::strcmp(name, "randomTurning") == 0)
             doInit_ = true;
     }
 
-    /// Scramble when asked, then turn one slice per interval and redraw the cube.
-    void tick() MM_NONBLOCKING override {
-        const lengthType w = width(), h = height(), d = depth();
+    /// What every light reads this frame: the cube, its colors, and where it sits in the picture.
+    struct Frame {
+        const rubiks::Cube* cube;   ///< the stickers, read where the cube sits
+        RGB color[6];
+        int16_t origin[3];   ///< the cube's near corner in the picture, per axis
+        uint8_t s;           ///< lights per sticker
+        uint8_t side;        ///< the cube's side in lights, s * n
+        rubiks::Turn turn;   ///< the turn under way, its slice drawn rotated
+        int16_t cos, sin;    ///< the turn's angle so far, 1.15 fixed point; sin 0 and cos 32767 at rest
+        bool gaps;           ///< a sticker wide enough for a dark border, the black plastic
+        bool turning;        ///< a turn is under way
+    };
 
-        const draw::Canvas cv = canvas();
+    /// Scramble when asked, turn one slice per interval, and place the cube in the picture.
+    Frame frame() MM_NONBLOCKING {
+        advance();
+        Frame f{&cube_, {}, {}, 1, 1, turn_, 32767, 0, false, turning_};
+        faceColors(f.color);
+        const Coord3D w = whole();
+        const lengthType size[3] = {w.x, w.y, w.z};
+        int shortest = 0;
+        for (lengthType v : size)
+            if (v > 1 && (shortest == 0 || v < shortest)) shortest = v;
+        const uint8_t n = cube_.n;
+        const int widest = 255 / n;   // the side fits a byte
+        f.s = static_cast<uint8_t>(shortest / n > 1 ? (shortest / n < widest ? shortest / n : widest) : 1);
+        f.side = static_cast<uint8_t>(f.s * n);
+        f.gaps = f.s >= kGapFrom;
+        if (turning_) {
+            const angle16 a = turnAngle();
+            f.cos = cos16(a);
+            f.sin = sin16(a);
+        }
+        for (int a = 0; a < 3; a++)
+            f.origin[a] = static_cast<int16_t>(size[a] >= f.side ? (size[a] - f.side) / 2 : 0);
+        return f;
+    }
 
-        const uint32_t now = elapsed();
+    /// One light's color: dark off the cube's outer layer, else its sticker: @xref{a-light-looks-up-its-sticker-as-a-cube-map-does}.
+    static RGB light(Coord3D p, const Frame& f) MM_NONBLOCKING {
+        const int q[3] = {p.x - f.origin[0], p.y - f.origin[1], p.z - f.origin[2]};
+        const int last = f.side - 1;
+        if (!onOuterLayer(q, last)) return RGB{0, 0, 0};
+        int d[3];
+        const uint8_t axis = sourceAxis(q, last, f, d);
+        const uint8_t face = rubiks::faceOf(axis, d[axis] > 0 ? 1 : 0);
+        const rubiks::FaceAxes& fa = rubiks::kFaces[face];
+        const int qr = clampTo((d[fa.row] + last) / 2, last), qc = clampTo((d[fa.col] + last) / 2, last);
+        if (f.gaps && (border(qr, f.s) || border(qc, f.s))) return RGB{0, 0, 0};
+        const uint8_t n = f.cube->n;
+        uint8_t r = static_cast<uint8_t>(qr / f.s), c = static_cast<uint8_t>(qc / f.s);
+        if (fa.rowFlip) r = static_cast<uint8_t>(n - 1 - r);
+        if (fa.colFlip) c = static_cast<uint8_t>(n - 1 - c);
+        return f.color[f.cube->sticker[face][r][c]];
+    }
 
+private:
+    /// The sticker width from which its outer light is dark, the black plastic.
+    static constexpr uint8_t kGapFrom = 4;
+    /// The axes in the order a tie between faces goes: front and back, then the sides, then top and bottom.
+    static constexpr uint8_t kTieOrder[3] = {2, 0, 1};
+    /// The classic colors: red, orange, blue, green, yellow, white.
+    static constexpr RGB kClassic[6] = {{255, 0, 0}, {255, 140, 0}, {0, 0, 255}, {0, 128, 0}, {255, 255, 0}, {255, 255, 255}};
+
+    /// Whether a place in the cube's box sits on its outer layer.
+    static bool onOuterLayer(const int q[3], int last) MM_NONBLOCKING {
+        bool outer = false;
+        for (int a = 0; a < 3; a++) {
+            if (q[a] < 0 || q[a] > last) return false;
+            outer |= q[a] == 0 || q[a] == last;
+        }
+        return outer;
+    }
+
+    /// The major axis of the direction from the center, in doubled units so the center is whole; z, then x, then y on a tie.
+    static uint8_t majorAxis(const int d[3]) MM_NONBLOCKING {
+        uint8_t axis = 2;
+        int major = -1;
+        for (uint8_t a : kTieOrder) {
+            const int m = d[a] < 0 ? -d[a] : d[a];
+            if (m > major) { major = m; axis = a; }
+        }
+        return axis;
+    }
+
+    /// The place in doubled units from the center and the axis of the face it shows; in the turning slice both rotated back: @xref{a-turn-rotates-its-slice-back}.
+    static uint8_t sourceAxis(const int q[3], int last, const Frame& f, int d[3]) MM_NONBLOCKING {
+        for (int a = 0; a < 3; a++) d[a] = 2 * q[a] - last;
+        const uint8_t axis = majorAxis(d);
+        const int layer = q[f.turn.axis] / f.s;
+        if (!f.turning || layer < f.turn.lo || layer > f.turn.hi) return axis;
+        unturn(d, f);
+        return axis == f.turn.axis ? axis : follow(d, axis, f);
+    }
+
+    /// A side face's axis through the turn: the other side axis once that one is longer, or on a tie past 45 degrees.
+    static uint8_t follow(const int d[3], uint8_t axis, const Frame& f) MM_NONBLOCKING {
+        const uint8_t other = static_cast<uint8_t>(3 - f.turn.axis - axis);
+        const int kept = absI(d[axis]), moved = absI(d[other]);
+        return moved > kept || (moved == kept && absI(f.sin) > absI(f.cos)) ? other : axis;
+    }
+    static int absI(int v) MM_NONBLOCKING { return v < 0 ? -v : v; }
+
+    /// Rotate a place back by the turn's angle so far, the inverse mapping: the light shows the sticker that is on its way there.
+    static void unturn(int d[3], const Frame& f) MM_NONBLOCKING {
+        const uint8_t a = (f.turn.axis + 1) % 3, b = (f.turn.axis + 2) % 3;
+        const int32_t da = d[a], db = d[b];
+        // Rounded to the nearest, so a full quarter lands on a place exactly.
+        d[a] = static_cast<int>((da * f.cos + db * f.sin + 16384) >> 15);
+        d[b] = static_cast<int>((db * f.cos - da * f.sin + 16384) >> 15);
+    }
+
+    static int clampTo(int v, int last) MM_NONBLOCKING { return v < 0 ? 0 : (v > last ? last : v); }
+    /// Whether a place along a face sits on its sticker's outer light.
+    static bool border(int v, int s) MM_NONBLOCKING { const int o = v % s; return o == 0 || o == s - 1; }
+
+    /// The angle of the turn under way: its quarters, signed, eased in and out over the turn's time.
+    angle16 turnAngle() const {
+        const uint32_t ms = turnMs(), into = elapsed() - step_;
+        const frac16 t = easeInOutQuad(static_cast<frac16>(ms && into < ms ? into * 65535u / ms : 65535u));
+        const int32_t quarters = turn_.q == 3 ? -1 : turn_.q;
+        return static_cast<angle16>(quarters * 16384 * static_cast<int32_t>(t) / 65536);
+    }
+    /// A turn takes three quarters of its interval, the rest a pause that shows where it landed.
+    uint32_t turnMs() const { return turnsPerSecond ? 750u / turnsPerSecond : 0; }
+
+    /// The six face colors: the classic Rubik's set, or six evenly spaced palette samples.
+    void faceColors(RGB out[6]) const {
+        const Palette& active = *Palettes::active();
+        for (int i = 0; i < 6; i++)
+            out[i] = usePalette ? colorFromPalette(active, static_cast<uint8_t>(i * 255 / 5)) : kClassic[i];
+    }
+
+    /// A scramble is due when asked for, or when the clock jumped back past the next turn.
+    bool scrambleDue(uint32_t now) const {
         // A wrap-safe signed difference: the unsigned form underflows and re-inits every frame.
         const int32_t ahead = static_cast<int32_t>(step_ - now);
-        if ((doInit_ && now > step_) || ahead > 3100) {
+        return (doInit_ && now > step_) || ahead > 3100;
+    }
+
+    /// Scramble when asked, then turn one slice per interval: at random, or the solver's next turn.
+    void advance() {
+        const uint32_t now = elapsed();
+        if (scrambleDue(now)) {
             step_ = now + 1000;
             doInit_ = false;
-            init(cv, w, h, d);
+            turning_ = false;
+            init();
+        }
+        if (turning_ && now - step_ >= turnMs()) {
+            cube_.turn(turn_);
+            turning_ = false;
         }
 
-        // Turn pacing: nothing to do until 1000/turnsPerSecond ms have passed since the last turn.
-        if (!turnsPerSecond || now - step_ < 1000u / turnsPerSecond || now < step_) return;
-
-        const Move move = randomTurning ? createRandomMoveStruct(cubeSize, prevFaceMoved_)
-                                        : unpackMove(moveList_[moveIndex_]);
-        // Playback applies the inverse direction so the scramble unwinds toward solved.
-        (cube_.*kRotateFuncs[move.face])(!move.direction, static_cast<uint8_t>(move.width + 1));
-        cube_.drawCube(cv, w, h, d, faceColors());
-
-        if (!randomTurning && moveIndex_ == 0) {
+        // Turn pacing: the next turn starts 1000/turnsPerSecond ms after the last one began.
+        if (turning_ || !turnsPerSecond || now - step_ < 1000u / turnsPerSecond || now < step_) return;
+        if (!nextTurn(turn_)) {
             step_ = now + 3000;   // solved: hold for 3 s, then re-scramble
             doInit_ = true;
             return;
         }
-        if (!randomTurning) moveIndex_--;
+        turning_ = true;
         step_ = now;
     }
 
-private:
-    /// The six-face cube model: stickers, rotations and the projection onto the volume.
-    struct Cube {
-        uint8_t SIZE = 3;
-        static const uint8_t MAX_SIZE = 8;
-        using Face = std::array<std::array<uint8_t, MAX_SIZE>, MAX_SIZE>;
-        Face front, back, left, right, top, bottom;
-
-        void init(uint8_t order) {
-            SIZE = order;
-            for (int i = 0; i < MAX_SIZE; i++)
-                for (int j = 0; j < MAX_SIZE; j++) {
-                    front[i][j] = 0; back[i][j] = 1; left[i][j] = 2;
-                    right[i][j] = 3; top[i][j] = 4; bottom[i][j] = 5;
-                }
-        }
-
-        void rotateFace(Face& face, bool clockwise) {
-            Face temp = face;
-            if (clockwise)
-                for (int i = 0; i < SIZE; i++) for (int j = 0; j < SIZE; j++) face[j][SIZE - 1 - i] = temp[i][j];
-            else
-                for (int i = 0; i < SIZE; i++) for (int j = 0; j < SIZE; j++) face[SIZE - 1 - j][i] = temp[i][j];
-        }
-
-        void rotateRow(int startRow, int stopRow, bool clockwise) {
-            std::array<uint8_t, MAX_SIZE> temp;
-            for (int row = startRow; row <= stopRow; row++) {
-                if (clockwise)
-                    for (int i = 0; i < SIZE; i++) {
-                        temp[i] = left[row][i];
-                        left[row][i] = front[row][i]; front[row][i] = right[row][i];
-                        right[row][i] = back[row][i]; back[row][i] = temp[i];
-                    }
-                else
-                    for (int i = 0; i < SIZE; i++) {
-                        temp[i] = left[row][i];
-                        left[row][i] = back[row][i]; back[row][i] = right[row][i];
-                        right[row][i] = front[row][i]; front[row][i] = temp[i];
-                    }
-            }
-        }
-
-        void rotateColumn(int startCol, int stopCol, bool clockwise) {
-            std::array<uint8_t, MAX_SIZE> temp;
-            for (int col = startCol; col <= stopCol; col++) {
-                if (clockwise)
-                    for (int i = 0; i < SIZE; i++) {
-                        temp[i] = top[i][col];
-                        top[i][col] = front[i][col]; front[i][col] = bottom[i][col];
-                        bottom[i][col] = back[SIZE - 1 - i][SIZE - 1 - col]; back[SIZE - 1 - i][SIZE - 1 - col] = temp[i];
-                    }
-                else
-                    for (int i = 0; i < SIZE; i++) {
-                        temp[i] = top[i][col];
-                        top[i][col] = back[SIZE - 1 - i][SIZE - 1 - col]; back[SIZE - 1 - i][SIZE - 1 - col] = bottom[i][col];
-                        bottom[i][col] = front[i][col]; front[i][col] = temp[i];
-                    }
-            }
-        }
-
-        void rotateFaceLayer(bool clockwise, int startLayer, int endLayer) {
-            for (int layer = startLayer; layer <= endLayer; layer++) {
-                std::array<uint8_t, MAX_SIZE> temp;
-                for (int i = 0; i < SIZE; i++) temp[i] = clockwise ? top[SIZE - 1 - layer][i] : bottom[layer][i];
-                for (int i = 0; i < SIZE; i++) {
-                    if (clockwise) {
-                        top[SIZE - 1 - layer][i] = left[SIZE - 1 - i][SIZE - 1 - layer];
-                        left[SIZE - 1 - i][SIZE - 1 - layer] = bottom[layer][SIZE - 1 - i];
-                        bottom[layer][SIZE - 1 - i] = right[i][layer];
-                        right[i][layer] = temp[i];
-                    } else {
-                        bottom[layer][SIZE - 1 - i] = left[SIZE - 1 - i][SIZE - 1 - layer];
-                        left[SIZE - 1 - i][SIZE - 1 - layer] = top[SIZE - 1 - layer][i];
-                        top[SIZE - 1 - layer][i] = right[i][layer];
-                        right[i][layer] = temp[SIZE - 1 - i];
-                    }
-                }
-            }
-        }
-
-        void rotateFront(bool clockwise, uint8_t width) {
-            rotateFaceLayer(clockwise, 0, width - 1);
-            rotateFace(front, clockwise);
-            if (width >= SIZE) rotateFace(back, !clockwise);
-        }
-        void rotateBack(bool clockwise, uint8_t width) {
-            rotateFaceLayer(!clockwise, SIZE - width, SIZE - 1);
-            rotateFace(back, clockwise);
-            if (width >= SIZE) rotateFace(front, !clockwise);
-        }
-        void rotateLeft(bool clockwise, uint8_t width) {
-            rotateFace(left, clockwise);
-            rotateColumn(0, width - 1, !clockwise);
-            if (width >= SIZE) rotateFace(right, !clockwise);
-        }
-        void rotateRight(bool clockwise, uint8_t width) {
-            rotateFace(right, clockwise);
-            rotateColumn(SIZE - width, SIZE - 1, clockwise);
-            if (width >= SIZE) rotateFace(left, !clockwise);
-        }
-        void rotateTop(bool clockwise, uint8_t width) {
-            rotateFace(top, clockwise);
-            rotateRow(0, width - 1, clockwise);
-            if (width >= SIZE) rotateFace(bottom, !clockwise);
-        }
-        void rotateBottom(bool clockwise, uint8_t width) {
-            rotateFace(bottom, clockwise);
-            rotateRow(SIZE - width, SIZE - 1, !clockwise);
-            if (width >= SIZE) rotateFace(top, !clockwise);
-        }
-
-        /// Paint every surface voxel in the color of its nearest face: every in-bounds voxel takes the color of the outer face it sits nearest.
-        void drawCube(const draw::Canvas& cv, lengthType sx, lengthType sy, lengthType sz,
-                      const std::array<RGB, 6>& COLOR_MAP) const {
-            // Surface voxels only, so without this wipe the old pose's stickers accrete.
-            draw::fill(cv, {0, 0, 0});
-            const int sizeX = MAXi(sx - 1, 1), sizeY = MAXi(sy - 1, 1), sizeZ = MAXi(sz - 1, 1);
-            // The integer form of a rounded divide, so the hot loop needs no float multiply.
-            const int num = 2 * (SIZE + 1);
-            const int denX = 2 * sizeX, denY = 2 * sizeY, denZ = 2 * sizeZ;
-            const int halfX = sizeX / 2, halfY = sizeY / 2, halfZ = sizeZ / 2;
-
-            for (int x = 0; x < sx; x++)
-                for (int y = 0; y < sy; y++)
-                    for (int z = 0; z < sz; z++) {
-                        const Coord3D led{static_cast<lengthType>(x), static_cast<lengthType>(y), static_cast<lengthType>(z)};
-                        const int nX = constrainI((x * num + sizeX) / denX - 1, 0, SIZE - 1);
-                        const int nY = constrainI((y * num + sizeY) / denY - 1, 0, SIZE - 1);
-                        const int nZ = constrainI((z * num + sizeZ) / denZ - 1, 0, SIZE - 1);
-                        const int distX = MINi(x, sizeX - x), distY = MINi(y, sizeY - y), distZ = MINi(z, sizeZ - z);
-                        const int dist = MINi(distX, MINi(distY, distZ));
-
-                        if      (dist == distZ && z < halfZ)  draw::pixel(cv, led, COLOR_MAP[front[nY][nX]]);
-                        else if (dist == distX && x < halfX)  draw::pixel(cv, led, COLOR_MAP[left[nY][SIZE - 1 - nZ]]);
-                        else if (dist == distY && y < halfY)  draw::pixel(cv, led, COLOR_MAP[top[SIZE - 1 - nZ][nX]]);
-                        else if (dist == distZ && z >= halfZ) draw::pixel(cv, led, COLOR_MAP[back[nY][SIZE - 1 - nX]]);
-                        else if (dist == distX && x >= halfX) draw::pixel(cv, led, COLOR_MAP[right[nY][nZ]]);
-                        else if (dist == distY && y >= halfY) draw::pixel(cv, led, COLOR_MAP[bottom[nZ][nX]]);
-                    }
-        }
-    };
-
-    /// One move: a face, a slice width and a direction.
-    struct Move { uint8_t face, width, direction; };
-
-    Move createRandomMoveStruct(uint8_t size, uint8_t prevFace) {
-        Move move;
-        do { move.face = rng_.below(6); } while (move.face / 2 == prevFace / 2);
-        move.width = (size > 2) ? rng_.below(static_cast<uint8_t>(size - 2)) : 0;  // random(cubeSize-2)
-        move.direction = rng_.below(2);
-        return move;
-    }
-    static uint8_t packMove(Move m) {
-        return static_cast<uint8_t>((m.face & 0b111) | ((m.width << 3) & 0b111000) | ((m.direction << 6) & 0b1000000));
-    }
-    static Move unpackMove(uint8_t p) {
-        Move m;
-        m.face = static_cast<uint8_t>(p & 0b111);
-        m.width = static_cast<uint8_t>((p >> 3) & 0b111);
-        m.direction = static_cast<uint8_t>((p >> 6) & 0b1);
-        return m;
+    /// The next turn: a random one, or the next of the solver's plan, planning the next piece when the plan runs out. False once the cube is solved.
+    bool nextTurn(rubiks::Turn& t) {
+        if (randomTurning || cube_.n != 3) { t = randomTurn(); return true; }
+        if (solver_.nextTurn(t)) return true;
+        return solver_.next(cube_) && solver_.nextTurn(t);
     }
 
-    using RotateFunc = void (Cube::*)(bool, uint8_t);
-    static constexpr RotateFunc kRotateFuncs[6] = {
-        &Cube::rotateFront, &Cube::rotateBack, &Cube::rotateLeft,
-        &Cube::rotateRight, &Cube::rotateTop, &Cube::rotateBottom};
+    /// A face turn, one layer up to the order less two deep, about another axis than the turn before.
+    rubiks::Turn randomTurn() {
+        uint8_t face;
+        do { face = rng_.below(6); } while (face / 2 == prevFace_ / 2);
+        prevFace_ = face;
+        const uint8_t width = cubeSize > 2 ? static_cast<uint8_t>(1 + rng_.below(static_cast<uint8_t>(cubeSize - 2))) : 1;
+        return rubiks::faceTurn(face, width, rng_.below(2), cube_.n);
+    }
 
-    /// A solved cube, a few whole-cube turns, then a stored scramble playback can reverse.
-    void init(const draw::Canvas& cv, lengthType w, lengthType h, lengthType d) {
+    /// A solved cube turned at random, its centers kept where they are so the solve starts from the down face.
+    void init() {
         cube_.init(cubeSize);
-        const int moveCount = cubeSize * 10 + rng_.below(20);
-
-        for (int x = 0; x < 3; x++) {
-            if (rng_.below(2)) cube_.rotateRight(true, cubeSize);
-            if (rng_.below(2)) cube_.rotateTop(true, cubeSize);
-            if (rng_.below(2)) cube_.rotateFront(true, cubeSize);
-        }
-
-        const int cappedMoves = (moveCount > kMaxMoves) ? kMaxMoves : moveCount;
-        for (int i = 0; i < cappedMoves; i++) {
-            Move move = createRandomMoveStruct(cubeSize, prevFaceMoved_);
-            prevFaceMoved_ = move.face;
-            moveList_[i] = packMove(move);
-            (cube_.*kRotateFuncs[move.face])(move.direction, static_cast<uint8_t>(move.width + 1));
-        }
-        moveIndex_ = static_cast<uint8_t>(cappedMoves - 1);
-        cube_.drawCube(cv, w, h, d, faceColors());
+        const int turns = cubeSize * 10 + rng_.below(20);
+        for (int i = 0; i < turns; i++) cube_.turn(randomTurn());
+        solver_.next(cube_);   // the first piece's plan, from the scramble
     }
 
-    /// Small integer helpers, kept local to the effect.
-    static int MINi(int a, int b) { return a < b ? a : b; }
-    static int MAXi(int a, int b) { return a > b ? a : b; }
-    static int constrainI(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); }
-
-    /// The move list's capacity, which the largest cube's scramble stays under.
-    static constexpr int kMaxMoves = 100;
-
-    Cube     cube_;                         ///< 384 bytes, small enough to keep inline
-    uint8_t  moveList_[kMaxMoves] = {};     ///< the packed scramble, for reverse playback
-    uint8_t  moveIndex_ = 0;                ///< how far through that playback the cube is
-    uint8_t  prevFaceMoved_ = 0;            ///< so a scramble never turns one face twice running
+    rubiks::Cube cube_;                     ///< 385 bytes of stickers, small enough to keep inline
+    rubiks::Solver solver_;                 ///< the beginner's method, one piece a plan; 1.3 KB inline, since the effect plans whenever it runs order 3
+    uint8_t  prevFace_ = 0;                 ///< so a random turn takes another axis than the one before
     uint32_t step_ = 0;                     ///< when the next turn is due
     bool     doInit_ = true;                ///< request a fresh scramble
+    rubiks::Turn turn_{};                   ///< the turn under way, or the last one
+    bool     turning_ = false;              ///< a turn is under way, its slice drawn rotated
     Random8  rng_{0x52554249u};             ///< fixed-seed, so the goldens reproduce
 };
 

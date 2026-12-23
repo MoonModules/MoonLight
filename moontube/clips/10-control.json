@@ -94,7 +94,7 @@
     {
       "action": "choose_option",
       "selector": ".surface-popup-row select",
-      "value": "Pulse",
+      "value": "Twinkle",
       "caption": "The effect, say.",
       "speech": 2.9
     },
@@ -102,13 +102,13 @@
       "action": "choose_option",
       "selector": ".surface-popup-row select >> nth=1",
       "value": "bpm",
-      "caption": "and the control on it: the pulse rate.",
+      "caption": "and the control on it: the twinkle rate.",
       "speech": 4.6
     },
     {
       "action": "click",
       "selector": ".surface-popup-row button",
-      "caption": "And assign. Fader two is pinned to the pulse rate now, and it stays there whatever effect comes next.",
+      "caption": "And assign. Fader two is pinned to the twinkle rate now, and it stays there whatever effect comes next.",
       "speech": 9.4
     },
     {
@@ -122,7 +122,7 @@
       "module": "Control",
       "control": "fader2",
       "to": 0.85,
-      "caption": "And there it goes: the pulse speeds up under the fader. Which is the point: you build the surface you want, rather than the one someone shipped.",
+      "caption": "And there it goes: the twinkles speed up under the fader. Which is the point: you build the surface you want, rather than the one someone shipped.",
       "speech": 12.4
     },
     {
@@ -162,7 +162,7 @@
     {
       "action": "scroll_to",
       "selector": "[data-module=\"Control\"] .control-row[data-key=\"fader2\"]",
-      "caption": "There it is: fader two moved on its own, and the effect slowed with it, because that fader is pointed at the pulse rate.",
+      "caption": "There it is: fader two moved on its own, and the effect slowed with it, because that fader is pointed at the twinkle rate.",
       "speech": 11.1
     },
     {
@@ -186,7 +186,7 @@
     },
     {
       "action": "replace_module",
-      "module": "Pulse",
+      "module": "Twinkle",
       "type": "BouncingBallsEffect",
       "as": "balls",
       "caption": "So: a look worth keeping. Bouncing balls.",

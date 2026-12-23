@@ -384,6 +384,7 @@ function loadTypes(attempt = 0) {
         try { types = JSON.parse(text).types; } catch { /* a damaged copy shows an empty list until the fetch below replaces it */ }
         availableTypes = Array.isArray(types) ? types.filter(t => t && typeof t.name === "string") : [];   // parsing proves no shape
         if (!state) return;
+        renderedShape_ = null;   // the pickers and the mode filter read the catalog, so the cards rebuild whatever their shape
         if (userIsEditing()) structuralRenderPending = true;
         else renderCards();
     };
@@ -583,6 +584,14 @@ function previewTargetFps(st) {
 function renderStructure() {
     structuralRenderPending = false;
     restoreSelectedRoot();   // before the render that reads it: this may be the FIRST state
+    // A full state that reshapes another root, such as a playlist step rebuilding Effects, leaves the shown cards as they are, an open folder or a scroll position included: their values update in place.
+    const root = selectedModule ? findModule(selectedModule) : null;
+    if (root && renderedShape_ !== null && shapeOf(root) === renderedShape_) {
+        renderNav();
+        updateValues();
+        preview.setTargetFps(previewTargetFps(state));
+        return;
+    }
     renderCards();     // a full state may add/remove/reshape cards (structural resync): full render
     // The nav is built from the same tree, so a structural change (a module added or removed) must rebuild it too, or the sidebar lists modules the state does not hold. AFTER renderCards, because its fallback may reassign selectedModule and the nav highlights it.
     renderNav();
@@ -708,34 +717,13 @@ async function sendControl(moduleName, controlName, value) {
         // it (the mode case above), because the new values only exist once the device has
         // switched. The routine WS push cannot carry it: renderCards is suppressed while the user
         // is interacting, and operating this select is exactly that.
-        else if (moduleName === "Firmware" && controlName === "image") refetchState();
-        // Four writes change what a MoonCloud card shows: pressing `send` publishes a message,
-        // pressing `send update` re-sends this device's report, and either member's `consent` decides
-        // whether that member reads at all. Typing in `message` or toggling `shareName` changes only
-        // the device, and re-reading after those showed exactly what was already on screen.
-        else if (mod?.type === "MoonTalkModule" ? (controlName === "send" || controlName === "consent")
-               : mod?.type === "MoonStatsModule" ? (controlName === "consent" || controlName === "send update")
-               : false) {
-            // Switching consent OFF changes nothing on the server (a report already sent stays
-            // sent), so the card rebuilds from what it has and nothing is re-read. The rebuild is
-            // what hides the data.
-            const turnedOn = Boolean(value);
-            if (!turnedOn) { moonCloudGeneration++; refetchState(); return true; }
-
-            // Switching ON: ONE read, once. A Stats report leaves from tick1s rather than during
-            // this write, so reading immediately would show the totals without this device's own
-            // install, the one row the reader is looking for. A Talk message is sent inside the
-            // write, so its read needs no delay. An earlier shape read three times to cover the
-            // uncertainty and rebuilt the card three times with it.
-            moonCloudGeneration++;
-            setTimeout(() => {
-                moonCloudStatsCache.clear();
-                moonTalkCache = null;
-                refetchState();
-            // The wait is for `consent` alone: that report leaves from tick1s, so an immediate read
-            // would show the totals without the very row the reader is looking for. `send update`
-            // sends inside this write, like MoonTalk's `send`, so it re-reads with no delay.
-            }, mod?.type === "MoonStatsModule" && controlName === "consent" ? 2000 : 0);
+        else if (moduleName === "Firmware" && controlName === "image") refetchState({ rebuild: true });
+        // A MoonCloud card draws what the server holds, which no state carries. Consent decides whether it reads at all, so a consent write redraws the card; a post that settles later re-reads it from updateValues.
+        else if ((mod?.type === "MoonTalkModule" || mod?.type === "MoonStatsModule") && controlName === "consent") {
+            bumpMoonCloud(mod.name);
+            moonCloudStatsCache.clear();
+            moonTalkCache = null;
+            refetchState({ rebuild: true });
         }
         return res.ok;   // whether the device took the value, for a caller whose next step depends on it
     } catch (e) {
@@ -752,7 +740,9 @@ let resyncId = 0;
 ///
 /// After an add, delete or move the socket's answer is the new tree, the view alone rather than the whole of /api/state.
 /// The request carries an id the document echoes, so a document already on its way does not pass for the answer, and a lost answer never hangs a caller.
-function refetchState() {
+/// Ask the socket for a full state. `rebuild` redraws the cards even when only values changed, for a card that draws what the state does not hold.
+function refetchState({ rebuild = false } = {}) {
+    if (rebuild) renderedShape_ = null;
     return new Promise(resolve => {
         if (!ws || ws.readyState !== WebSocket.OPEN) { resolve(); return; }   // the reconnect's subscription brings the view
         const id = ++resyncId;
@@ -1173,6 +1163,7 @@ function renderCards() { withSelectFocus(buildCards); }
 function buildCards() {
     const main = document.getElementById("main");
     if (!main || !state) return;
+    moonCloudCards.clear();   // the cards drawn below register again
     renderedMode_ = uiMode();   // what these cards are being built for
 
     // One root visible at a time: render only the selected root's subtree.
@@ -1186,6 +1177,7 @@ function buildCards() {
     // An outline carries no controls: the previous cards stay until the full state the subscription answers with, rather than drawing empty.
     if (root && !Array.isArray(root.controls)) return;
     main.innerHTML = "";
+    renderedShape_ = shapeOf(root);
     if (root) {
         renderModuleTree(root, main, 0);
         // The edges sit on the top-level card's border, the panel as a window.
@@ -4886,6 +4878,16 @@ function setText(el, text) {
 // contract cannot patch. Tracked here because the change can come from another client entirely.
 let renderedMode_ = null;
 
+// The shape the cards were BUILT from, which a full state is compared with before it rebuilds them.
+let renderedShape_ = null;
+// What a patch updates in place, outside a card's shape: control values, a list's detail and the header telemetry.
+const PATCHED_FIELDS = new Set(["value", "detail", "tickTimeUs", "dynamicBytes", "status", "severity"]);
+
+/// A root's subtree as its cards are built from it, the fields a patch updates in place left out; null for no root.
+function shapeOf(root) {
+    return root ? JSON.stringify(root, (key, v) => (PATCHED_FIELDS.has(key) ? undefined : v)) : null;
+}
+
 function updateValues() {
     if (!state || !state.modules) return;
     // A mode change adds or removes rows, so patching values cannot express it: rebuild once.
@@ -4900,6 +4902,7 @@ function updateValues() {
     for (const mod of allModules()) {
         updateTabDot(mod);   // a fault on a BACKGROUND tab must surface without opening it
         updateModuleControls(mod);
+        rereadSettledMoonCloud(mod);
         // refresh the stats line for this module if visible
         const statsEl = queryByName(`.card-stats[data-mid="${cssEscape(mod.name)}"]`, "data-mid", mod.name);
         if (statsEl) {
@@ -6518,8 +6521,33 @@ async function relayMoonCloudOutbox() {
 
 let moonCloudStatsCache = new Map();   // filter query -> stats, so switching back is free
 let moonCloudFilter = {};              // dimension -> value the reader chose
-let moonCloudGeneration = 0;           // bumped on a control write; older answers are dropped
+const moonCloudGenerations = new Map(); // card name -> generation, bumped when that card reads again; its older answers are dropped
+/// Start a new generation of `name`'s answers, so the ones still in flight are dropped.
+function bumpMoonCloud(name) { moonCloudGenerations.set(name, (moonCloudGenerations.get(name) ?? 0) + 1); }
+/// The MoonCloud member as the current state has it, so a card kept across a value patch reads its consent now; null once it is gone.
+function liveMoonCloud(name) { return (state && Array.isArray(state.modules) && findModule(name)) || null; }
 let moonTalkCache = null;
+/// A message's send time as the board shows it: day, month and time, and the year when it is not this one.
+function moonTalkWhen(sentAt, now) {
+    const sent = new Date(sentAt);
+    const year = sent.getFullYear() !== now.getFullYear() ? { year: "numeric" } : {};
+    return sent.toLocaleString([], { day: "numeric", month: "short", ...year, hour: "2-digit", minute: "2-digit" });
+}
+/// A MoonCloud post settled on the device: its card reads the server again, the answers from before dropped.
+function rereadSettledMoonCloud(mod) {
+    const card = moonCloudCards.get(mod.name);
+    if (!card || card.marker === moonCloudMarker(mod)) return;
+    card.marker = moonCloudMarker(mod);
+    bumpMoonCloud(mod.name);
+    card.reload();
+}
+// Each MoonCloud card drawn, by module name: the settle marker it was drawn with and how it reads the server again.
+const moonCloudCards = new Map();
+/// What says a MoonCloud member's post settled: its status, which a send and its outcome set, and the version Stats last reported, which an automatic report sets.
+function moonCloudMarker(mod) {
+    const reported = (mod?.controls || []).find(c => c.name === "reportedVersion")?.value ?? "";
+    return `${mod?.status ?? ""}|${reported}`;
+}
 
 const kMoonCloudColors = ["#4a9eff", "#ff8c42", "#3ecf8e", "#e8618c", "#a78bfa",
                           "#f6c445", "#4dd0e1", "#9aa5b1"];
@@ -6780,30 +6808,31 @@ function renderMoonCloudStats(host, mod) {
         section.appendChild(grid);
     };
 
-    // Cached per filter for the session: these numbers move on the scale of days, a card rebuild
-    // happens on every unrelated state push, and clicking back to a filter already read is free.
+    // Cached per filter for the session: these numbers move on the scale of days, a card rebuilds
+    // whenever the tree changes shape, and clicking back to a filter already read is free.
     const load = () => {
         // Without consent NOTHING is fetched: the headings are a constant in this file, so the card
         // draws its own shape. A request would carry no identifier and still be a call to our server
         // from a device whose owner said no.
-        if (!consented(mod)) { draw(null, true); return; }
+        if (!consented(liveMoonCloud(mod.name))) { draw(null, true); return; }
         // `*Label` is what the filter bar shows, not something the server knows: the bounds are the
         // filter, and sending a label would be an unknown parameter.
         const sent = Object.fromEntries(
             Object.entries(moonCloudFilter).filter(([k]) => !k.endsWith("Label")));
         const query = new URLSearchParams(sent).toString();
         if (moonCloudStatsCache.has(query)) { draw(moonCloudStatsCache.get(query), true); return; }
-        const generation = moonCloudGeneration;
+        const generation = moonCloudGenerations.get(mod.name);
         fetch(kMoonCloudUrl + "/api/stats" + (query ? `?${query}` : ""), { cache: "no-store" })
             .then(r => r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`)))
             .then(stats => {
-                if (generation !== moonCloudGeneration) return;   // a newer write superseded this
+                if (generation !== moonCloudGenerations.get(mod.name)) return;   // a newer read of this card superseded this
                 moonCloudStatsCache.set(query, stats);
                 draw(stats, true);
             })
             // Not cached: a failure is a fact about right now, so the next card build retries.
             .catch(() => draw(null, false));
     };
+    moonCloudCards.set(mod.name, { marker: moonCloudMarker(mod), reload: () => { moonCloudStatsCache.clear(); load(); } });
     load();
 }
 
@@ -6814,7 +6843,7 @@ function renderMoonCloudStats(host, mod) {
 // our server.
 //
 // Polled on card build rather than streamed. A chat wants to feel live, but a device UI rebuilds
-// this card on every unrelated state push, so a socket per card would be a connection per render.
+// this card whenever the tree changes shape, so a socket per card would be a connection per render.
 // The refresh button is the honest version until MoonOrbit brings a real transport.
 // ---------------------------------------------------------------------------------------------
 // The gallery: presets and scripts people shared in MoonLight-Gallery, installed with a click.
@@ -7274,9 +7303,7 @@ function renderMoonTalk(host, mod) {
 
             const when = document.createElement("span");
             when.className = "moontalk-when";
-            when.textContent = new Date(m.sentAt).toLocaleTimeString([], {
-                hour: "2-digit", minute: "2-digit",
-            });
+            when.textContent = moonTalkWhen(m.sentAt, new Date());
             when.title = new Date(m.sentAt).toLocaleString();
 
             row.append(who, text, when);
@@ -7287,7 +7314,7 @@ function renderMoonTalk(host, mod) {
         list.scrollTop = list.scrollHeight;
     };
 
-    // A card is rebuilt on every unrelated state push, so a fetch per build is a request storm
+    // A card rebuilds whenever the tree changes shape, so a fetch per build is a request storm
     // against a device serving its own UI. Cached for the session like the stats are, and the
     // refresh button forces a re-read: `force` is what tells the two apart.
     const load = (force) => {
@@ -7295,13 +7322,13 @@ function renderMoonTalk(host, mod) {
         // rather than left holding the empty draw, because a cached `[]` from an unconsented card is
         // not an answer: consenting rebuilt the card, the cache hit below returned that empty array,
         // and the board stayed blank until a manual refresh.
-        if (!consented(mod)) { moonTalkCache = null; draw([], true, false); return; }
+        if (!consented(liveMoonCloud(mod.name))) { moonTalkCache = null; draw([], true, false); return; }
         if (!force && moonTalkCache) { draw(moonTalkCache, true); return; }
-        const generation = moonCloudGeneration;
+        const generation = moonCloudGenerations.get(mod.name);
         fetch(kMoonCloudUrl + "/api/talk", { cache: "no-store" })
             .then(r => r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`)))
             .then(d => {
-                if (generation !== moonCloudGeneration) return;   // a newer write superseded this
+                if (generation !== moonCloudGenerations.get(mod.name)) return;   // a newer read of this card superseded this
                 moonTalkCache = d?.messages ?? [];
                 draw(moonTalkCache, true);
             })
@@ -7320,6 +7347,7 @@ function renderMoonTalk(host, mod) {
         header.appendChild(refresh);
     }
 
+    moonCloudCards.set(mod.name, { marker: moonCloudMarker(mod), reload: () => load(true) });
     load(false);
 }
 

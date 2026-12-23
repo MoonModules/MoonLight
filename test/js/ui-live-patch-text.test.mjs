@@ -119,7 +119,9 @@ test("every function on the patch path is covered by this file", () => {
     // updateValues returns. It collapses a selection by design, which is why it runs only on a
     // real change rather than every second.
     const checked = ["updateValues", "updateModuleControls", "updateStatusBar", "applyTabDot",
-                     "updateTabDot", "setText", "setUrlDisplay", "setStatusText", "renderCards"];
+                     "updateTabDot", "setText", "setUrlDisplay", "setStatusText", "renderCards",
+                     // Redraws a MoonCloud card's server data, below its controls, only when its device settled a post.
+                     "rereadSettledMoonCloud"];
     const keywords = ["if", "for", "while", "switch", "catch", "return", "typeof"];
     const dom = ["querySelector", "querySelectorAll", "queryByName", "createElement", "appendChild",
                  "insertBefore", "toggle", "setAttribute", "getAttribute", "remove", "closest",

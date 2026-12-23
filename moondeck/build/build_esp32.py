@@ -138,8 +138,8 @@ FIRMWARES: dict[str, dict] = {
                       "sdkconfig.defaults.moonbase-8mb"],
         "layouts": [8, 16],
         "eth_only": False,
-        "description": "ESP32-S3 with quad PSRAM and more than 4 MB flash (N8R2, such as the Adafruit "
-                       "MatrixPortal S3): WiFi + W5500 SPI Ethernet, every feature.",
+        "description": "ESP32-S3 with quad PSRAM or none, more than 4 MB flash (N8R2, such as the Adafruit "
+                       "MatrixPortal S3, or N8 and N16): WiFi + W5500 SPI Ethernet, every feature.",
         "ships": True,
         "panel_cards": True,
     },
@@ -149,7 +149,7 @@ FIRMWARES: dict[str, dict] = {
                       "sdkconfig.defaults.moonbase-4mb"],
         "layouts": [4],
         "eth_only": False,
-        "description": "ESP32-S3 with quad PSRAM and 4 MB flash (N4R2, such as the ESP32-S3-Zero): WiFi, "
+        "description": "ESP32-S3 with quad PSRAM or none, 4 MB flash (N4R2, such as the ESP32-S3-Zero, or N4): WiFi, "
                        "the 4 MB tier.",
         "ships": True,
         # No Ethernet fragment: the 4 MB boards break out no SPI header for a W5500, and the slot has no room for an unusable PHY.

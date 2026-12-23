@@ -116,6 +116,8 @@ public:
     void prepare() override;
     /// Schedule a prepare pass when readers begin or stop demanding pictures.
     void onDemandChanged() override;
+    /// Short of memory: close the source and free the pictures at the next prepare, which says why; the prepare after it opens again.
+    void onLowMemory() MM_NONBLOCKING override;
     /// Drop stale live frames and run once-a-second source housekeeping.
     void tick1s() MM_NONBLOCKING override;
     /// Stop the worker, close the active source, and free its resources; a worker still in its step after kExitGraceMs keeps them until the next prepare or the destructor.
@@ -125,6 +127,8 @@ public:
     bool shown() const;
     /// Show the picture on its own in unit tests, bypassing Demand.
     void setShownForTest(bool on) { shownForTest_ = on; }
+    /// Keep one picture, as a board short of memory for the second does, for a test whose limit on the heap would refuse the GIF's own needs first.
+    void setOnePictureForTest(bool on) { onePictureForTest_ = on; }
     /// Return the active constructed PictureSource for unit tests.
     PictureSource* activeSourceForTest() { return activeSource_; }
     /// Whether a writer waits for the frame lock now, for a test that must reach that wait.
@@ -174,6 +178,8 @@ public:
         explicit operator bool() const { return held_; }
         /// Return the locked PictureFrame, or `kNone` when no matching service exists.
         const PictureFrame& frame() const { return svc_ ? svc_->frame_ : kNone; }
+        /// Whether a service by that name exists, so a reader with no picture can say which of the two it lacks.
+        bool hasService() const { return svc_ != nullptr; }
     private:
         PictureService* svc_;
         bool held_;
@@ -204,6 +210,10 @@ private:
     void syncSourceSelection();
     void allocateBackBuffer(size_t bytes, bool writerTask);
     void dropPictures();
+    /// Open the active source, once more with the pictures dropped when it failed while they were held; whether it opened.
+    bool openSource();
+    /// Close down to the file list and free the pictures, the state with no reader; `trimmed` says the board ran short of memory.
+    void parkSource(bool trimmed);
     /// Start the worker task, false when the platform has none to give: the source is closed and the status says so.
     bool startWorker();
     /// Stop the worker, true once its loop is gone; false leaves the source and buffers untouched, for tick1s to retry.
@@ -241,7 +251,10 @@ private:
     bool stopPending_ = false;
     std::atomic<uint32_t> lastFrameMs_{0};
     bool shownForTest_ = false;
+    bool onePictureForTest_ = false;
     bool shownApplied_ = false;
+    bool trimAsked_ = false;   ///< the next prepare closes the source, the board being short of memory
+    bool parkedShort_ = false; ///< closed for memory until the next change, so a heap still short leaves it closed
 };
 
 }  // namespace mm

@@ -63,6 +63,7 @@ The people, projects and published algorithms whose work shaped MoonLight. Almos
 | [Iñigo Quilez](https://iquilezles.org/) | 🧑 | Distance functions and their operators, smooth minimum, cosine palettes. |
 | [James Hutchinson / AnjinMeili](https://github.com/AnjinMeili) | 🧑 | [Flock](../moonmodules/light/effects.md#flock) and [MoonFlock](../moonmodules/light/effects.md#moonflock), designed on his HUB75 wall: MoonFlock's boid for each piano key, its heat, the drums, the predator and the keyboard; and [Swirl](../moonmodules/light/effects.md#swirl), one effect of emitters and fields whose every knob turns to a wild end. |
 | [Jason Coon / Aurora](https://github.com/pixelmatix/aurora) | 🧑 | The Aurora pattern set for LED matrices, MIT licensed, whose Flock, by way of Marc Merlin's FastLED port and MatrixPrism's JavaScript translation, gives its numbers, its predator and its wind to [Flock](../moonmodules/light/effects.md#flock) and [MoonFlock](../moonmodules/light/effects.md#moonflock). |
+| [John Amanatides / Amanatides–Woo voxel traversal](http://www.cse.yorku.ca/~amana/research/grid.pdf) | 🧑🧮 | With Andrew Woo, *A Fast Voxel Traversal Algorithm for Ray Tracing* (Eurographics 1987): a ray walked from voxel to voxel, each visited once, by which [Projection](../moonmodules/light/modifiers.md#projection) finds the first lit light. |
 | [John Hart / Sphere tracing](https://en.wikipedia.org/wiki/Ray_marching) File:Visualization_of_SDF_ray_marching_algorithm.png | 🧑🧮 | Sphere tracing, the basis of raymarching. |
 | [Jos Stam / Stable Fluids](https://en.wikipedia.org/wiki/Jos_Stam) File:Jos_Stam_2005_-_by_Azam_Khan.jpg | 🧑🧮 | Stable Fluids, the solver behind the fluid effect. |
 | [Ken Perlin / Perlin noise](https://en.wikipedia.org/wiki/Perlin_noise) File:Perlin_noise_example.png | 🧑🧮 | Gradient noise, the field behind fire and clouds. |
@@ -70,7 +71,7 @@ The people, projects and published algorithms whose work shaped MoonLight. Almos
 | [ldirko](https://github.com/ldirko) | 🧑 | The Distortion Waves effect. |
 | [librosa](https://librosa.org) | 🧰 | The log-normal tempo prior at 120 BPM the tempo harness's baseline uses. |
 | [Limpkin](https://github.com/limpkin) | 🧑 | The SE16 and LightCrafter boards, RGBW tuning. |
-| [Mark Kriegsman](https://github.com/kriegsman) | 🧑 | FastLED's Fire2012, DemoReel100, noise field and rainbow. |
+| [Mark Kriegsman](https://github.com/kriegsman) | 🧑 | FastLED's Fire2012, DemoReel100, TwinkleFox, noise field and rainbow. |
 | [McNemar's test](https://en.wikipedia.org/wiki/McNemar%27s_test) | 🧮 | The exact paired test the tempo harness compares two runs with. |
 | [Meshtastic](https://meshtastic.org) | 🧰 | The off-grid text mesh whose channel chat gives Talk its shape. |
 | [MONSOONO / Flavourdynamics](https://github.com/Flavourdynamics) | 🧑 | The Praxis effect. |
@@ -95,6 +96,7 @@ The people, projects and published algorithms whose work shaped MoonLight. Almos
 | [Quindor / QuinLED](https://quinled.info) | 🧑🏢 | The devices much of this runs on. |
 | [Raspberry Pi Linux kernel](https://github.com/raspberrypi/linux) | 🧰 | The RP1 PIO driver's ioctl interface (`include/uapi/misc/rp1_pio_if.h`, `GPL-2.0 + WITH Linux-syscall-note`, Copyright Raspberry Pi Ltd.), whose structs and ioctl numbers the Pi 5 HUB75 backend redeclares, and the register bit positions of `include/linux/pio_rp1.h`. |
 | [raster-fonts](https://github.com/idispatch/raster-fonts) | 🧰 | The public bitmap console fonts the text effects draw with. |
+| [Ray casting](https://en.wikipedia.org/wiki/Ray_casting) | 🧮 | One ray per pixel into the scene, the first surface it meets its color. |
 | [rhasspy](https://huggingface.co/rhasspy/piper-voices) | 🧰 | The piper-voices models Piper speaks with. |
 | [Robert Bridson / Curl noise](https://www.cs.ubc.ca/~rbridson/docs/bridson-siggraph2007-curlnoise.pdf) | 🧑🧮 | Curl noise, SIGGRAPH 2007. |
 | [RobWomp / wompslab](https://github.com/wompslab) | 🧑 | HUB75 drivers, and Linux on NanoPi and Pi 5. |
@@ -110,6 +112,7 @@ The people, projects and published algorithms whose work shaped MoonLight. Almos
 | [Sébastien Truchet / Truchet tiles](https://en.wikipedia.org/wiki/Truchet_tiles) File:Truchet_tiling.svg | 🧑🧮 | The tiling, revived by Cyril Smith in 1987. |
 | [Sören / LostHope](https://github.com/LostHope) | 🧑 | The MoonHub75 board, and the web installer. |
 | [Tasmota](https://github.com/arendst/Tasmota) | 🧰 | With MycilaSafeBoot, the safeboot pattern behind [MoonBase](../explanation/architecture/moonbase.md), our from-scratch minimal take on it. Its Partition Wizard, which moves a running device to a new layout over OTA, is the prior art for the [migration image](migrating-over-the-air.md), which takes one OTA step where installing Tasmota and running its wizard take three, and its one generic image per chip, PSRAM used when found, is the model of [the firmware variants](hardware/firmware-variants.md#firmware-variants). |
+| [Timothy Kay / Kay–Kajiya slabs](https://doi.org/10.1145/15886.15916) | 🧑🧮 | With James Kajiya, *Ray Tracing Complex Scenes* (SIGGRAPH 1986): a ray clipped to a box as the overlap of three pairs of planes, the slab method. |
 | [toggledbits](https://github.com/toggledbits) | 🧑 | Patrick Rigney: MatrixFireFast, the 2D fire the Fire effect adapts. |
 | [Transpose](https://en.wikipedia.org/wiki/Transpose) File:Matrix_transpose.gif | 🧮 | Rows becoming columns. |
 | [troyhacks](https://github.com/troyhacks) | 🧑 | Reworked the WLED-MM audio DSP, onto Espressif's [esp-dsp](https://github.com/espressif/esp-dsp) FFT and then onto third-octave filter banks, the idea AudioService's `FractionalOctaveBank` builds on, and WLED-MM's Art-Net, WLED effects, P4 tuning, and the P4's HDMI clock rule with its 720p timing. |

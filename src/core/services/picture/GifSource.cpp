@@ -2,6 +2,7 @@
 #include "core/services/picture/GifSource.h"
 #include "core/util/format.h"
 #include "platform/platform_clock.h"
+#include "platform/platform_heap.h"   // fitsWithReserve, in the optional tier
 #include "platform/platform_tasks.h"
 
 #include <cstring>
@@ -40,6 +41,10 @@ void GifSource::onFileChanged(const char* path, PictureSourceHost& host) {
 void GifSource::closeStreamAndDecoder() {
     decoder_.close();
     workspaceBytes_.store(0, std::memory_order_release);
+    closeStream();
+}
+
+void GifSource::closeStream() {
     if (streamOpen_) {
         platform::fsReadStreamClose(stream_);
         streamOpen_ = false;
@@ -70,7 +75,7 @@ void GifSource::publishStatus(PictureSourceHost& host) MM_NONBLOCKING {
 }
 
 bool GifSource::openStreamAtStart(const char* path, const char*& outErr) {
-    closeStreamAndDecoder();
+    closeStream();   // the decoder keeps its workspace, which the open reuses
     if (!platform::fsReadStreamOpen(stream_, path)) {
         outErr = "GIF file could not be opened";
         return false;
@@ -94,26 +99,9 @@ void GifSource::publishCanvas(PictureSourceHost& host, uint16_t w, uint16_t h) {
     host.endWrite(w, h);
 }
 
-bool GifSource::open(PictureSourceHost& host) {
-    close(host);
-    knobs_.syncToAtomics();
-    rescanIfStale(host, &hasGifExtension);
-    if (files_.count() == 0) {
-        host.setSourceStatus("no .gif files found", MoonModule::Severity::Status);
-        return false;
-    }
-    if (knobs_.fileIndex >= files_.count()) knobs_.fileIndex = 0;
-    const char* err = nullptr;
-    if (!openStreamAtStart(files_.path(knobs_.fileIndex), err)) {
-        mm::formatTo(status_, sizeof(status_), "GIF error: %s", err ? err : "invalid file");
-        host.setSourceStatus(status_, MoonModule::Severity::Warning);
-        return false;
-    }
-
-    gifW_ = decoder_.width();
-    gifH_ = decoder_.height();
+bool GifSource::sizeCanvas(PictureSourceHost& host) {
     const size_t canvasBytes = static_cast<size_t>(gifW_) * gifH_ * 3u;
-    if (!canvas_.resize(canvasBytes)) {
+    if (!canvas_.resize(canvasBytes)) {   // in the service's optional tier, as the picture it needs next is
         // The canvas is the GIF's own logical screen, so a file larger than the free memory says so rather than staying dark.
         mm::formatTo(status_, sizeof(status_), "not enough memory for a %ux%u GIF",
                      static_cast<unsigned>(gifW_), static_cast<unsigned>(gifH_));
@@ -125,6 +113,33 @@ bool GifSource::open(PictureSourceHost& host) {
         close(host);
         return false;
     }
+    return true;
+}
+
+bool GifSource::open(PictureSourceHost& host) {
+    close(host);
+    knobs_.syncToAtomics();
+    rescanIfStale(host, &hasGifExtension);
+    if (files_.count() == 0) {
+        host.setSourceStatus("no .gif files found", MoonModule::Severity::Status);
+        return false;
+    }
+    if (knobs_.fileIndex >= files_.count()) knobs_.fileIndex = 0;
+    // A GIF is optional memory, so one too large for the board says so here rather than taking the room the lights need.
+    if (!platform::fitsWithReserve(GifDecoder::workspaceNeed(), platform::MemoryTier::Optional)) {
+        host.setSourceStatus("not enough memory for the GIF decoder", MoonModule::Severity::Error);
+        return false;
+    }
+    const char* err = nullptr;
+    if (!openStreamAtStart(files_.path(knobs_.fileIndex), err)) {
+        mm::formatTo(status_, sizeof(status_), "GIF error: %s", err ? err : "invalid file");
+        host.setSourceStatus(status_, MoonModule::Severity::Warning);
+        return false;
+    }
+
+    gifW_ = decoder_.width();
+    gifH_ = decoder_.height();
+    if (!sizeCanvas(host)) return false;
 
     GifDecoder::FrameInfo info{};
     const GifDecoder::FrameStatus st = decoder_.decodeNextFrame(canvas_.data(), gifW_, gifH_, info);

@@ -55,6 +55,28 @@ TEST_CASE("A settings directory given with a trailing separator serves its files
     std::filesystem::remove_all(root);
 }
 
+// A preset apply reads its file through one open, since each lookup by path walks the folder on an ESP32 (about 17 ms on an S3): the size comes from the open handle.
+TEST_CASE("A whole file reads in one piece, sized from its open handle, and one past its ceiling reads as absent") {
+    const std::string root = mm::systemTempDir() + "/mm_root_whole_" + std::to_string(mm::platform::millis());
+    mm::platform::fsSetRoot(root.c_str());
+    REQUIRE(mm::platform::fsMount());
+    const std::string text(5000, 'x');
+    REQUIRE(mm::platform::fsWriteAtomic("/w.json", text.data(), text.size()));
+
+    char* whole = mm::FilesystemModule::readWholeFile("/w.json");
+    REQUIRE(whole);
+    CHECK(std::string(whole) == text);   // past any one chunk, terminated
+    mm::platform::free(whole);
+    CHECK(mm::FilesystemModule::readWholeFile("/w.json", 4999) == nullptr);   // one byte over the ceiling
+    char* atCeiling = mm::FilesystemModule::readWholeFile("/w.json", 5000);
+    CHECK(atCeiling != nullptr);
+    mm::platform::free(atCeiling);
+    CHECK(mm::FilesystemModule::readWholeFile("/absent.json") == nullptr);
+
+    mm::platform::fsSetRoot("");
+    std::filesystem::remove_all(root);
+}
+
 // The settings directory is created when the filesystem mounts, so a shipped binary that starts in a fresh directory succeeds on its first write and every write after it.
 TEST_CASE("A settings directory that does not exist yet is created when the filesystem mounts") {
     const std::string root = mm::systemTempDir() + "/mm_root_new_" + std::to_string(mm::platform::millis());

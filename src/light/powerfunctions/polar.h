@@ -4,7 +4,6 @@
 #include "core/util/ScratchBuffer.h"   // ScratchBuffer<T>: self-sizing, owner-tied scratch memory
 #include "core/util/math16.h"          // atan16, dist16, angle16
 #include "light/util/light_types.h"    // lengthType
-#include "platform/platform_heap.h"   // freeHeap, HEAP_RESERVE
 
 #include <cstdint>
 
@@ -18,8 +17,7 @@ namespace mm {
 ///
 /// ## The address is a constant
 ///
-/// Computed per frame it measures 1.9 microseconds a pixel on an S3, 39 percent of a 64 by 64 frame.
-/// It does not change between frames, so two tables replace that with two lookups a pixel.
+/// Computed per frame it measures 1.9 microseconds a pixel on an S3, 39 percent of a 64 by 64 frame; it does not change between frames, so two tables make it two lookups a pixel.
 ///
 /// ## The tables belong to a layer
 ///
@@ -28,13 +26,12 @@ namespace mm {
 /// ## The projection is a control
 ///
 /// On a volumetric fixture angle and radius have no single meaning, and which is right is a property of the fixture.
-/// Cylindrical carries depth separately and reduces to the flat behavior at one deep, spherical adds a second angle, and radial drops the angle entirely.
-/// The choice is made once when the table is built, so it costs nothing a sample.
+///
+/// Cylindrical carries depth separately and reduces to the flat behavior at one deep, spherical adds a second angle, and radial drops the angle entirely, chosen once when the table is built.
 ///
 /// ## They decline rather than crowd the heap
 ///
-/// A 32-edge grid asks 2 KB and a 128-edge wall 32 KB, a real fraction of a device without PSRAM.
-/// So prepare declines rather than taking it, and the caller computes the address per pixel instead.
+/// A 32-edge grid asks 2 KB and a 128-edge wall 32 KB, a real fraction of a board on internal RAM alone, so prepare declines rather than taking it, and the caller computes the address per pixel.
 ///
 /// The polar address of every pixel on a grid, as tables.
 ///
@@ -53,14 +50,7 @@ public:
         : angle8_(owner), radius8_(owner), pitch8_(owner),
           angle16_(owner), pitch16_(owner), radius16_(owner) {}
 
-    /// Build the tables for a `w` x `h` grid, if they are not already built for exactly that.
-    /// `wide` selects the 16-bit tables, and the center is the grid's middle in whole pixels.
-    ///
-    /// Returns false when the tables are not available, and the caller then computes the address per pixel.
-    /// It refuses when free heap minus the reserve cannot hold them, rather than starving something else later.
-    /// If the allocation fails anyway it unwinds to nothing rather than holding a half-built table.
-    /// The controls an effect surfaces to address a volumetric fixture, and the state behind them.
-    /// Three effects had all four copied before this existed.
+    /// The controls an effect surfaces to address a volumetric fixture, and the state behind them, shared by the effects that read the tables.
     struct Controls {
         bool    use = true;      ///< read the address from a table rather than computing it
         bool    wide = false;    ///< hold it at full 16-bit precision, at twice the memory
@@ -78,11 +68,7 @@ public:
         list.addSelect("mapping", c.mapping, kMappingOptions, kMappingCount);
     }
 
-    /// The polar address of one light, computed rather than read.
-    /// What an effect uses when the table was declined (a device too tight for it) or switched off.
-    ///
-    /// Takes the mapping, so the fallback renders the SAME composition the table would have, whatever projection the fixture is set to.
-    /// The effect kept working and quietly showed a different thing, which is worse than not working.
+    /// The polar address of one light.
     struct Address {
         angle16  angle;   ///< around the axis
         uint32_t radius;  ///< in pixels from the center
@@ -93,7 +79,7 @@ public:
         return static_cast<Mapping>(c.mapping >= kMappingCount ? static_cast<uint8_t>(Mapping::Cylindrical) : c.mapping);
     }
 
-    /// One pixel's polar address under `mapping`, from its offset to the center.
+    /// One pixel's polar address under `mapping` from its offset to the center: the fallback when the table is declined or off, rendering what the table would.
     static Address addressOf(Mapping mapping, int32_t dx, int32_t dy, int32_t dz) {
         switch (mapping) {
             case Mapping::Radial:
@@ -119,7 +105,7 @@ public:
         return prepare(w, h, 1, wide, Mapping::Cylindrical);
     }
 
-    /// The volumetric form.
+    /// The volumetric form, the 16-bit tables when `wide`, centered on the grid; false when its owner's memory tier refused a table, every table then released.
     bool prepare(uint16_t w, uint16_t h, uint16_t d, bool wide,
                  Mapping mapping = Mapping::Cylindrical) {
         if (w == w_ && h == h_ && d == d_ && wide == wide_ && mapping == mapping_ && ready()) return true;
@@ -135,14 +121,7 @@ public:
         else      { angle16_.resize(0); radius16_.resize(0); pitch16_.resize(0); }
         if (!needPitch) { pitch8_.resize(0); pitch16_.resize(0); }
 
-        // The memory gate: worth having, not worth the last of the heap. A host reports 0, meaning unlimited.
-        const std::size_t want = n * (wide ? 4u : 2u) + (needPitch ? n * (wide ? 2u : 1u) : 0u);
-        const std::size_t freeHeap = platform::freeHeap();
-        if (freeHeap != 0) {
-            const std::size_t budget = freeHeap > platform::HEAP_RESERVE ? freeHeap - platform::HEAP_RESERVE : 0;
-            if (budget < want) { release(); return false; }
-        }
-
+        // Each resize checks its owner's memory tier, and one refused releases the rest: worth having, not worth the last of the heap.
         if (wide) {
             if (!angle16_.resize(n) || !radius16_.resize(n)) { release(); return false; }
             if (needPitch && !pitch16_.resize(n)) { release(); return false; }

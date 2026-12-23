@@ -107,6 +107,7 @@ public:
             controls_.addSelect("interface", interfaceSel_, ifOptions,
                                 static_cast<uint8_t>(n < 255 ? n : 255));
             controls_.setPersistLabel(controls_.count() - 1);
+            controls_.setLiveDetail(controls_.count() - 1);   // "Realtek PCIe GbE, 1 Gb": the link speed renegotiates
         }
         controls_.addControl("fps", fps, 1, 120);
     }

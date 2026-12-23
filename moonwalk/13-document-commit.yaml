@@ -45,7 +45,7 @@ processes:
       - id: reviewer
         say: Have the Reviewer read the staged diff.
         actor: agent
-        when: { manual: "Per finished step of a plan while it is written, so the review at commit reads only the last step; beside the first gate run, on about ten files across areas or on request." }
+        when: { manual: "Beside the first gate run, on about ten files across areas or on request." }
         detail: |
           The Reviewer uses no local core, so `run_gates.py` runs while it reads; its findings and the run's then go in one batch and one rerun, which the cache keeps to the gates whose inputs moved. A review reads a frozen diff, so a file restaged while it reads is read again. Its findings are processed as [Process a review finding](moonwalk.md#review-finding) says.
       - id: every

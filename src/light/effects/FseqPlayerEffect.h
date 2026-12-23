@@ -3,28 +3,29 @@
 #include "light/effects/ChannelDataSink.h"   // where the decoded frame lands, held and placed in wiring order
 #include "light/effects/EffectBase.h"
 
+#include "core/services/picture/MediaFileList.h"   // the sorted .fseq files under the filesystem root, the file picker's options
 #include "light/util/FseqFile.h"     // the FSEQ header/sparse-range parser this effect plays back
-#include "platform/platform_clock.h"   // micros
-#include "platform/platform_heap.h"   // free, alloc
 #include "platform/platform_fs.h"   // FsReadStream, zlibInflateAll, fsReadStreamClose
-#include "core/util/JsonSink.h"      // the playlist's own ListSource serialization
-#include "core/util/JsonUtil.h"      // restoreList: recursive reader for the persisted playlist
 
-#include <algorithm>   // std::min, std::max: the crossfade's span
+#include <algorithm>   // std::min
+#include <atomic>
 #include <cstdio>
-#include <cstdlib>   // qsort: the picker's file order
 #include <cstring>
 
 namespace mm {
 
-/// Plays FSEQ animation files from the filesystem onto this effect's layer, with a playlist and the standard transport controls.
+/// Plays one FSEQ animation file from the filesystem onto this effect's layer, with the standard transport controls.
 /// @card FseqPlayerEffect.gif
 ///
-/// FSEQ is the Falcon Player/xLights sequence format: a flat, per-frame byte stream with no pixel semantics of its own. The playlist follows `FixtureProfilesModule`'s `EditableListSource` shape, the transport `DemoReelEffect`'s cycle/shuffle logic.
+/// FSEQ is the Falcon Player/xLights sequence format: a flat, per-frame byte stream with no pixel semantics of its own. The file picker is the one the GIF and video sources use, `MediaFileList`; a show of several files is a playlist of looks, one file each.
 ///
 /// @attribution FPP
 ///
 /// @guide
+///
+/// ## A show of several files is a playlist
+///
+/// The player plays one file. For several in a row, save a look per file and put them in a playlist with a duration of 0: each item plays until its file ends or fails to read, then the playlist moves on, with its own order, shuffle and transitions. With `loop` off the file stops dark at its end.
 ///
 /// ## Compressed files need ESP32
 ///
@@ -32,27 +33,22 @@ namespace mm {
 ///
 /// Zstd-compressed files do not play on any target yet.
 ///
-/// Export a track uncompressed if it needs to play everywhere.
+/// Export a show uncompressed if it needs to play everywhere.
 ///
 /// ## The layout numbers its lights as the xLights model does
 ///
 /// A frame holds one value per light in the order xLights numbers the model, which is the order the outputs drive them. Give the layout the same order, on a strip, a panel or a cube, and each light shows what the show sent it.
-class FseqPlayerEffect : public EffectBase, public ListSource {
+class FseqPlayerEffect : public EffectBase {
 public:
     /// The transport's three states.
     enum class PlayState : uint8_t { Stopped, Playing, Paused };
-    /// The three loopMode values, public so a test can select one by name.
-    static constexpr uint8_t kLoopOff = 0, kLoopOne = 1, kLoopAll = 2;
     /// The two fpsSource values, public so a test can select one by name.
     static constexpr uint8_t kFpsFromFile = 0, kFpsManual = 1;
-
-    /// Free the playlist's path strings, the one memory a disabled player keeps.
-    ~FseqPlayerEffect() override { clearTracks(); }
 
     /// Catalog tags: a recorded show, played back.
     const char* tags() const override { return "🖼️"; }
 
-    /// Bind the transport buttons, the shuffle/loop controls, the playlist and the position gauge.
+    /// Bind the transport buttons, the file picker, the loop switch and the position gauge.
     void defineControls() override {
         /// Starts a stopped transport, or resumes a paused one.
         controls_.addButton("play");
@@ -60,36 +56,31 @@ public:
         controls_.addButton("pause");
         /// Stops playback, resets the position and blanks the lights.
         controls_.addButton("stop");
-        /// Jumps to the previous track in the playlist.
-        controls_.addButton("previous");
-        /// Jumps to the next track in the playlist.
-        controls_.addButton("next");
-        /// Picks the next track at random instead of in playlist order.
-        controls_.addControl("shuffle", shuffle_);
-        /// At a track's end: stop, repeat it, or repeat the playlist.
-        controls_.addSelect("loopMode", loopMode_, kLoopModeOptions, 3);
-        /// How long a track's end blends into the next track's start; 0 cuts.
-        /// @guide A loop fades into its own beginning, while the previous and next buttons jump at once.
-        controls_.addControl("crossfade", crossfadeMs_, 0, kMaxCrossfadeMs);
-        controls_.setUnit(controls_.count() - 1, "ms");
+        /// The .fseq file to play, from those under the filesystem root.
+        /// @guide The list holds the .fseq files under the filesystem root, sorted by name: up to 64 files, in folders up to six deep, each path under 128 characters. An upload or a delete shows at once, and the selection follows its file; a picked file that is gone stays listed and fails to read.
+        if (files_.count() > 0 && files_.options()) {
+            controls_.addSelect("file", fileIndex_, files_.options(), files_.count());
+            controls_.setPersistLabel(static_cast<uint8_t>(controls_.count() - 1));
+        } else {
+            // The path itself, read-only, in the form a saved label takes: a state loaded while the list is gone lands here, and the next scan returns to it.
+            controls_.addText("file", files_.keptPath(), MediaFileList::kPathCap);
+            controls_.setReadOnly(static_cast<uint8_t>(controls_.count() - 1), true);
+        }
+        /// Start the file again after its last frame; off, it stops dark there.
+        controls_.addControl("loop", loop_);
         /// Where the frame rate comes from: the file's own, or `fps` set by hand.
         controls_.addSelect("fpsSource", fpsSource_, kFpsSourceOptions, 2);
         controls_.addControl("fps", fps_, 1, kMaxFps);
         controls_.setHidden(controls_.count() - 1, fpsSource_ != kFpsManual);
-        /// The tracks to play, in order; each row picks a scanned .fseq file.
-        /// @field file The .fseq file the track plays, from those the scan found.
-        /// @field play Plays this track now.
-        controls_.addList("playlist", *this);
-        /// How far into the current track playback is, in frames.
+        /// How far into the file playback is, in frames.
         controls_.addProgress("position", frameIndex_, frameCount_, ProgressUnit::Count);
         /// Looks through the filesystem for .fseq files again.
         controls_.addButton("rescan");
     }
 
-    /// Scan the filesystem for animations once.
+    /// Scan the filesystem for shows once.
     void setup() override {
         EffectBase::setup();
-        rng_.seed(platform::micros());   // a different shuffle order each boot
         if (enabled()) rescanFiles();
     }
 
@@ -97,39 +88,43 @@ public:
     void prepare() override {
         sink_.prepare(/*senderMapped=*/true);   // an FSEQ frame is already in wiring order, the same shape NetworkReceiveEffect's sender-mapped frames take, so a serpentine layout is not applied twice
         sizeExpandBuf();
-        if (!fileNames_) rescanFiles();   // the scan cache is freed on release, so an enabled effect rebuilds it
-        if (state_ == PlayState::Stopped && playlistCount_ > 0) {
-            visited_ = 0;
+        if (files_.needsScan()) rescanFiles();   // the list is freed on release, so an enabled effect rebuilds it
+        if (state_ == PlayState::Stopped && files_.count() == 0) endPending_ = true;   // no show to play is its end, which a playlist item waiting for one moves on at
+        if (state_ == PlayState::Stopped && files_.count() > 0) {
             // Set before loadTrack: its own refreshStatus() must see Playing already, though loadTrack corrects this back on its own failure paths.
             state_ = PlayState::Playing;
-            loadTrack(cursor_);
+            loadTrack();
         }
     }
 
-    /// Close the open stream and force a clean stop before the base frees the frame buffers.
+    /// Close the open stream and force a clean stop before the base frees the frame buffers; the list keeps the picked path.
     void release() override {
         closeTrackStream();
         state_ = PlayState::Stopped;
-        fileCount_ = 0;   // the names below are freed with the scratch buffers
+        endPending_ = false;   // an end the released player owed counts no more
+        files_.release(fileIndex_);
+        rebuildControls();   // `file` turns to the kept path, as the list's options are gone
         EffectBase::release();
     }
 
     /// Render last tick's decoded frame, then decode the next due one: the blocking read lives here, never in `tick()`, at most one frame per call.
     void tick20ms() MM_NONBLOCKING override {
+        // An end raised while the look was applied counts from the first tick, after the playlist took its count.
+        if (endPending_) { endPending_ = false; ends_.fetch_add(1, std::memory_order_relaxed); }
         if (state_ != PlayState::Playing) return;
         const uint32_t now = elapsed();
         const uint32_t stepMs = effectiveStepMs();
-        // Signed: after a seam to a slower track the deadline can lie ahead of now.
+        // Signed: after a rate change the deadline can lie ahead of now.
         if (static_cast<int32_t>(now - lastFrameMs_) < static_cast<int32_t>(stepMs)) return;
         lastFrameMs_ += stepMs;   // advance by one step, not to `now`: a stall catches up one frame at a time
         const bool wrote = aheadFrameReady_;
         if (aheadFrameReady_) { writeFrameToSink(); aheadFrameReady_ = false; }
         if (frameIndex_ >= header_.frameCount) {
-            // A pass's last frame keeps its step: the black that ends the pass waits for the next one.
-            if (wrote && loopMode_ == kLoopOff && allTracksVisited()) return;
-            // The last frame rendered above; the next track, or this one again, reads its first frame in this same step, so the seam holds no frame twice.
+            // The last frame keeps its step: the black that ends an unlooped file waits for the next one.
+            if (wrote && !loop_) return;
+            // The last frame rendered above; a loop reads its first frame in this same step, so the seam holds no frame twice.
             handleEndOfFile();
-            if (state_ != PlayState::Playing) return;   // a finished pass or a failed load
+            if (state_ != PlayState::Playing) return;   // an unlooped end or a failed load
         }
         if (!decodeCurrentFrame()) return;   // a read failure above already stopped playback
         frameIndex_++;
@@ -143,10 +138,21 @@ public:
     /// The sink hands its held frame to the output.
     void copyWiringFrame(uint8_t* out, size_t bytes, bool force) override { sink_.copyWiringFrame(out, bytes, force); }
 
-    /// Dispatch a transport button through a name-to-handler table, a Command row per button rather than a branch; a changed rate source rebuilds the controls so `fps` shows or hides.
+    /// How many times the file reached its last frame, looped or not: a playlist item of duration 0 moves on at the next one.
+    uint32_t ends() const MM_NONBLOCKING override { return ends_.load(std::memory_order_relaxed); }
+
+    /// A saved file no option names stays the pick: the next scan lists it, so its open fails visibly rather than another show playing in its place.
+    void onUnlistedLabel(const char* controlName, const char* label) override {
+        if (std::strcmp(controlName, "file") != 0) return;
+        std::snprintf(files_.keptPath(), MediaFileList::kPathCap, "%s", label);
+        rescanFiles();   // the loader sees the pick move and plays it, as it plays any changed file
+    }
+
+    /// Dispatch a transport button through a name-to-handler table, a Command row per button rather than a branch; a changed rate source rebuilds the controls so `fps` shows or hides, and a picked file plays at once unless stopped.
     void onControlChanged(const char* controlName) override {
         if (controlName) {
             if (std::strcmp(controlName, "fpsSource") == 0) rebuildControls();
+            if (std::strcmp(controlName, "file") == 0 && state_ != PlayState::Stopped) { state_ = PlayState::Playing; loadTrack(); }
             for (const auto& row : kButtonHandlers) {
                 if (std::strcmp(controlName, row.name) == 0) { (this->*row.handler)(); break; }
             }
@@ -154,114 +160,10 @@ public:
         EffectBase::onControlChanged(controlName);
     }
 
-    /// Rescan when a show lands or leaves, so an upload through the File Manager reaches the playlist unasked. An unrelated file, or a disabled effect, skips the whole-tree walk.
+    /// Rescan when a show lands or leaves, so an upload through the File Manager reaches the picker unasked. An unrelated file, or a disabled effect, skips the whole-tree walk.
     void onFileChanged(const char* path) override {
-        if (!enabled() || (path && !hasExtension(path, ".fseq"))) return;
+        if (!enabled() || (path && !MediaFileList::hasExtension(path, ".fseq"))) return;
         rescanFiles();
-    }
-
-    // --- ListSource (editable): the playlist -------------------------------------------
-
-    /// How many rows the playlist holds.
-    ListRow listRowCount() const override { return playlistCount_; }
-
-    /// Write one row, which is also the persisted form: the stable id and the chosen file.
-    void writeListRow(JsonSink& sink, ListRow row) const override {
-        sink.appendf("{\"id\":%lu,\"file\":", static_cast<unsigned long>(tracks_[row].id));
-        sink.writeJsonString(trackFile(row));
-        sink.append("}");
-    }
-
-    /// Emitted once per list: the full paths the scan found.
-    void writeListOptionSets(JsonSink& sink) const override {
-        sink.append("\"files\":[");
-        for (uint8_t i = 0; i < fileCount_; i++) {
-            if (i) sink.append(",");
-            sink.writeJsonString(fileName(i));
-        }
-        sink.append("]");
-    }
-
-    /// One row's editable fields: the file picker and a "play this row now" button.
-    void writeListRowDetail(JsonSink& sink, ListRow row) const override {
-        sink.append("{\"fields\":[");
-        sink.appendf("{\"name\":\"file\",\"type\":\"select\",\"value\":%d,\"optionsRef\":\"files\"},",
-                     fileIndexOf(trackFile(row)));
-        sink.append("{\"name\":\"play\",\"type\":\"button\"}");
-        sink.append("]}");
-    }
-
-    /// The playlist accepts add, delete, reorder and field edits.
-    bool isEditableList() const override { return true; }
-
-    /// Append a row, defaulting to the first scanned file if one exists.
-    bool addListRow(uint32_t& outId) override {
-        if (playlistCount_ >= kMaxTracks) return false;
-        Track& t = tracks_[playlistCount_];
-        if (fileCount_ > 0 && !setTrackFile(t, fileName(0))) return false;
-        t.id = nextId_++;
-        playlistCount_++;
-        outId = t.id;
-        return true;
-    }
-
-    /// Remove a row by id, clamping the cursor back onto the shrunk list.
-    bool deleteListRow(uint32_t id) override {
-        const int i = indexOf(id);
-        if (i < 0) return false;
-        platform::free(tracks_[i].file);
-        for (uint8_t j = static_cast<uint8_t>(i); j + 1 < playlistCount_; j++) tracks_[j] = tracks_[j + 1];
-        playlistCount_--;
-        tracks_[playlistCount_] = Track{};   // the vacated slot no longer owns the path it was shifted from
-        if (cursor_ >= playlistCount_ && playlistCount_ > 0) cursor_ = static_cast<uint8_t>(playlistCount_ - 1);
-        return true;
-    }
-
-    /// Move a row by id, which never changes that id.
-    bool moveListRow(uint32_t id, uint8_t to) override {
-        const int i = indexOf(id);
-        if (i < 0) return false;
-        if (to >= playlistCount_) to = static_cast<uint8_t>(playlistCount_ - 1);
-        const Track moved = tracks_[i];
-        if (to > i) for (int j = i; j < to; j++) tracks_[j] = tracks_[j + 1];
-        else        for (int j = i; j > to; j--) tracks_[j] = tracks_[j - 1];
-        tracks_[to] = moved;
-        return true;
-    }
-
-    /// Edit a row's file, or act on its "play" field: jump to this row and start playing now.
-    bool setListRowField(uint32_t id, const char* field, const char* valueJson) override {
-        const int i = indexOf(id);
-        if (i < 0) return false;
-        if (std::strcmp(field, "file") == 0) {
-            const int idx = mm::json::parseInt(valueJson, "value");
-            if (idx < 0 || idx >= fileCount_) return false;
-            return setTrackFile(tracks_[i], fileName(static_cast<uint8_t>(idx)));
-        }
-        if (std::strcmp(field, "play") == 0) {
-            cursor_ = static_cast<uint8_t>(i);
-            visited_ = 0;
-            state_ = PlayState::Playing;   // set before loadTrack; see prepare()'s own comment
-            loadTrack(cursor_);
-            return true;
-        }
-        return false;
-    }
-
-    /// Restore the playlist from persisted JSON, keeping each row's stable id.
-    bool restoreList(const mm::json::JsonDoc& doc, const mm::json::JsonNode* rows) override {
-        clearTracks();
-        mm::json::forEachObject(doc, rows, [&](const mm::json::JsonNode* row) {
-            if (playlistCount_ >= kMaxTracks) return;
-            Track& t = tracks_[playlistCount_];
-            t.id = static_cast<uint32_t>(mm::json::readInt(mm::json::member(doc, row, "id"), 0));
-            char path[kPathCap];
-            mm::json::readString(mm::json::member(doc, row, "file"), path, sizeof(path));
-            if (path[0]) setTrackFile(t, path);
-            if (t.id >= nextId_) nextId_ = t.id + 1;   // never reissue a persisted id
-            playlistCount_++;
-        });
-        return true;
     }
 
     // --- Test seams: inject state directly, since every real file call needs a test root to succeed on host ---
@@ -278,31 +180,28 @@ public:
         currentBlockFrameCount_ = 0;
         aheadFrameReady_ = false;
     }
-    /// The scratch bytes held right now across every runtime buffer: zero once released.
+    /// The scratch bytes the decoder holds right now: zero once released.
     size_t scratchBytesForTest() const {
-        return fileNames_.bytes() + headBuf_.bytes() + frameBuf_.bytes() + expandBuf_.bytes() + compBuf_.bytes() + blockBuf_.bytes() + zlibWork_.bytes()
-             + fadeFrom_.bytes();
+        return headBuf_.bytes() + frameBuf_.bytes() + expandBuf_.bytes() + compBuf_.bytes() + blockBuf_.bytes() + zlibWork_.bytes();
     }
     /// Force the transport state directly.
     void setStateForTest(PlayState s) { state_ = s; }
     /// The current transport state.
     PlayState stateForTest() const { return state_; }
-    /// The playlist row loaded, or about to load.
-    uint8_t cursorForTest() const { return cursor_; }
-    /// The frame position within the current track.
+    /// The frame position within the file.
     uint32_t frameIndexForTest() const { return frameIndex_; }
+    /// The .fseq files the last scan found.
+    uint8_t fileCountForTest() const { return files_.count(); }
+    /// The path of scanned file `i`, or null.
+    const char* filePathForTest(uint8_t i) const { return files_.path(i); }
+    /// The picked file's place in the list.
+    uint8_t fileIndexForTest() const { return fileIndex_; }
+    /// Pick scanned file `i` directly.
+    void setFileIndexForTest(uint8_t i) { fileIndex_ = i; }
     /// Run end-of-file handling without waiting out the real frame cadence.
     void handleEndOfFileForTest() { handleEndOfFile(); }
-    /// Whether a full shuffle+loopOff pass has visited every playlist row.
-    bool allTracksVisitedForTest() const { return allTracksVisited(); }
-    /// Mark a row visited directly, as if its track had loaded for real.
-    void markVisitedForTest(uint8_t idx) { markVisited(idx); }
-    /// Force the loop mode directly, one of kLoopOff/kLoopOne/kLoopAll below.
-    void setLoopModeForTest(uint8_t m) { loopMode_ = m; }
-    /// Set the crossfade directly, in milliseconds.
-    void setCrossfadeForTest(uint16_t ms) { crossfadeMs_ = ms; }
-    /// Force the shuffle flag directly.
-    void setShuffleForTest(bool s) { shuffle_ = s; }
+    /// Force the loop switch directly.
+    void setLoopForTest(bool on) { loop_ = on; }
     /// Force the playback rate directly.
     void setFpsForTest(uint8_t fps) { fps_ = fps; }
     /// Force the fps source directly, one of kFpsFromFile/kFpsManual above.
@@ -313,18 +212,10 @@ public:
     uint32_t nextDueForTest() const { return lastFrameMs_ + effectiveStepMs(); }
     /// Run one tick20ms decode step without waiting out the real frame cadence.
     void decodeOneFrameForTest() { lastFrameMs_ = elapsed() - effectiveStepMs(); tick20ms(); }
-    /// Test seam for the scan's directory-join, the one piece of the scan host can exercise directly.
-    static bool joinPathForTest(const char* dir, const char* name, char* out, size_t outCap) {
-        return joinPath(dir, name, out, outCap);
-    }
 
 private:
-    static constexpr const char* kLoopModeOptions[] = {"off", "one", "all"};
     static constexpr const char* kFpsSourceOptions[] = {"file", "manual"};
-    static constexpr uint8_t kMaxTracks = 64;         // a playlist, not a media library: bounded
-    static constexpr uint8_t kMaxFiles = 64;
     static constexpr size_t  kHeadBytes = 4096;
-    static constexpr uint8_t kMaxScanDepth = 8;       // matches FilesystemModule::removeTree's own bound
     /// 50, not the usual control range: tick20ms's own ~50 Hz cadence is the decode ceiling.
     static constexpr uint8_t kMaxFps = 50;
     /// The slowest step the decode cadence can honor: 1000 / kMaxFps, so a file-sourced rate above it clamps here.
@@ -332,25 +223,12 @@ private:
     /// A ceiling against a corrupt block-length field: real exports ran up to ~300KB/block, so 4MB keeps headroom.
     static constexpr size_t kMaxCompressedBlockBytes = 4 * 1024 * 1024;
 
-    /// One path budget for a scanned name, a joined path and `Track::file` alike, matching `FilesystemModule::removeTree`'s own.
-    static constexpr size_t kPathCap = 192;
-
-    /// One playlist row: its stable id and its path, a heap string sized to it (null with no file); raw, since the playlist outlives a disable and 64 ScratchBuffers would overrun the inline budget.
-    struct Track { uint32_t id = 0; char* file = nullptr; };
-    Track    tracks_[kMaxTracks] = {};
-    uint8_t  playlistCount_ = 0;
-    uint32_t nextId_ = 1;
-    uint8_t  cursor_ = 0;
-
-    bool     shuffle_ = false;
-    uint8_t  loopMode_ = kLoopAll;
-    uint16_t crossfadeMs_ = 0;   // the blend at a track's end, 0 for a cut
-    bool fadeHeld_ = false;      // the outgoing frame is held for the load that follows
-    static constexpr uint16_t kMaxCrossfadeMs = 5000;
-    ScratchBuffer<uint8_t> fadeFrom_{*this};   ///< the frame a track change blends from, held only while a crossfade is set
-    uint16_t fadeStep_ = 0;    ///< frames written since the change
-    uint16_t fadeSteps_ = 0;   ///< the frames the blend takes, 0 while none runs
-    size_t lastWritten_ = 0;   ///< the bytes the last frame wrote, so a track of fewer channels darkens the rest
+    MediaFileList files_{*this};   ///< the .fseq files under the filesystem root, sorted; held while enabled
+    uint8_t  fileIndex_ = 0;       ///< the picked file, saved as its path
+    bool     loop_ = true;         ///< start the file again after its last frame
+    std::atomic<uint32_t> ends_{0};   ///< the times the file reached its last frame, read by the playlist's thread
+    bool endPending_ = false;          ///< a failed or absent show, counted as an end at the next tick
+    size_t lastWritten_ = 0;   ///< the bytes the last frame wrote, so a file of fewer channels darkens the rest
     uint8_t  fpsSource_ = kFpsFromFile;   ///< where the rate comes from: the file's step time, or fps_
     uint8_t  fps_ = 30;   ///< the manual playback rate; 1000/fps milliseconds per frame
 
@@ -359,13 +237,11 @@ private:
     uint32_t        frameIndex_ = 0;
     uint32_t        frameCount_ = 0;
     uint32_t        lastFrameMs_ = 0;
-    uint64_t        visited_ = 0;   ///< per-pass bitset over playlist rows, for shuffle+loopOff
-    Random8         rng_;
 
-    /// The one open track stream, read forward only, plus its buffered header; a track restart or change reopens it.
+    /// The one open stream, read forward only, plus its buffered header; a restart or a new file reopens it.
     platform::FsReadStream stream_{};
     bool     streamOpen_ = false;
-    ScratchBuffer<uint8_t> headBuf_{*this};   ///< the header, block table and sparse table of virtually any real file: kHeadBytes, sized when a track opens
+    ScratchBuffer<uint8_t> headBuf_{*this};   ///< the header, block table and sparse table of virtually any real file: kHeadBytes, sized when a file opens
     size_t   headLen_ = 0;          ///< bytes actually filled in headBuf_
     size_t   headPos_ = 0;          ///< how far into headBuf_ sequential reads have already consumed
 
@@ -374,73 +250,16 @@ private:
     ScratchBuffer<uint8_t> expandBuf_{*this};   ///< a sparse frame expanded to the sink's own size, before the one write into it
     ScratchBuffer<uint8_t> compBuf_{*this};     ///< one compression block's compressed bytes
     ScratchBuffer<uint8_t> blockBuf_{*this};    ///< that block, decompressed
-    ScratchBuffer<uint8_t> zlibWork_{*this};    ///< the decoder's state, lent to platform::zlibInflateAll for a zlib track
+    ScratchBuffer<uint8_t> zlibWork_{*this};    ///< the decoder's state, lent to platform::zlibInflateAll for a zlib file
     uint32_t currentBlockIndex_ = 0;           ///< which compression-block-table entry is loaded
     uint32_t currentBlockFirstFrame_ = 0;      ///< that block's first frame
     uint32_t currentBlockFrameCount_ = 0;      ///< how many frames blockBuf_ covers
     bool     aheadFrameReady_ = false;         ///< frameBuf_ holds a frame decoded one tick ahead, not yet handed to sink_
 
-    ScratchBuffer<char> fileNames_{*this};   ///< kMaxFiles full filesystem paths of kPathCap bytes each, found by the scan; held while enabled
-    uint8_t     fileCount_ = 0;
-    bool        scanSkipped_ = false;   ///< a name or joined path did not fit kPathCap during the last scan
+    /// Sized for "playing: " + a kPathCap-1-char path, with headroom; setStatus holds the pointer, so this outlives the call.
+    char statusBuf_[MediaFileList::kPathCap + 32] = {};
 
-    /// Sized for "playing: " + a kPathCap-1-char path + " (999/999)", with headroom; setStatus holds the pointer, so this outlives the call.
-    char statusBuf_[kPathCap + 32] = {};
-
-    /// A plain bounded copy, not snprintf: GCC's -Wrestrict flags snprintf between two member arrays of the same `this`.
-    static void copyBounded(char* dst, size_t dstCap, const char* src) {
-        if (dstCap == 0) return;
-        size_t n = std::strlen(src);
-        if (n >= dstCap) n = dstCap - 1;
-        std::memcpy(dst, src, n);
-        dst[n] = '\0';
-    }
-    /// dir + "/" + name, built by hand for the same -Wrestrict reason as copyBounded; skips the slash when dir already ends in one. False when the joined path did not fit and was truncated.
-    static bool joinPath(const char* dir, const char* name, char* out, size_t outCap) {
-        const size_t dirLen = std::strlen(dir);
-        const size_t needsSlash = dirLen == 0 || dir[dirLen - 1] != '/' ? 1 : 0;
-        const size_t fits = dirLen + needsSlash + std::strlen(name) < outCap;
-        size_t n = dirLen < outCap ? dirLen : (outCap > 0 ? outCap - 1 : 0);
-        std::memcpy(out, dir, n);
-        if (needsSlash && n < outCap) { out[n] = '/'; n++; }
-        if (n < outCap) copyBounded(out + n, outCap - n, name);
-        else if (outCap > 0) out[outCap - 1] = '\0';
-        return fits;
-    }
-
-    /// Row `i`'s path, empty while it names no file.
-    const char* trackFile(uint8_t i) const { return tracks_[i].file ? tracks_[i].file : ""; }
-    /// Scanned file `i`'s full path.
-    const char* fileName(uint8_t i) const { return fileNames_.data() + static_cast<size_t>(i) * kPathCap; }
-    /// Give `t` its own copy of `path` (at most kPathCap - 1 bytes), keeping the old path when the allocation fails.
-    static bool setTrackFile(Track& t, const char* path) {
-        size_t n = std::strlen(path);
-        if (n >= kPathCap) n = kPathCap - 1;
-        char* copy = static_cast<char*>(platform::alloc(n + 1));
-        if (!copy) return false;
-        std::memcpy(copy, path, n);
-        copy[n] = '\0';
-        platform::free(t.file);
-        t.file = copy;
-        return true;
-    }
-    /// Free every row's path and empty the playlist.
-    void clearTracks() {
-        for (uint8_t i = 0; i < kMaxTracks; i++) { platform::free(tracks_[i].file); tracks_[i] = Track{}; }
-        playlistCount_ = 0;
-    }
-
-    int indexOf(uint32_t id) const {
-        for (uint8_t i = 0; i < playlistCount_; i++) if (tracks_[i].id == id) return i;
-        return -1;
-    }
-    int fileIndexOf(const char* file) const {
-        for (uint8_t i = 0; i < fileCount_; i++) if (std::strcmp(fileName(i), file) == 0) return i;
-        return -1;   // no scanned file matches, e.g. one deleted after a row picked it
-    }
-    void markVisited(uint8_t idx) { if (idx < 64) visited_ |= (uint64_t{1} << idx); }
-
-    /// Milliseconds per frame: the manual fps slider, or the track's own stepTimeMs capped at kMaxFps.
+    /// Milliseconds per frame: the manual fps slider, or the file's own stepTimeMs capped at kMaxFps.
     uint32_t effectiveStepMs() const {
         if (fpsSource_ == kFpsManual) {
             if (fps_ == 0) return 1;   // defensive only: the control's own min bound keeps this unreachable
@@ -461,19 +280,12 @@ private:
         return true;
     }
 
-    bool allTracksVisited() const {
-        if (playlistCount_ == 0) return true;
-        const uint64_t full = playlistCount_ >= 64 ? ~uint64_t{0} : ((uint64_t{1} << playlistCount_) - 1);
-        return (visited_ & full) == full;
-    }
-
     /// The `play` button: start a stopped transport, or resume a paused one.
     void handlePlay() {
         if (state_ == PlayState::Stopped) {
-            if (playlistCount_ == 0) return;
-            visited_ = 0;
+            if (files_.count() == 0) return;
             state_ = PlayState::Playing;   // set before loadTrack; see prepare()'s own comment
-            loadTrack(cursor_);
+            loadTrack();
             return;
         }
         if (state_ != PlayState::Paused) return;
@@ -491,62 +303,26 @@ private:
     /// The `stop` button: close the stream and reset position, only while playing or paused.
     void handleStop() {
         if (state_ != PlayState::Playing && state_ != PlayState::Paused) return;
+        stopDark();
+    }
+
+    /// Close the stream, rewind and black out: the end of an unlooped file and the stop button alike.
+    void stopDark() {
         closeTrackStream();   // a later play reopens and reads frame 0 forward
         state_ = PlayState::Stopped;
         frameIndex_ = 0;
-        visited_ = 0;
         aheadFrameReady_ = false;   // about to black out anyway: no point rendering it first
-        fadeSteps_ = 0;             // the next play starts from black, not from this frame
         writeBlackFrame();
         refreshStatus();
     }
 
-    /// The `previous` button, wrapped to the uniform no-argument shape `kButtonHandlers` rows need.
-    void handlePrevious() { moveCursor(-1); }
-    /// The `next` button, under the same wrapper as `handlePrevious`.
-    void handleNext() { moveCursor(+1); }
-
-    /// Move the cursor by one step, shuffled or sequential.
-    void moveCursor(int direction) {
-        if (playlistCount_ == 0) return;
-        advanceCursor(direction);
-        if (state_ == PlayState::Stopped) return;
-        loadTrack(cursor_);   // success leaves state_ untouched; failure forces it to Stopped
-    }
-
-    /// Pick the next playlist row, shuffled or sequential, the same shape as DemoReelEffect::advance().
-    void advanceCursor(int direction) {
-        if (playlistCount_ == 0) return;
-        uint8_t next;
-        if (shuffle_ && playlistCount_ > 1) {
-            do { next = rng_.below(playlistCount_); } while (next == cursor_);
-        } else {
-            next = static_cast<uint8_t>((cursor_ + playlistCount_ + direction) % playlistCount_);
-        }
-        cursor_ = next;
-    }
-
-    /// End of the current track: loop it, advance to the next, or stop a completed pass.
+    /// The file's end: counted, then played again from the start or stopped dark.
     void handleEndOfFile() {
         // tick20ms() already rendered any pending frame before calling here; this only guards a direct call (handleEndOfFileForTest).
         if (aheadFrameReady_) { writeFrameToSink(); aheadFrameReady_ = false; }
-        holdFadeFrame();
-        if (loopMode_ == kLoopOne) {
-            loadTrack(cursor_, /*continuing=*/true);   // re-opens from frame 0: a forward-only stream cannot rewind in place
-            return;
-        }
-        if (loopMode_ == kLoopOff && allTracksVisited()) {
-            fadeHeld_ = false;   // the pass ends dark; the next play starts from black
-            closeTrackStream();
-            state_ = PlayState::Stopped;
-            frameIndex_ = 0;
-            visited_ = 0;
-            writeBlackFrame();
-            refreshStatus();
-            return;
-        }
-        advanceCursor(+1);
-        loadTrack(cursor_, /*continuing=*/true);   // loopAll wraps forever; loopOff stops on the NEXT end-of-file once every row has played
+        ends_.fetch_add(1, std::memory_order_relaxed);
+        if (loop_) loadTrack(/*continuing=*/true);   // re-opens from frame 0: a forward-only stream cannot rewind in place
+        else stopDark();
     }
 
     /// Close the open stream, if any; safe to call with no stream open.
@@ -604,21 +380,20 @@ private:
         return true;
     }
 
-    /// Report why a track did not load or play, stop the transport and rewind; always false, so a failure path returns it.
+    /// Report why a track did not load or play, stop the transport and rewind, and count it as an end at the next tick, so a playlist item waiting for one moves on; always false, so a failure path returns it.
     bool failLoad(const char* message) {
         setStatus(message, Severity::Error);
         state_ = PlayState::Stopped;
         frameIndex_ = 0;
-        fadeSteps_ = 0;
-        fadeHeld_ = false;
+        endPending_ = true;
         return false;
     }
 
-    /// Open and parse one playlist row's header; forces Stopped and reports the reason on failure.
-    bool loadTrack(uint8_t idx, bool continuing = false) {
-        if (idx >= playlistCount_) { state_ = PlayState::Stopped; return false; }
-        cursor_ = idx;
-        if (!openTrackStream(trackFile(cursor_))) return failLoad("file read failed");
+    /// Open and parse the picked file's header; forces Stopped and reports the reason on failure. A loop continues the clock, so the seam holds no frame twice.
+    bool loadTrack(bool continuing = false) {
+        const char* path = files_.path(fileIndex_);
+        if (!path) return failLoad("no .fseq file");
+        if (!openTrackStream(path)) return failLoad("file read failed");
         fseq::FseqHeader hdr;
         const fseq::ParseError err = fseq::parseHeader(headBuf_.data(), headLen_, hdr);
         const char* errMsg = nullptr;
@@ -637,7 +412,6 @@ private:
             errMsg = "zlib plays on ESP32 only";
         }
         if (errMsg) return failLoad(errMsg);
-        const uint32_t stepBefore = effectiveStepMs();   // the outgoing frame's own step, which its deadline keeps
         header_ = hdr;
         frameBuf_.resize(header_.channelCount);
         if (!frameBuf_ || !sizeBlockBuffers() || !sizeExpandBuf()) return failLoad("out of memory for this track, or its block table is invalid");
@@ -651,10 +425,7 @@ private:
         currentBlockFrameCount_ = 0;
         aheadFrameReady_ = false;
         frameIndex_ = 0;
-        // A new play takes the clock from now and starts dark; a track that follows the last keeps the frame on show to its own deadline, then blends from it.
-        if (continuing) { lastFrameMs_ += stepBefore - effectiveStepMs(); armCrossfade(); }
-        else { lastFrameMs_ = elapsed(); fadeSteps_ = 0; fadeHeld_ = false; }
-        markVisited(cursor_);
+        if (!continuing) lastFrameMs_ = elapsed();   // a new play takes the clock from now; a loop keeps the last frame on show to its own deadline
         if (totalChanged) rebuildControls();   // the "position" progress total: a loop to a track of the same length keeps the card as it is
         if (!warnIfFileRateExceedsCap()) {
             if (err == fseq::ParseError::TooManySparseRanges) setStatus("FSEQ sparse range table clipped", Severity::Warning);
@@ -709,7 +480,7 @@ private:
         return true;
     }
 
-    /// Place the decoded frame into `sink_`, sparse or dense, blended with the last track's while a crossfade runs.
+    /// Place the decoded frame into `sink_`, sparse or dense.
     void writeFrameToSink() {
         uint8_t* frame = frameBuf_.data();
         size_t bytes = header_.channelCount;
@@ -721,43 +492,9 @@ private:
             frame = expandBuf_.data();
             bytes = expandBuf_.bytes();
         }
-        blendFromLastTrack(frame, bytes);
         sink_.write(0, frame, bytes);
-        if (bytes < lastWritten_) writeZeros(bytes, lastWritten_);   // a track of fewer channels darkens the last one's extra lights, once
+        if (bytes < lastWritten_) writeZeros(bytes, lastWritten_);   // a file of fewer channels darkens the last one's extra lights, once
         lastWritten_ = bytes;
-    }
-
-    /// Hold the last frame written, the one the next track blends from, over the channels the layout shows; a cut holds none and frees the buffer.
-    void holdFadeFrame() {
-        fadeHeld_ = false;
-        if (crossfadeMs_ == 0) { fadeFrom_.resize(0); return; }
-        const uint8_t* last = header_.sparseRangeCount != 0 ? expandBuf_.data() : frameBuf_.data();
-        const size_t written = header_.sparseRangeCount != 0 ? expandBuf_.bytes() : header_.channelCount;
-        const size_t bytes = std::min(written, sink_.bytes());
-        if (!last || bytes == 0 || !fadeFrom_.resize(bytes)) return;   // out of memory: the change cuts
-        std::memcpy(fadeFrom_.data(), last, bytes);
-        fadeHeld_ = true;
-    }
-
-    /// Start the blend from the held frame over the crossfade, counted in the loaded track's own steps; one step or less is a cut.
-    void armCrossfade() {
-        fadeSteps_ = 0;
-        if (!fadeHeld_) return;
-        fadeHeld_ = false;
-        const uint32_t step = effectiveStepMs();
-        fadeSteps_ = static_cast<uint16_t>(std::max<uint32_t>(1, (crossfadeMs_ + step - 1) / (step ? step : 1)));
-        fadeStep_ = 0;
-    }
-
-    /// Blend the held frame into this one in place, its share falling by a step each frame, over the channels the two tracks share.
-    void blendFromLastTrack(uint8_t* frame, size_t bytes) {
-        if (fadeSteps_ == 0) return;
-        fadeStep_++;
-        if (fadeStep_ >= fadeSteps_) { fadeSteps_ = 0; return; }   // the blend's last frame is this track's own
-        const uint32_t in = static_cast<uint32_t>(fadeStep_) * 256u / fadeSteps_;   // this track's share, out of 256
-        const size_t n = std::min(bytes, fadeFrom_.bytes());
-        const uint8_t* from = fadeFrom_.data();
-        for (size_t i = 0; i < n; i++) frame[i] = static_cast<uint8_t>((from[i] * (256u - in) + frame[i] * in) >> 8);
     }
 
     /// Write one all-zero frame into the sink: the stop transition's one-time black-out.
@@ -802,60 +539,12 @@ private:
         return nullptr;
     }
 
-    /// One directory level, collected: the same shape as FilesystemModule::removeTree's DirLevel.
-    struct ScanLevel {
-        static constexpr uint8_t kMax = 64;
-        char names[kMax][kPathCap];
-        bool isDir[kMax];
-        uint8_t count = 0;
-        bool skipped = false;   ///< an entry's own name alone did not fit kPathCap
-    };
-
-    static void collectScanEntry(const char* name, bool isDir, uint32_t, void* user) {
-        auto* lvl = static_cast<ScanLevel*>(user);
-        if (lvl->count >= ScanLevel::kMax) return;
-        if (!name || name[0] == '.') return;
-        if (std::strlen(name) >= sizeof(lvl->names[0])) { lvl->skipped = true; return; }
-        std::snprintf(lvl->names[lvl->count], sizeof(lvl->names[0]), "%s", name);
-        lvl->isDir[lvl->count] = isDir;
-        lvl->count++;
-    }
-
-    /// Recurse into `path`, depth-bounded, one heap-allocated level at a time, the shape of `FilesystemModule::removeTree`.
-    void scanDir(const char* path, uint8_t depth) {
-        if (depth > kMaxScanDepth || fileCount_ >= kMaxFiles) return;
-        ScratchBuffer<ScanLevel> level{*this};   // zeroed, and freed as the recursion returns
-        if (!level.resize(1)) return;
-        ScanLevel& lvl = level[0];
-        platform::fsList(path, &collectScanEntry, &lvl);
-        if (lvl.skipped) scanSkipped_ = true;
-        for (uint8_t i = 0; i < lvl.count && fileCount_ < kMaxFiles; i++) {
-            char child[kPathCap];
-            if (!joinPath(path, lvl.names[i], child, sizeof(child))) { scanSkipped_ = true; continue; }
-            if (lvl.isDir[i]) {
-                scanDir(child, static_cast<uint8_t>(depth + 1));
-            } else if (hasExtension(lvl.names[i], ".fseq")) {
-                copyBounded(fileNames_.data() + static_cast<size_t>(fileCount_++) * kPathCap, kPathCap, child);
-            }
-        }
-    }
-
-    /// Re-scan the filesystem root for `.fseq` files into the shared option set.
+    /// Re-scan the filesystem root for `.fseq` files into the picker, keeping the picked file.
     void rescanFiles() {
-        fileCount_ = 0;
-        scanSkipped_ = false;
-        if (fileNames_.resize(static_cast<size_t>(kMaxFiles) * kPathCap)) {
-            scanDir("/", 0);
-            // A directory lists its entries in no order of its own (POSIX leaves it to the filesystem), so the picker sorts them, the same on every board.
-            std::qsort(fileNames_.data(), fileCount_, kPathCap,
-                       [](const void* a, const void* b) { return std::strcmp(static_cast<const char*>(a), static_cast<const char*>(b)); });
-        } else {
-            setStatus("out of memory for the file list", Severity::Error);
-        }
+        files_.rescan([](const char* name) { return MediaFileList::hasExtension(name, ".fseq"); }, fileIndex_);
+        if (files_.needsScan()) setStatus("out of memory for the file list", Severity::Error);
+        else if (files_.skipped()) setStatus("some .fseq files left out: a path of 128 characters or more, or past 64 files", Severity::Warning);
         rebuildControls();
-        // Fires the resync directly: rebuildControls()'s own change-detection does not hash a List's row/option-set content.
-        notifySchemaChanged();
-        if (scanSkipped_) setStatus("some .fseq names or paths too long, skipped", Severity::Warning);
     }
 
     /// One row of `onControlChanged`'s dispatch table: a button's name and its handler.
@@ -865,36 +554,17 @@ private:
         {"play", &FseqPlayerEffect::handlePlay},
         {"pause", &FseqPlayerEffect::handlePause},
         {"stop", &FseqPlayerEffect::handleStop},
-        {"previous", &FseqPlayerEffect::handlePrevious},
-        {"next", &FseqPlayerEffect::handleNext},
         {"rescan", &FseqPlayerEffect::rescanFiles},
     };
 
-    /// Case-insensitive suffix check, since a file may carry ".FSEQ" from a different export tool.
-    static bool hasExtension(const char* name, const char* ext) {
-        const size_t nameLen = std::strlen(name);
-        const size_t extLen = std::strlen(ext);
-        if (nameLen < extLen) return false;
-        for (size_t i = 0; i < extLen; i++) {
-            char a = name[nameLen - extLen + i], b = ext[i];
-            if (a >= 'A' && a <= 'Z') a = static_cast<char>(a - 'A' + 'a');
-            if (b >= 'A' && b <= 'Z') b = static_cast<char>(b - 'A' + 'a');
-            if (a != b) return false;
-        }
-        return true;
-    }
-
-    /// Show the transport state, the current file, and its position in the playlist.
+    /// Show the transport state and the file.
     void refreshStatus() {
-        if (playlistCount_ == 0) { setStatus("no tracks in playlist"); return; }
+        const char* path = files_.path(fileIndex_);
+        if (!path) { setStatus("no .fseq file"); return; }
         const char* label = state_ == PlayState::Playing ? "playing"
                            : state_ == PlayState::Paused  ? "paused"
                                                            : "stopped";
-        // Copied to a local first: GCC's -Wrestrict cannot see past two member arrays of the same `this`.
-        char fileCopy[kPathCap];
-        copyBounded(fileCopy, sizeof(fileCopy), trackFile(cursor_));
-        std::snprintf(statusBuf_, sizeof(statusBuf_), "%s: %s (%u/%u)", label, fileCopy,
-                      static_cast<unsigned>(cursor_ + 1), static_cast<unsigned>(playlistCount_));
+        std::snprintf(statusBuf_, sizeof(statusBuf_), "%s: %s", label, path);
         setStatus(statusBuf_);
     }
 };

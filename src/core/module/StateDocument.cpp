@@ -17,6 +17,11 @@ namespace mm {
 // Keys a module object reads itself rather than as a control or a child.
 bool isReservedKey(const char* key) { return key[0] == '$' || std::strcmp(key, "type") == 0; }
 
+bool replacesChildren(const json::JsonDoc& doc, const json::JsonNode* obj) {
+    const json::JsonNode* patch = json::member(doc, obj, "$patch");
+    return patch && patch->type == json::JsonType::String && std::strcmp(patch->str, "replace") == 0;
+}
+
 namespace {
 
 using json::JsonDoc;
@@ -93,8 +98,11 @@ bool storeLoaded(MoonModule& m, const ControlDescriptor& c, const char* valueJso
 bool storeClamped(MoonModule& m, const ControlDescriptor& c, const char* valueJson, bool& changed) {
     JsonSink before, after;
     writeControlValue(before, c, /*saving=*/true);
+    const char* name = c.name;   // the module may rebuild its controls on an unlisted label, so `c` is found again after
     if (!storeLoaded(m, c, valueJson)) return false;
-    writeControlValue(after, c, /*saving=*/true);
+    const ControlDescriptor* now = controlNamed(m, name);
+    if (!now) return false;
+    writeControlValue(after, *now, /*saving=*/true);
     changed = std::strcmp(before.data(), after.data()) != 0;
     return true;
 }
@@ -175,12 +183,14 @@ struct Applier {
     void finishStructure(MoonModule* parent) {
         if (!boot() && !live()) parent->markDirty();   // a boot load restores what the file holds, so nothing is left to save
         structural = true;
+        if (!boot()) s.requestPrepareFor(parent);   // what reshaping its children reaches; a boot load is built whole after it
         r.changes++;
     }
 
     // Bring a fresh module to life in the order the add path uses: bind, set up, then build or release. At boot the boot phases set up and build the whole tree after the load.
     void start(MoonModule* m) const {
         m->defineControls();
+        m->shrinkControlsRecursive();   // the declaration's end, which takes each list's signature
         if (boot()) return;
         m->setup();
         m->applyState();
@@ -429,6 +439,7 @@ struct Applier {
 
     bool deferControl(MoonModule* m, const char* key, const char* valueJson) {
         if (!defer(m->name(), key, valueJson, source)) return fail("too many controls wait for the rebuild");
+        if (!boot()) s.requestPrepareFor(m);   // the rebuild that declares the control; a boot load is built whole after it
         r.deferred++;
         return true;
     }
@@ -488,7 +499,7 @@ struct Applier {
         const bool on = member->intValue != 0;
         if (!final || on == m->enabledSetting()) return true;
         m->setEnabled(on);
-        if (!boot()) { m->markDirty(); structural = true; r.changes++; }
+        if (!boot()) { m->markDirty(); structural = true; s.requestPrepareForFlip(m); r.changes++; }
         return true;
     }
 
@@ -504,10 +515,7 @@ struct Applier {
         r.changes++;
     }
 
-    bool replacesChildren(const JsonNode* obj) const {
-        const JsonNode* patch = json::member(doc, obj, "$patch");
-        return patch && patch->type == JsonType::String && std::strcmp(patch->str, "replace") == 0;
-    }
+    bool replacesChildren(const JsonNode* obj) const { return mm::replacesChildren(doc, obj); }
 
     // Remove every child the document removes, through the whole subtree, before anything is created, so a name can move from one branch to another.
     bool prune(MoonModule* m, const JsonNode* obj) {
@@ -725,13 +733,9 @@ void closePath(JsonSink& sink, uint8_t depth) {
     for (uint8_t i = 0; i < depth; i++) sink.append("}");
 }
 
-// One prepare and one full resync for the whole document, however much it changed; the scripts compile at that prepare, and the controls they declare are set right after it.
-void settle(Scheduler& scheduler, bool structural, const StateDocumentResult& r) {
-    if (structural) {
-        scheduler.requestPrepareTree();
-        MoonModule::notifySchemaChanged();
-    }
-    if (r.deferred) scheduler.requestPrepareTree();
+// One full resync for a document that changed the tree's shape; each change asked for its rebuild as it applied, and the requests coalesce into one at the boundary.
+void settle(const Applier& a) {
+    if (a.structural) MoonModule::notifySchemaChanged();
 }
 
 }  // namespace
@@ -751,7 +755,7 @@ StateDocumentResult applyStateDocument(Scheduler& scheduler, const char* text, S
     // A failed document leaves nothing waiting for the rebuild: what came before the failure stays applied, but no deferred write lands after it.
     if (!r.ok) dropDeferredSince(deferredBefore, r);
     // At boot the phases after the load set up, build and prepare the whole tree, and the file already holds what was loaded.
-    if (source != StateSource::Boot) settle(scheduler, a.structural, r);
+    if (source != StateSource::Boot) settle(a);
     return r;
 }
 

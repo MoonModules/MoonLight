@@ -2,11 +2,12 @@
 
 #include "light/util/light_types.h"  // nrOfLightsType
 #include "core/util/HeapBytes.h"  // heap(): the bytes with their memory type
-#include "platform/platform_heap.h"   // alloc, free
+#include "platform/platform_heap.h"   // alloc, allocInTier, free
 
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include <optional>   // allocate's tier, none for the lights' own buffers
 #include <span>
 
 namespace mm {
@@ -55,8 +56,8 @@ public:
         return *this;
     }
 
-    /// Size the buffer for `nrOfLights` at `cpl` channels each, cleared, returning false when memory refuses.
-    bool allocate(nrOfLightsType nrOfLights, uint8_t cpl) {
+    /// Size the buffer for `nrOfLights` at `cpl` channels each, cleared, in `tier` when one is given, else unchecked as the lights' outputs and floor need; false when memory refuses.
+    bool allocate(nrOfLightsType nrOfLights, uint8_t cpl, std::optional<platform::MemoryTier> tier = std::nullopt) {
         if (cpl == 0 || static_cast<size_t>(nrOfLights) > std::numeric_limits<size_t>::max() / cpl) {
             free();
             return false;
@@ -66,7 +67,7 @@ public:
         if (!holds(nrOfLights, cpl)) {
             free();
             if (totalBytes == 0) return false;
-            data_ = static_cast<uint8_t*>(platform::alloc(totalBytes));
+            data_ = static_cast<uint8_t*>(tier ? platform::allocInTier(totalBytes, *tier) : platform::alloc(totalBytes));
             if (!data_) return false;
         }
         count_ = nrOfLights;
