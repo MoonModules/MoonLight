@@ -52,7 +52,7 @@ public:
         controls_.addControl("usePalette", usePalette);
     }
 
-    /// Re-scramble when the cube's order or its turning changes, since neither rebuilds any state.
+    /// Re-scramble when the cube's order or its turning changes, since both leave the cube's state as it was.
     void onControlChanged(const char* name) override {
         if (std::strcmp(name, "cubeSize") == 0 || std::strcmp(name, "randomTurning") == 0)
             doInit_ = true;
@@ -212,7 +212,7 @@ private:
             turning_ = false;
         }
 
-        // Turn pacing: nothing to do until 1000/turnsPerSecond ms have passed since the last turn began.
+        // Turn pacing: the next turn starts 1000/turnsPerSecond ms after the last one began.
         if (turning_ || !turnsPerSecond || now - step_ < 1000u / turnsPerSecond || now < step_) return;
         if (!nextTurn(turn_)) {
             step_ = now + 3000;   // solved: hold for 3 s, then re-scramble
@@ -230,7 +230,7 @@ private:
         return solver_.next(cube_) && solver_.nextTurn(t);
     }
 
-    /// A face turn, one layer up to the order less two deep, never about the axis of the turn before.
+    /// A face turn, one layer up to the order less two deep, about another axis than the turn before.
     rubiks::Turn randomTurn() {
         uint8_t face;
         do { face = rng_.below(6); } while (face / 2 == prevFace_ / 2);
@@ -249,7 +249,7 @@ private:
 
     rubiks::Cube cube_;                     ///< 385 bytes of stickers, small enough to keep inline
     rubiks::Solver solver_;                 ///< the beginner's method, one piece a plan; 1.3 KB inline, since the effect plans whenever it runs order 3
-    uint8_t  prevFace_ = 0;                 ///< so a random turn never turns the axis of the one before
+    uint8_t  prevFace_ = 0;                 ///< so a random turn takes another axis than the one before
     uint32_t step_ = 0;                     ///< when the next turn is due
     bool     doInit_ = true;                ///< request a fresh scramble
     rubiks::Turn turn_{};                   ///< the turn under way, or the last one
