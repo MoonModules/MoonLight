@@ -126,6 +126,8 @@ TEST_CASE("a live write marks nothing dirty, and the same write from a person do
     t.leaf[1].clearDirty();
     t.s.setControl("l1", "enabled", "{\"value\":false}", /*live=*/true);   // a switch a service flips
     CHECK_FALSE(t.leaf[1].dirty());
+    t.s.setControl("l1", "enabled", "{\"value\":false}");   // a person writing the value the service left: saved, or a reboot brings back the old one
+    CHECK(t.leaf[1].dirty());
 }
 
 // A module re-acquiring what it alone owns, as Drivers re-engages its split after a stall, must leave its children's peripherals alone.

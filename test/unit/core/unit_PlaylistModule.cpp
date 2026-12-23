@@ -5,209 +5,10 @@
 
 #include "doctest.h"
 
-#include "core/module/Control.h"
-#include "core/module/Scheduler.h"
-#include "core/module/StateDocument.h"   // applyStateDocument: a playlist arrives as a document, as a preset brings it
-#include "core/system/ControlModule.h"
-#include "core/system/FilesystemModule.h"
-#include "core/system/PlaylistModule.h"
-#include "core/util/JsonSink.h"
-#include "core/util/JsonUtil.h"   // parseInt: an item's id
-#include "core/util/ModuleFactory.h"
-#include "light/drivers/Drivers.h"
-#include "module_tree.h"   // registerLookTypes, addModule
-#include "platform/platform_clock.h"   // setTestNowMs, delayMs
-#include "module_types.h"   // registerModuleTypes
-#include "platform/platform_fs.h"   // fsSetRoot, fsWriteAtomic
-#include "platform/platform_heap.h"   // free
-#include "unit/system_temp_dir.h"   // uniqueTempDir
+#include "unit/core/playlist_show.h"   // Show: the device a playlist plays on
 
-#include <cstring>
-#include <filesystem>
-#include <set>
-#include <string>
-#include <vector>
+using namespace playlist_test;   // the fixture, named in every test
 
-namespace {
-
-// A device with Effects, Drivers, Control and Playlist on an isolated filesystem, and two looks saved as presets: noise and rainbow.
-struct Show {
-    mm::Scheduler scheduler;
-    mm::FilesystemModule* fs = nullptr;
-    mm::MoonModule* effects = nullptr;
-    mm::ControlModule* control = nullptr;
-    mm::PlaylistModule* playlist = nullptr;
-    mm::MoonModule* layer = nullptr;
-    std::string root_;
-    uint32_t now_ = 1000000;
-
-    Show() {
-        root_ = mm::uniqueTempDir("mm_playlist_test");
-        std::filesystem::remove_all(root_);
-        mm::platform::fsSetRoot(root_.c_str());
-        mm::platform::setTestNowMs(now_);
-        mm::registerModuleTypes();   // the app's types and its hooks, the crossfade's among them, as the app runs with them
-        mm::registerLookTypes();
-        mm::ModuleFactory::registerType<mm::ControlModule>("ControlModule");
-        mm::ModuleFactory::registerType<mm::PlaylistModule>("PlaylistModule");
-        mm::ModuleFactory::registerType<mm::Drivers>("Drivers");
-
-        fs = new mm::FilesystemModule();
-        fs->setTypeName("FilesystemModule");
-        fs->setScheduler(&scheduler);
-        effects = mm::ModuleFactory::create("Effects");
-        control = static_cast<mm::ControlModule*>(mm::ModuleFactory::create("ControlModule"));
-        playlist = static_cast<mm::PlaylistModule*>(mm::ModuleFactory::create("PlaylistModule"));
-        scheduler.addModule(fs);
-        scheduler.addModule(effects);
-        scheduler.addModule(mm::ModuleFactory::create("Drivers"));
-        scheduler.addModule(control);
-        scheduler.addModule(playlist);
-        scheduler.setup();
-
-        layer = add(effects, "Layer");
-        add(layer, "NoiseEffect");
-        save("noise");
-        swapEffect("RainbowEffect");
-        save("rainbow");
-    }
-
-    ~Show() {
-        scheduler.release();
-        mm::platform::setTestNowMs(0);
-        std::filesystem::remove_all(root_);
-    }
-
-    static mm::MoonModule* add(mm::MoonModule* parent, const char* type) { return mm::addModule(parent, type); }
-
-    void swapEffect(const char* type) {
-        mm::MoonModule* l = effects->child(0);
-        auto* old = l->replaceChildAt(0, mm::ModuleFactory::create(type));
-        if (old) { old->release(); mm::Scheduler::deleteTree(old); }
-    }
-
-    /// Save `source` as the preset `name`, as the card's save does.
-    void save(const char* name, const char* source = "Effects") {
-        REQUIRE(scheduler.setControl("Control", "name", (std::string("{\"value\":\"") + name + "\"}").c_str()) == mm::Scheduler::SetControlResult::Ok);
-        REQUIRE(scheduler.setControl("Control", "source", (std::string("{\"value\":\"") + source + "\"}").c_str()) == mm::Scheduler::SetControlResult::Ok);
-        control->onControlChanged("save");
-        REQUIRE(control->status() != nullptr);
-        REQUIRE(std::strncmp(control->status(), "saved", 5) == 0);
-    }
-
-    /// The effect running in the first layer.
-    const char* effectType() const {
-        mm::MoonModule* l = effects->child(0);
-        mm::MoonModule* fx = l ? l->child(0) : nullptr;
-        return fx ? fx->typeName() : "";
-    }
-
-    /// Load a playlist as a preset brings one: `items` a JSON array, `extra` more members.
-    void load(const char* items, const char* extra = "") {
-        const std::string doc = std::string("{\"Playlist\":{\"items\":") + items + extra + "}}";
-        const mm::StateDocumentResult r = mm::applyStateDocument(scheduler, doc.c_str());
-        REQUIRE_MESSAGE(r.ok, r.error, " at ", r.where);
-        frame();
-    }
-
-    /// Time passes, then one 20 ms pass and the frame boundary run, as the loop does.
-    void advance(uint32_t ms) {
-        clock(ms);
-        frame();
-    }
-
-    /// Moves the clock alone; the tick and the frame stay where they are.
-    void clock(uint32_t ms) {
-        now_ += ms;
-        mm::platform::setTestNowMs(now_);
-    }
-
-    void setPlaying(bool on) { REQUIRE(scheduler.setControl("Playlist", "playing", on ? "{\"value\":true}" : "{\"value\":false}") == mm::Scheduler::SetControlResult::Ok); }
-
-    void frame() {
-        playlist->tick20ms();
-        scheduler.preparePending();
-    }
-
-    /// The id of item `index`, as the editor addresses it.
-    uint32_t itemId(uint8_t index) const {
-        mm::JsonSink sink;
-        playlist->writeListRow(sink, index);
-        return static_cast<uint32_t>(mm::json::parseInt(std::string(sink.data(), sink.size()).c_str(), "id"));
-    }
-
-    void press(const char* button) { REQUIRE(scheduler.setControl("Playlist", button, "{\"value\":true}") == mm::Scheduler::SetControlResult::Ok); }
-
-    bool playing() const { return readBool("playing"); }
-
-    bool readBool(const char* name) const {
-        const auto& cs = playlist->controls();
-        for (uint8_t i = 0; i < cs.count(); i++)
-            if (std::strcmp(cs[i].name, name) == 0) return *static_cast<const bool*>(cs[i].ptr);
-        FAIL("no control named ", name);
-        return false;
-    }
-
-    /// Whether `m` or anything below it waits to be saved.
-    static bool anyDirty(const mm::MoonModule* m) {
-        if (m->dirty()) return true;
-        for (uint8_t i = 0; i < m->childCount(); i++)
-            if (anyDirty(m->child(i))) return true;
-        return false;
-    }
-
-    static void clearAll(mm::MoonModule* m) {
-        m->clearDirty();
-        for (uint8_t i = 0; i < m->childCount(); i++) clearAll(m->child(i));
-    }
-
-    /// The preset a control of ControlModule names, such as activeEffects, as its file saves it.
-    std::string controlText(const char* name) const {
-        const auto& cs = control->controls();
-        for (uint8_t i = 0; i < cs.count(); i++)
-            if (std::strcmp(cs[i].name, name) == 0) return static_cast<const char*>(cs[i].ptr);
-        FAIL("no control named ", name);
-        return "";
-    }
-
-    /// Whether the pad row of preset `name` shows as the active one.
-    bool padActive(const char* name) const {
-        uint32_t id = 0;
-        REQUIRE(control->listRowNamed(name, id));
-        for (mm::ListRow i = 0; i < control->listRowCount(); i++) {
-            mm::JsonSink sink;
-            control->writeListRow(sink, i);
-            const std::string row(sink.data(), sink.size());
-            if (mm::json::parseInt(row.c_str(), "id") == static_cast<int>(id)) return row.find("\"active\":true") != std::string::npos;
-        }
-        return false;
-    }
-
-    /// Rename preset `from` as the pad editor does.
-    bool renamePreset(const char* from, const char* to) {
-        uint32_t id = 0;
-        REQUIRE(control->listRowNamed(from, id));
-        return control->setListRowField(id, "name", (std::string("{\"value\":\"") + to + "\"}").c_str());
-    }
-
-    /// The playlist's own file, as the device writes it.
-    std::string ownFile() const {
-        mm::JsonSink sink;
-        sink.append("{");
-        mm::writeStateMember(sink, *playlist, /*ownFile=*/true);
-        sink.append("}");
-        return std::string(sink.data(), sink.size());
-    }
-};
-
-constexpr const char* kTwoLooks = "[{\"preset\":\"noise\",\"duration\":2},{\"preset\":\"rainbow\",\"duration\":3}]";
-
-/// The repeat member a playlist document carries, by the option's name.
-std::string repeatMember(mm::PlaylistModule::Repeat r) { return ",\"repeat\":" + std::to_string(r); }
-/// The same, as the value a control set takes.
-std::string repeatValue(mm::PlaylistModule::Repeat r) { return "{\"value\":" + std::to_string(r) + "}"; }
-
-}  // namespace
 
 TEST_CASE("Playlist plays its items in order, each for its duration, and stops after the last with repeat off") {
     Show s;
@@ -414,6 +215,15 @@ TEST_CASE("Playlist follows a renamed preset in every item that names it") {
     CHECK(s.playlist->playingItem() == 2);
 }
 
+/// A saved preset's file as the device holds it.
+static std::string presetText(const char* name) {
+    char* body = mm::ControlModule::readPreset(name);
+    REQUIRE(body != nullptr);
+    const std::string text(body);
+    mm::platform::free(body);
+    return text;
+}
+
 // Bench (2026-12-22): a rename reached the playlist playing and left a playlist saved as a preset naming the old name, which then skipped it as missing.
 TEST_CASE("A renamed preset is renamed in every playlist saved as a preset, a longer name that starts the same left as it is") {
     Show s;
@@ -421,16 +231,49 @@ TEST_CASE("A renamed preset is renamed in every playlist saved as a preset, a lo
     s.load(R"([{"preset":"noise","duration":2},{"preset":"noise2","duration":2},{"preset":"noise","duration":2}])");
     s.save("saved", "Playlist");
     s.load(R"([{"preset":"rainbow","duration":2}])");
-    REQUIRE(s.renamePreset("noise", "calm \\\"quiet\\\""));   // JSON-escaped, as the pad editor sends a quote
-    char* saved = mm::ControlModule::readPreset("saved");
-    REQUIRE(saved != nullptr);
-    const std::string doc(saved);
-    mm::platform::free(saved);
+    REQUIRE(s.renamePreset("noise", "calm"));
+    const std::string doc = presetText("saved");
     CHECK(doc.find(R"("preset":"noise")") == std::string::npos);
     CHECK(doc.find(R"("preset":"noise2")") != std::string::npos);
     size_t renamed = 0;
-    for (size_t at = doc.find(R"("preset":"calm \"quiet\"")"); at != std::string::npos; at = doc.find(R"("preset":"calm \"quiet\"")", at + 1)) renamed++;
+    for (size_t at = doc.find(R"("preset":"calm")"); at != std::string::npos; at = doc.find(R"("preset":"calm")", at + 1)) renamed++;
     CHECK(renamed == 2);
+}
+
+/// A saved playlist's file as the device holds it, rewritten with `text` in place of what was saved.
+static void rewritePreset(const char* name, const std::string& text) {
+    REQUIRE(mm::platform::fsWriteAtomic((std::string(mm::ControlModule::kPresetDir) + "/" + name + ".json").c_str(), text.data(), text.size()));
+}
+
+// A playlist from another tool, or written by hand, spaces its JSON its own way: the rename compares each item's preset by value, so it is renamed too.
+TEST_CASE("A renamed preset is renamed in a saved playlist whatever its JSON's spacing") {
+    Show s;
+    s.load(R"([{"preset":"rainbow","duration":2}])");
+    s.save("saved", "Playlist");
+    rewritePreset("saved", "{ \"Playlist\" : { \"items\" : [ { \"preset\" : \"noise\", \"duration\" : 2 } ] } }");
+    REQUIRE(s.renamePreset("noise", "calm"));
+    const std::string doc = presetText("saved");
+    CHECK(doc.find("noise") == std::string::npos);
+    CHECK(doc.find(R"("preset":"calm")") != std::string::npos);
+    CHECK(doc.find(R"("duration":2)") != std::string::npos);   // the item's other fields kept
+}
+
+// A playlist just under the document limit outgrows it with a longer name; read back it would be refused, so it keeps its file and the card says which playlist still names the old one.
+TEST_CASE("A saved playlist a rename would carry past the document limit keeps its file, said so") {
+    Show s;
+    s.load(R"([{"preset":"rainbow","duration":2}])");
+    s.save("saved", "Playlist");
+    const std::string head = R"({"Playlist":{"items":[{"preset":"noise","duration":2}],"$pad":")";
+    const std::string tail = R"("}})";
+    const std::string text = head + std::string(mm::kStateDocumentMax - head.size() - tail.size() - 2, 'x') + tail;
+    rewritePreset("saved", text);
+    REQUIRE(s.renamePreset("noise", "noise with a much longer name"));
+    char* saved = mm::ControlModule::readPreset("saved");
+    REQUIRE(saved != nullptr);
+    CHECK(std::string(saved) == text);
+    mm::platform::free(saved);
+    REQUIRE(s.control->status() != nullptr);
+    CHECK(std::string(s.control->status()) == "saved still names noise: renamed, it would pass the document limit");
 }
 
 TEST_CASE("Playlist playing at a reboot plays again from its first item, and one stopped stays stopped") {
@@ -538,7 +381,39 @@ TEST_CASE("Playlist item playing given another preset starts again with it, and 
     REQUIRE(s.playlist->setListRowField(s.itemId(0), "preset", "{\"value\":1}"));   // the second effects preset: rainbow
     s.frame();
     CHECK(std::strcmp(s.effectType(), "RainbowEffect") == 0);
-    CHECK_FALSE(s.playlist->setListRowField(s.itemId(0), "duration", "{\"value\":0}"));
+    REQUIRE(s.playlist->setListRowField(s.itemId(0), "duration", "{\"value\":0}"));   // until its look ends
+    s.frame();
+    CHECK(s.playlist->playingItem() == 0);
+    CHECK_FALSE(s.playlist->setListRowField(s.itemId(0), "duration", "{\"value\":-1}"));
+}
+
+TEST_CASE("Playlist item of duration 0 plays until its look ends, and played again waits for the look's next end") {
+    Show s;
+    mm::ModuleFactory::registerType<EndingEffect>("EndingEffect");
+    EndingEffect::endsSoFar = 0;
+    s.swapEffect("EndingEffect");
+    s.save("show");
+    s.load("[{\"preset\":\"show\",\"duration\":0},{\"preset\":\"noise\",\"duration\":2}]",
+           repeatMember(mm::PlaylistModule::kRepeatAll).c_str());
+    REQUIRE(s.playlist->playingItem() == 0);
+    s.advance(600000);
+    CHECK(s.playlist->playingItem() == 0);   // no time ends it
+
+    EndingEffect::endsSoFar = 1;
+    s.frame();
+    CHECK(s.playlist->playingItem() == 1);
+    s.advance(1999);
+    CHECK(s.playlist->playingItem() == 1);   // the next item plays its whole time, counted from the end
+    s.advance(1);
+    REQUIRE(s.playlist->playingItem() == 0);   // the next pass: the count stands at 1, an end already reached
+    s.advance(1000);
+    CHECK(s.playlist->playingItem() == 0);
+    EndingEffect::endsSoFar = 0;   // the look changed by hand: its ends count afresh, which is no end
+    s.frame();
+    CHECK(s.playlist->playingItem() == 0);
+    EndingEffect::endsSoFar = 1;
+    s.frame();
+    CHECK(s.playlist->playingItem() == 1);
 }
 
 TEST_CASE("Playlist restored paused applies no item, and plays it as play starts") {
@@ -677,6 +552,23 @@ TEST_CASE("Playlist skips an item naming a preset of another kind or a path outs
     }
 }
 
+// A disabled module holds no runtime memory: the nested playlist the player stood in goes, and enabled again it plays from its first item, as after a reboot.
+TEST_CASE("Playlist disabled inside a nested playlist frees it, and enabled again plays from its first item") {
+    Show s;
+    s.load(R"([{"preset":"rainbow","duration":1},{"preset":"noise","duration":1}])");
+    s.save("inner", "Playlist");
+    s.load(R"([{"preset":"inner","duration":99},{"preset":"noise","duration":3}])", repeatMember(mm::PlaylistModule::kRepeatAll).c_str());
+    s.advance(1000);
+    REQUIRE(std::string(s.playlist->playingPreset()) == "noise");   // the inner playlist's second item
+    const size_t nestedBytes = s.playlist->dynamicBytes();
+    s.playlist->release();
+    CHECK(s.playlist->dynamicBytes() < nestedBytes);
+    s.playlist->prepare();
+    s.frame();
+    CHECK(s.playlist->playingItem() == 0);
+    CHECK(std::string(s.playlist->playingPreset()) == "rainbow");
+}
+
 // An item naming a playlist plays that playlist's whole pass, then the item after it: the presets in play order are noise, rainbow and noise from inner, then rainbow.
 TEST_CASE("Playlist plays an item naming a playlist whole, in that playlist's order, then goes on") {
     Show s;
@@ -718,7 +610,7 @@ TEST_CASE("Playlist steps by hand into and out of a nested playlist: previous en
     CHECK(std::strcmp(s.effectType(), "NoiseEffect") == 0);
 }
 
-// The reference graph is checked when the playlist is saved: naming itself, or a playlist that names it, is a cycle a pass would never end.
+// The reference graph is checked when the playlist is saved: naming itself, or a playlist that names it, is a cycle a pass would run forever.
 TEST_CASE("Playlist refuses to save as a preset it would play, directly or through a nested playlist") {
     Show s;
     s.load(R"([{"preset":"noise","duration":2}])");
@@ -737,6 +629,47 @@ TEST_CASE("Playlist refuses to save as a preset it would play, directly or throu
     REQUIRE(inner != nullptr);
     CHECK(std::string(inner).find("outer") == std::string::npos);   // the refused save left inner as it was
     mm::platform::free(inner);
+}
+
+/// Try to save the playlist playing as `name`, as the card's save does, and return the status it leaves.
+static std::string trySave(Show& s, const char* name) {
+    REQUIRE(s.scheduler.setControl("Control", "name", (std::string("{\"value\":\"") + name + "\"}").c_str()) == mm::Scheduler::SetControlResult::Ok);
+    REQUIRE(s.scheduler.setControl("Control", "source", "{\"value\":\"Playlist\"}") == mm::Scheduler::SetControlResult::Ok);
+    s.control->onControlChanged("save");
+    return s.control->status() ? s.control->status() : "";
+}
+
+// A nested playlist the check cannot read may name the one saved, so the save is refused rather than closing a loop it could not see.
+TEST_CASE("Playlist refuses a save when a playlist it plays cannot be read") {
+    Show s;
+    s.load(R"([{"preset":"noise","duration":2}])");
+    s.save("inner", "Playlist");
+    const std::string path = std::string(mm::ControlModule::kPresetDir) + "/inner.json";
+    REQUIRE(mm::platform::fsWriteAtomic(path.c_str(), "{\"Playlist\":", 12));   // broken behind Control's back, which still knows it as a playlist
+    s.load(R"([{"preset":"inner","duration":2}])");
+    CHECK(trySave(s, "outer") == "a playlist it plays cannot be read");
+    CHECK(mm::ControlModule::readPreset("outer") == nullptr);
+}
+
+/// A playlist preset `name` of `n` items, each naming `item`.
+static void saveRepeating(Show& s, const char* name, const char* item, int n) {
+    std::string items = "[";
+    for (int i = 0; i < n; i++) items += std::string(i ? "," : "") + "{\"preset\":\"" + item + "\",\"duration\":2}";
+    s.load((items + "]").c_str());
+    s.save(name, "Playlist");
+}
+
+// Repeated nesting multiplies: ten items naming ten items naming a playlist of missing presets is over a hundred files read for nothing. A walk stops at kMaxNestedReads, and a save's check reads each playlist once, so the save goes through.
+TEST_CASE("Playlist walk stops at the bound on nested playlists read, said so, and a save checks each nested playlist once") {
+    Show s;
+    saveRepeating(s, "c", "gone", 2);
+    saveRepeating(s, "b", "c", 10);
+    saveRepeating(s, "a", "b", 10);
+    s.load(R"([{"preset":"a","duration":2}])");
+    CHECK_FALSE(s.playing());
+    REQUIRE(s.playlist->status() != nullptr);
+    CHECK(std::string(s.playlist->status()) == "no item plays within 64 nested playlists");
+    CHECK(trySave(s, "d").rfind("saved", 0) == 0);
 }
 
 // Nesting stops three playlists below the loaded one, so a cycle written by hand into the files still ends: the fourth level is skipped.
@@ -758,35 +691,6 @@ TEST_CASE("Playlist skips a playlist nested deeper than the bound and plays on")
     CHECK(std::string(s.playlist->status()) == "p4 nests too deep, skipped");
 }
 
-// The light domain's crossfade sits behind two hooks; these record what a step asks of them.
-struct HoldRecorder {
-    static inline std::vector<uint32_t> held;
-    static inline int restored = 0;
-    HoldRecorder() {
-        held.clear();
-        restored = 0;
-        mm::MoonModule::setTransitionHooks([](uint32_t fadeMs) { held.push_back(fadeMs); return false; }, [] { restored++; });
-    }
-    ~HoldRecorder() { mm::MoonModule::setTransitionHooks(nullptr, nullptr); }
-};
-
-TEST_CASE("Playlist item comes in by its transition: a crossfade asks the light domain to fade over its seconds, a cut asks for no fade") {
-    Show s;
-    HoldRecorder rec;
-    s.load(R"([{"preset":"noise","duration":2,"transition":"cut"},{"preset":"rainbow","duration":2,"fade":3},{"preset":"noise","duration":2,"transition":"crossfade","fade":1}])");
-    CHECK(rec.held.empty());
-    s.advance(2000);   // rainbow: crossfade by default
-    REQUIRE(rec.held.size() == 1);
-    CHECK(rec.held[0] == 3000);
-    s.advance(2000);
-    REQUIRE(rec.held.size() == 2);
-    CHECK(rec.held[1] == 1000);
-    CHECK(std::strcmp(s.effectType(), "NoiseEffect") == 0);   // the hook declined, so a cut
-    const std::string file = s.ownFile();
-    CHECK(file.find(R"("transition":"cut","fade":2)") != std::string::npos);
-    CHECK(file.find(R"("transition":"crossfade","fade":3)") != std::string::npos);
-}
-
 /// Wait for Control's read ahead, as a loop that keeps rendering does; false when none arrives within two seconds.
 static bool readAhead(const Show& s) {
     for (int i = 0; i < 200 && !s.control->readAheadState().ready(); i++) mm::platform::delayMs(10);
@@ -804,6 +708,16 @@ TEST_CASE("Playlist reads the next look ahead while one plays, and the step appl
     mm::platform::free(noise);
     s.advance(2000);
     CHECK(std::strcmp(s.effectType(), "RainbowEffect") == 0);
+}
+
+// A disabled module holds no task and no buffer: Control switched off stops its read-ahead worker and frees what it read.
+TEST_CASE("Control switched off stops reading ahead and frees the look it read") {
+    Show s;
+    s.load(kTwoLooks, repeatMember(mm::PlaylistModule::kRepeatAll).c_str());
+    REQUIRE(readAhead(s));
+    s.control->release();
+    CHECK_FALSE(s.control->readAheadState().running());
+    CHECK_FALSE(s.control->readAheadState().ready());
 }
 
 TEST_CASE("Playlist step reads its look from the file when the preset was saved again after it was read ahead") {

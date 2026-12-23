@@ -10,6 +10,7 @@
 #include "light/layers/Layer.h"
 #include "light/layers/Effects.h"
 #include "light/layers/BlendMap.h"
+#include "light/powerfunctions/transition.h"   // the positional styles: a key per light and its mix
 #include "light/drivers/Correction.h"
 #include "light/util/Palette.h"   // the global active palette + its select control
 #include "light/moonlive/MoonLivePalette.h"   // a palette computed per frame by a script
@@ -45,7 +46,11 @@ namespace mm {
 ///
 /// ## Mixing a crossfade
 ///
-/// While Effects fades one look into the next, the outgoing layers composite into a frame of their own and the output mixes with it by Effects' level. That frame is one output-sized buffer, held only during the fade; one that does not fit is a cut, said on this card. Motion channels take the incoming aim at once, since a fade mixes color.
+/// While Effects fades one look into the next, the outgoing layers composite into a frame of their own and the output mixes with it by Effects' level. That frame is one output-sized buffer, held only during the fade; one that does not fit is a cut, said on this card. A fade mixes color alone, so motion channels take the incoming aim at once.
+///
+/// ## More transitions
+///
+/// A positional style mixes each light at its own level: a key per light, one byte, built at the fade's start from where the layout places it (transition.h), so one style covers a strip, a panel and a cube. A dip to black fades the outgoing frame down, then the incoming one up. The keys are held only during the fade, as the frame is.
 class Drivers : public MoonModule, public LightOutput {
 public:
     /// Which child roles the "+ add" picker offers under Drivers, so it is not buried under every generic system module.
@@ -364,10 +369,26 @@ public:
         bool any = false;
         effects_->forEachOutgoingLayer([&](Layer* L, bool first) { blendLayer(*L, first, fadeFrame_); any = true; });
         if (!any) fadeFrame_.clear();
-        if (!incoming) outputBuffer_.clear();   // an incoming look with no layer lit is black, which the fade comes down to
-        else copyChannelsFrom(incoming->buffer(), fadeFrame_, incoming->lut(), incoming->channelsPerLight(), FixtureChannels::kMotionBase);   // the heads take the incoming aim at once
-        crossfade(fadeFrame_, outputBuffer_, effects_->fadeLevel());
+        if (!incoming) {   // an incoming look with no layer lit is black, which the fade comes down to, the heads keeping their aim
+            std::memcpy(outputBuffer_.data(), fadeFrame_.data(), outputBuffer_.bytes());
+            transition::clearColors(outputBuffer_, outputBuffer_.channelsPerLight(), colorChannels());
+        }
+        mixByStyle(effects_->transition().style, effects_->fadeLevel());
         wiredLast_ = false;   // the output holds a mix, so the next wiring-order copy writes it whole
+    }
+    /// The channels a fade mixes of each light: its colors, the ones before the motion channels, whose aim stays the incoming look's.
+    uint8_t colorChannels() const MM_NONBLOCKING {
+        const uint8_t cpl = outputBuffer_.channelsPerLight();
+        return cpl < FixtureChannels::kMotionBase ? cpl : FixtureChannels::kMotionBase;
+    }
+    /// Mix the outgoing frame into the output by `style` at `level`, color alone: @xref{more-transitions}.
+    void mixByStyle(Transition style, uint8_t level) MM_NONBLOCKING {
+        const uint8_t cpl = outputBuffer_.channelsPerLight(), colors = colorChannels();
+        if (style == Transition::DipToBlack) transition::dipToBlack(fadeFrame_, outputBuffer_, cpl, colors, level);
+        else if (transition::keyed(style) && fadeKeys_.data())
+            transition::mixKeyed(fadeFrame_, outputBuffer_, fadeKeys_.data(), fadeKeys_.count(), cpl, colors, level);
+        else if (colors == cpl) crossfade(fadeFrame_, outputBuffer_, level);   // a light of colors alone mixes whole, the fast way
+        else transition::mixColors(fadeFrame_, outputBuffer_, cpl, colors, [level](size_t) { return static_cast<unsigned>(level); });
     }
     /// Fill the shared output from the layers: blended when several, a wiring-order frame as it is, else the one layer mapped. @xref{the-shared-output-buffer}
     void composite(Layer* srcLayer, EffectBase* wired) MM_NONBLOCKING {
@@ -410,6 +431,7 @@ private:
     Buffer outputBuffer_;
 
     Buffer fadeFrame_;   ///< the outgoing look's composite, during a crossfade
+    ScratchBuffer<uint8_t> fadeKeys_{*this};   ///< a positional style's key per light, from the layout at the fade's start
     bool palettesListed_ = false;   ///< the first prepare listed the palette scripts; a file change lists them again
     /// The output and the outgoing frame in the card's memory readout.
     void countBytes() {
@@ -498,6 +520,8 @@ private:
     SourceShape sourceShape() const;
     /// Size the outgoing frame for a fade under way, or free it.
     void sizeFadeFrame(const SourceShape& shape);
+    /// Key each light for the fade's positional style, from where the layout places it; false when the keys do not fit.
+    bool buildFadeKeys(const SourceShape& shape);
     /// Whether the composition needs its own output buffer: several layers composite, the first one is mapped, or a crossfade mixes into it.
     bool needsOutput(const SourceShape& shape) const;
     /// Size the output buffer for `shape` when `want`, free it otherwise, and degrade visibly when the allocation fails.

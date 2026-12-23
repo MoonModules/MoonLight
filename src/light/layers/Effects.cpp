@@ -2,7 +2,10 @@
 
 #include "light/layers/Effects.h"
 
-#include "platform/platform_heap.h"   // freeHeap, fitsWithReserve: whether a fade fits
+#include <cstdio>   // snprintf: the transition on the card
+
+#include "light/powerfunctions/transition.h"   // keyed: whether a style needs a key per light
+#include "platform/platform_heap.h"   // fitsWithReserve: whether a fade fits, in the optional tier
 
 namespace mm {
 
@@ -16,17 +19,17 @@ size_t treeBytes(const MoonModule& m) {
 }
 }  // namespace
 
-bool Effects::holdOutgoing(uint32_t fadeMs) {
+bool Effects::holdOutgoing(const LookTransition& t) {
     endFade();   // a fade under way ends: its look goes
     if (status() == kFadeShort) clearStatus();
     const Layer* top = firstEnabledLayer();
-    if (!top || fadeMs == 0) return false;
-    // The incoming look needs about what this one holds, and the mix one output-sized frame more, in one block.
-    const size_t frame = static_cast<size_t>(top->physicalLightCount()) * top->channelsPerLight();
-    size_t need = frame;
+    if (!top || t.style == Transition::Cut || t.fadeMs == 0) return false;
+    // The incoming look needs about what this one holds, and the mix one output-sized frame more, in one block, and a positional style a key per light.
+    const size_t lights = top->physicalLightCount();
+    const size_t frame = lights * top->channelsPerLight();
+    size_t need = frame + (transition::keyed(t.style) ? lights : 0);
     for (uint8_t i = 0; i < childCount(); i++) need += treeBytes(*child(i));
-    const size_t free = platform::freeHeap();
-    if (!platform::fitsWithReserve(frame) || (free != 0 && free < platform::HEAP_RESERVE + need)) {
+    if (!platform::fitsWithReserve(need, platform::MemoryTier::Optional, frame)) {   // a fade is optional: the incoming look and the mix frame, which is the one block
         setStatus(kFadeShort, Severity::Warning);
         return false;
     }
@@ -36,7 +39,9 @@ bool Effects::holdOutgoing(uint32_t fadeMs) {
         removeChild(c);
         outgoing_.addChild(c);
     }
-    fadeMs_ = fadeMs;
+    heldEnabled_ = enabledSetting();
+    transition_ = t;
+    showTransition();
     fadeStarted_ = false;
     fadeEndAsked_ = false;
     fadeLevel_ = 0;
@@ -56,7 +61,10 @@ void Effects::restoreOutgoing() {
         addChild(c);
     }
     endFade();
-    if (Scheduler* s = Scheduler::instance()) s->requestPrepareTree();
+    if (Scheduler* s = Scheduler::instance()) {
+        s->setEnabled(this, heldEnabled_, /*live=*/true);   // the look comes back whole, Effects' own switch included, and as it was saved
+        s->requestPrepareTree();
+    }
 }
 
 void Effects::endFade() {
@@ -68,6 +76,17 @@ void Effects::endFade() {
     }
     fadeEndAsked_ = false;
     fadeLevel_ = 0;
+    if (status() == fadeStatus_) clearStatus();
+}
+
+void Effects::showTransition() {
+    const Transition s = transition_.style;
+    const bool directed = hasAngle(s);
+    const bool sided = hasSide(s);
+    int n = std::snprintf(fadeStatus_, sizeof(fadeStatus_), "%s", kTransitionNames[static_cast<uint8_t>(s)]);
+    if (directed && n > 0) n += std::snprintf(fadeStatus_ + n, sizeof(fadeStatus_) - n, " %u°", static_cast<unsigned>(transition_.angle));
+    if (sided && n > 0) std::snprintf(fadeStatus_ + n, sizeof(fadeStatus_) - n, "%s", transition_.in ? " in" : " out");
+    setStatus(fadeStatus_);
 }
 
 }  // namespace mm

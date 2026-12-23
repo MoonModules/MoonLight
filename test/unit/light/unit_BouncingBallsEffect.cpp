@@ -5,6 +5,7 @@
 #include "light/effects/BouncingBallsEffect.h"
 #include "light/layouts/GridLayout.h"
 #include "platform/platform_clock.h"   // setTestNowMs
+#include "unit/light/effect_grid_sweep.h"   // OneEffectLayer: the layer a frame is drawn on
 
 #include <vector>
 
@@ -14,22 +15,12 @@ namespace { struct ClockGuard { ~ClockGuard() { mm::platform::setTestNowMs(0); }
 namespace {
 /// The frame a fresh BouncingBallsEffect draws on a `w` by `h` grid at `ms`.
 std::vector<uint8_t> frameAt(int w, int h, uint32_t ms) {
-    mm::Layouts layouts;
-    mm::GridLayout grid;
-    grid.width = w;
-    grid.height = h;
-    grid.depth = 1;
-    layouts.addChild(&grid);
-    mm::Layer layer;
-    layer.setLayouts(&layouts);
-    layer.setChannelsPerLight(3);
-    mm::BouncingBallsEffect balls;
-    layer.addChild(&balls);
     mm::platform::setTestNowMs(ms);
-    layer.applyState();
-    layer.tick();
-    std::vector<uint8_t> bytes(layer.buffer().data(), layer.buffer().data() + layer.buffer().bytes());
-    layer.removeChild(&balls);
+    mm::BouncingBallsEffect balls;
+    mm::sweep::OneEffectLayer one(&balls, static_cast<mm::lengthType>(w), static_cast<mm::lengthType>(h));
+    one.layer.tick();
+    std::vector<uint8_t> bytes(one.layer.buffer().data(), one.layer.buffer().data() + one.layer.buffer().bytes());
+    one.layer.removeChild(&balls);
     return bytes;
 }
 }  // namespace

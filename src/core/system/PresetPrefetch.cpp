@@ -21,7 +21,7 @@ bool PresetPrefetch::request(const char* path, size_t maxBytes) {
     dropBody();
     if (platform::shortOfMemory()) return false;   // what is read ahead is optional memory, which a short heap keeps
     if (!running_.load(std::memory_order_acquire)) {
-        if (!platform::fitsWithReserve(kStackBytes)) return false;
+        if (!platform::fitsWithReserve(kStackBytes, platform::MemoryTier::Optional)) return false;
         running_.store(true, std::memory_order_release);
         exited_.store(false, std::memory_order_release);
         if (!platform::spawnPinnedTask(task_, "mmPrefetch", &worker, this, kStackBytes, platform::TaskPriority::Background, -1)) {

@@ -2,6 +2,7 @@
 
 #include "light/drivers/Drivers.h"
 
+#include <algorithm>   // min, max: the layout's box
 #include <atomic>
 #include <cstdio>
 #include <cstring>
@@ -516,12 +517,54 @@ void Drivers::sizeFadeFrame(const SourceShape& shape) {
     if (status() == kFadeShort) clearStatus();
     if (!fading()) {
         fadeFrame_.free();
-    } else if (!outputBuffer_.data() || !fadeFrame_.allocate(shape.lights, shape.channels)) {
+        fadeKeys_.resize(0);
+    } else if (!outputBuffer_.data() || !fadeFrame_.allocate(shape.lights, shape.channels) || !buildFadeKeys(shape)) {
         fadeFrame_.free();
+        fadeKeys_.resize(0);
         if (outputBuffer_.data()) setStatus(kFadeShort, Severity::Warning);   // a missing output says so itself
         effects_->endFade();   // at the frame boundary, where prepare runs: the outgoing look goes at once
     }
     countBytes();
+}
+
+namespace {
+
+/// The box the layout's lights span, which a positional style's keys are relative to.
+transition::Box layoutBox(const Layouts& layouts) {
+    struct Walk { transition::Box box; bool first = true; } w;
+    layouts.placeLights(CoordSink{[](void* c, nrOfLightsType, lengthType x, lengthType y, lengthType z) {
+        if (!validLayoutSlot(x, y, z)) return;   // a slot the layout leaves unplaced stays out of the box
+        auto& w = *static_cast<Walk*>(c);
+        const float p[3] = {static_cast<float>(x), static_cast<float>(y), static_cast<float>(z)};
+        for (int a = 0; a < 3; a++) {
+            w.box.lo[a] = w.first ? p[a] : std::min(w.box.lo[a], p[a]);
+            w.box.hi[a] = w.first ? p[a] : std::max(w.box.hi[a], p[a]);
+        }
+        w.first = false;
+    }, nullptr, &w});
+    return w.box;
+}
+
+}  // namespace
+
+bool Drivers::buildFadeKeys(const SourceShape& shape) {
+    const LookTransition& t = effects_->transition();
+    if (!transition::keyed(t.style)) { fadeKeys_.resize(0); return true; }
+    if (fadeKeys_.count() != shape.lights && !fadeKeys_.resize(shape.lights)) return false;
+    std::memset(fadeKeys_.data(), 0, fadeKeys_.count());
+    const Layouts* layouts = shape.out ? shape.out->layouts() : nullptr;
+    if (!layouts) {   // no layout to place the lights: a strip in wiring order
+        const nrOfLightsType n = static_cast<nrOfLightsType>(fadeKeys_.count());
+        const transition::Sweep strip = transition::sweepOf(t, {{0, 0, 0}, {static_cast<float>(n ? n - 1 : 0), 0, 0}});
+        for (nrOfLightsType i = 0; i < n; i++) fadeKeys_[i] = transition::keyOf(strip, i, static_cast<lengthType>(i), 0, 0);
+        return true;
+    }
+    struct Walk { transition::Sweep sweep; ScratchBuffer<uint8_t>* keys; } w{transition::sweepOf(t, layoutBox(*layouts)), &fadeKeys_};
+    layouts->placeLights(CoordSink{[](void* c, nrOfLightsType idx, lengthType x, lengthType y, lengthType z) {
+        auto& w = *static_cast<Walk*>(c);
+        if (idx < w.keys->count() && validLayoutSlot(x, y, z)) (*w.keys)[idx] = transition::keyOf(w.sweep, idx, x, y, z);
+    }, nullptr, &w});
+    return true;
 }
 
 void Drivers::startEncodeTask() {
@@ -544,6 +587,8 @@ Drivers::SourceShape Drivers::sourceShape() const {
     SourceShape s;
     s.out = effects_ ? effects_->firstEnabledLayer() : layer_;
     s.layers = effects_ ? effects_->enabledLayerCount() : (layer_ ? 1 : 0);
+    // Fading to a look with no layer lit, the outgoing look sizes the output it fades down to black in.
+    if (!s.out && fading()) effects_->forEachOutgoingLayer([&](Layer* L, bool first) { if (first) s.out = L; });
     if (s.out) {
         s.mapped = s.out->lut().hasLUT();
         s.lights = s.out->physicalLightCount();
@@ -556,8 +601,7 @@ Drivers::SourceShape Drivers::sourceShape() const {
 void Drivers::passBufferToDrivers() {
     // Keyed off the buffer prepare() allocated, so ONE decision rather than two that disagree.
     Layer* const out = effects_ ? effects_->firstEnabledLayer() : layer_;
-    Buffer* buf = out ? (outputBuffer_.data() ? &outputBuffer_ : &out->buffer())
-                      : nullptr;
+    Buffer* buf = outputBuffer_.data() ? &outputBuffer_ : out ? &out->buffer() : nullptr;   // the output, whenever it exists, is what goes out
     source_ = buf;
     for (uint8_t i = 0; i < childCount(); i++) {
         // The non-driver child has no source buffer or correction to wire.

@@ -17,6 +17,11 @@ namespace mm {
 // Keys a module object reads itself rather than as a control or a child.
 bool isReservedKey(const char* key) { return key[0] == '$' || std::strcmp(key, "type") == 0; }
 
+bool replacesChildren(const json::JsonDoc& doc, const json::JsonNode* obj) {
+    const json::JsonNode* patch = json::member(doc, obj, "$patch");
+    return patch && patch->type == json::JsonType::String && std::strcmp(patch->str, "replace") == 0;
+}
+
 namespace {
 
 using json::JsonDoc;
@@ -182,6 +187,7 @@ struct Applier {
     // Bring a fresh module to life in the order the add path uses: bind, set up, then build or release. At boot the boot phases set up and build the whole tree after the load.
     void start(MoonModule* m) const {
         m->defineControls();
+        m->shrinkControlsRecursive();   // the declaration's end, which takes each list's signature
         if (boot()) return;
         m->setup();
         m->applyState();
@@ -506,10 +512,7 @@ struct Applier {
         r.changes++;
     }
 
-    bool replacesChildren(const JsonNode* obj) const {
-        const JsonNode* patch = json::member(doc, obj, "$patch");
-        return patch && patch->type == JsonType::String && std::strcmp(patch->str, "replace") == 0;
-    }
+    bool replacesChildren(const JsonNode* obj) const { return mm::replacesChildren(doc, obj); }
 
     // Remove every child the document removes, through the whole subtree, before anything is created, so a name can move from one branch to another.
     bool prune(MoonModule* m, const JsonNode* obj) {

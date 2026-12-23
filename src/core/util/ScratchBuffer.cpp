@@ -3,7 +3,7 @@
 #include "core/util/ScratchBuffer.h"
 
 #include "core/module/MoonModule.h"    // full definition: the dynamic-bytes readout
-#include "platform/platform_heap.h"   // free, alloc, fitsWithReserve
+#include "platform/platform_heap.h"   // free, alloc, fitsWithReserve in the owner's tier
 
 #include <cstring>              // memset, memcpy
 
@@ -29,7 +29,8 @@ bool ScratchBufferBase::resizeBytes(std::size_t bytes, ScratchRam ram) {
     if (raw_) { platform::free(raw_); raw_ = nullptr; }
     bytes_ = 0;
 
-    if (bytes > 0) {
+    // Checked after the free, so a buffer resized in place counts only what it grows by.
+    if (bytes > 0 && platform::fitsWithReserve(bytes, owner_.memoryTier())) {
         raw_ = allocPlaced(bytes, ram);
         if (raw_) {
             std::memset(raw_, 0, bytes);
@@ -51,7 +52,7 @@ bool ScratchBufferBase::ensureBytes(std::size_t bytes, std::size_t minBytes) {
 }
 
 bool ScratchBufferBase::growTo(std::size_t want) {
-    if (!platform::fitsWithReserve(want)) return false;
+    if (!platform::fitsWithReserve(want, owner_.memoryTier())) return false;
     void* fresh = platform::alloc(want);
     if (!fresh) return false;
     if (raw_) std::memcpy(fresh, raw_, bytes_);

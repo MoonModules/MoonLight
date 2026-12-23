@@ -140,9 +140,16 @@ Every effect declares its native dimensionality through `EffectBase::dimensions(
 - **D2**: the effect writes only the z=0 slice (the front `(x, y)` face). Layer copies z=0 across every z.
 - **D3**: the effect writes every axis itself. Extrude is a one-comparison no-op.
 
-D1/D2 are **opt-in promises**: declaring them tells the framework it can fill the missing axes, saving the per-effect work of iterating z (or x and z). Effects that don't make that promise stay at the D3 default and iterate the whole buffer.
+D1 and D2 are **opt-in promises**: the framework fills the missing axes, so the effect skips iterating them. Any other effect stays D3 and iterates the whole buffer.
 
-**Why 1D runs along Y, and the unified expand rule.** A lower-D effect occupies the low axes and the framework expands across the next: **1D → 2D adds columns across X**, **2D → 3D adds slices across Z**. 1D along Y makes a 1D effect the first column of its 2D form, so expanding to a panel repeats the column with the same math. 1D-along-X would make it a row expanding downward, a worse fit since a strip is a column. A 1D effect therefore renders correctly on a `1 × N` grid (width 1, height N), but on `N × 1` the extrude runs the wrong way and flattens it. How a physical output (a strip, a row of [Hue lights](../../moonmodules/light/drivers.md#hue)) maps to `1 × N` is a layout concern.
+**Why 1D runs along Y, and the unified expand rule.** Linear algebra puts 1D along y: a vector is a column, and an n-by-1 matrix is the vector. FastLED and WLED index a strip along x instead. Along y, MoonLight gets four things:
+
+- **One expand rule.** Each step up adds the next axis: 1D → 2D adds columns across X, 2D → 3D adds slices across Z.
+- **One math.** A 1D effect is the first column of its 2D form, and a columnar 2D effect (fire, rain, a bar) is a correct 1D effect on a strip.
+- **Gravity.** Y is the axis gravity runs along, so a rising, falling or bouncing effect means the same on a strip as on a panel.
+- **Rings for free.** Circle and Block map the distance from a center to one column, so any 1D effect paints rings.
+
+A 1D effect renders correctly on a `1 × N` grid (width 1, height N). On `N × 1` the extrude copies its first light across the row, and the layer's card says so. How a physical output (a strip, a row of [Hue lights](../../moonmodules/light/drivers.md#hue)) maps to `1 × N` is a layout concern.
 
 Hot-path cost: extrude pays one comparison and returns for the D3 case. For D1/D2 on a layer whose unused axes are size 1 (a D2 effect on a 2D layer, a D1 effect on a 1D `1 × N` layer) the inner loops are guarded by `depth_ > 1` / `width_ > 1` and never run. Real `memcpy` work happens only for a D1 or D2 effect on a layer with more dimensions than the effect writes: exactly the case where you wanted the framework to do the duplication.
 

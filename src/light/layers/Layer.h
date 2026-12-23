@@ -360,11 +360,15 @@ private:
     std::atomic<uint32_t> workerAccumUs_{0};   ///< worker time since the last publish, added from the worker's thread
     uint32_t workerUs_ = 0;                    ///< the worker time per frame the last second averaged
 
-    /// Whether the heap can afford an allocation: true when unlimited or the budget suffices.
-    static bool canAllocate(size_t bytesNeeded);
+    /// Whether the heap affords `bytesNeeded` with `tier`'s reserve left, internal RAM above its reserve too.
+    static bool canAllocate(size_t bytesNeeded, platform::MemoryTier tier);
 
     /// The empty box: no buffer, no mapping, no live snapshot, no status, which a layer with no lights and a switched-off one both are.
     void freeFrame();
+    /// The card's status after a prepare: the box's size, or a warning when a 1D effect meets a row.
+    void showBoxStatus();
+    /// Whether an effect that is on declares `dim`, which the box's status warns about when a 1D one meets a row.
+    bool hasEnabledEffectOf(Dim dim) const;
 
     /// The channel count this layer's fixtures need, or 0 when nothing in the rig moves.
     uint8_t requiredChannels() const;
@@ -372,7 +376,7 @@ private:
     /// Allocate the buffer for `count` lights, halving the box until it fits, and say so in the status when it shrank or failed.
     void allocateBuffer(nrOfLightsType count);
     /// Whether the buffer of `count` lights is held or allocated, false when the heap cannot afford it.
-    bool tryAllocate(nrOfLightsType count);
+    bool tryAllocate(nrOfLightsType count, platform::MemoryTier tier);
     /// Whether all box dimensions have reached the degradation floor (8).
     bool atMinimumBox() const { return width_ <= 8 && height_ <= 8 && depth_ <= 8; }
     /// Halve each box dimension, down to 1, and return the light count of the smaller box.

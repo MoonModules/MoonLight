@@ -65,16 +65,31 @@ void Layer::prepare() {
     buffer_.clear();
     ensureLiveScratch();   // size the live-pass snapshot here, on the cold path
 
-    // Only when rebuildLUT left the status clear: a degrade path's warning must win over this.
-    if (status() == nullptr) {
-        std::snprintf(statusBuf_, sizeof(statusBuf_), "%u×%u×%u",
-                      static_cast<unsigned>(width_),
-                      static_cast<unsigned>(height_),
-                      static_cast<unsigned>(depth_));
-        setStatus(statusBuf_);
-    }
+    showBoxStatus();
 
     // applyState() recurses to the effects next, which allocate against the LUT built here.
+}
+
+void Layer::showBoxStatus() {
+    if (status() != nullptr) return;   // only when rebuildLUT left the status clear: a degrade path's warning must win over this
+    if (height_ == 1 && width_ > 1 && hasEnabledEffectOf(Dim::D1)) {
+        // 1D runs along y (moonlight.md, Why 1D runs along Y), so on a row it fills x=0 and the extrude copies that one light across.
+        setStatus("1D effects run along y: lay the strip out as width 1, height its length", Severity::Warning);
+        return;
+    }
+    std::snprintf(statusBuf_, sizeof(statusBuf_), "%u×%u×%u",
+                  static_cast<unsigned>(width_),
+                  static_cast<unsigned>(height_),
+                  static_cast<unsigned>(depth_));
+    setStatus(statusBuf_);
+}
+
+bool Layer::hasEnabledEffectOf(Dim dim) const {
+    for (uint8_t i = 0; i < childCount(); i++) {
+        const MoonModule* c = child(i);
+        if (c->role() == ModuleRole::Effect && c->enabled() && static_cast<const EffectBase*>(c)->dimensions() == dim) return true;
+    }
+    return false;
 }
 
 void Layer::release() {
@@ -363,13 +378,11 @@ bool Layer::buildFoldedLUT(const Coord3D& logical,
     return true;
 }
 
-bool Layer::canAllocate(size_t bytesNeeded) {
-    size_t availableHeap = platform::freeHeap();
-    if (availableHeap == 0) return true; // host: unlimited
-    size_t internalHeap = platform::freeInternalHeap();
+bool Layer::canAllocate(size_t bytesNeeded, platform::MemoryTier tier) {
+    // Internal RAM at its reserve refuses even a buffer bound for PSRAM: the network stack lives there.
+    const size_t internalHeap = platform::freeInternalHeap();
     if (internalHeap > 0 && internalHeap <= platform::HEAP_RESERVE) return false;
-    size_t budget = availableHeap > platform::HEAP_RESERVE ? availableHeap - platform::HEAP_RESERVE : 0;
-    return budget >= bytesNeeded && platform::maxAllocBlock() >= bytesNeeded;
+    return platform::fitsWithReserve(bytesNeeded, tier);
 }
 
 uint8_t Layer::requiredChannels() const {
@@ -380,9 +393,9 @@ uint8_t Layer::requiredChannels() const {
     return top;
 }
 
-bool Layer::tryAllocate(nrOfLightsType count) {
+bool Layer::tryAllocate(nrOfLightsType count, platform::MemoryTier tier) {
     if (channelsPerLight_ == 0 || static_cast<size_t>(count) > std::numeric_limits<size_t>::max() / channelsPerLight_) return false;
-    if (!buffer_.holds(count, channelsPerLight_) && !canAllocate(static_cast<size_t>(count) * channelsPerLight_)) return false;
+    if (!buffer_.holds(count, channelsPerLight_) && !canAllocate(static_cast<size_t>(count) * channelsPerLight_, tier)) return false;
     if (buffer_.allocate(count, channelsPerLight_)) return true;
     // allocate refused despite the canAllocate check, so degrade
     std::printf("  DEGRADE  buffer_.allocate failed for %u lights\n", static_cast<unsigned>(count));
@@ -407,7 +420,8 @@ void Layer::allocateBuffer(nrOfLightsType count) {
     constexpr uint64_t kMaxCells = std::numeric_limits<nrOfLightsType>::max();
     while (exactCellCount({width_, height_, depth_}) > kMaxCells) { count = halveBox(); reduced = true; }
     while (count > 0) {
-        if (tryAllocate(count)) {
+        // The whole box in the all-lights tier; a reduced one in the lights tier, so a board short of memory still lights a smaller picture.
+        if (tryAllocate(count, reduced ? platform::MemoryTier::Lights : memoryTier())) {
             setDynamicBytes(heldBytes());
             if (reduced) setStatus("buffer reduced: not enough memory", Severity::Warning);
             return;

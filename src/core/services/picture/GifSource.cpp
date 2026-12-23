@@ -2,7 +2,7 @@
 #include "core/services/picture/GifSource.h"
 #include "core/util/format.h"
 #include "platform/platform_clock.h"
-#include "platform/platform_heap.h"   // fitsWithReserve
+#include "platform/platform_heap.h"   // fitsWithReserve, in the optional tier
 #include "platform/platform_tasks.h"
 
 #include <cstring>
@@ -101,7 +101,7 @@ void GifSource::publishCanvas(PictureSourceHost& host, uint16_t w, uint16_t h) {
 
 bool GifSource::sizeCanvas(PictureSourceHost& host) {
     const size_t canvasBytes = static_cast<size_t>(gifW_) * gifH_ * 3u;
-    if (!platform::fitsWithReserve(2 * canvasBytes) || !canvas_.resize(canvasBytes)) {   // the canvas and the one picture it needs
+    if (!canvas_.resize(canvasBytes)) {   // in the service's optional tier, as the picture it needs next is
         // The canvas is the GIF's own logical screen, so a file larger than the free memory says so rather than staying dark.
         mm::formatTo(status_, sizeof(status_), "not enough memory for a %ux%u GIF",
                      static_cast<unsigned>(gifW_), static_cast<unsigned>(gifH_));
@@ -125,8 +125,8 @@ bool GifSource::open(PictureSourceHost& host) {
         return false;
     }
     if (knobs_.fileIndex >= files_.count()) knobs_.fileIndex = 0;
-    // Each allocation leaves the heap reserve, so a GIF too large for the board says so here rather than starving WiFi and the UI.
-    if (!platform::fitsWithReserve(GifDecoder::workspaceNeed())) {
+    // A GIF is optional memory, so one too large for the board says so here rather than taking the room the lights need.
+    if (!platform::fitsWithReserve(GifDecoder::workspaceNeed(), platform::MemoryTier::Optional)) {
         host.setSourceStatus("not enough memory for the GIF decoder", MoonModule::Severity::Error);
         return false;
     }

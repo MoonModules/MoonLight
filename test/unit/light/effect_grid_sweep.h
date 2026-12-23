@@ -72,14 +72,14 @@ inline bool runEffectOnGrid(const std::string& name, mm::MoonModule* fx, const G
     return wrote;
 }
 
-/// A 16x16 RGB layer running one effect, prepared and ready to tick: the setup the buffer and release sweeps share.
+/// An RGB layer of `w` by `h`, 16x16 by default, running one effect, prepared and ready to tick: the setup the sweeps and the effect tests share.
 struct OneEffectLayer {
     mm::Layouts layouts;    ///< the layout container
-    mm::GridLayout grid;    ///< its 16x16 grid
+    mm::GridLayout grid;    ///< its grid
     mm::Layer layer;        ///< the layer the effect renders into
     /// Wire `effect` into a prepared layer.
-    explicit OneEffectLayer(mm::MoonModule* effect) {
-        grid.width = 16; grid.height = 16; grid.depth = 1;
+    explicit OneEffectLayer(mm::MoonModule* effect, mm::lengthType w = 16, mm::lengthType h = 16) {
+        grid.width = w; grid.height = h; grid.depth = 1;
         layouts.addChild(&grid);
         layer.setLayouts(&layouts);
         layer.setChannelsPerLight(3);

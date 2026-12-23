@@ -11,6 +11,7 @@
 #include "platform/platform_clock.h"   // millis
 #include "platform/platform_heap.h"   // alloc, free: the items
 
+#include <array>   // the rows a save's check has met
 #include <cstdint>
 #include <cstdio>    // snprintf: an item's name
 #include <cstring>
@@ -28,23 +29,27 @@ namespace mm {
 ///
 /// ## Playing
 ///
-/// Add items: an effects preset and how many seconds it plays, or a playlist, which plays its whole pass once in its own order. `playing` starts and pauses, `next` and `previous` step, `stop` goes back to the first item. A step taken while paused applies as play starts. Applying a playlist preset loads and starts it.
+/// Add items: an effects preset and its seconds, or a playlist played whole. `playing` starts and pauses, `next` and `previous` step, `stop` goes back to the first item. A step taken while paused applies as play starts. Applying a playlist preset loads and starts it.
+///
+/// ## Until the look ends
+///
+/// An item of 0 seconds plays until its look reaches its own end, such as an FSEQ show its last frame: @xref{an-item-that-plays-until-its-look-ends|how}. A look that runs forever holds the item until `next`.
 ///
 /// ## Shuffle and repeat
 ///
-/// Shuffle plays every item once per pass, each pass freshly ordered. Repeat `off` stops after the last item, `one` keeps the item playing, `all` starts the next pass.
+/// Shuffle plays each item once per pass, in a fresh order. Repeat `off` stops after the last item, `one` keeps the item playing, `all` starts the next pass.
 ///
 /// ## Saving a playlist
 ///
-/// The card's `{}` saves the playlist as a preset, which a pad starts. Play state stays on the device and out of the preset. A playlist that would play itself, even through another, is refused. A renamed preset moves the items that name it, in this playlist and in every playlist saved as a preset.
+/// The card's `{}` saves the playlist as a preset, which a pad starts, its play state left out. A playlist that would play itself, even through another, is refused. Renaming a preset renames it in every item and saved playlist.
 ///
 /// ## Transitions
 ///
-/// Each item's look comes in by a crossfade over its `fade` seconds, 2 by default, or by a cut. What a crossfade costs is on the Effects card.
+/// Each item comes in by its transition over its `fade` seconds: cut, crossfade, wipe, iris, barn door, dissolve, dip to black, or one drawn at random. `angle` and `in` steer the styles that move.
 ///
 /// ## Skipped items
 ///
-/// An item plays when its preset is an effects preset or a playlist. Any other item is skipped and the status line names it: a missing preset, another kind of preset, or a playlist nested more than three deep. A playlist whose every item is skipped stops.
+/// An item naming a missing preset, another kind of preset, or a playlist nested more than three deep is skipped, and the status line names it. A playlist whose every item is skipped stops.
 ///
 /// @technical
 ///
@@ -53,6 +58,10 @@ namespace mm {
 /// ## A step applies live
 ///
 /// A step applies its preset live, which leaves the look it sets unmarked for saving and keeps it on this device: `Effects.json` keeps the look from before the playlist, and a device group's peers run their own playlists. A change by hand during playback is saved as any change is, and before the next step replaces it.
+///
+/// ## An item that plays until its look ends
+///
+/// The light domain counts the ends the look playing reached, through `LookPlayer::activeEnds`, and the item moves on once the count passes the one taken when it started. A count, where a flag would stay raised, so a repeated item waits for the next end of its own look.
 ///
 /// ## A step applies at the frame boundary
 ///
@@ -64,6 +73,10 @@ namespace mm {
 ///
 /// A walk to the next item steps the top of the stack, hands a finished pass back to the playlist that named it, and enters a playlist item. A walk that goes around the loaded playlist twice, every item skipped, stops the player.
 ///
+/// Nesting repeated at every level multiplies: 64 items naming a playlist of 64 naming another is thousands of files. A walk reads at most `kMaxNestedReads` playlists and past it stops, said so.
+///
+/// The check a save makes reads each playlist once per depth it meets it at, since a playlist checked at a depth was checked for every one below it. A nested playlist the check cannot read refuses the save, as it may play the one saved.
+///
 /// ## The next look read ahead
 ///
 /// After each step the player names the look that comes next where the order already says it, and Control reads its file ahead, off the render loop, as ControlModule.h's Reading a look ahead says. A next item that is a playlist has its first look found by the walk, so that step reads its file itself.
@@ -71,12 +84,16 @@ namespace mm {
 /// ## After a reboot
 ///
 /// `playing` is device state, written when the user plays, pauses or stops, and when the last item ends, so a playlist playing at a reboot plays again from its first item. Where it stands is volatile: a step, by hand or by time, leaves flash as it is, which a write every few seconds would wear and stall.
+///
+/// A disabled playlist frees the nested playlists it stood in, as a disabled module holds no runtime memory, and enabled again it plays from its first item, as after a reboot.
 class PlaylistModule : public MoonModule, public ListSource {
 public:
     /// Most items one playlist holds, so an item index fits a byte.
     static constexpr uint8_t kMaxItems = 64;
     /// How many playlists deep an item may nest below the loaded one.
     static constexpr uint8_t kMaxDepth = 3;
+    /// How many nested playlists one walk reads: a step that plays enters at most kMaxDepth, so only nesting that plays nothing meets it, @xref{nesting}.
+    static constexpr uint8_t kMaxNestedReads = 64;
     /// How the player goes on at the end of an item, index-aligned with the `repeat` options.
     enum Repeat : uint8_t { kRepeatOff, kRepeatOne, kRepeatAll, kRepeatCount };
 
@@ -90,9 +107,11 @@ public:
     void defineControls() override {
         /// The presets in play order, each with how long it plays and how it comes in.
         /// @field preset The effects preset or playlist this item plays.
-        /// @field duration How many seconds an effects preset plays; a playlist plays its whole pass.
-        /// @field transition How the item's look comes in: a crossfade or a cut.
-        /// @field fade How many seconds a crossfade takes.
+        /// @field duration How many seconds an effects preset plays, 0 until its look ends; a playlist plays its whole pass.
+        /// @field transition How the item's look comes in: one of the transitions below.
+        /// @field fade How many seconds the transition takes.
+        /// @field angle Which way a wipe moves and a barn door opens, in degrees: 0 along x, 90 along y.
+        /// @field in An iris or a barn door closes from the edges, and a wipe runs back.
         controls_.addList("items", *this);
         /// Plays every item once per pass, in a fresh order each pass.
         controls_.addControl("shuffle", shuffle_);
@@ -126,6 +145,20 @@ public:
         showNowPlaying();
     }
 
+    /// Enabled again after a release: a playing playlist plays from its first item, as after a reboot.
+    void prepare() override {
+        MoonModule::prepare();
+        if (setUp_ && playing_ && !positioned_) startFrom(0);
+    }
+
+    /// Disabled: the nested playlists it stood in go, so the next enable starts afresh.
+    void release() override {
+        popTo(0);
+        positioned_ = false;
+        applyDue_ = false;
+        MoonModule::release();
+    }
+
     /// The transport, and the play state a restore wrote.
     void onControlChanged(const char* name) override {
         if (transport(name)) return;
@@ -147,6 +180,7 @@ public:
 
     /// Ask for a step when the item's time is up or an item waits to be applied.
     void tick20ms() MM_NONBLOCKING override {
+        if (const uint32_t ends = LookPlayer::activeEnds(); ends < endsAtStart_) endsAtStart_ = ends;   // a look changed by hand counts its ends afresh
         if (timeUp() || (applyDue_ && playing_)) askForStep();
     }
 
@@ -174,16 +208,22 @@ public:
         writeItem(sink, items_[row]);
     }
 
-    /// The editable fields: the preset, from the effects presets and playlists on the device, the duration, the transition and its fade.
+    /// The editable fields: the preset, from the effects presets and playlists on the device, the duration, and the transition with the fade, angle and side its style uses.
     void writeListRowDetail(JsonSink& sink, ListRow row) const override {
         if (row >= count_) { sink.append("{}"); return; }
         const Item& it = items_[row];
+        const auto style = static_cast<Transition>(it.transition);
         sink.appendf("{\"fields\":[{\"name\":\"preset\",\"type\":\"select\",\"optionsRef\":\"presets\",\"value\":%d},"
-                     "{\"name\":\"duration\",\"type\":\"uint16\",\"value\":%u,\"min\":1,\"max\":65535},"
-                     "{\"name\":\"transition\",\"type\":\"select\",\"optionsRef\":\"transitions\",\"value\":%u},"
-                     "{\"name\":\"fade\",\"type\":\"uint8\",\"value\":%u,\"min\":1,\"max\":%u}]}",
-                     optionIndex(it.preset), static_cast<unsigned>(it.duration), static_cast<unsigned>(it.transition),
-                     static_cast<unsigned>(it.fade), static_cast<unsigned>(kMaxFadeSeconds));
+                     "{\"name\":\"duration\",\"type\":\"uint16\",\"value\":%u,\"min\":0,\"max\":65535},"
+                     "{\"name\":\"transition\",\"type\":\"select\",\"optionsRef\":\"transitions\",\"value\":%u,\"reshapes\":true}",
+                     optionIndex(it.preset), static_cast<unsigned>(it.duration), static_cast<unsigned>(it.transition));
+        // A field only where the style uses it, as a conditional control is hidden; the transition redraws the row.
+        if (style != Transition::Cut)
+            sink.appendf(",{\"name\":\"fade\",\"type\":\"uint8\",\"value\":%u,\"min\":1,\"max\":%u}", static_cast<unsigned>(it.fade), static_cast<unsigned>(kMaxFadeSeconds));
+        if (hasAngle(style))
+            sink.appendf(",{\"name\":\"angle\",\"type\":\"uint16\",\"value\":%u,\"min\":0,\"max\":%u}", static_cast<unsigned>(it.angle), static_cast<unsigned>(kMaxAngle));
+        if (hasSide(style)) sink.appendf(",{\"name\":\"in\",\"type\":\"bool\",\"value\":%s}", it.in ? "true" : "false");
+        sink.append("]}");
     }
 
     /// The effects presets and playlists an item may name, and the transitions, shared by every row.
@@ -194,7 +234,7 @@ public:
             sink.writeJsonString(name);
         }
         sink.append("],\"transitions\":[");
-        for (uint8_t t = 0; t < kTransitionCount; t++) sink.appendf("%s\"%s\"", t ? "," : "", ControlModule::kTransitionNames[t]);
+        for (uint8_t t = 0; t < kTransitionCount; t++) sink.appendf("%s\"%s\"", t ? "," : "", kTransitionNames[t]);
         sink.append("]");
     }
 
@@ -238,7 +278,7 @@ public:
         return true;
     }
 
-    /// Set an item's preset, by its place in the presets option set, or its duration; the item playing, given another preset, starts again with it.
+    /// Set an item's preset, by its place in the presets option set, or another of its fields; the item playing, given another preset, starts again with it.
     bool setListRowField(uint32_t id, const char* field, const char* valueJson) override {
         const int at = indexOf(id);
         if (at < 0) return false;
@@ -248,6 +288,8 @@ public:
             const char* name = optionAt(json::parseInt(valueJson, "value"));
             if (!name) return false;
             copyName(it.preset, name);
+        } else if (std::strcmp(field, "in") == 0) {
+            it.in = json::parseBool(valueJson, "value");
         } else if (!setNumber(it, field, json::parseInt(valueJson, "value"))) {
             return false;
         }
@@ -270,10 +312,16 @@ public:
 
     /// Refuse a save as a preset the playlist would play: @xref{saving-a-playlist}.
     const char* refuseSaveAs(const char* presetName) override {
+        Checked checked;
+        checked.shallowest.fill(kMaxDepth);   // none checked yet
         for (uint8_t i = 0; i < count_; i++)
-            if (reaches(items_[i].preset, presetName, 0)) return "the playlist would play itself";
+            if (const char* why = playsTarget(items_[i].preset, presetName, 0, checked)) return why;
         return nullptr;
     }
+    /// The shallowest depth each preset row was checked at, so a check reads a playlist again only when it meets it higher up.
+    struct Checked {
+        std::array<uint8_t, 256> shallowest;   ///< one per row ControlModule can hold, kMaxDepth for none
+    };
 
     /// Load a playlist: before setup the one the file holds, after it a new one, which starts from its first item.
     bool restoreList(const json::JsonDoc& doc, const json::JsonNode* rows) override {
@@ -303,8 +351,10 @@ private:
         uint32_t id = 0;   ///< the handle the editor addresses the item by
         char preset[ControlModule::kMaxNameLen] = {};
         uint16_t duration = kDefaultSeconds;   ///< seconds
-        uint8_t transition = static_cast<uint8_t>(ControlModule::Transition::Crossfade);
-        uint8_t fade = kDefaultFadeSeconds;   ///< seconds a crossfade takes
+        uint8_t transition = static_cast<uint8_t>(Transition::Crossfade);
+        uint8_t fade = kDefaultFadeSeconds;   ///< seconds the transition takes
+        uint16_t angle = 0;   ///< degrees a wipe moves toward and a barn door opens along
+        bool in = false;      ///< an iris or a barn door closes, a wipe runs back
     };
 
     /// A nested playlist being played, in one heap block with its items after it: its pass's order and where in it the player stands.
@@ -320,36 +370,56 @@ private:
     static constexpr uint16_t kDefaultSeconds = 30;
     static constexpr uint8_t kDefaultFadeSeconds = 2;
     static constexpr uint8_t kMaxFadeSeconds = 60;
-    static constexpr uint8_t kTransitionCount = static_cast<uint8_t>(ControlModule::Transition::Count);
+    static constexpr uint16_t kMaxAngle = 359;
+    static constexpr uint8_t kTransitionCount = static_cast<uint8_t>(Transition::Count);
+    /// A number field of an item: its name, its range, and how it is stored.
+    struct NumberField {
+        const char* name;
+        int lo;
+        int hi;
+        void (*set)(Item& it, int v);
+    };
+    static constexpr NumberField kNumberFields[] = {
+        {"duration", 0, UINT16_MAX, [](Item& it, int v) { it.duration = static_cast<uint16_t>(v); }},
+        {"transition", 0, kTransitionCount - 1, [](Item& it, int v) { it.transition = static_cast<uint8_t>(v); }},
+        {"fade", 1, kMaxFadeSeconds, [](Item& it, int v) { it.fade = static_cast<uint8_t>(v); }},
+        {"angle", 0, kMaxAngle, [](Item& it, int v) { it.angle = static_cast<uint16_t>(v); }},
+    };
     static constexpr const char* kRepeatOptions[] = {"off", "one", "all"};
 
     static void writeItem(JsonSink& sink, const Item& it) {
         sink.append("\"preset\":");
         sink.writeJsonString(it.preset);
-        sink.appendf(",\"duration\":%u,\"transition\":\"%s\",\"fade\":%u}", static_cast<unsigned>(it.duration),
-                     ControlModule::kTransitionNames[it.transition], static_cast<unsigned>(it.fade));
+        sink.appendf(",\"duration\":%u,\"transition\":\"%s\",\"fade\":%u,\"angle\":%u,\"in\":%s}", static_cast<unsigned>(it.duration),
+                     kTransitionNames[it.transition], static_cast<unsigned>(it.fade), static_cast<unsigned>(it.angle), it.in ? "true" : "false");
     }
 
     /// One item of a playlist document, a missing or out-of-range field read as its default.
     static void readItem(const json::JsonDoc& doc, const json::JsonNode* el, Item& it) {
         json::readString(json::member(doc, el, "preset"), it.preset, sizeof(it.preset));
-        const long d = json::readInt(json::member(doc, el, "duration"));
-        it.duration = static_cast<uint16_t>(d < 1 ? kDefaultSeconds : d > UINT16_MAX ? UINT16_MAX : d);
+        const json::JsonNode* dn = json::member(doc, el, "duration");
+        const long d = dn ? json::readInt(dn) : -1;
+        it.duration = static_cast<uint16_t>(d < 0 ? kDefaultSeconds : d > UINT16_MAX ? UINT16_MAX : d);   // 0 plays until the look ends
         char transition[16] = {};
         json::readString(json::member(doc, el, "transition"), transition, sizeof(transition));
         for (uint8_t t = 0; t < kTransitionCount; t++)
-            if (std::strcmp(transition, ControlModule::kTransitionNames[t]) == 0) it.transition = t;
+            if (std::strcmp(transition, kTransitionNames[t]) == 0) it.transition = t;
         const long f = json::readInt(json::member(doc, el, "fade"));
         it.fade = static_cast<uint8_t>(f < 1 ? kDefaultFadeSeconds : f > kMaxFadeSeconds ? kMaxFadeSeconds : f);
+        const long a = json::readInt(json::member(doc, el, "angle"));
+        it.angle = static_cast<uint16_t>(a < 0 || a > kMaxAngle ? 0 : a);
+        it.in = json::readBool(json::member(doc, el, "in"));
     }
 
     /// Set a number field of `it` to `v`: false for another field, or a value outside the field's range.
     static bool setNumber(Item& it, const char* field, int v) {
-        if (std::strcmp(field, "duration") == 0 && v >= 1 && v <= UINT16_MAX) it.duration = static_cast<uint16_t>(v);
-        else if (std::strcmp(field, "transition") == 0 && v >= 0 && v < kTransitionCount) it.transition = static_cast<uint8_t>(v);
-        else if (std::strcmp(field, "fade") == 0 && v >= 1 && v <= kMaxFadeSeconds) it.fade = static_cast<uint8_t>(v);
-        else return false;
-        return true;
+        for (const NumberField& f : kNumberFields) {
+            if (std::strcmp(field, f.name) != 0) continue;
+            if (v < f.lo || v > f.hi) return false;
+            f.set(it, v);
+            return true;
+        }
+        return false;
     }
 
     static void copyName(char (&to)[ControlModule::kMaxNameLen], const char* from) {
@@ -385,20 +455,26 @@ private:
         return parsed ? json::member(doc, doc.rootNode(), "Playlist") : nullptr;
     }
 
-    /// Whether playing the preset `name`, standing at nesting `depth`, reaches the preset `target`: it is the target, or a playlist naming it, as deep as nesting goes.
-    static bool reaches(const char* name, const char* target, uint8_t depth) {
-        if (std::strcmp(name, target) == 0) return true;
+    /// Why playing the preset `name`, at nesting `depth`, refuses a save as `target`: it is the target or a playlist playing it, or a nested playlist cannot be read; null when none does.
+    static const char* playsTarget(const char* name, const char* target, uint8_t depth, Checked& checked) {
+        if (std::strcmp(name, target) == 0) return "the playlist would play itself";
         const ControlModule* c = ControlModule::active();
-        if (depth >= kMaxDepth || !c || c->roleNamed(name) != ControlModule::kPlaylistRole) return false;
+        if (depth >= kMaxDepth || !c || c->roleNamed(name) != ControlModule::kPlaylistRole) return nullptr;
+        uint8_t row = 0;
+        while (row < c->presetCount() && std::strcmp(c->presetName(row), name) != 0) row++;
+        if (checked.shallowest[row] <= depth) return nullptr;   // checked already, at least as high up
+        checked.shallowest[row] = depth;
         json::JsonDoc doc;
-        const json::JsonNode* rows = json::member(doc, parsePlaylist(name, doc), "items");
-        bool found = false;
-        json::forEachObject(doc, rows, [&](const json::JsonNode* el) {
+        const json::JsonNode* container = parsePlaylist(name, doc);
+        if (!container) return "a playlist it plays cannot be read";
+        const char* why = nullptr;
+        json::forEachObject(doc, json::member(doc, container, "items"), [&](const json::JsonNode* el) {
+            if (why) return;
             char next[ControlModule::kMaxNameLen] = {};
             json::readString(json::member(doc, el, "preset"), next, sizeof(next));
-            found = found || reaches(next, target, static_cast<uint8_t>(depth + 1));
+            why = playsTarget(next, target, static_cast<uint8_t>(depth + 1), checked);
         });
-        return found;
+        return why;
     }
 
     /// Room for `n` items, grown by doubling up to kMaxItems.
@@ -453,9 +529,11 @@ private:
     uint32_t currentId() const { return positioned_ && count_ ? items_[current()].id : 0; }
     uint32_t leafMs() const MM_NONBLOCKING { return static_cast<uint32_t>(leaf().duration) * 1000u; }
 
-    /// Whether the item playing has played its duration.
+    /// Whether the item playing has played its duration, or, at duration 0, its look reached an end since the item started.
     bool timeUp() const MM_NONBLOCKING {
-        return playing_ && positioned_ && count_ && platform::millis() - itemStartMs_ >= leafMs();
+        if (!playing_ || !positioned_ || !count_) return false;
+        if (leaf().duration == 0) return LookPlayer::activeEnds() > endsAtStart_;   // an end reached since the item started
+        return platform::millis() - itemStartMs_ >= leafMs();
     }
 
     /// A fresh pass's order at depth `d` from its start: list order, or a Fisher-Yates shuffle of it.
@@ -558,6 +636,7 @@ private:
             if (role == ControlModule::kNoPreset) { skipped(name, "is missing"); return false; }
             if (role != ControlModule::kPlaylistRole) { skipped(name, "is no effects preset or playlist"); return false; }
             if (depth_ >= kMaxDepth) { skipped(name, "nests too deep"); return false; }
+            if (++walkReads_ > kMaxNestedReads) return false;   // walk() stops, said so
             if (!push(name, dir < 0)) return false;
         }
     }
@@ -567,9 +646,15 @@ private:
         if (status() == statusText_) clearStatus();   // a skip stays named until the next walk
         if (!count_) return false;
         const uint32_t from = passes_;
+        walkReads_ = 0;
         bool skipping = !moveFirst;
         if (skipping && enter(dir)) return true;
         for (;;) {
+            if (walkReads_ > kMaxNestedReads) {
+                formatTo(statusText_, sizeof(statusText_), "no item plays within %u nested playlists", static_cast<unsigned>(kMaxNestedReads));
+                setStatus(statusText_, Severity::Warning);
+                return false;
+            }
             if (!stepOnce(dir, byHand, skipping)) return false;
             if (enter(dir)) return true;
             skipping = true;
@@ -603,14 +688,16 @@ private:
         const uint8_t wasDepth = depth_;
         if (timeUp()) {
             const uint32_t now = platform::millis();
-            const uint32_t ended = itemStartMs_ + leafMs();
+            const uint32_t ended = leaf().duration ? itemStartMs_ + leafMs() : now;   // an item that plays until its look ends ends now
             if (!walk(+1, false, true)) { stop(); return; }   // the last item played: paused at the first, as a stop leaves it
             itemStartMs_ = now - ended < leafMs() ? ended : now;   // on time from where the last ended; a step more than an item late, after a disable, starts now
             if (!onSameTopItem(wasItem, wasDepth)) applyDue_ = true;   // a repeated item plays on
         }
-        if (!applyDue_) return;
-        applyDue_ = false;
-        applyCurrent();
+        if (applyDue_) {
+            applyDue_ = false;
+            applyCurrent();
+        }
+        endsAtStart_ = LookPlayer::activeEnds();   // the look's ends counted from here, the item's own look applied
     }
 
     /// Whether the player stands on loaded item `item` as it did, both at the top of the stack, outside any nested playlist.
@@ -622,7 +709,7 @@ private:
         ControlModule* c = ControlModule::active();
         const Item& it = leaf();
         const char* name = it.preset;
-        if (!c || !c->applyLookByName(name, StateSource::Live, static_cast<ControlModule::Transition>(it.transition), it.fade * 1000u)) {
+        if (!c || !c->applyLookByName(name, StateSource::Live, {static_cast<Transition>(it.transition), it.fade * 1000u, it.angle, it.in})) {
             formatTo(statusText_, sizeof(statusText_), "%s did not apply", name[0] ? name : "(no preset)");
             setStatus(statusText_, Severity::Warning);
         }
@@ -729,6 +816,11 @@ private:
             formatTo(nowPlaying_, sizeof(nowPlaying_), in ? "paused at %u/%u %s in %s" : "paused at %u/%u %s", current() + 1u, unsigned{count_}, it.preset, in);
             return;
         }
+        if (it.duration == 0) {
+            if (in) formatTo(nowPlaying_, sizeof(nowPlaying_), "%u/%u %s in %s, until it ends", current() + 1u, unsigned{count_}, it.preset, in);
+            else formatTo(nowPlaying_, sizeof(nowPlaying_), "%u/%u %s, until it ends", current() + 1u, unsigned{count_}, it.preset);
+            return;
+        }
         const uint32_t played = (platform::millis() - itemStartMs_) / 1000u;
         const unsigned long left = it.duration > played ? it.duration - played : 0;
         if (in) formatTo(nowPlaying_, sizeof(nowPlaying_), "%u/%u %s in %s, %lu s left", current() + 1u, unsigned{count_}, it.preset, in, left);
@@ -742,6 +834,7 @@ private:
     bool shuffle_ = false;
     uint8_t repeat_ = kRepeatAll;
     bool playing_ = false;
+    uint32_t endsAtStart_ = 0;   ///< the look's ends when the item started, which an item playing until its look ends waits past
     char nowPlaying_[2 * ControlModule::kMaxNameLen + 32] = {};   ///< two names, the place and the time left
     char statusText_[ControlModule::kMaxNameLen + 48] = {};   ///< the status line, which MoonModule points at: a name and why it is skipped
 
@@ -749,6 +842,7 @@ private:
     uint8_t pos_ = 0;                 ///< where in order_ the player stands
     Nested* nested_[kMaxDepth] = {};  ///< the nested playlists being played, outermost first
     uint8_t depth_ = 0;               ///< how many of them: the top of the stack
+    uint8_t walkReads_ = 0;           ///< nested playlists the walk under way read, bounded by kMaxNestedReads
     uint32_t passes_ = 0;             ///< passes started, and repeats of an item, so a walk knows when it went around
     bool positioned_ = false;         ///< a pass is under way, playing or paused
     bool setUp_ = false;              ///< a load after this is a new playlist, not the file's

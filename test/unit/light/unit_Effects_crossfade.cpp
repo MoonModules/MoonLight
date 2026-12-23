@@ -19,6 +19,7 @@
 #include "platform/platform_heap.h"    // setTestAllocRefusedFrom
 
 #include <cstdlib>
+#include <string>
 
 namespace {
 
@@ -84,8 +85,8 @@ struct Fade {
 };
 
 /// Cut from look A to look B with a fade of `ms`: A held aside, B built in its place, as a preset's apply builds it.
-void fadeTo(Fade& f, uint32_t ms) {
-    REQUIRE(f.effects.holdOutgoing(ms));
+void fadeTo(Fade& f, uint32_t ms, mm::Transition style = mm::Transition::Crossfade) {
+    REQUIRE(f.effects.holdOutgoing({style, ms}));
     CHECK(f.effects.childCount() == 0);   // the outgoing layers left Effects' children, so the incoming ones take their names
     f.look(0, 200, 0);
     f.prepare();
@@ -139,12 +140,30 @@ TEST_CASE("A crossfade on one unmapped layer still mixes, through an output it k
     CHECK(f.drivers.dynamicBytes() == alone);
 }
 
+TEST_CASE("A crossfade to a look with no layer fades the outgoing look down to black rather than cutting") {
+    Fade f;
+    f.look(200, 0, 0);
+    f.prepare();
+    f.frame();
+    REQUIRE(f.effects.holdOutgoing({mm::Transition::Crossfade, 1000}));
+    f.prepare();   // the incoming look has no layer
+    CHECK(f.drivers.fading());
+    f.frame();
+    CHECK(f.px(0) > 190);
+    f.at(500);
+    f.frame();
+    CHECK(f.px(0) == doctest::Approx(100).epsilon(0.05));
+    f.at(1000);
+    f.frame();
+    CHECK(f.px(0) < 10);
+}
+
 TEST_CASE("A crossfade that does not fit in memory is a cut, said on the Effects card, and the look stays in place") {
     Fade f(64);
     f.look(200, 0, 0);
     f.prepare();
     mm::platform::setTestMaxAllocBlock(64 * 3 - 1);   // the outgoing frame, one output's size, finds no block
-    CHECK_FALSE(f.effects.holdOutgoing(1000));
+    CHECK_FALSE(f.effects.holdOutgoing({mm::Transition::Crossfade, 1000}));
     CHECK(f.effects.childCount() == 1);
     CHECK_FALSE(f.effects.fading());
     REQUIRE(f.effects.status() != nullptr);
@@ -155,7 +174,7 @@ TEST_CASE("A crossfade with no memory for its mix at the prepare is a cut, said 
     Fade f(64);
     f.look(200, 0, 0);
     f.prepare();
-    REQUIRE(f.effects.holdOutgoing(1000));
+    REQUIRE(f.effects.holdOutgoing({mm::Transition::Crossfade, 1000}));
     f.look(0, 200, 0);
     f.effects.applyState();
     mm::platform::setTestAllocRefusedFrom(64 * 3);   // the output and the frame Drivers sizes for the mix are refused
@@ -172,7 +191,7 @@ TEST_CASE("Effects restores the look held aside, and drops what the look that wa
     Fade f;
     f.look(200, 0, 0);
     f.prepare();
-    REQUIRE(f.effects.holdOutgoing(1000));
+    REQUIRE(f.effects.holdOutgoing({mm::Transition::Crossfade, 1000}));
     f.look(0, 0, 200);   // the part of the failed look built before it stopped
     f.effects.restoreOutgoing();
     CHECK_FALSE(f.drivers.fading());
@@ -182,13 +201,27 @@ TEST_CASE("Effects restores the look held aside, and drops what the look that wa
     CHECK(f.px(0) > 150);
 }
 
+TEST_CASE("Effects restores its own switch with the look held aside, when the look that switched it off does not apply, and leaves itself unsaved") {
+    mm::Scheduler scheduler;   // the restore switches Effects back through it
+    scheduler.setup();
+    Fade f;
+    f.look(200, 0, 0);
+    f.prepare();
+    REQUIRE(f.effects.holdOutgoing({mm::Transition::Crossfade, 1000}));
+    f.effects.setEnabled(false);   // the failed document switched Effects off before it stopped
+    f.effects.clearDirty();
+    f.effects.restoreOutgoing();
+    CHECK(f.effects.enabledSetting());
+    CHECK_FALSE(f.effects.dirty());   // put back as it was saved: a live step that failed writes nothing
+}
+
 TEST_CASE("Effects ends a fade under way when the next one starts: the look it was fading out goes") {
     Fade f;
     f.look(200, 0, 0);
     f.prepare();
     fadeTo(f, 1000);
     f.frame();
-    REQUIRE(f.effects.holdOutgoing(1000));   // the green look steps aside, the red one is deleted
+    REQUIRE(f.effects.holdOutgoing({mm::Transition::Crossfade, 1000}));   // the green look steps aside, the red one is deleted
     f.look(0, 0, 200);
     f.prepare();
     f.frame();
@@ -197,6 +230,31 @@ TEST_CASE("Effects ends a fade under way when the next one starts: the look it w
     CHECK(f.px(0) < 10);   // no red left: only green fading to blue
     CHECK(f.px(1) == doctest::Approx(100).epsilon(0.05));
     CHECK(f.px(2) == doctest::Approx(100).epsilon(0.05));
+}
+
+namespace {
+/// Counts the structural work the layer asks of it each frame, as Demo Reel swaps its effect there.
+struct Pending : mm::EffectBase {
+    int applied = 0;
+    void applyPending() override { applied++; }
+    void tick() MM_NONBLOCKING override {}
+};
+}  // namespace
+
+TEST_CASE("A look fading out keeps its structural work running: its effects' pending changes apply each frame") {
+    Fade f;
+    auto* layer = new mm::Layer();
+    layer->setChannelsPerLight(3);
+    auto* fx = new Pending();
+    layer->addChild(fx);
+    f.effects.addChild(layer);
+    f.prepare();
+    REQUIRE(f.effects.holdOutgoing({mm::Transition::Crossfade, 1000}));
+    f.look(0, 200, 0);
+    f.prepare();
+    const int before = fx->applied;
+    f.frame();
+    CHECK(fx->applied == before + 1);
 }
 
 TEST_CASE("A crossfade keeps a moving look held aside rendering: bouncing balls fade out over a black look") {
@@ -209,7 +267,7 @@ TEST_CASE("A crossfade keeps a moving look held aside rendering: bouncing balls 
     for (int i = 0; i < 5; i++) { f.at(i * 20); f.frame(); }
     const long before = f.total();
     REQUIRE(before > 0);
-    REQUIRE(f.effects.holdOutgoing(1000));
+    REQUIRE(f.effects.holdOutgoing({mm::Transition::Crossfade, 1000}));
     f.look(0, 0, 0);
     f.prepare();
     f.at(120);
@@ -251,7 +309,7 @@ TEST_CASE("A look fading out keeps the features it reads: the tree reaches its l
     scheduler.preparePending();
     REQUIRE(provider->heard == 2);
 
-    REQUIRE(effects->holdOutgoing(1000));
+    REQUIRE(effects->holdOutgoing({mm::Transition::Crossfade, 1000}));
     effects->addChild(new mm::Layer());   // the incoming look, an empty layer
     effects->applyState();
     scheduler.demandChanged("TestProvider");   // a count afresh, as any reader's change asks
@@ -264,26 +322,47 @@ TEST_CASE("A look fading out keeps the features it reads: the tree reaches its l
     scheduler.release();
 }
 
+namespace {
+/// An Effects of one layer in a scheduler, fading over a minute to a second layer.
+struct MinuteFade {
+    mm::Scheduler scheduler;
+    mm::Effects* effects = new mm::Effects();
+    MinuteFade() {
+        effects->addChild(new mm::Layer());
+        scheduler.addModule(effects);
+        scheduler.setup();
+        effects->applyState();
+        scheduler.preparePending();
+        REQUIRE(effects->holdOutgoing({mm::Transition::Crossfade, 60000}));
+        effects->addChild(new mm::Layer());
+        effects->applyState();
+    }
+    ~MinuteFade() { scheduler.release(); }
+};
+}  // namespace
+
 // A fade holds two looks at once: short of memory, the outgoing one goes at the next frame boundary.
 TEST_CASE("Effects short of memory turns a fade under way into a cut at the next frame boundary") {
-    mm::Scheduler scheduler;
-    auto* effects = new mm::Effects();
-    effects->addChild(new mm::Layer());
-    scheduler.addModule(effects);
-    scheduler.setup();
-    effects->applyState();
-    scheduler.preparePending();
-    REQUIRE(effects->holdOutgoing(60000));   // a minute-long fade
-    effects->addChild(new mm::Layer());
-    effects->applyState();
-    REQUIRE(effects->fading());
+    MinuteFade m;
+    REQUIRE(m.effects->fading());
+    m.effects->onLowMemory();
+    CHECK(m.effects->fading());   // asked in the tick, ended at the boundary
+    m.scheduler.runCallsAtBoundary();
+    CHECK_FALSE(m.effects->fading());
+    CHECK(m.effects->childCount() == 1);   // the incoming look plays on
+}
 
-    effects->onLowMemory();
-    CHECK(effects->fading());   // asked in the tick, ended at the boundary
-    scheduler.runCallsAtBoundary();
-    CHECK_FALSE(effects->fading());
-    CHECK(effects->childCount() == 1);   // the incoming look plays on
-    scheduler.release();
+// A playlist step asked for before a fade's end, at the same boundary, starts the next fade first.
+TEST_CASE("Effects keeps a fade that starts at the boundary where the fade before it was to end") {
+    MinuteFade m;
+    REQUIRE(m.scheduler.callAtFrameBoundary(*m.effects, [](mm::MoonModule& mod) {   // the step: the next look comes in by a fade of its own
+        auto& e = static_cast<mm::Effects&>(mod);
+        REQUIRE(e.holdOutgoing({mm::Transition::Crossfade, 60000}));
+        e.addChild(new mm::Layer());
+    }));
+    m.effects->onLowMemory();   // the first fade asks for its end after the step
+    m.scheduler.runCallsAtBoundary();
+    CHECK(m.effects->fading());   // the end asked for the fade that went is spent
 }
 
 namespace {
@@ -337,4 +416,69 @@ TEST_CASE("A new look rebuilds Effects and re-binds Drivers alone: the rest of t
     drivers->tick();
     CHECK(driver->src_->data()[1] > 150);   // and reads the new look
     scheduler.release();
+}
+
+/// A red look on `f`'s lights going to green by `style` over a second, at its first frame.
+static void startStyle(Fade& f, mm::Transition style) {
+    f.look(200, 0, 0);
+    f.prepare();
+    f.frame();
+    fadeTo(f, 1000, style);
+    f.frame();
+}
+
+TEST_CASE("A wipe brings the incoming look in from low x: halfway the first lights are the new look and the last ones the old") {
+    Fade f(8);
+    startStyle(f, mm::Transition::Wipe);
+    f.at(500);
+    f.frame();
+    REQUIRE(f.cap.src_);
+    const uint8_t* px = f.cap.src_->data();
+    CHECK(px[1] > 190);           // light 0: green, the incoming look
+    CHECK(px[0] < 10);
+    CHECK(px[7 * 3] > 190);       // light 7: red, the outgoing look
+    CHECK(px[7 * 3 + 1] < 10);
+    f.at(1000);
+    f.frame();
+    CHECK(px[7 * 3 + 1] > 190);   // the end: every light the incoming look
+}
+
+TEST_CASE("An iris, a barn door and a dissolve show the outgoing look at the start and the incoming one at the end, on every light") {
+    for (const mm::Transition style : {mm::Transition::Iris, mm::Transition::BarnDoor, mm::Transition::Dissolve}) {
+        CAPTURE(static_cast<int>(style));
+        Fade f(8, 8);
+        startStyle(f, style);
+        REQUIRE(f.cap.src_);
+        const uint8_t* px = f.cap.src_->data();
+        for (int i = 0; i < 64; i++) CHECK(px[i * 3] > 190);
+        f.at(1000);
+        f.frame();
+        for (int i = 0; i < 64; i++) CHECK(px[i * 3 + 1] > 190);
+    }
+}
+
+TEST_CASE("A dip to black fades the outgoing look down, passes black halfway, and brings the incoming look up") {
+    Fade f;
+    startStyle(f, mm::Transition::DipToBlack);
+    f.at(250);
+    f.frame();
+    CHECK(f.px(0) == doctest::Approx(100).epsilon(0.1));
+    CHECK(f.px(1) < 5);
+    f.at(500);
+    f.frame();
+    CHECK(f.total() < 20);
+    f.at(1000);
+    f.frame();
+    CHECK(f.px(1) > 190);
+}
+
+TEST_CASE("The Effects card names the transition under way, its angle and side, and clears it when the fade ends") {
+    Fade f;
+    f.look(200, 0, 0);
+    f.prepare();
+    REQUIRE(f.effects.holdOutgoing({mm::Transition::Wipe, 1000, 135, true}));
+    REQUIRE(f.effects.status() != nullptr);
+    CHECK(std::string(f.effects.status()) == "wipe 135° in");
+    f.effects.endFade();
+    CHECK(f.effects.status() == nullptr);
 }

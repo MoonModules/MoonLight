@@ -151,18 +151,6 @@ public:
     /// Install the hook that stops the render worker before a structural mutation.
     static void setQuiesceRenderHook(QuiesceRenderFn fn) { hooks_.quiesceRender = fn; }
 
-    /// The transition hooks' types, the same decoupling: hold moves the look playing aside to fade it out over `fadeMs`, false for a cut; restore puts it back.
-    using TransitionHoldFn = bool (*)(uint32_t fadeMs);
-    using TransitionRestoreFn = void (*)();
-    /// Install the light domain's side of a transition between two looks, as ControlModule applies one.
-    static void setTransitionHooks(TransitionHoldFn hold, TransitionRestoreFn restore) {
-        hooks_.transitionHold = hold;
-        hooks_.transitionRestore = restore;
-    }
-    /// Move the look playing aside to fade it out over `fadeMs`; false, the look left in place, when no domain fades it.
-    static bool holdForTransition(uint32_t fadeMs) { return hooks_.transitionHold && hooks_.transitionHold(fadeMs); }
-    /// Put the look held aside back, as when the look that was to replace it did not apply.
-    static void restoreFromTransition() { if (hooks_.transitionRestore) hooks_.transitionRestore(); }
     /// Fire the resync directly, for a change the control rebuild does not cover.
     static void notifySchemaChanged() { if (hooks_.schemaChanged) hooks_.schemaChanged(); }
 
@@ -265,6 +253,19 @@ public:
 
     /// Role for type identification (no RTTI needed).
     virtual ModuleRole role() const MM_NONBLOCKING { return ModuleRole::Generic; }
+
+    /// The memory tier its buffers allocate in, from its role (platform_heap.h, Memory tiers). A module whose memory is optional against its role overrides it.
+    virtual platform::MemoryTier memoryTier() const {
+        switch (role()) {
+            case ModuleRole::Layer:       return platform::MemoryTier::AllLights;
+            case ModuleRole::Effect:      return platform::MemoryTier::Effect;
+            case ModuleRole::Modifier:
+            case ModuleRole::Layout:      return platform::MemoryTier::Mapping;
+            case ModuleRole::Service:
+            case ModuleRole::DeviceGroup: return platform::MemoryTier::Optional;
+            default:                      return platform::MemoryTier::Lights;   // a driver, and a module of no role, keep the reserve
+        }
+    }
 
     /// Emoji tags for the module picker, beyond the chip the UI derives from the role.
     virtual const char* tags() const { return ""; }
@@ -458,8 +459,6 @@ private:
         SchemaChangedFn schemaChanged;
         ValuesChangedFn valuesChanged;
         QuiesceRenderFn quiesceRender;
-        TransitionHoldFn transitionHold;
-        TransitionRestoreFn transitionRestore;
         DirtyFn dirty;
         SaveFn save;
     };

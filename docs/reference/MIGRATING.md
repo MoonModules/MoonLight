@@ -34,6 +34,12 @@ v9.0.0 drops the network settings move, the config file conversion and the migra
 
 ## v8.1.0
 
+### The FSEQ Player plays one file
+
+**Action: *re-set a control*: pick the file in the FSEQ Player's `file` control. A show of several files becomes a playlist: save a look per file and give each item a duration of 0, which plays it until its file ends.**
+
+The FSEQ Player's own playlist, `shuffle`, `loopMode`, `crossfade` and the previous and next buttons are gone; the Playlist module sequences looks, FSEQ shows among them, with its own order, shuffle, repeat and transitions. The player keeps `file`, saved as its path, and `loop`, on by default; off, the file stops dark at its end. A saved player plays the first file by name until one is picked.
+
 ### A preset's pad lives in the Control module's file
 
 **Action: *none*.**

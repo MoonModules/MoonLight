@@ -159,7 +159,8 @@ test("a full state rebuilds the cards only when the shown root's shape changed, 
     assert.notEqual(shapeOf(card(1)), shapeOf(card(1, { children: [{ name: "Layer", type: "Layer", controls: [] }] })), "a child added reshapes it");
     assert.equal(shapeOf(null), null);
     const render = fnSource("renderStructure");
-    assert.ok(render.indexOf("shapeOf(root) === renderedShape_") < render.indexOf("renderCards()"), "renderStructure compares the shape before it rebuilds");
+    const compares = render.indexOf("shapeOf(root) === renderedShape_"), rebuilds = render.indexOf("renderCards()");
+    assert.ok(compares >= 0 && rebuilds >= 0 && compares < rebuilds, "renderStructure compares the shape before it rebuilds");
     assert.ok(fnSource("buildCards").includes("renderedShape_ = shapeOf(root)"), "every build records the shape it drew");
 });
 

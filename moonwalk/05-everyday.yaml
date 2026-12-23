@@ -53,6 +53,43 @@ processes:
         when: { call: { operation: applyListRow, params: { module: Control, control: presets, row: "<name>" } } }
         detail: |
           As a click on its pad does: `<name>` is the pad's name.
+  - id: playlist
+    title: Make and play a playlist
+    actor: user
+    goal: Looks that play one after another, fading into each other, from one pad.
+    systems: [MoonCore]
+    dependsOn: [presets]
+    page: moonmodules/core/system.md
+    intro: |
+      A playlist plays effects presets one after another, each for its own time, in order or shuffled. Its card is [Playlist](moonmodules/core/system.md#playlist), and what a preset holds is on [Presets](reference/presets.md).
+    steps:
+      - id: looks
+        section: Make it
+        say: Save each look as an effects preset.
+        when: { process: presets }
+      - id: open
+        say: Open Playlist.
+        when: { open: { module: PlaylistModule } }
+      - id: items
+        say: Add an item per look.
+        when: { manual: "Press + on items, pick the preset and set how many seconds it plays." }
+        detail: |
+          An item may name another playlist instead, which plays its whole pass once. Each item comes in by its transition over its `fade` seconds, which the Effects card names while it fades. A look applied from a pad comes in by the Control card's pad transition, a cut by default.
+      - id: order
+        say: Pick the order.
+        when: { set: { module: PlaylistModule, control: shuffle, value: true } }
+        detail: |
+          Shuffle plays every item once per pass in a fresh order. Repeat `all` starts the next pass, `one` keeps the item playing, `off` stops after the last item.
+      - id: play
+        section: Play it
+        say: Start it.
+        when: { set: { module: PlaylistModule, control: playing, value: true } }
+        detail: |
+          `next` and `previous` step, `stop` goes back to the first item. A playlist playing at a reboot plays again from its first item.
+      - id: pad
+        section: Keep it
+        say: Save it on a pad.
+        when: { manual: "Press the card's { }, then save as preset. The pad is pink; a click on it loads and starts the playlist." }
   - id: gallery-install
     title: Install a preset or script from the gallery
     actor: user

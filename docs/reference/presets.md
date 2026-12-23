@@ -32,6 +32,8 @@ A secret stays out of a document, so a preset never carries a password. A preset
 
 **One active preset per container**, so a layout preset and a look stay lit together. Applying a new look replaces only the look, and a palette preset holds the Drivers pad next to it. A pad is tinted by its container: layout blue, effects violet, driver green, service amber, playlist pink.
 
+A playlist pad loads its playlist and starts it: [Make and play a playlist](../moonwalk.md#playlist).
+
 A restore changes the module tree, which pauses rendering while it runs, so a large preset stalls the lights for a moment. Every removal runs before any creation, so a module can move between layers under its own name.
 
 ## Arranging the pads

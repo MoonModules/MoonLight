@@ -72,7 +72,6 @@ const std::vector<Known> kTooBig = {
     {"Hub75Driver", "the Pi 5's PIO output and the Pi 3/4's GPIO output sit inline beside the bus output, each with its 512-byte status text", true},
     {"ControlModule", "the surface, touch and resend tables sit inline"},
     {"PinsModule", "the 64-claim snapshot table sits inline"},
-    {"FseqPlayerEffect", "its playlist of tracks sits inline, close enough to the budget that a host's layout decides which side it lands on", true},
 };
 
 // Two inline kilobytes, since nine in ten modules fit, so a larger table or buffer inside the object stands out as the exception.

@@ -63,7 +63,7 @@ processes:
         detail: |
           Set its width and height.
 
-          A 16×16 panel is width 16 and height 16; a strip of 60 is width 60 and height 1. The preview reshapes as you type, and the light count under the card follows.
+          A 16×16 panel is width 16 and height 16. A strip of 60 is width 1 and height 60: 1D effects run along y ([why](explanation/architecture/moonlight.md#dimensionality)), so on a strip laid out as a row a 1D effect lights one color, and the layer's card warns. The preview reshapes as you type, and the light count under the card follows.
 
           If your strip zig-zags back and forth along the rows, turn on **serpentine**. A wrong setting shows up as every other row drawn backwards.
 

@@ -880,7 +880,7 @@
    "tests": "https://moonmodules.org/MoonLight/reference/tests.html#rings241layout"
   },
   "SingleColumnLayout": {
-   "line": "A vertical line of lights at a fixed x, the 1D column.",
+   "line": "A vertical line of lights at a fixed x, the 1D column: a strip, along the y that 1D effects run along.",
    "attribution": "[Limpkin](https://moonmodules.org/MoonLight/reference/attributions.html#limpkin)",
    "image": "https://moonmodules.org/MoonLight/assets/light/layouts/SingleColumnLayout.gif",
    "controls": {
@@ -920,7 +920,7 @@
    "tests": "https://moonmodules.org/MoonLight/reference/tests.html#singlecolumnlayout"
   },
   "SingleRowLayout": {
-   "line": "A horizontal line of lights at a fixed y: the 1D row, a bare strip laid straight.",
+   "line": "A horizontal line of lights at a fixed y, which 2D effects read along x; a strip for 1D effects is a SingleColumnLayout, since 1D runs along y.",
    "attribution": "[Limpkin](https://moonmodules.org/MoonLight/reference/attributions.html#limpkin)",
    "image": "https://moonmodules.org/MoonLight/assets/light/layouts/SingleRowLayout.gif",
    "controls": {
@@ -1797,13 +1797,17 @@
    "tests": "https://moonmodules.org/MoonLight/reference/tests.html#freqsawseffect"
   },
   "FseqPlayerEffect": {
-   "line": "Plays FSEQ animation files from the filesystem onto this effect's layer, with a playlist and the standard transport controls.",
-   "summary": "FSEQ is the Falcon Player/xLights sequence format: a flat, per-frame byte stream with no pixel semantics of its own. The playlist follows `FixtureProfilesModule`'s `EditableListSource` shape, the transport `DemoReelEffect`'s cycle/shuffle logic.",
+   "line": "Plays one FSEQ animation file from the filesystem onto this effect's layer, with the standard transport controls.",
+   "summary": "FSEQ is the Falcon Player/xLights sequence format: a flat, per-frame byte stream with no pixel semantics of its own. The file picker is the one the GIF and video sources use, `MediaFileList`; a show of several files is a playlist of looks, one file each.",
    "attribution": "[FPP](https://moonmodules.org/MoonLight/reference/attributions.html#fpp)",
    "guide": [
     {
+     "title": "A show of several files is a playlist",
+     "text": "The player plays one file. For several in a row, save a look per file and put them in a playlist with a duration of 0: each item plays until its file ends, then the playlist moves on, with its own order, shuffle and transitions. With `loop` off the file stops dark at its end."
+    },
+    {
      "title": "Compressed files need ESP32",
-     "text": "A zlib-compressed FSEQ (xLights/FPP's default) plays only on ESP32 boards; host and Teensy builds show a clean error instead of playing it.\n\nZstd-compressed files do not play on any target yet.\n\nExport a track uncompressed if it needs to play everywhere."
+     "text": "A zlib-compressed FSEQ (xLights/FPP's default) plays only on ESP32 boards; host and Teensy builds show a clean error instead of playing it.\n\nZstd-compressed files do not play on any target yet.\n\nExport a show uncompressed if it needs to play everywhere."
     },
     {
      "title": "The layout numbers its lights as the xLights model does",
@@ -1821,21 +1825,11 @@
     "stop": {
      "line": "Stops playback, resets the position and blanks the lights."
     },
-    "previous": {
-     "line": "Jumps to the previous track in the playlist."
+    "file": {
+     "line": "the .fseq files under the filesystem root, sorted; held while enabled"
     },
-    "next": {
-     "line": "Jumps to the next track in the playlist."
-    },
-    "shuffle": {
-     "line": "Picks the next track at random instead of in playlist order."
-    },
-    "loopMode": {
-     "line": "At a track's end: stop, repeat it, or repeat the playlist."
-    },
-    "crossfade": {
-     "line": "How long a track's end blends into the next track's start; 0 cuts.",
-     "more": "A loop fades into its own beginning, while the previous and next buttons jump at once."
+    "loop": {
+     "line": "start the file again after its last frame"
     },
     "fpsSource": {
      "line": "where the rate comes from: the file's step time, or fps_"
@@ -1843,19 +1837,8 @@
     "fps": {
      "line": "the manual playback rate; 1000/fps milliseconds per frame"
     },
-    "playlist": {
-     "line": "The tracks to play, in order; each row picks a scanned .fseq file.",
-     "fields": {
-      "file": {
-       "line": "The .fseq file the track plays, from those the scan found."
-      },
-      "play": {
-       "line": "Plays this track now."
-      }
-     }
-    },
     "position": {
-     "line": "How far into the current track playback is, in frames."
+     "line": "How far into the file playback is, in frames."
     },
     "rescan": {
      "line": "Looks through the filesystem for .fseq files again."
@@ -5207,6 +5190,12 @@
     "current": {
      "line": "Which preset currently holds each capturable role, index-aligned with kCapturable."
     },
+    "padTransition": {
+     "line": "how a pad's look comes in"
+    },
+    "padFade": {
+     "line": "seconds a pad's transition takes"
+    },
     "name": {
      "line": "The name the next save gives its preset.",
      "more": "Printable characters, up to 31, without slash, backslash or dot: it becomes the file name."
@@ -5235,23 +5224,27 @@
    "guide": [
     {
      "title": "Playing",
-     "text": "Add items: an effects preset and how many seconds it plays, or a playlist, which plays its whole pass once in its own order. `playing` starts and pauses, `next` and `previous` step, `stop` goes back to the first item. A step taken while paused applies as play starts. Applying a playlist preset loads and starts it."
+     "text": "Add items: an effects preset and its seconds, or a playlist played whole. `playing` starts and pauses, `next` and `previous` step, `stop` goes back to the first item. A step taken while paused applies as play starts. Applying a playlist preset loads and starts it."
+    },
+    {
+     "title": "Until the look ends",
+     "text": "An item of 0 seconds plays until its look reaches its own end, such as an FSEQ show its last frame: how. A look that runs forever holds the item until `next`."
     },
     {
      "title": "Shuffle and repeat",
-     "text": "Shuffle plays every item once per pass, each pass freshly ordered. Repeat `off` stops after the last item, `one` keeps the item playing, `all` starts the next pass."
+     "text": "Shuffle plays each item once per pass, in a fresh order. Repeat `off` stops after the last item, `one` keeps the item playing, `all` starts the next pass."
     },
     {
      "title": "Saving a playlist",
-     "text": "The card's `{}` saves the playlist as a preset, which a pad starts. Play state stays on the device and out of the preset. A playlist that would play itself, even through another, is refused. A renamed preset moves the items that name it, in this playlist and in every playlist saved as a preset."
+     "text": "The card's `{}` saves the playlist as a preset, which a pad starts, its play state left out. A playlist that would play itself, even through another, is refused. Renaming a preset renames it in every item and saved playlist."
     },
     {
      "title": "Transitions",
-     "text": "Each item's look comes in by a crossfade over its `fade` seconds, 2 by default, or by a cut. What a crossfade costs is on the Effects card."
+     "text": "Each item comes in by its transition over its `fade` seconds: cut, crossfade, wipe, iris, barn door, dissolve, dip to black, or one drawn at random. `angle` and `in` steer the styles that move."
     },
     {
      "title": "Skipped items",
-     "text": "An item plays when its preset is an effects preset or a playlist. Any other item is skipped and the status line names it: a missing preset, another kind of preset, or a playlist nested more than three deep. A playlist whose every item is skipped stops."
+     "text": "An item naming a missing preset, another kind of preset, or a playlist nested more than three deep is skipped, and the status line names it. A playlist whose every item is skipped stops."
     }
    ],
    "image": "https://moonmodules.org/MoonLight/assets/core/PlaylistModule.png",
@@ -5263,13 +5256,19 @@
        "line": "The effects preset or playlist this item plays."
       },
       "duration": {
-       "line": "How many seconds an effects preset plays; a playlist plays its whole pass."
+       "line": "How many seconds an effects preset plays, 0 until its look ends; a playlist plays its whole pass."
       },
       "transition": {
-       "line": "How the item's look comes in: a crossfade or a cut."
+       "line": "How the item's look comes in: one of the transitions below."
       },
       "fade": {
-       "line": "How many seconds a crossfade takes."
+       "line": "How many seconds the transition takes."
+      },
+      "angle": {
+       "line": "Which way a wipe moves and a barn door opens, in degrees: 0 along x, 90 along y."
+      },
+      "in": {
+       "line": "An iris or a barn door closes from the edges, and a wipe runs back."
       }
      }
     },

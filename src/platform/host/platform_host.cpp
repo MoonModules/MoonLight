@@ -160,6 +160,7 @@
 #include <atomic>
 #include <limits>
 #include <cerrno>
+#include <sys/stat.h>   // fstat: a stream's size from its handle
 
 #ifdef _WIN32
 // The handle stays an int in the shared header: the narrowing is well-defined for handles in the practical range, and is the standard pattern.
@@ -1455,9 +1456,14 @@ int fsReadStreamRead(FsReadStream& h, char* buf, size_t len) {
 int64_t fsReadStreamSize(FsReadStream& h) {
     auto* rh = static_cast<HostReadHandle*>(h.impl);
     if (!rh) return -1;
-    std::error_code ec;
-    const auto sz = std::filesystem::file_size(rh->path, ec);   // the path the handle opened: portable where fstat is not
-    return ec ? -1 : static_cast<int64_t>(sz);
+    // The handle's own size, as the contract asks: the path may have gone since it opened.
+#ifdef _WIN32
+    struct _stat64 st;
+    return ::_fstat64(::_fileno(rh->f), &st) == 0 ? static_cast<int64_t>(st.st_size) : -1;
+#else
+    struct stat st;
+    return ::fstat(::fileno(rh->f), &st) == 0 ? static_cast<int64_t>(st.st_size) : -1;
+#endif
 }
 
 void fsReadStreamClose(FsReadStream& h) {

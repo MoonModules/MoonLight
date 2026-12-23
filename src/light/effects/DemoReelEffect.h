@@ -146,6 +146,7 @@ private:
         // Parented to the Layer, or the child's buffer and extents fail to resolve.
         mod->setParent(layer());
         mod->defineControls();
+        mod->shrinkControlsRecursive();   // the declaration's end, which takes each list's signature
         mod->setup();
         mod->applyState();   // build if effectively-enabled (walks to the Layer parent), else release
         current_ = mod;

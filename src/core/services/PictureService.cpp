@@ -244,7 +244,7 @@ void PictureService::freePictures() {
 }
 
 void PictureService::allocateBackBuffer(size_t bytes, bool writerTask) {
-    const bool wantBack = writerTask && !onePictureForTest_ && platform::fitsWithReserve(bytes);
+    const bool wantBack = writerTask && !onePictureForTest_ && platform::fitsWithReserve(bytes, memoryTier());
     back_ = (wantBack && b_.resize(bytes)) ? b_.data() : nullptr;
     if (!back_) b_.resize(0);
     if (writerTask && !back_) {
@@ -395,6 +395,7 @@ void PictureService::release() {
         activeSource_->releaseResources();
     }
     shownApplied_ = false;
+    trimAsked_ = parkedShort_ = false;   // what memory asked of the source it held: the next enable opens it afresh
     freePictures();
     MoonModule::release();
     // A disabled service stays, so its card publishes again, with the list empty until it opens; a removed one is deleted next.

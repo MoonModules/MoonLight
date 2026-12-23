@@ -422,17 +422,27 @@ TEST_CASE("a GIF that would eat into the heap reserve says so, holds no picture,
     svc.release();
 }
 
+namespace {
+/// A GIF service showing an 8x8 red GIF, the picture published.
+struct RedGifShown {
+    TempFs fs;                ///< the GIF's filesystem
+    mm::PictureService svc;   ///< the service showing it
+    RedGifShown() {
+        const uint8_t red[3] = {220, 10, 20};
+        fs.writeGif("/gifs/a.gif", makeSolidGif(8, 8, red, red));
+        REQUIRE(svc.selectSourceByName("gif"));
+        svc.defineControls();
+        svc.setShownForTest(true);
+        svc.prepare();
+        REQUIRE(readNamed().w == 8);
+    }
+};
+}  // namespace
+
 // Bench (2026-12-22): a GIF playing while the layout grew from 8x8 to 32x32 took a classic ESP32's heap to 17 KB, and the UI stopped loading. Short of memory, the service closes the GIF and says why; a change opens it again.
 TEST_CASE("a GIF service short of memory closes its GIF once, says why, keeps its file menu, and opens again at the next change") {
-    TempFs fs;
-    const uint8_t red[3] = {220, 10, 20};
-    fs.writeGif("/gifs/a.gif", makeSolidGif(8, 8, red, red));
-    mm::PictureService svc;
-    REQUIRE(svc.selectSourceByName("gif"));
-    svc.defineControls();
-    svc.setShownForTest(true);
-    svc.prepare();
-    REQUIRE(readNamed().w == 8);
+    RedGifShown g;
+    mm::PictureService& svc = g.svc;
 
     svc.onLowMemory();
     svc.prepare();   // the frame boundary the service asked for
@@ -442,8 +452,21 @@ TEST_CASE("a GIF service short of memory closes its GIF once, says why, keeps it
     CHECK(svc.severity() == mm::MoonModule::Severity::Error);
     CHECK(svc.dynamicBytes() == mm::MediaFileList::kPathCap + sizeof(const char*));   // the file list alone, for the card's menu
 
-    svc.onLowMemory();   // the heap still short, 2 s later: closed already, it has nothing more to give back
+    svc.onLowMemory();   // the heap still short, 2 s later: closed already, it keeps only its file list
     svc.prepare();   // a change
+    CHECK(readNamed().w == 8);
+    svc.release();
+}
+
+// A low-memory request queued at the same frame boundary as a disable met a release, not a prepare: the request goes with the source, so the next enable opens the GIF.
+TEST_CASE("a GIF service asked to give back memory and then disabled opens its GIF when enabled again") {
+    RedGifShown g;
+    mm::PictureService& svc = g.svc;
+
+    svc.onLowMemory();
+    svc.release();   // the disable reached the frame boundary first
+    svc.defineControls();
+    svc.prepare();   // enabled again
     CHECK(readNamed().w == 8);
     svc.release();
 }

@@ -557,8 +557,8 @@ private:
 
     /// How many points the table may hold: memory is the only bound, with a floor so any board previews something.
     nrOfLightsType maxPreviewPoints() const {
-        // NO display cap: memory is the only bound, and everything else self-degrades where it binds.
-        constexpr size_t kReserve = platform::MIN_FREE_BLOCK;   // the contiguous block the network keeps
+        // Memory is the only bound: the network's block stays free, and the floor of 256 points goes past it.
+        constexpr size_t kReserve = platform::MIN_FREE_BLOCK;
         // RGB in staging, plus the position cache and its index on a mapped layout.
         const size_t kBytesPerPoint = identityMapped() ? 3u : 3u + kPosBytes + sizeof(nrOfLightsType);
         constexpr uint32_t kTypeMax = static_cast<uint32_t>(std::numeric_limits<nrOfLightsType>::max());

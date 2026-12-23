@@ -176,8 +176,8 @@ public:
 
     /// Set one control by module and control name, applying the whole control-change reaction: @xref{driving-one-control-from-anywhere}.
     SetControlResult setControl(const char* moduleName, const char* controlName, const char* valueJson, bool live = false);
-    /// The module-level `enabled` pseudo-control: a flip rebuilds what it reaches, the same value leaves the tree as it is.
-    SetControlResult setEnabled(MoonModule* target, bool on);
+    /// The module-level `enabled` pseudo-control: a flip rebuilds what it reaches, the same value leaves the tree as it is; a `live` write leaves it unsaved.
+    SetControlResult setEnabled(MoonModule* target, bool on, bool live = false);
 
     /// The reaction to a control that changed: visibility rebuilt, the module told, and what it reshapes re-prepared, as far as its module reaches.
     void reactToControlChange(MoonModule* target, const char* controlName);
@@ -222,7 +222,7 @@ private:
     uint32_t tickTimeUs_ = 0;
     uint32_t frameUs_ = 0;
     uint32_t worstFrameUs_ = 0;
-    /// Once a second, at the frame boundary: a heap under its reserve, or a largest block under MIN_FREE_BLOCK, for kLowMemorySeconds asks every module to give back what is optional, and again every kLowMemorySeconds while it lasts.
+    /// Once a second, at the frame boundary: a heap under HEAP_RESERVE, or a largest block under MIN_FREE_BLOCK, for kLowMemorySeconds asks every module to give back what is optional, and again every kLowMemorySeconds while it lasts.
     void checkLowMemory();
     bool lowMemoryCheckDue_ = false;   ///< the tick's second came round; the boundary checks the heap
     static constexpr uint8_t kLowMemorySeconds = 2;   ///< one second short is a passing peak, as an HTTP response being sent

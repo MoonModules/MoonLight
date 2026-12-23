@@ -448,10 +448,14 @@ void Scheduler::reactToControlChange(MoonModule* target, const char* controlName
     if (target->affectsPrepare(controlName)) requestPrepareFor(target);
 }
 
-Scheduler::SetControlResult Scheduler::setEnabled(MoonModule* target, bool on) {
-    if (on == target->enabledSetting()) return SetControlResult::Ok;   // the same value: the tree stays as it is
+Scheduler::SetControlResult Scheduler::setEnabled(MoonModule* target, bool on, bool live) {
+    const bool saved = !live && !liveWrite_;
+    if (on == target->enabledSetting()) {   // the same value: the tree stays as it is, and a configured write is still the intent to save, after a live one changed it
+        if (saved) target->markDirty();
+        return SetControlResult::Ok;
+    }
     target->setEnabled(on);
-    if (!liveWrite_) target->markDirty();   // a service flipping a look is driving it, as for any other control
+    if (saved) target->markDirty();   // a service flipping a look is driving it, as for any other control
     requestPrepareForFlip(target);   // the switched subtree stops or starts ticking
     // `enabled` rides the FULL state, not the per-leaf patch, so a full resync (the schema-change signal) is what tells the client.
     MoonModule::notifySchemaChanged();

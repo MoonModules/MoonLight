@@ -6,6 +6,8 @@
 
 #include <cstddef>
 
+namespace mm::json { struct JsonDoc; struct JsonNode; }   // replacesChildren reads a parsed document
+
 namespace mm {
 
 /// The largest document applied or saved, far past a real one: a bigger one is a mistake, refused before any allocation.
@@ -35,6 +37,9 @@ struct StateDocumentResult {
 
 /// Whether a document key is the document's own at any level: a `$` key or `type`, which a module reads itself rather than as a control, child or top-level module.
 bool isReservedKey(const char* key);
+
+/// Whether a module object's `$patch` is `replace`, so its children are the document's alone: the one predicate the applier and a preset's reader share.
+bool replacesChildren(const json::JsonDoc& doc, const json::JsonNode* obj);
 
 /// Apply a state document to the tree; a request is checked whole before anything changes, a stored file member by member. Every root key names a top-level module but a reserved one.
 StateDocumentResult applyStateDocument(Scheduler& scheduler, const char* text, StateSource source = StateSource::Request);

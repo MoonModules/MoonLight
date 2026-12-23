@@ -2,9 +2,13 @@
 /// @also RainbowEffect, NoiseEffect, PlasmaEffect, SpiralEffect, FireEffect, ParticlesEffect
 
 #include "doctest.h"
+
+#include <string>
+#include <utility>
 #include "light/layouts/Layouts.h"
 #include "light/layers/Layer.h"
 #include "light/layouts/GridLayout.h"
+#include "unit/light/effect_grid_sweep.h"   // OneEffectLayer: the layer the status shows on
 #include "light/effects/RainbowEffect.h"
 #include "light/effects/NoiseEffect.h"
 #include "light/effects/PlasmaEffect.h"
@@ -176,6 +180,28 @@ static void check_d3_on_1d(const char* tag) {
 }
 
 // NoiseEffect declared D3 still produces a valid image on a depth=1 layer (it honours the runtime depth instead of hardcoding z).
+namespace {
+/// The status a layer of `w` by `h` shows with the D1 stub on it, and its severity.
+std::pair<std::string, mm::MoonModule::Severity> d1StatusOn(mm::lengthType w, mm::lengthType h) {
+    D1StubEffect d1;
+    mm::sweep::OneEffectLayer one(&d1, w, h);
+    const std::pair<std::string, mm::MoonModule::Severity> shown{one.layer.status() ? one.layer.status() : "", one.layer.severity()};
+    one.layer.removeChild(&d1);
+    return shown;
+}
+}  // namespace
+
+// A 1D effect runs along y, so a strip laid out as a row lights as one color: the layer says so on its card when the effect is picked.
+// @covers rule:moonlight#dimensionality
+TEST_CASE("A 1D effect on a layout one light tall warns that 1D runs along y, and on a column it shows the box") {
+    const auto row = d1StatusOn(60, 1);
+    CHECK(row.second == mm::MoonModule::Severity::Warning);
+    CHECK(row.first.find("along y") != std::string::npos);
+    const auto column = d1StatusOn(1, 60);
+    CHECK(column.second == mm::MoonModule::Severity::Status);
+    CHECK(column.first == "1×60×1");
+}
+
 TEST_CASE("D3 effect on 2D layer: NoiseEffect produces a valid 2D image") {
     check_d3_on_2d<mm::NoiseEffect>("NoiseEffect on 2D layer");
 }

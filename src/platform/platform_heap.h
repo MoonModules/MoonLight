@@ -15,8 +15,19 @@
 ///
 /// A PSRAM firmware on a board whose PSRAM did not come up gets the higher floor, since lwIP falls back to internal RAM there.
 ///
+/// ## Memory tiers
+///
+/// A buffer allocates in its owner's tier, `MoonModule::memoryTier`, which follows the module's role: a driver the lights, a layer all its lights, an effect, a modifier the mapping, a service the optional tier.
+///
+/// A layer reduced for memory allocates in the lights tier, so a board short of memory still lights its lights; the preview sizes itself to the block every tier above the lights keeps, with a floor of 256 points past it.
+///
+/// Every tier above the lights also keeps MIN_FREE_BLOCK as its largest free block, since the network needs that block whoever splits it; a piece the heap outside that block holds leaves it whole. The lights take from it, so a board that lights its lights only that way still does.
+///
+/// The low-memory signal fires where the network's own room is gone, and asks every module to give back what is optional. Above that, the optional tier refuses new optional memory under its reserve and keeps what already runs.
+///
 
 #include "platform/platform_base.h"   // target flags, MM_NONBLOCKING and the compiler macros
+#include <cstdint>  // SIZE_MAX: fitsWithReserve's whole-allocation block
 #include <new>      // std::nothrow_t, for InternalRamObject's allocation
 
 namespace mm::platform {
@@ -106,18 +117,35 @@ size_t totalHeap();
 /// Total internal heap capacity.
 size_t totalInternalHeap();
 
-/// Heap to keep free for stack, HTTP, WiFi and overhead; any allocator checks against this before committing.
+/// Heap to keep free for stack, HTTP, WiFi and overhead: the reserve of the most needed tier, which every other tier keeps more than.
 constexpr size_t HEAP_RESERVE = 32768;
 /// The largest free block to keep: a TLS record, an HTTP response and a WiFi burst each need one contiguous block, so free heap in small pieces is short of memory too.
 constexpr size_t MIN_FREE_BLOCK = 40 * 1024;
-/// Whether `bytes` fits one free block with the reserve left intact, the check every growing allocation makes first; a platform reporting 0 for a figure sets no limit there.
-inline bool fitsWithReserve(size_t bytes) {
-    const size_t block = maxAllocBlock();
-    if (block != 0 && block < bytes) return false;
-    const size_t free = freeHeap();
-    return free == 0 || (free > HEAP_RESERVE && free - HEAP_RESERVE >= bytes);
+
+/// The memory tiers, the most needed first. Each leaves more free than the one above it, as Linux keeps a watermark per memory zone, so the room a higher tier needs stays free of a lower one: @xref{memory-tiers}.
+enum class MemoryTier : uint8_t {
+    Lights,      ///< the drivers and a layer at its floor: the lights stay on
+    AllLights,   ///< a layer's buffer at full size
+    Effect,      ///< what an effect holds
+    Mapping,     ///< the mapping tables of a layer and its modifiers
+    Optional,    ///< what a board gives back first: services, a picture, a crossfade, a look read ahead
+};
+/// The free heap each tier leaves, one per MemoryTier: 8 KB apart, which separates the tiers and still leaves a board of 4 MB its room.
+inline constexpr size_t kTierReserve[] = {HEAP_RESERVE, 40 * 1024, 48 * 1024, 56 * 1024, 64 * 1024};
+/// Whether a piece of `piece` bytes leaves the largest block `block` of `free` its MIN_FREE_BLOCK: a piece the heap outside the block holds leaves it whole, a larger one is cut from it.
+inline bool keepsNetworkBlock(size_t piece, size_t free, size_t block) {
+    const size_t outside = free > block ? free - block : 0;
+    return (free != 0 && piece <= outside) || block - piece >= MIN_FREE_BLOCK;
 }
-/// Whether the heap is under its reserve, or its largest block under MIN_FREE_BLOCK: what the low-memory signal answers, and what an optional allocation stays out of; a platform reporting 0 for a figure sets no limit there.
+/// Whether `bytes` fit with `tier`'s reserve left, its largest piece `blockBytes` (all of it, by default) in one free block: the check every growing allocation makes first. A platform reporting 0 for a figure sets no limit there.
+inline bool fitsWithReserve(size_t bytes, MemoryTier tier = MemoryTier::Lights, size_t blockBytes = SIZE_MAX) {
+    const size_t piece = blockBytes < bytes ? blockBytes : bytes;
+    const size_t free = freeHeap(), block = maxAllocBlock();
+    if (block != 0 && (block < piece || (tier != MemoryTier::Lights && !keepsNetworkBlock(piece, free, block)))) return false;
+    const size_t reserve = kTierReserve[static_cast<uint8_t>(tier)];
+    return free == 0 || (free > reserve && free - reserve >= bytes);
+}
+/// Whether the network's own room is gone, the heap under HEAP_RESERVE or its largest block under MIN_FREE_BLOCK: what the low-memory signal answers. A platform reporting 0 for a figure sets no limit there.
 inline bool shortOfMemory() {
     const size_t free = freeHeap(), block = maxAllocBlock();
     return (free != 0 && free < HEAP_RESERVE) || (block != 0 && block < MIN_FREE_BLOCK);

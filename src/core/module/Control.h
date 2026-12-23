@@ -283,8 +283,10 @@ public:
 
     /// Drop every control, which a rebuild does before redeclaring them.
     void clear() { count_ = 0; }
-    /// Size the array to the controls declared, so the doubling that declaring them took leaves no empty slots; a list that cannot move keeps its slack, and a rebuild declaring as many fills it without moving.
+    /// Size the array to the controls declared, so the doubling that declaring them took leaves no empty slots; a list that cannot move keeps its slack, and a rebuild declaring as many fills it in place. Takes the list's signature too.
     void shrinkToFit();
+    /// The hash of the controls as last declared, values excluded, taken while their option strings were alive: a rebuild compares against it, so it reads only options alive at the declaration.
+    uint32_t signature() const { return signature_; }
     /// How many controls the array holds room for.
     uint8_t capacity() const { return capacity_; }
     /// How many controls are declared.
@@ -349,6 +351,9 @@ private:
     ControlDescriptor* controls_ = nullptr;
     uint8_t count_ = 0;
     uint8_t capacity_ = 0;
+    uint32_t signature_ = 0;   ///< taken at shrinkToFit, the end of every declaration
+    /// Hash the controls declared, values excluded, the option strings included so an in-place rename changes it.
+    uint32_t computeSignature() const;
 
     /// Double the descriptor array when the next control would not fit, false when it cannot. The control `name` is then left out and the log says so, rather than a board out of memory aborting.
     bool grow(const char* name);
