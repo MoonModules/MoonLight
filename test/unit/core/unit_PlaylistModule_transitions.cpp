@@ -30,12 +30,24 @@ TEST_CASE("Playlist item whose look only starts with replace in its $patch comes
     CHECK(rec.asked.empty());   // read as an overlay, as the applier reads it: no fade
 }
 
-TEST_CASE("Playlist item comes in by its transition: one drawn at random by default, a crossfade over its seconds, a cut asks for no fade") {
+// A row saved before transitions existed holds none, and it came in by a cut; an item the editor adds draws its style at random.
+TEST_CASE("Playlist reads a row saved without a transition as a cut, and a new item draws at random") {
+    Show s;
+    s.load(R"([{"preset":"noise","duration":2},{"preset":"rainbow","duration":2,"transition":"wipe"}])");
+    uint32_t id = 0;
+    REQUIRE(s.playlist->addListRow(id));
+    const std::string file = s.ownFile();
+    CHECK(file.find(R"("preset":"noise","duration":2,"transition":"cut")") != std::string::npos);
+    CHECK(file.find(R"("transition":"wipe")") != std::string::npos);
+    CHECK(file.find(R"("transition":"random")") != std::string::npos);
+}
+
+TEST_CASE("Playlist item comes in by its transition: one drawn at random, a crossfade over its seconds, a cut asks for no fade") {
     look_test::LookRecorder rec;
     Show s;
-    s.load(R"([{"preset":"noise","duration":2,"transition":"cut"},{"preset":"rainbow","duration":2,"fade":3},{"preset":"noise","duration":2,"transition":"crossfade","fade":1}])");
+    s.load(R"([{"preset":"noise","duration":2,"transition":"cut"},{"preset":"rainbow","duration":2,"transition":"random","fade":3},{"preset":"noise","duration":2,"transition":"crossfade","fade":1}])");
     CHECK(rec.asked.empty());
-    s.advance(2000);   // rainbow: a random style by default, over its 3 seconds
+    s.advance(2000);   // rainbow: a random style, over its 3 seconds
     REQUIRE(rec.asked.size() == 1);
     CHECK(rec.asked[0].fadeMs == 3000);
     s.advance(2000);

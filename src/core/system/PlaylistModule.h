@@ -335,7 +335,7 @@ public:
             readItem(doc, el, it);
         });
         if (full) setStatus("the playlist holds more items than fit; the rest are left out", Severity::Warning);
-        if (setUp_) startFrom(0);
+        if (setUp_) startDue();
         return true;
     }
 
@@ -404,6 +404,7 @@ private:
         const long d = dn ? json::readInt(dn) : -1;
         it.duration = static_cast<uint16_t>(d < 0 ? kDefaultSeconds : d > UINT16_MAX ? UINT16_MAX : d);   // 0 plays until the look ends
         char transition[16] = {};
+        it.transition = static_cast<uint8_t>(Transition::Cut);   // a row that names no transition comes in by a cut
         json::readString(json::member(doc, el, "transition"), transition, sizeof(transition));
         for (uint8_t t = 0; t < kTransitionCount; t++)
             if (std::strcmp(transition, kTransitionNames[t]) == 0) it.transition = t;
@@ -686,7 +687,9 @@ private:
     /// The step asked for: one item on when the item's time is up, then apply the item that plays when it changed; a disabled or paused playlist keeps it for later.
     void runStep() {
         stepAsked_ = false;
-        if (!effectivelyEnabled() || !playing_ || !positioned_ || !count_) return;
+        if (!effectivelyEnabled() || !playing_ || !count_) return;
+        if (!positioned_) startFrom(0);   // a playlist loaded whole starts here, after the rest of its document, its shuffle among it
+        if (!positioned_) return;
         const uint8_t wasItem = current();
         const uint8_t wasDepth = depth_;
         if (!applyDue_ && timeUp()) {   // an item waiting to apply plays first, whatever the look before it reached
@@ -739,6 +742,15 @@ private:
         actedPlaying_ = true;
         applyDue_ = true;
         showNowPlaying();
+    }
+
+    /// A loaded playlist plays from its first item once the document that loaded it is applied whole: the next step starts it, so a setting after the items, such as `shuffle`, orders its first pass.
+    void startDue() {
+        if (!count_) { stop(); return; }
+        popTo(0);
+        positioned_ = false;
+        playing_ = true;
+        applyDue_ = true;
     }
 
     /// Play: on from where it paused, or from the first item.

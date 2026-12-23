@@ -223,6 +223,10 @@ void ControlList::setPersistLabel(uint8_t i, bool persistLabel) {
     if (i < count_) controls_[i].persistLabel = persistLabel;
 }
 
+void ControlList::setLiveDetail(uint8_t i, bool liveDetail) {
+    if (i < count_) controls_[i].liveDetail = liveDetail;
+}
+
 void ControlList::setFader(uint8_t i, bool fader, const char* target) {
     if (i < count_) { controls_[i].fader = fader; controls_[i].surfaceTarget = target; }
 }
@@ -709,11 +713,11 @@ ApplyResult applyControlValue(const ControlDescriptor& c,
                     for (int i = 0; i <= hi; i++)
                         if (options[i] && std::strcmp(options[i], label) == 0)
                             return clampInto(static_cast<uint8_t*>(c.ptr), i, 0, hi);
-                    // Then on the head before ", " on both sides, since a live detail after it, such as a link speed, changes.
+                    // Then on the head before ", " on both sides, for options whose live detail after it, such as a link speed, changes; any other label, a file path among them, matches whole.
                     const char* lsep = std::strstr(label, ", ");
                     const size_t lhead = lsep ? static_cast<size_t>(lsep - label)
                                               : std::strlen(label);
-                    for (int i = 0; i <= hi; i++) {
+                    for (int i = 0; c.liveDetail && i <= hi; i++) {
                         if (!options[i]) continue;
                         const char* sep = std::strstr(options[i], ", ");
                         const size_t head = sep ? static_cast<size_t>(sep - options[i])

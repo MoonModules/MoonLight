@@ -11,6 +11,7 @@ A **reference effect** meets every point below (product owner, 2026-12-22). Step
 - **Reads no neighbor light**: its state belongs to the whole picture or to no light, so it colors each light from that light's position alone. The same effect then splits across devices without lockstep and runs on a layer that holds only its lights ([Layers that hold only their lights](Plan-20261223%20-%20Layers%20that%20hold%20only%20their%20lights.md)). An effect with state between lights (Fire2012's heat, Life, the wave equation, trail and fluid transport, blur) falls short by design, drawing into a coarse grid its lights sample.
 - **Sized by the picture**: feature sizes relative to the picture, and a feature under 2 lights is dropped, the Nyquist limit.
 - **Passes the hard checks** on every size of the sweep, **measured** on the classic and the C3, **pinned** by golden, behavior and split-equals-whole tests, and **documented** on its card.
+- **SuperSync-enabled and writable as a script**: it carries the SuperSync tag, and the same effect can be written as a MoonLive script whose source reads as close to the compiled one as the two languages allow (the one syntax below). A direction to work toward rather than a gate (product owner, 2026-12-23): steps 11 to 15 close the gap.
 
 **One set, judged from one light up**: a single light, then a strip, a panel and a cube, the gaps of each filled before the next (product owner, 2026-12-22).
 

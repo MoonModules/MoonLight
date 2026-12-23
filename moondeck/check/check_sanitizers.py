@@ -116,8 +116,8 @@ def run_one(kind: str, filt: str | None, junit: Path | None = None) -> bool:
     )
     built = subprocess.run(["cmake", "--build", str(build), "--target", "mm_tests", "--parallel", str(build_jobs())],
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-    if built.returncode:   # the compiler's own error is the finding: quiet on success, its tail on failure
-        print("\n".join(built.stdout.splitlines()[-60:]))
+    if built.returncode:   # the compiler's own error is the finding: quiet on success, all of it on failure, since its first error can sit far above the tail
+        print(built.stdout)
         built.check_returncode()
 
     env = dict(os.environ)

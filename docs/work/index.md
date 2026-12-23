@@ -26,3 +26,4 @@ The plans being built, each counted from its own step markers by `moondeck/repor
 | [A live sound-reactive show on a projection dome](Plan-20261216%20-%20A%20live%20sound-reactive%20show%20on%20a%20projection%20dome.md) | 20261216 | 8 | 0 | 0 | 1 | 9 |
 | [Playlist](Plan-20261218%20-%20Playlist.md) | 20261218 | 2 | 0 | 0 | 10 | 12 |
 | [Layers that hold only their lights](Plan-20261223%20-%20Layers%20that%20hold%20only%20their%20lights.md) | 20261223 | 6 | 0 | 0 | 0 | 6 |
+| [The Rubik's cube](Plan-20261223%20-%20The%20Rubik%27s%20cube.md) | 20261223 | 4 | 0 | 4 | 1 | 9 |

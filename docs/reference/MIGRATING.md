@@ -40,11 +40,17 @@ v9.0.0 drops the network settings move, the config file conversion and the migra
 
 Twinkle merges both: `mode` random is Random's look, and twinklefox with `floor` 40 is StarSky's. Random's `fade` and StarSky's `star_fill_ratio`, `usePalette` and `speed` retire; set `density` and `bpm` instead. A night sky is twinklefox, a low `bpm`, `density` near 10, `floor` near 40, the Starlight palette on the Drivers card, and a Rotate modifier. Twinkle is the effect a fresh device starts with.
 
+### The Rubik's cube solves order 3 by the beginner's method
+
+**Action: *none*: a cube of another order turns at random.**
+
+With `randomTurning` off, a 3 x 3 x 3 cube scrambles and then solves itself by the beginner's method, layer by layer. A cube of order 1, 2 or 4 to 8 turns at random, where it played its scramble backwards before.
+
 ### Lissajous runs a comet along its curve
 
-**Action: *re-set a control*: set `length`, and the frequencies if you had changed `xFrequency`.**
+**Action: *re-set a control*: set `length` and `xFrequency`.**
 
-`length` replaces `fadeRate`: it sets how much of the curve is lit behind the head, from a dot to the whole figure. `xFrequency` runs 1 to 8 beside the new `yFrequency` and `zFrequency`, so a saved value above 8 clamps to 8; the old default was 64.
+`length` replaces `fadeRate`: it sets how much of the curve is lit behind the head, from a dot to the whole figure. `xFrequency` runs 1 to 8 beside the new `yFrequency` and `zFrequency`, so a saved value above 8 clamps to 8, the old default of 64 among them: every saved Lissajous holds its `xFrequency`.
 
 ### The live palettes number one higher
 

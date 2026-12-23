@@ -24,7 +24,7 @@ namespace mm {
 ///
 /// The chords depend on the row and the frame alone, so `frame()` computes them once a row and a light does no trigonometry. They are frame state, as a shader's uniforms are: each light still reads only its place and the frame, no neighbor, and an axis one light wide matches every value, so one algorithm runs on every layout.
 ///
-/// `prepare()` sizes the table for the picture and the frequencies, so the render path allocates nothing. While the table does not fit the picture, as when memory refuses it or the picture changes before the next `prepare()`, each light computes its row's chords itself: slower, the same picture.
+/// `prepare()` sizes the table for the picture and the frequencies, so the render path works in memory taken before it. While the table does not fit the picture, as when memory refuses it or the picture changes before the next `prepare()`, each light computes its row's chords itself: slower, the same picture.
 ///
 /// Places are in sixteenths of a light, fewer on an axis over 4,096 lights, so they fit 16 bits. The arithmetic is integer, so devices of every chip draw the same picture.
 class LissajousEffect : public LightEffectBase<LissajousEffect> {
@@ -220,7 +220,7 @@ private:
         }
     }
 
-    /// The stretch between ages g0 and g1 as chords no longer than a sixteenth of the faster checked oscillator's cycle.
+    /// The stretch between ages g0 and g1 as chords of at most a sixteenth of the faster checked oscillator's cycle.
     template <class Fn>
     static void eachPiece(const Frame& f, uint32_t g0, uint32_t g1, Fn& fn) MM_NONBLOCKING {
         const Axis& u = f.axis[f.u];

@@ -258,6 +258,24 @@ TEST_CASE("applyControlValue: an empty Palette rejects/no-ops and never underflo
                                 mm::ApplyPolicy::Strict) == mm::ApplyResult::OutOfRange);
 }
 
+// A file name may hold ", " too, and a missing file must not land on another that shares its start; only options with a live detail match by name.
+TEST_CASE("applyControlValue: a Select label matches whole unless its options carry a live detail") {
+    mm::ControlList controls;
+    uint8_t sel = 0;
+    static const char* const files[] = {"/gifs/a.gif", "/gifs/sky, other.gif"};
+    controls.addSelect("file", sel, files, 2);
+    CHECK(mm::applyControlValue(controls[0], "{\"file\":\"/gifs/sky, missing.gif\"}", "file",
+                                mm::ApplyPolicy::Clamp) == mm::ApplyResult::Unlisted);
+    CHECK(sel == 0);
+
+    static const char* const nics[] = {"en-alpha, 1 Gb", "en-beta, 2.5 Gb"};
+    controls.addSelect("interface", sel, nics, 2);
+    controls.setLiveDetail(1);
+    CHECK(mm::applyControlValue(controls[1], "{\"interface\":\"en-beta, 100 Mb\"}", "interface",
+                                mm::ApplyPolicy::Clamp) == mm::ApplyResult::Ok);
+    CHECK(sel == 1);
+}
+
 // A label longer than any option, past the parse buffer, matches no option by prefix: Clamp keeps the default and Strict rejects, so a truncated value equals no shorter option.
 TEST_CASE("applyControlValue: an overlong Select label does not prefix-match a real option") {
     mm::ControlList controls;

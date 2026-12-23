@@ -42,7 +42,7 @@ public:
         staging_.resize(lights * owner_.channelsPerLight());
         const bool placed = senderMapped_ && layer->lut().hasLUT() && layer->wiringSource() != &owner_;
         placement_.resize(placed ? owner_.nrOfLights() : 0);
-        if (placement_) layer->placeByLayout(placement_.data(), placement_.count(), {layer->width(), layer->height(), layer->depth()});
+        if (placement_) layer->placeByLayout(placement_.data(), placement_.count(), {owner_.width(), owner_.height(), owner_.depth()});   // the box the effect draws, which a projection makes a volume
         dirty_.store(true, std::memory_order_release);   // a resize, or a re-enable, paints the layer from staging once
     }
 

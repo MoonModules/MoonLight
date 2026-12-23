@@ -147,6 +147,7 @@
 #include "light/modifiers/CircleModifier.h"
 #include "light/modifiers/BlockModifier.h"
 #include "light/modifiers/PinwheelModifier.h"
+#include "light/modifiers/ProjectionModifier.h"
 #include "light/modifiers/RippleXZModifier.h"
 #include "light/layers/MoonShineModule.h"   // the render pipeline as a flow (a System child, wired below)
 #include "light/drivers/Drivers.h"   // the Drivers container (registered + wired below); driver subclasses include DriverBase.h directly
@@ -370,6 +371,7 @@ void mm::registerModuleTypes() {
     mm::ModuleFactory::registerType<mm::MirrorModifier>("MirrorModifier", "light/modifiers.md#mirror");
     mm::ModuleFactory::registerType<mm::MultiplyModifier>("MultiplyModifier", "light/modifiers.md#multiply");
     mm::ModuleFactory::registerType<mm::PinwheelModifier>("PinwheelModifier", "light/modifiers.md#pinwheel");
+    mm::ModuleFactory::registerType<mm::ProjectionModifier>("ProjectionModifier", "light/modifiers.md#projection");
     mm::ModuleFactory::registerType<mm::RandomMapModifier>("RandomMapModifier", "light/modifiers.md#randommap");
     mm::ModuleFactory::registerType<mm::RegionModifier>("RegionModifier", "light/modifiers.md#region");
     mm::ModuleFactory::registerType<mm::RippleXZModifier>("RippleXZModifier", "light/modifiers.md#ripplexz");

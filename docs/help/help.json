@@ -2513,8 +2513,8 @@
    "tests": "https://moonmodules.org/MoonLight/reference/tests.html#rippleseffect"
   },
   "RubiksCubeEffect": {
-   "line": "A 3D Rubik's Cube projected onto the volume: it scrambles, then plays its solution back one turn at a time, the six faces in their standard colors.",
-   "summary": "Every voxel takes the color of the nearest outer face, which is what makes a solid read as a cube. The cube is a full six-face model with the real face, row and column rotations, and `cubeSize` of 2 through 8 gives real cubes where 1 is a single block.",
+   "line": "A Rubik's Cube on the lights: it scrambles, then solves itself by the beginner's method one turn at a time, the six faces in their standard colors.",
+   "summary": "The cube's outer layer of lights carries the stickers and the inside stays dark, so a see-through LED cube reads as a cube. Every sticker is the same number of lights, and the planes left over stay dark. `cubeSize` of 2 through 8 gives real cubes where 1 is a single block; order 3 solves itself, and the others turn at random.",
    "attribution": "[Brandon502](https://moonmodules.org/MoonLight/reference/attributions.html#brandon502)",
    "image": "https://moonmodules.org/MoonLight/assets/light/effects/RubiksCubeEffect.gif",
    "controls": {
@@ -2525,7 +2525,7 @@
      "line": "The cube order, its side in cells."
     },
     "randomTurning": {
-     "line": "Turn endlessly at random instead of scramble-then-solve."
+     "line": "Turn at random rather than solve; every order but 3 does."
     },
     "usePalette": {
      "line": "Color the faces from the palette, not the classic colors."
@@ -3965,6 +3965,33 @@
    "doc": "light/modifiers.md#pinwheel",
    "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/modifiers/PinwheelModifier.h",
    "tests": "https://moonmodules.org/MoonLight/reference/tests.html#pinwheelmodifier"
+  },
+  "ProjectionModifier": {
+   "line": "Shows a 3D effect on a 2D panel: the effects draw into a cube of their own, and the panel shows that cube as a camera circling it sees it.",
+   "summary": "`size` is the cube's lights per side, at three bytes a light: 16 takes 12 KB, 32 takes 96 KB and wants PSRAM. `pitch` tilts the camera down onto the top, `spin` circles it, and `depth` dims what lies further back, so the faces read as solid.",
+   "attribution": "[Ray casting](https://moonmodules.org/MoonLight/reference/attributions.html#ray-casting), [Kay–Kajiya slabs](https://moonmodules.org/MoonLight/reference/attributions.html#timothy-kay), [Amanatides–Woo voxel traversal](https://moonmodules.org/MoonLight/reference/attributions.html#john-amanatides)",
+   "image": "https://moonmodules.org/MoonLight/assets/light/modifiers/ProjectionModifier.gif",
+   "controls": {
+    "size": {
+     "line": "The cube's lights per side."
+    },
+    "pitch": {
+     "line": "How far the camera looks down onto the top."
+    },
+    "spin": {
+     "line": "How fast the camera circles the cube; 0 holds it at a corner."
+    },
+    "depth": {
+     "line": "How much the far side dims: 0 none."
+    }
+   },
+   "role": "modifier",
+   "tags": "💫",
+   "dim": 2,
+   "kind": "static",
+   "doc": "light/modifiers.md#projection",
+   "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/modifiers/ProjectionModifier.h",
+   "tests": "https://moonmodules.org/MoonLight/reference/tests.html#projectionmodifier"
   },
   "RandomMapModifier": {
    "line": "Moves every light to another, each one exactly once, and reshuffles on a beat: the arrangement scrambles while the content stays.",

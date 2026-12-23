@@ -1,20 +1,20 @@
 {
-  "commit": "fabee1ec4",
+  "commit": "1d0051671",
   "flash": {
     "esp32": 2539488,
     "esp32s31": 2887824,
     "qemu": 1383648,
-    "host-macos": 3198272,
+    "host-macos": 3217456,
     "host-windows": 1925120,
     "esp32c3": 2509072,
     "host-linux": 2548000,
     "teensy41": 1490916,
     "esp32-ethonly": 2171680,
-    "esp32-lite": 2451696,
+    "esp32-lite": 2468976,
     "esp32-rev1-lite": 2441664,
     "esp32p4rev1": 3066928,
-    "esp32s3-opi": 2664704,
-    "esp32s3-opi-oflash": 2663392,
+    "esp32s3-opi": 2680704,
+    "esp32s3-opi-oflash": 2681952,
     "esp32s3-qspi": 2650496,
     "esp32s3-qspi-lite": 2403856,
     "esp32p4rev3": 3003648
@@ -799,20 +799,20 @@
     }
   },
   "loc": {
-    "core": 47567,
-    "light": 43116,
+    "core": 47587,
+    "light": 43796,
     "platform": 37963,
     "ui": 16520,
-    "test": 119482,
+    "test": 119964,
     "moondeck": 37868
   },
   "comments": {
     "core": {
-      "lines": 8614,
+      "lines": 8617,
       "ratio": 0.202
     },
     "light": {
-      "lines": 9000,
+      "lines": 9128,
       "ratio": 0.234
     },
     "platform": {
@@ -824,7 +824,7 @@
       "ratio": 0.251
     },
     "test": {
-      "lines": 9361,
+      "lines": 9383,
       "ratio": 0.09
     },
     "moondeck": {
@@ -833,20 +833,20 @@
     }
   },
   "tests": {
-    "cases": 4583,
+    "cases": 4608,
     "scenarios": 37
   },
   "docs": {
-    "md_files": 141,
-    "md_lines": 22230,
-    "plans_files": 22,
+    "md_files": 142,
+    "md_lines": 22334,
+    "plans_files": 23,
     "backlog_lines": 3351,
     "lessons_lines": 452,
     "claude_md_lines": 139,
     "moonwalk_kb": 51
   },
   "complexity": {
-    "functions": 8682,
+    "functions": 8752,
     "over_threshold": 298,
     "worst_ccn": 130
   }

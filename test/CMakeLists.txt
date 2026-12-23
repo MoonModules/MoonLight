@@ -317,6 +317,7 @@ add_executable(mm_tests
     unit/light/unit_MultiplyModifier.cpp
     unit/light/unit_CheckerboardModifier.cpp
     unit/light/unit_RandomMapModifier.cpp
+    unit/light/unit_ProjectionModifier.cpp
     unit/light/unit_RotateModifier.cpp
     unit/light/unit_RegionModifier.cpp
     unit/light/unit_RegionModifier_prepareScope.cpp

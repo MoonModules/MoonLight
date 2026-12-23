@@ -160,6 +160,8 @@ struct ControlDescriptor {
     bool hidden : 1 = false;
     /// Whether persistence writes this Select's label, for options enumerated fresh each boot.
     bool persistLabel : 1 = false;
+    /// Whether each option is a name with a live detail after ", ", such as a link speed, so a saved label also matches an option by its name alone.
+    bool liveDetail : 1 = false;
     /// Whether the UI renders this display-only, for a value tooling pushes rather than a user.
     bool readonly : 1 = false;
     /// The mode a reader needs before this control is shown: 0 everyone, 1 expert, 2 developer.
@@ -328,6 +330,8 @@ public:
 
     /// Persist a Select by its label, for options enumerated fresh each boot.
     void setPersistLabel(uint8_t i, bool persistLabel = true);
+    /// Mark a Select's options as names with a live detail after ", ", so a saved label matches by the name when the detail changed.
+    void setLiveDetail(uint8_t i, bool liveDetail = true);
 
     /// Render a numeric as a vertical fader, for a level a user rides rather than sets once.
     void setFader(uint8_t i, bool fader = true, const char* target = nullptr);

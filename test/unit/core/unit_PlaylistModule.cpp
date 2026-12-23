@@ -501,6 +501,18 @@ TEST_CASE("Playlist with no item that plays stops and says so") {
     CHECK(std::string(s.playlist->status()) == "no item of the playlist plays");
 }
 
+// A preset lists its items before its shuffle, as the controls are declared, and the first pass still follows the shuffle it saved.
+TEST_CASE("Playlist loaded with its shuffle after its items plays its first pass in that order") {
+    Show s;
+    const mm::StateDocumentResult r = mm::applyStateDocument(s.scheduler,
+        R"({"Playlist":{"items":[{"preset":"noise","duration":2},{"preset":"rainbow","duration":2}],"shuffle":false,"repeat":"off"}})");
+    REQUIRE(r.ok);
+    s.frame();
+    CHECK(std::strcmp(s.effectType(), "NoiseEffect") == 0);
+    s.advance(2000);
+    CHECK(std::strcmp(s.effectType(), "RainbowEffect") == 0);
+}
+
 // The end of a pass stops the player at the frame boundary, unless a new playlist is loaded first: that one plays.
 TEST_CASE("Playlist loaded after the last item ended but before the stop plays the new playlist") {
     Show s;
