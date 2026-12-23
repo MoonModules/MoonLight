@@ -1,10 +1,20 @@
 # HUB75 bench record
 
-What the benches measured on the Raspberry Pi outputs of the [HUB75 driver](../../moonmodules/light/drivers.md#hub75): `shown` rates, the conditions of each reading, and predictions against readings. Setup and settings are in [Driving a HUB75 panel](hub75-panels.md#raspberry-pi-5-rp1-pio) for the Pi 5 and [for the Pi 3/4](hub75-panels.md#raspberry-pi-34-pi-gpio). `shown` is the driver's measured refresh. BENCH-V2 and BENCH-V8 name the bench rounds of 2026-11-13 on the wall, and BENCH-V3 to V7 those of the Pi 4 sign.
+The Waveshare ESP32-S3 blanking bench and the Raspberry Pi benches record `shown` rates, the conditions of each reading, and predictions against readings. Setup and settings are in [Driving a HUB75 panel](hub75-panels.md#raspberry-pi-5-rp1-pio) for the Pi 5 and [for the Pi 3/4](hub75-panels.md#raspberry-pi-34-pi-gpio). `shown` is the driver's measured refresh. BENCH-V2 and BENCH-V8 name the bench rounds of 2026-11-13 on the wall, and BENCH-V3 to V7 those of the Pi 4 sign.
 
 First light and the baseline ran on builds whose engine reached the PIO through piolib, a library the kernel-interface backend (`/dev/pio0`, [Kernels](hub75-panels.md#kernels)) replaces. [The kernel-interface backend](#the-kernel-interface-backend-2026-11-20) measures that backend against the baseline's binary on one wall, and on a second kernel.
 
+## Waveshare ESP32-S3
+
+Two Waveshare ESP32-S3 RGB Matrix controllers (N32R16) each drove two chained LYERAEEN P3-192x192-32S panels. Each panel was 64×64, HUB75E, 1/32 scan. The controllers used the rising clock edge and rendered separate 128×64 halves of one 256×64 SuperSync wall.
+
+Stock v8.0.0 shifted rows and showed faint copies of bright lines. **8 clocks before the latch and 2 after** gave the best result on these panels. The rows lined up and the faint copy above disappeared. Faint copies below bright rows remained at full brightness. A gray ramp at 8/2 showed no reversal at mid gray.
+
+The wall rendered at about **65 fps at 6 bits** and **76 fps at 4 bits**. These rates count new animation frames. The panel scans each frame many times.
+
 ## Raspberry Pi 5 (RP1 PIO)
+
+The Pi 5 measurements and wire-time calculations below are `latchBlank` readings. The shared [blanking controls](hub75-panels.md#latch-blanking) keep the frame length fixed.
 
 The bench is a 256x192 wall on a Pi 5: six 128x64 panels, 2 to a lane, 3 lanes in parallel.
 

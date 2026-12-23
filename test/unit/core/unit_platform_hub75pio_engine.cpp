@@ -70,7 +70,7 @@ TEST_CASE("Hub75PioEngine: the options are refused with reasons before anything 
     CHECK(mm::platform::hub75PioCheckOptions(o, error));
     o = pioSmall(); o.bitDepth = 9;
     CHECK_FALSE(mm::platform::hub75PioCheckOptions(o, error));
-    o = pioSmall(); o.latchBlankWords = 9;
+    o = pioSmall(); o.blankBefore = 17;
     CHECK_FALSE(mm::platform::hub75PioCheckOptions(o, error));
     o = pioSmall(); o.pixelClockHz = 0;
     CHECK_FALSE(mm::platform::hub75PioCheckOptions(o, error));
@@ -170,14 +170,33 @@ TEST_CASE("Hub75PioEngine: the repack tables match the reference, color by color
     CHECK(wide == mm::platform::packWideWordReference(0x003F, 0, 0, 3));
 }
 
-TEST_CASE("Hub75PioEngine: latch blanking darkens the words before each latch, and only those") {
-    std::vector<uint32_t> wide(2048, 0);   // every word lit: OE clear throughout
-    mm::platform::applyLatchBlanking(wide.data(), wide.size(), 64, 2);
-    for (size_t i = 0; i < wide.size(); i++) {
-        const bool blanked = (wide[i] & (1u << mm::platform::kWideBitOe)) != 0;
-        const size_t inRow = i % 64;
-        CHECK(blanked == (inRow == 61 || inRow == 62));   // the two words before each row's latch word, the latch itself untouched
-    }
+TEST_CASE("Hub75PioEngine: a pair that leaves no lit clock opens, encodes every word dark, and a live pair back to 0 lights again") {
+    mm::platform::stubBackendReset();
+    auto o = pioSmall();
+    o.cols = 32;
+    o.bitDepth = 5;
+    o.blankBefore = 16;
+    o.blankAfter = 15;
+    REQUIRE(o.geometry().maxLitWords() == 0);
+    std::string error;
+    CHECK(mm::platform::hub75PioCheckOptions(o, error));
+    mm::platform::Hub75PioEngine engine;
+    REQUIRE(engine.open(o, error, true));
+    std::vector<uint8_t> frame(static_cast<size_t>(engine.width()) * engine.height() * 3, 255);
+    engine.publishRgb(frame.data());
+    REQUIRE(mm::test::waitFirstSubmit(engine));
+    const uint32_t oe = 1u << mm::platform::kWideBitOe;
+    std::vector<uint32_t> last(engine.frameSlots());
+    REQUIRE(mm::platform::stubBackendCopyLastFrame(last.data(), last.size()) == last.size());
+    for (uint32_t word : last) CHECK((word & oe) != 0);
+
+    engine.setBlanking(0, 0);
+    engine.publishRgb(frame.data());
+    CHECK(mm::test::waitUntil([&] {
+        mm::platform::stubBackendCopyLastFrame(last.data(), last.size());
+        return std::any_of(last.begin(), last.end(), [&](uint32_t word) { return (word & oe) == 0; });
+    }));
+    engine.shutdown();
 }
 
 TEST_CASE("Hub75PioEngine: a second open is refused, and shutdown is idempotent and leaves a blank frame last") {
@@ -235,10 +254,12 @@ TEST_CASE("Hub75PioEngine: latch blanking strides by the pass, hold words includ
     std::string error;
     mm::platform::Hub75PioOptions o = pioSmall();
     o.bitDepth = 8;
-    o.latchBlankWords = 2;
+    o.blankBefore = 2;
+    o.blankAfter = 3;
+    o.parallel = 3;
     REQUIRE(engine.open(o, error, true));
 
-    std::vector<uint8_t> frame(64 * 32 * 3, 255);   // all white: every word lit inside its window
+    std::vector<uint8_t> frame(64 * 32 * 3 * o.parallel, 255);   // all lanes white
     engine.publishRgb(frame.data());
     REQUIRE(mm::test::waitFirstSubmit(engine));
     std::vector<uint32_t> last(16512);
@@ -246,6 +267,12 @@ TEST_CASE("Hub75PioEngine: latch blanking strides by the pass, hold words includ
 
     const size_t group = (7 * 16 + 1) * 129;   // plane 7, row 1
     const uint32_t oe = 1u << mm::platform::kWideBitOe;   // set = blanked, clear = lit
+    for (size_t start : {size_t{0}, group}) {
+        CHECK((last[start + 2] & oe) != 0);
+        CHECK((last[start + 3] & oe) == 0);
+    }
+    CHECK((last[129 + 3] & oe) == 0);   // plane zero gets one clock
+    CHECK((last[129 + 4] & oe) != 0);
     CHECK((last[group + 12] & oe) == 0);    // lit: a 64-word stride would have blanked this one
     CHECK((last[group + 13] & oe) == 0);    // lit: and this one
     CHECK((last[group + 125] & oe) == 0);   // lit: the word before the blanking
@@ -253,6 +280,35 @@ TEST_CASE("Hub75PioEngine: latch blanking strides by the pass, hold words includ
     CHECK((last[group + 127] & oe) != 0);   // blanked: one word before the latch
     CHECK((last[group + 128] & (1u << mm::platform::kWideBitStb)) != 0);   // the latch word latches
     CHECK((last[group + 128] & oe) != 0);   // and is dark
+    engine.shutdown();
+}
+
+TEST_CASE("Hub75PioEngine: a blanking change lights the next frame with no reopen") {
+    mm::platform::stubBackendReset();
+    mm::platform::Hub75PioEngine engine;
+    std::string error;
+    mm::platform::Hub75PioOptions o = pioSmall();
+    o.bitDepth = 8;
+    o.parallel = 3;
+    REQUIRE(engine.open(o, error, true));
+    std::vector<uint8_t> frame(64 * 32 * 3 * o.parallel, 255);
+    engine.publishRgb(frame.data());
+    REQUIRE(mm::test::waitFirstSubmit(engine));
+    const size_t group = (7 * 16 + 1) * 129;   // plane 7, row 1: lit across its window at 0/0
+    const uint32_t oe = 1u << mm::platform::kWideBitOe;   // set = blanked
+    auto lastWord = [&](size_t index) {
+        std::vector<uint32_t> last(16512);
+        REQUIRE(mm::platform::stubBackendCopyLastFrame(last.data(), last.size()) == 16512);
+        return last[index];
+    };
+    CHECK((lastWord(group + 2) & oe) == 0);
+
+    engine.setBlanking(2, 3);
+    engine.publishRgb(frame.data());
+    CHECK(mm::test::waitUntil([&] { return engine.framesEncoded() >= 2 && (lastWord(group + 2) & oe) != 0; }));
+    CHECK((lastWord(group + 3) & oe) == 0);
+    CHECK(mm::platform::stubBackendLastStart().starts == 1);   // the backend keeps its one start
+
     engine.shutdown();
 }
 
@@ -270,11 +326,11 @@ TEST_CASE("Hub75PioEngine: the backend starts with the clock's divider, the fram
         CHECK(start.config.xferBufCount == 4);
         CHECK(start.config.xferBufSize == run.engine.frameSlots() * 4);   // a frame under 64 KiB: one buffer holds it
     }
-    // A frame past 64 KiB takes the full buffer: 8-bit is 16,512 words, 66,048 bytes.
+    // An 8-bit pass has 129 words with holds. Only 127 complete passes fit in 64 KiB.
     mm::platform::Hub75PioOptions deep = pioSmall();
     deep.bitDepth = 8;
     mm::test::PioRun big(deep);
-    CHECK(mm::platform::stubBackendLastStart().config.xferBufSize == 65536);
+    CHECK(mm::platform::stubBackendLastStart().config.xferBufSize == 127 * 129 * 4);
 }
 
 TEST_CASE("Hub75PioEngine: the clock edge picks the program the backend loads") {

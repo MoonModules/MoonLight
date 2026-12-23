@@ -22,6 +22,7 @@ std::atomic<uint32_t> realOpens_{0};   // real backends created
 // What a backend refuses to start with once it is open, in the order they are checked; the bounds are the seam's, which the options' rules read too.
 constexpr OptionRule<GpioSubmitConfig> kSubmitConfigRules[] = {
     {[](const GpioSubmitConfig& c) { return c.laneWidth == 0 || c.scanRows == 0 || c.pairs == 0; }, "GPIO submit config has a zero dimension"},
+    {[](const GpioSubmitConfig& c) { return !c.blankingFits(); }, "Invalid GPIO blanking. Reduce blanking."},
     {[](const GpioSubmitConfig& c) { return hub75Outside(c.bitDepth, 2, kHub75EncodeMaxBitDepth); }, "GPIO bitDepth must be 2..8"},
     {[](const GpioSubmitConfig& c) { return hub75Outside(c.lsbNs, kHub75GpioPwmLsbMinNs, kHub75GpioPwmLsbMaxNs); }, "GPIO LSB time must be 50..3000 ns"},
     {[](const GpioSubmitConfig& c) { return hub75Outside(c.slowdown, -1, kHub75GpioSlowdownMax); }, "GPIO slowdown must be -1 (auto) or 0..4"},
@@ -36,10 +37,6 @@ uint32_t hub75GpioPeripheralBase(PiSoc soc) {
         case PiSoc::Other: return 0;
     }
     return 0;
-}
-
-uint32_t hub75GpioPlldHz(PiSoc soc) {
-    return soc == PiSoc::Bcm2711 ? 750'000'000 : 500'000'000;
 }
 
 const char* hub75GpioHostRefusal() {

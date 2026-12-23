@@ -53,6 +53,7 @@ bool hub75OptionsPass(const Options& o, const OptionRule<Options> (&rules)[N], s
 /// The rules both engines apply first: the lane and panel counts, the panel size, the scan rate and the depth (@xref{option-rules|option rules}).
 template <typename Options>
 inline constexpr OptionRule<Options> kHub75CommonRules[] = {
+    {[](const Options& o) { return o.blankBefore > kHub75BlankMax || o.blankAfter > kHub75BlankMax; }, "blankBefore and blankAfter must be 0..16"},
     {[](const Options& o) { return hub75Outside(o.parallel, 1, kHub75Lanes); }, "parallel must be 1..3 (the board drives 3 lanes)"},
     {[](const Options& o) { return hub75Outside(o.panelsPerLane, 1, kHub75PanelsPerLaneMax); }, "panelsPerLane must be 1..32 panels"},
     {[](const Options& o) { return o.rows == 0 || o.cols == 0; }, "rows and cols must be non-zero"},
@@ -60,20 +61,6 @@ inline constexpr OptionRule<Options> kHub75CommonRules[] = {
      "scanRate must be 4, 8, 16 or 32 (1/64 is not supported: the encoder has no 6th address line and the board no F line)"},
     {[](const Options& o) { return hub75Outside(o.bitDepth, 2, kHub75EncodeMaxBitDepth); }, "bitDepth must be 2..8 (MoonLight encoder limit)"},
 };
-
-/// The encoder's view of one lane: `width` by `height` driven pixels at the options' scan rate and depth, lit at `brightness`.
-template <typename Options>
-Hub75Geometry hub75LaneGeometry(const Options& o, int width, int height, uint8_t brightness) {
-    Hub75Geometry geo;
-    geo.width = static_cast<uint16_t>(width);
-    geo.height = static_cast<uint16_t>(height);
-    geo.scanRate = o.scanRate;
-    geo.bitDepth = o.bitDepth;
-    geo.brightness = brightness;
-    geo.laneRaster = true;
-    if (o.panelsPerLane > 1) geo.panelCols = static_cast<uint16_t>(width / o.panelsPerLane);
-    return geo;
-}
 
 /// The lowest pixel clock the engine takes, 50 kHz, so a 64 KiB chunk fits the 6.12 kernel's 1 s wait with margin (@xref{limits|limits}).
 constexpr uint32_t kPioMinPixelClockHz = 50'000;
@@ -84,6 +71,9 @@ constexpr uint64_t kHub75MaxBufferBytes = 256ull * 1024 * 1024;
 /// The DMA bounce buffer size the engine asks for at most, 64 KiB, and how many it asks for, the kernel's limit of 4.
 constexpr uint32_t kPioXferBufSize = 65536;
 constexpr uint32_t kPioXferBufCount = 4;   ///< the kernel's limit of DMA bounce buffers
+
+/// Bytes per DMA chunk. End on the dark latch whenever a pass fits in one buffer.
+uint32_t hub75PioChunkBytes(const Hub75Geometry& geo);
 
 /// Whether `bytes` of buffers pass the ceiling: exactly the ceiling is allowed.
 constexpr bool hub75BufferBytesExceedCeiling(uint64_t bytes) { return bytes > kHub75MaxBufferBytes; }

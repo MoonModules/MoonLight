@@ -42,5 +42,7 @@ std::string gpioStubSetupLog();
 void gpioStubResetCapture();
 /// Times out the next `n` OE pulse waits, as a wedged PWM does on hardware; the dump goes on and counts each.
 void gpioStubTimeOutPulseWaits(uint32_t n);
+/// Refuses the next `n` retimes, as a PWM clock that would not restart does on hardware.
+void gpioStubFailReconfigures(uint32_t n);
 
 }  // namespace mm::platform

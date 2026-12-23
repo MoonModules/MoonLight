@@ -15,6 +15,8 @@ namespace mm {
 ///
 /// ## Hold words
 ///
+/// The examples below use the default blanking settings. With both intervals at zero, only the latch word stays dark at full window.
+///
 /// A windowed plane p lights `2^p × (pass - 1) / 2^(t-1)` words of its row's pass, rounded, where t is the transition bit (@xref{repeated-planes|Technical → Repeated planes}; `bitDepth` for the plain drive). A narrow row's lowest plane, `(row - 1) / 2^(t-1)` words, rounds to zero.
 ///
 /// The encoder leads each (plane, row) group with hold words to prevent that: clocks with color 0, addressed to the latched row and lit inside the window like any word, which the row's own words shift out before the latch.
@@ -28,6 +30,9 @@ namespace mm {
 /// Binary code modulation: planes below the transition bit t keep the windowed weights of 2^p relative to 2^(t-1), and every plane p from t up is stored once with a full window and shown `2^(p-t+1)` times in a row, so a bright wall gets a high duty from one stored copy per plane. `transitionBit` 0 means t = `bitDepth`: no plane repeats and the frame is the plain windowed drive.
 ///
 /// The window of a group lights the data latched before it, so a repeated plane's row 0 follows plane p - 1's last row on its first pass and its own last row on the later ones. Both windows are full, since plane t - 1's window is already the full one (2^(t-1) / 2^(t-1)), so one stored row 0 serves every pass and no lead-in group is needed. `hub75ForEachRun` gives the wire order.
+
+/// Maximum number of dark clocks on either side of the latch.
+inline constexpr uint8_t kHub75BlankMax = 16;
 
 /// Which bus bit each HUB75 line occupies in @xref{the-bus-word|the 16-bit bus word} per slot; the platform layer maps bit to GPIO. The encoder reads these as compile-time constants, and a port's pin order follows them.
 struct Hub75Layout {
@@ -96,6 +101,11 @@ struct Hub75Geometry {
     /// Whether RGB uses lane-wide rows. Otherwise it contains one complete raster per panel.
     bool laneRaster = false;
 
+    /// Extra dark pixel clocks before the latch word.
+    uint8_t blankBefore = 0;
+    /// Extra dark pixel clocks after the latch word.
+    uint8_t blankAfter = 0;
+
     /// The effective transition bit: `transitionBit`, or `bitDepth` when it is 0.
     uint8_t transition() const { return transitionBit ? transitionBit : bitDepth; }
 
@@ -115,15 +125,16 @@ struct Hub75Geometry {
         return rgbBytes <= kMaxFrameBytes && encodedBytes <= kMaxFrameBytes;
     }
 
+    /// Whether the scan divides the height into whole row pairs: the encoder has five address lines, so 32 steps at most, above that rows alias.
+    bool scanValid() const { return scanRate != 0 && scanRate <= 32 && height % scanRate == 0 && rowsPerScan() % 2 == 0; }
+
     /// Is this geometry encodable? Each step drives an upper and a lower row together, so an odd count leaves one unpaired.
     bool valid() const {
+        if (blankBefore > kHub75BlankMax || blankAfter > kHub75BlankMax) return false;
         if (width == 0 || height == 0 || !panelColsValid()) return false;
         // The encoder's ceiling: above it the plane shift in hub75Encode goes negative and the cast wraps. A port limits the depth it takes below that, the ESP32 port at `kHub75ParlioMaxBitDepth`.
         if (bitDepth < 2 || bitDepth > kHub75EncodeMaxBitDepth) return false;
-        // The encoder has five address lines, so 32 steps: above that rows alias.
-        if (scanRate == 0 || scanRate > 32 || height % scanRate != 0) return false;
-        if (rowsPerScan() % 2 != 0) return false;
-        if (transitionBit > bitDepth) return false;
+        if (!scanValid() || transitionBit > bitDepth) return false;
         return fitsFrameLimit();
     }
 
@@ -138,36 +149,51 @@ struct Hub75Geometry {
     /// Words one (plane, row) group holds on the wire: the shift words plus the hold words. A wide row needs no hold words, so the pass is the row.
     size_t passWords() const { return rowWords() + holdWords(); }
 
+    /// Leave the latch and both blanking intervals dark, even on a short or stretched pass.
+    size_t maxLitWords() const {
+        const size_t pass = passWords();
+        const size_t dark = 1u + blankBefore + blankAfter;
+        return pass > dark ? pass - dark : 0;
+    }
+
     /// Words lit in plane `plane`'s window: planes below t weigh 2^p against 2^(t-1), planes from t up the full window. The numerator is 64-bit: 32 bits overflow above ~131,000 row words at 8 bits.
     uint32_t windowWords(uint8_t plane) const {
         const uint8_t t = transition();
         const uint32_t span = 255u << (t - 1);
         const uint64_t weight = static_cast<uint64_t>(1) << (plane < t ? plane : t - 1);
-        return static_cast<uint32_t>((static_cast<uint64_t>(passWords() - 1) * brightness * weight + span / 2) / span);
+        // Scale all weights together. Clipping only the longest pulses can make gray 32 dimmer than 31.
+        return static_cast<uint32_t>((maxLitWords() * weight * brightness + span / 2) / span);
     }
 
     /// Times one scan row is clocked per frame on the wire: the t windowed planes once, and plane p from t up `2^(p-t+1)` times, which sums to `t + 2^(bitDepth-t+1) - 2`.
     size_t passesPerRow() const { return static_cast<size_t>(transition()) + (static_cast<size_t>(2) << (bitDepth - transition())) - 2; }
+
+    /// Clocks one address period puts on the wire, repeated planes included: the period the lit clocks share.
+    uint64_t addressClocks() const { return static_cast<uint64_t>(passesPerRow()) * passWords(); }
 
     /// Bytes one displayed frame puts on the wire, repeats included: the refresh math's frame, against `frameBytes()` that the encoder stores.
     size_t wireBytes() const { return passesPerRow() * scanRows() * passWords() * kBytesPerSlot; }
 
     /// Refresh in Hz this geometry reaches at shift clock `pclkHz`: one bus word per clock, so the clock over the words one displayed frame clocks, repeats included; 0 for an empty frame.
     uint32_t refreshHz(uint32_t pclkHz) const {
-        const uint64_t words = static_cast<uint64_t>(passesPerRow()) * scanRows() * passWords();
+        const uint64_t words = addressClocks() * scanRows();
         return words ? static_cast<uint32_t>(pclkHz / words) : 0;
     }
 
-    /// The share of the frame's words that are lit at full brightness, in percent: the windows of every pass, planes from t up counted once per repeat, over the words on the wire. A plain 6-bit drive lights about a third.
-    uint8_t dutyPercent() const {
-        Hub75Geometry full = *this;
-        full.brightness = 255;
+    /// Lit clocks for full white on one address, counting the repeated planes on the wire.
+    uint64_t litClocks(uint8_t level) const {
+        Hub75Geometry g = *this;
+        g.brightness = level;
         const uint8_t t = transition();
         uint64_t lit = 0;
-        for (uint8_t p = 0; p < bitDepth; p++) lit += static_cast<uint64_t>(full.windowWords(p)) * (p < t ? 1u : 1u << (p - t + 1));
-        lit *= scanRows();
-        const uint64_t words = static_cast<uint64_t>(passesPerRow()) * scanRows() * passWords();
-        return words ? static_cast<uint8_t>((lit * 100 + words / 2) / words) : 0;
+        for (uint8_t p = 0; p < bitDepth; p++) lit += static_cast<uint64_t>(g.windowWords(p)) * (p < t ? 1u : 1u << (p - t + 1));
+        return lit;
+    }
+
+    /// Full-brightness duty in percent, rounded: the lit clocks over the address period.
+    uint8_t dutyPercent() const {
+        const uint64_t clocks = addressClocks();
+        return clocks ? static_cast<uint8_t>((litClocks(255) * 100 + clocks / 2) / clocks) : 0;
     }
 
     /// Slots one encoded frame occupies, each plane stored once since storing plane p 2^p times costs 258,048 bytes at 6 bits on a 64x64 panel against 24,576; each group is `passWords()` wide, hold words included.

@@ -7,6 +7,7 @@
 #include "../core/conditional_controls.h"   // mm::isHidden, mm::isVisible, mm::controlIndex
 #include "core/module/Control.h"
 #include "hub75_port.h"
+#include "hub75_driver_fixture.h"   // mm::WiredDriver, mm::kHub75HealthyStatus, mm::hub75SetBlanking
 #include "light/drivers/Correction.h"
 #include "correction_presets.h"   // rebuildFromPreset
 #include "light/drivers/Hub75Driver.h"
@@ -25,25 +26,9 @@
 #include <type_traits>
 #include <vector>
 
+using mm::WiredDriver;
+
 namespace {
-
-// A driver on a 16-wide wall `height` high, wired as production wires it, on the heap since a driver and a layer outgrow a test's stack frame.
-struct WiredDriver {
-    mm::Wall wall;
-    mm::Buffer source;
-    mm::Hub75Driver driver;
-
-    explicit WiredDriver(uint16_t height = 32) : wall(16, height) {
-        driver.setMaxCurrentForTest(0);   // these tests read the driver's status, not the current limit's
-        REQUIRE(source.allocate(16 * height, 3));
-        driver.setLayer(&wall.layer);
-        driver.setSourceBuffer(&source);
-        driver.defineControls();   // the card first, as the module owner builds it, so the backends on offer are known
-        driver.applyState();
-    }
-    // The owner releases a driver before destroying it, which frees what prepare() allocated.
-    ~WiredDriver() { driver.release(); }
-};
 
 // An output that counts what the driver asks of it, in place of the bus output, to pin how often the driver calls across the interface.
 struct CountingOutput : mm::Hub75Output {
@@ -91,8 +76,6 @@ struct CountedDriver {
     ~CountedDriver() { driver.release(); }
 };
 
-// The status a healthy 16x32 panel shows on the bus.
-const char* const kHealthyStatus = "16x32, 1/16 scan, 6-bit, 11,160 Hz, 54% duty (LCD_CAM)";
 // A driver on the bus in that layout, opened.
 std::unique_ptr<WiredDriver> runningWiredDriver() {
     auto w = std::make_unique<WiredDriver>();
@@ -111,15 +94,15 @@ const char* const kPinNames[] = {"r1", "g1", "b1", "r2", "g2", "b2", "a", "b", "
 
 }  // namespace
 
-TEST_CASE("Hub75Driver's card lists the board, the fourteen pins, the peripheral, the scan rate, the depth, the minimum refresh, the clock edge and the refresh, each bound to its own member") {
+TEST_CASE("Hub75Driver's card lists the board, the fourteen pins, the peripheral, the scan rate, the depth, the minimum refresh, the clock edge, blanking and the refresh, each bound to its own member") {
     // A saved config reads the card by name and writes through the bound member, so the order, the ranges and the binding stay as they are.
     auto d = std::make_unique<mm::Hub75Driver>();
     d->defineControls();
     const char* const expected[] = {"board", "r1", "g1", "b1", "r2", "g2", "b2", "a", "b", "c", "d", "e",
-                                    "clk", "lat", "oe", "peripheral", "scan", "bitDepth", "minRefresh", "clockEdge", "refresh"};
+                                    "clk", "lat", "oe", "peripheral", "scan", "bitDepth", "minRefresh", "clockEdge", "blankBefore", "blankAfter", "refresh"};
     const void* const bound[] = {&d->boardSel, &d->r1, &d->g1, &d->b1, &d->r2, &d->g2, &d->b2, &d->addrA, &d->addrB,
                                  &d->addrC, &d->addrD, &d->addrE, &d->clk, &d->lat, &d->oe, &d->peripheralSel_,
-                                 &d->scanSel, &d->bitDepth, &d->minRefresh, &d->clockEdgeSel, nullptr};   // the refresh readout binds a text buffer
+                                 &d->scanSel, &d->bitDepth, &d->minRefresh, &d->clockEdgeSel, &d->blankBefore, &d->blankAfter, nullptr};   // the refresh readout binds a text buffer
     const size_t count = sizeof(expected) / sizeof(expected[0]);
     // The driver's own controls follow the base's, so the card's tail is Hub75Driver's, from its board on.
     const uint8_t total = d->controls().count();
@@ -136,10 +119,12 @@ TEST_CASE("Hub75Driver's card lists the board, the fourteen pins, the peripheral
     CHECK(depth.max == mm::platform::hub75MaxBitDepth(mm::platform::Hub75Backend::LcdCam));
     CHECK(d->controls()[static_cast<uint8_t>(first + 16)].max == 5);   // auto, 1/4, 1/8, 1/16, 1/32
     CHECK(d->controls()[static_cast<uint8_t>(first + 19)].max == 2);   // rising, falling
-    CHECK(d->controls()[static_cast<uint8_t>(first + 20)].type == mm::ControlType::ReadOnly);
+    CHECK(d->controls()[static_cast<uint8_t>(first + 22)].type == mm::ControlType::ReadOnly);
     CHECK(d->scanSel == mm::Hub75Driver::kScanAuto);
     CHECK(d->bitDepth == 6);
     CHECK(d->clockEdgeSel == mm::Hub75Driver::kEdgeRising);
+    CHECK(d->blankBefore == 0);
+    CHECK(d->blankAfter == 0);
 }
 
 TEST_CASE("Hub75Driver's status names the geometry, the scan, the depth and the backend the bus runs at") {
@@ -418,6 +403,14 @@ TEST_CASE("Hub75Driver offers LCD_CAM and Parlio where the silicon has both, and
     CHECK(port.backend == mm::platform::Hub75Backend::Parlio);
     CHECK(d.hwBlock() == mm::LedHwBlock::Parlio);
     CHECK(std::string(d.status()) == "16x32, 1/16 scan, 6-bit, 6,313 Hz, 32% duty (Parlio)");
+    d.blankBefore = 16;
+    d.blankAfter = 1;
+    d.prepare();
+    CHECK(d.severity() == mm::MoonModule::Severity::Warning);
+    CHECK(std::string(d.status()).find("merges gray") != std::string::npos);
+    d.blankAfter = 0;
+    d.prepare();
+    CHECK(d.severity() == mm::MoonModule::Severity::Status);
 }
 
 TEST_CASE("Hub75Driver answers the first backend on offer for a peripheral select past the options") {
@@ -531,7 +524,7 @@ TEST_CASE("Hub75Driver keeps the gain-memory warning on its status through a pre
     d.rebuildCorrection(255);   // the memory is back, so the gains apply and the warning leaves
     d.tick1s();
     CHECK(d.severity() == mm::MoonModule::Severity::Status);
-    CHECK(std::string(d.status()) == kHealthyStatus);
+    CHECK(std::string(d.status()) == mm::kHub75HealthyStatus);
 }
 
 TEST_CASE("Hub75Driver shows the output's warning over the gain warning, and the gain warning again once the output's ends, the same each second") {

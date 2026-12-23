@@ -282,6 +282,69 @@ size_t litWords(const std::vector<uint8_t>& out, const mm::Hub75Geometry& geo, u
 
 }  // namespace
 
+TEST_CASE("HUB75 encode: blanking changes only OE, once across a chain including the frame wrap") {
+    mm::Hub75Geometry g;
+    g.width = 128; g.panelCols = 64; g.height = 64; g.scanRate = 32; g.bitDepth = 4;
+    const auto stock = encodeFilled(g, 255);
+    const auto hz = g.refreshHz(mm::kHub75PclkHz);
+    g.blankBefore = 8;
+    g.blankAfter = 2;
+    const auto out = encodeFilled(g, 255);
+    REQUIRE(out.size() == stock.size());
+    CHECK(g.refreshHz(mm::kHub75PclkHz) == hz);
+    CHECK(g.dutyPercent() == 43);   // (15 + 29 + 59 + 117) / 512
+    constexpr unsigned oe = 1u << kLayout.oe;
+    for (size_t i = 0; i < g.frameSlots(); i++) {
+        const size_t x = i % 128;
+        constexpr unsigned windows[] = {15, 29, 59, 117};
+        const size_t row = i / 128;
+        const size_t plane = ((row + 127) % 128) / 32;   // the preceding row's latched data
+        const bool lit = x >= 2 && x < 2 + windows[plane];
+        const unsigned expected = (slot(stock, i) & ~oe) | (lit ? oe : 0u);
+        REQUIRE(slot(out, i) == expected);
+    }
+    g.brightness = 192;
+    CHECK(litWords(encodeFilled(g, 255), g, 3) == 88);   // 117 clocks at 192/255
+}
+
+TEST_CASE("HUB75 encode: 6-bit gray levels never step backwards at binary carries") {
+    for (int width : {64, 128}) {
+        mm::Hub75Geometry g;
+        g.width = width; g.panelCols = 64; g.height = 64; g.scanRate = 32; g.bitDepth = 6;
+        g.transitionBit = mm::hub75TransitionFor(g, mm::kHub75PclkHz, mm::kHub75MinRefreshMax);
+        REQUIRE(g.transition() == 6);
+        g.blankBefore = 8;
+        g.blankAfter = 2;
+        for (int brightness : {128, 255}) {
+            g.brightness = brightness;
+            const auto out = encodeFilled(g, 255);
+            size_t lower = 0;
+            for (uint8_t p = 0; p < 6; ++p) {
+                const size_t clocks = litWords(out, g, p);
+                CHECK(clocks >= lower);
+                lower += clocks;
+            }
+            CHECK(litWords(out, g, 5) == ((width - 11u) * brightness + 127) / 255);
+        }
+    }
+}
+
+TEST_CASE("HUB75 encode: blanking spans hold words and never wraps a short window") {
+    mm::Hub75Geometry g;
+    g.width = 8; g.height = 2; g.scanRate = 1; g.bitDepth = 6;
+    REQUIRE(g.holdWords() == 25);
+    g.blankAfter = 2;
+    auto out = encodeFilled(g, 255);
+    CHECK(litWords(out, g, 5) == 30);
+    CHECK((slot(out, 1) & (1u << kLayout.oe)) == 0);
+    CHECK((slot(out, 2) & (1u << kLayout.oe)) != 0);
+    g.blankBefore = 8;
+    CHECK(litWords(encodeFilled(g, 255), g, 5) == 22);
+    g.bitDepth = 4;
+    CHECK(g.maxLitWords() == 0);
+    CHECK(litWords(encodeFilled(g, 255), g, 3) == 0);
+}
+
 // Brightness follows the value: with binary time, 8 (1000) outshines 7 (0111), where equal-time planes would count set bits and light 7 brighter.
 TEST_CASE("HUB75 encode: each plane is lit twice as long as the one below, the top plane for the whole row") {
     mm::Hub75Geometry geo;

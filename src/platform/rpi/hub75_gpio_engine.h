@@ -110,10 +110,10 @@ class Hub75GpioEngine final : public Hub75EngineBase<Hub75GpioOptions> {
     /// The column time the prediction assumes, in ns, after slowdown resolution.
     uint16_t columnTimeNs() const { return columnTimeNs_; }
     /// The LSB time the PWM produces in ns, after divider quantization.
-    uint16_t lsbActualNs() const { return lsbActualNs_; }
+    uint16_t lsbActualNs() const { return lsbActualNs_.load(); }
     /// Predicted refresh rate in Hz, computed from the column-time model (hub75GpioPredictedFrameNs).
     float refreshHz() const {
-        const uint64_t ns = predictedFrameNs_;
+        const uint64_t ns = predictedFrameNs_.load();
         return ns ? 1e9f / static_cast<float>(ns) : 0.0f;
     }
     /// Whether the refresh thread's realtime request failed; false until the thread reports, which open() waits for.
@@ -145,7 +145,11 @@ class Hub75GpioEngine final : public Hub75EngineBase<Hub75GpioOptions> {
     /// Whether the carry moves a fraction at `brightness` and `bits`, so each refresh re-encodes.
     bool carryMoves(uint8_t brightness, uint8_t bits) const;
     void threadsStarted() override;
-    bool encodeLane(const uint8_t* rgb, int lane, uint16_t* slotWords, uint8_t brightness) override;
+    /// Sets the figures a config decides: the LSB time, the predicted frame and the stall and join deadlines they size.
+    void retime();
+    /// Between two frames, on the refresh thread: retimes the backend when the blanking pair the seam last set differs from the one running; a pair that leaves no lit column keeps the running one. False when the backend would not retime.
+    bool applyBlanking();
+    bool encodeLane(const uint8_t* rgb, int lane, uint16_t* slotWords, const Hub75Live& live) override;
     void repack(uint32_t* out) override;
     void refreshLoop() override;
     /// Copies a lane's logical strip at `src` into strip_ row by row through the Stripe mapping table.
@@ -159,10 +163,11 @@ class Hub75GpioEngine final : public Hub75EngineBase<Hub75GpioOptions> {
 
     int drivenWidth_ = 0;   // one lane's driven width: laneWidth_, doubled under Stripe
     int drivenHeight_ = 0;  // one lane's driven height: laneHeight_, halved under Stripe
-    size_t groupWords_ = 0;      // slots per (plane, row) group
     uint16_t columnTimeNs_ = 0;
-    uint16_t lsbActualNs_ = 0;
-    uint64_t predictedFrameNs_ = 0;
+    std::atomic<uint16_t> lsbActualNs_{0};        // the refresh thread rewrites it when the blanking retimes the pulser
+    std::atomic<uint64_t> predictedFrameNs_{0};   // likewise
+    GpioSubmitConfig config_{};                   // what the backend runs: set at start, then the refresh thread's alone
+    bool retimeFailed_ = false;                   // the last retime failed, so the backend and the panel's timing disagree (the refresh thread's)
 
     GpioRepackTables tables_{};
 

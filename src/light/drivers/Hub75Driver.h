@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/util/format.h"
 #include "light/drivers/DriverBase.h"
 #include "light/drivers/Hub75BusOutput.h"   // the output that drives the LCD_CAM and Parlio backends
 #include "light/drivers/Hub75GpioOutput.h"  // the output that drives the Pi 3/4's GPIO backend
@@ -55,9 +56,9 @@ inline Hub75Output* asHub75Output(NoPiOutput& /*output*/) { return nullptr; }
 ///
 /// An earlier Pi takes the GPIO output, which likewise stays selected when the engine refuses. Any other host takes the bus output and its refusal, or the test port's backends.
 ///
-/// **The Pi's settings** (lanes, pixel clock and latch blank) live on the driver, bound on every host and shown on the Pi card, the clock and the blank on the PIO's alone, so a saved card keeps them through a boot where the PIO refuses.
+/// **Latch blanking** applies to every output, live: see the `blankBefore` and `blankAfter` controls.
 ///
-/// The GPIO output keeps its own controls (multiplexing, the carry, the LSB time, the slowdown) on itself.
+/// **Pi settings.** Both outputs set the lane count. PIO sets the pixel clock. GPIO sets multiplexing, carry, LSB time and slowdown.
 ///
 /// **Swapping outputs.** A machine that changes, which a test makes, quiesces the render worker, which reads the output in tick(), closes the running output and points the driver at the other, moving the depth into its range. The change reaches prepare() as a whole-tree re-prepare, the default prepare scope, which joins the encode worker before the output closes.
 ///
@@ -94,9 +95,7 @@ public:
 
     /// A panel shows a level only as lit time, so brightness shortens the planes' windows rather than scaling values.
     bool dimsByTime() const MM_NONBLOCKING override { return true; }
-    /// One row in its scan is lit at a time, and that row for the drive's duty, so a 64x64 panel at 1/32 scan and 33% duty draws as 4,096 x 0.33 / 32 lights.
-    float load() const override { return output_ ? output_->dutyPercent() / (100.0f * output_->scan()) : 1.0f; }
-    /// The panel's driver chips draw per chip rather than per light.
+    /// The panel chips draw per chip rather than per light.
     uint16_t idleCurrent() const override { return 0; }
 
     /// The peripheral block this driver holds while the panel runs, so a block is claimed only by an init that succeeded; the sibling claim guard reads it.
@@ -125,11 +124,17 @@ public:
         // rebuildControls CLEARS first; a bare defineControls would append the rows again.
         if (name && (std::strcmp(name, "peripheral") == 0 || output_->onControlChanged(name))) rebuildControls();
         DriverBase::onControlChanged(name);
+        // Blanking applies live: the duty it leaves is what the budget prices, and the status quotes it.
+        if (name && running_ && isBlankingControl(name)) {
+            applyCurrentLimit(static_cast<nrOfLightsType>(lights_));
+            prepareStatus();
+        }
     }
 
     /// Whether changing `name` forces a re-prepare: the peripheral and what the output says; a correction control, such as the fixture, regrows a short frame through onCorrectionChanged instead.
     bool affectsPrepare(const char* name) const override {
-        return std::strcmp(name, "peripheral") == 0 || isLightsControl(name) || output_->affectsPrepare(name);
+        return (isBlankingControl(name) && !running_) ||   // live while the panel runs; a refused open waits for the pair that fits
+               std::strcmp(name, "peripheral") == 0 || isLightsControl(name) || output_->affectsPrepare(name);
     }
 
     /// Stop the scan, release the panel's peripheral, and free the correction scratch; a close the kernel left unfinished leaves its reason as the status.
@@ -168,7 +173,7 @@ public:
         }
 
         running_ = true;
-        showStatus();   // a rebuild before this prepare may have left the gains waiting for tables, which the status says too
+        prepareStatus();   // a rebuild before this prepare may have left the gains waiting for tables, which the status says too
     }
 
     /// Correct the frame into one 3-byte frame in the profile's order and hand it to the output.
@@ -198,7 +203,7 @@ public:
             if (parent()) parent()->quiesce();   // a resize frees the block the encode worker may be writing
             ensureWire(frameBytes, ScratchRam::AboveFloor);
         }
-        showStatus();   // the rebuild's verdicts take their place in the order
+        prepareStatus();   // the rebuild's verdicts take their place in the order
     }
 
     /// Let the output publish its measured readouts, then show the status its warning and the base's verdicts decide; MM_NONBLOCKING stays, or the base's contract widens and the compiler refuses.
@@ -209,9 +214,44 @@ public:
     }
 
 private:
-    /// The one status the running panel shows, the same one every call, in this order: the output's warning in full, the gains waiting for tables, then the output's describe() while all is healthy.
+    /// Fit a realizable pulse to the budget, then price the pixels at that pulse.
+    CurrentLimit priceLights(nrOfLightsType lights) const override {
+        CurrentLimit c;
+        if (!output_) return c;
+        // Divide in clock units. A pulse exactly on the budget boundary always fits.
+        const uint64_t full = output_->budgetPulse(255);
+        const uint64_t capacity = static_cast<uint64_t>(maxCurrent_) * output_->scan() * output_->budgetPeriod() / lightCurrent_;
+        const uint64_t affordable = capacity / lights;
+        if (affordable >= full) return c;
+        c.ceiling = output_->timeCeiling(std::max(affordable, full / kLimitDivisor));
+        const uint64_t pulse = output_->budgetPulse(c.ceiling);
+        c.limit = static_cast<float>(pulse) / static_cast<float>(full);
+        if (pulse > affordable) {
+            c.lit = static_cast<nrOfLightsType>(capacity / pulse);
+            c.verdict = LimitVerdict::Floor;
+        }
+        return c;
+    }
+    ScratchBuffer<char> combinedWarning_{*this};   ///< space for a full output warning and the lit count when the budget cuts pixels
+
+    /// Allocate off the tick, only when the budget cuts lights and the output has a warning to join. The short driver line still carries the count if memory is tight.
+    void prepareStatus() {
+        if (litLights() < lights_ && output_->warning() && !combinedWarning_) combinedWarning_.resize(kHub75MessageMax + kFailBufLen);
+        showStatus();
+    }
+
+    /// Keep the current verdict visible alongside output warnings, including on the once-a-second refresh.
     void showStatus() MM_NONBLOCKING {
-        if (const char* warn = output_->warning()) { setStatus(warn, Severity::Warning); return; }
+        if (const char* warn = output_->warning()) {
+            if (litLights() < lights_ && (combinedWarning_ || failBuf())) {
+                char* line = combinedWarning_ ? combinedWarning_.data() : failBuf();
+                formatTo(line, combinedWarning_ ? combinedWarning_.count() : kFailBufLen, "maxCurrent: %u of %u lights lit. %s",
+                         static_cast<unsigned>(litLights()), static_cast<unsigned>(lights_), warn);
+                warn = line;
+            }
+            setStatus(warn, Severity::Warning);
+            return;
+        }
         if (gainsDropped_) { setStatus(kNoGainMemory, Severity::Warning); return; }
         showStatusLine(output_->describe());
     }
@@ -249,13 +289,11 @@ private:
     /// Add the Pi's lane and clock settings, hidden while another output runs: they stay bound, so a saved card keeps them.
     void addLaneControls() {
         const bool shown = output_->hwBlock() == LedHwBlock::PiHeader;
-        const bool clockShown = shown && selectedBackend() == platform::Hub75Backend::Pio;   // the PIO's clock and blanking: the GPIO output has its own timing controls
+        const bool clockShown = shown && selectedBackend() == platform::Hub75Backend::Pio;   // the PIO's clock: the GPIO output has its own timing controls
         controls_.addControl("lanes", lanes, 1, static_cast<uint8_t>(platform::kHub75Lanes));   // parallel HUB75 ribbons driven at once; hidden on ESP32 (one bus)
         controls_.setHidden(controls_.count() - 1, !shown);
         controls_.addControl("pixelClock", pixelClockKhz, 1000, 40000);   // 1 to 40 MHz: below 1 MHz the wall crawls, above 40 the divider bottoms out
         controls_.setUnit(controls_.count() - 1, "kHz");
-        controls_.setHidden(controls_.count() - 1, !clockShown);
-        controls_.addControl("latchBlank", latchBlankWords, 0, 8);   // extra dark words before each latch, for a panel that ghosts
         controls_.setHidden(controls_.count() - 1, !clockShown);
     }
 

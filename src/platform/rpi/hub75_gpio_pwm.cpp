@@ -26,18 +26,6 @@ bool waitClockBit(volatile uint32_t* clk, uint32_t bit, bool set) {
 
 }  // namespace
 
-GpioPwmTiming hub75GpioPwmTiming(uint16_t lsbNs, uint32_t plldHz) {
-    // The LSB pulse is 2 ticks and a tick is divider / PLLD, so the divider is lsbNs x PLLD / 2e9, truncated, clamped to the 12-bit field; the LSB (2 ticks) reads back through the same rate, rounded to the nearest nanosecond.
-    constexpr uint64_t kNsPerSecond = 1'000'000'000;
-    uint64_t divider = static_cast<uint64_t>(lsbNs) * plldHz / (2 * kNsPerSecond);
-    if (divider < 1) divider = 1;
-    if (divider > 4095) divider = 4095;
-    GpioPwmTiming t;
-    t.divider = static_cast<uint16_t>(divider);
-    t.lsbActualNs = static_cast<uint16_t>((2 * divider * kNsPerSecond + plldHz / 2) / plldHz);
-    return t;
-}
-
 GpioPulseWords hub75GpioPulseWords(uint8_t plane) {
     const uint16_t ticks = hub75GpioPulseTicks(plane);
     GpioPulseWords w;
@@ -60,13 +48,13 @@ GpioPulseWords hub75GpioPulseWords(uint8_t plane) {
 }
 
 bool GpioPwmPulser::configure(volatile uint32_t* pwm, volatile uint32_t* clk,
-                             uint16_t lsbNs, uint32_t plldHz, std::string& error) {
+                             GpioPwmTiming timing, uint32_t plldHz, std::string& error) {
     if (pwm == nullptr || clk == nullptr) {
         error = "PWM pulser has no register mapping";
         return false;
     }
     plldHz_ = plldHz;
-    timing_ = hub75GpioPwmTiming(lsbNs, plldHz);
+    timing_ = timing;
 
     // Stop the PWM clock: KILL, then wait for BUSY to clear; every clock-manager write carries the password in the top byte.
     clk[kGpioClkPwmCtlOffset / 4] = kGpioClkPassword | kGpioClkCtlKill;

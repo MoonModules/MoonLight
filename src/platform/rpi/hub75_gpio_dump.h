@@ -26,7 +26,9 @@
 ///
 /// ## The sequence
 ///
-/// Per (row, plane):
+/// With blanking, shift the first blankAfter columns in the dark, start the latched plane's pulse, then finish that pulse before shifting the final blankBefore columns. The last plane waits for the next frame's first group. The first group at startup has no plane to light.
+///
+/// At 0/0 each (row, plane) runs as follows.
 ///
 /// 1. Clock the group's columns in while the previous OE pulse runs. Per column: clear the 0-data bits and the clock, set the 1-data bits, delay the slowdown (data setup), raise the clock (the rising edge clocks the data in) and delay the slowdown again (clock hold: the edge is over before the data moves on).
 ///
@@ -64,7 +66,7 @@
 ///
 /// ## Short frames and timeouts
 ///
-/// A frame shorter than the config expects is dumped group by group: groups past the end are skipped rather than clocked. The engine always submits full frames, so this is a defensive path only.
+/// With blanking, a short frame cancels the pending pulse and returns an error. At 0/0 the loop skips groups past the end. The engine always submits full frames, so this is a defensive path only.
 ///
 /// `pulseTimeouts` is a running counter the caller owns: the call adds one per OE wait that timed out, on top of the count it is handed, and the dump proceeds anyway.
 
@@ -95,6 +97,7 @@ struct GpioDumpRun {
     size_t groupWords;                ///< words per group on the wire: the shift words plus the hold words
     size_t total;                     ///< words the frame holds, capped at what the config expects
     int delay;                        ///< dummy reads per slowdown delay
+    int& pending;                     ///< latched plane to light in the following group, -1 at startup
     int lastRow;                      ///< the address the lines hold, -1 while this frame has written none
     uint64_t& pulseTimeouts;          ///< the caller's running count of OE waits that timed out
 };
@@ -137,7 +140,7 @@ template <typename Sink>
     // 2. The data lines idle dark while the row changes.
     sink.writeClr(kGpioColorMask | kGpioClkBit);
     // 3. The previous OE pulse finishes and the PWM channel disables, so the panel is dark before the address moves or the latch fires.
-    if (!sink.waitPulseFinished()) run.pulseTimeouts++;
+    if (!run.config.blank() && !sink.waitPulseFinished()) run.pulseTimeouts++;
     // 4. The row address, when it changed; then let it settle.
     if (row != run.lastRow) {
         const uint32_t addr = gpioAddressMaskForRow(static_cast<uint8_t>(row));
@@ -152,6 +155,23 @@ template <typename Sink>
     sink.writeClr(kGpioStbBit);
 }
 
+template <typename Sink>
+[[gnu::always_inline]] inline void hub75GpioShift(Sink& sink, const GpioDumpRun& run, const uint32_t* words, size_t n) {
+    if (run.config.clockFallingEdge) hub75GpioShiftFalling(sink, words, n, run.delay);
+    else hub75GpioShiftRising(sink, words, n, run.delay);
+}
+
+template <typename Sink>
+[[gnu::always_inline]] inline void hub75GpioShiftBlanked(Sink& sink, GpioDumpRun& run, const uint32_t* words) {
+    const size_t start = run.config.blankAfter;
+    const size_t end = run.shiftWords - run.config.blankBefore;
+    hub75GpioShift(sink, run, words, start);
+    if (run.pending >= 0) sink.sendPulse(static_cast<uint8_t>(run.pending));
+    hub75GpioShift(sink, run, words + start, end - start);
+    if (run.pending >= 0 && !sink.waitPulseFinished()) run.pulseTimeouts++;
+    hub75GpioShift(sink, run, words + end, run.config.blankBefore);
+}
+
 /// Dumps the group of `plane` at `row`: clocks its columns in, latches the row and fires the plane's OE pulse; a group past the end of a short frame is skipped.
 template <typename Sink>
 [[gnu::always_inline]] inline void hub75GpioDumpGroup(Sink& sink, GpioDumpRun& run, int row, int plane) {
@@ -164,29 +184,30 @@ template <typename Sink>
     const size_t avail = run.total - base;
     const size_t skip = config.holdWords < avail ? config.holdWords : avail;
     const size_t n = run.shiftWords < avail - skip ? run.shiftWords : avail - skip;
-    // 1. Clock this group's columns in while the previous OE pulse runs.
-    if (config.clockFallingEdge)
-        hub75GpioShiftFalling(sink, run.words + base + skip, n, run.delay);
-    else
-        hub75GpioShiftRising(sink, run.words + base + skip, n, run.delay);
+    const auto* words = run.words + base + skip;
+    if (config.blank()) hub75GpioShiftBlanked(sink, run, words);
+    else hub75GpioShift(sink, run, words, n);
     hub75GpioLatchRow(sink, run, row);
-    // 6. Fire the OE pulse for this plane; the next group's clock-in runs while it is lit.
-    sink.sendPulse(static_cast<uint8_t>(plane));
+    if (config.blank()) run.pending = plane;
+    else sink.sendPulse(static_cast<uint8_t>(plane));
 }
 
-/// Dumps one frame of `wordCount` GPIO words (one per pixel clock, color bits only) under `config` with `slowdown` dummy reads per delay, and returns 0, or -1 when `words` is null (@xref{short-frames-and-timeouts|short frames and timeouts}).
+/// Dumps one frame of GPIO color words with `slowdown` dummy reads per delay. Returns 0 or -1 for null data or an incomplete blanked frame (@xref{short-frames-and-timeouts|short frames and timeouts}).
 template <typename Sink>
 int hub75GpioDumpFrame(Sink& sink, const GpioSubmitConfig& config,
                        const uint32_t* words, size_t wordCount, int slowdown,
-                       uint64_t& pulseTimeouts) {
-    if (words == nullptr) return -1;
+                       uint64_t& pulseTimeouts, int& pending) {
     // The group stride on the wire: the shift words plus the hold words the encoder leads a narrow row's group with (Hub75Geometry).
     const size_t shiftWords = static_cast<size_t>(config.laneWidth) * config.pairs;
     const size_t groupWords = shiftWords + config.holdWords;
     const size_t expect = static_cast<size_t>(config.bitDepth) * config.scanRows * groupWords;
     // The address the lines hold, so a row's planes do not rewrite it: -1 marks it unwritten this frame, so the first row always writes it, whatever the previous frame left behind.
+    if (!words || (config.blank() && (wordCount < expect || !config.blankingFits()))) {
+        pending = -1;
+        return -1;
+    }
     GpioDumpRun run{config, words, shiftWords, groupWords, wordCount < expect ? wordCount : expect,
-                    slowdown < 0 ? 0 : slowdown, -1, pulseTimeouts};
+                    slowdown < 0 ? 0 : slowdown, pending, -1, pulseTimeouts};
     for (int row = 0; row < config.scanRows; row++)
         for (int plane = 0; plane < config.bitDepth; plane++)
             hub75GpioDumpGroup(sink, run, row, plane);
