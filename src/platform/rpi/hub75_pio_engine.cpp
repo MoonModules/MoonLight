@@ -54,7 +54,7 @@ void Hub75PioEngine::sizeTheWall() {
     pixelClockActualHz_ = divider.actualHz;
 
     // The DMA ring the backend sets up: at most 4 bounce buffers, each at most 64 KiB and no bigger than a frame (@xref{bounce-buffers|Technical → Bounce buffers}).
-    xferBufSize_ = std::min(kPioXferBufSize, static_cast<uint32_t>(frameSlots_ * kBytesPerPixelClock));
+    xferBufSize_ = hub75PioChunkBytes(geo);
     xferBufCount_ = kPioXferBufCount;
 
     // A submit that takes longer than a few frames' wire time is a stall; the floor is two rate windows, for a frame too short to matter.

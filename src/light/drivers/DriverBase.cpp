@@ -68,15 +68,18 @@ void DriverBase::onListChanged(const MoonModule& owner) {
 }
 
 DriverBase::CurrentLimit DriverBase::currentLimitFor(nrOfLightsType lights) const {
+    if (!budgetsCurrent() || maxCurrent_ <= 0 || lightCurrent_ == 0 || lights == 0) return {};
+    return priceLights(lights);
+}
+
+DriverBase::CurrentLimit DriverBase::priceLights(nrOfLightsType lights) const {
     CurrentLimit c;
-    if (!budgetsCurrent() || maxCurrent_ <= 0 || lightCurrent_ == 0 || lights == 0) return c;
     const float perLight = lightCurrent_ * load();   // one light at full white, above its idle draw
     const float available = static_cast<float>(maxCurrent_) - static_cast<float>(lights) * idleCurrent();
     // A budget below the idle draw is not the supply's rating, since the lights idle whatever they show: the floor count comes from the budget alone.
     const float spend = available > 0 ? available : static_cast<float>(maxCurrent_);
     const float allowed = spend / (perLight * static_cast<float>(lights));
     c.limit = std::clamp(allowed, kLimitFloor, 1.0f);
-    if (dimsByTime() && c.limit < 1.0f) c.ceiling = timeCeiling(c.limit);
     if (allowed < c.limit) {
         c.lit = static_cast<nrOfLightsType>(spend / (perLight * c.limit));
         c.verdict = LimitVerdict::Floor;

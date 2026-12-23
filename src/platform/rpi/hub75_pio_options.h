@@ -72,6 +72,9 @@ constexpr uint64_t kHub75MaxBufferBytes = 256ull * 1024 * 1024;
 constexpr uint32_t kPioXferBufSize = 65536;
 constexpr uint32_t kPioXferBufCount = 4;   ///< the kernel's limit of DMA bounce buffers
 
+/// Bytes per DMA chunk. End on the dark latch whenever a pass fits in one buffer.
+uint32_t hub75PioChunkBytes(const Hub75Geometry& geo);
+
 /// Whether `bytes` of buffers pass the ceiling: exactly the ceiling is allowed.
 constexpr bool hub75BufferBytesExceedCeiling(uint64_t bytes) { return bytes > kHub75MaxBufferBytes; }
 

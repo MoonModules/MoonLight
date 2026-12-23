@@ -124,7 +124,8 @@ TEST_CASE("Hub75PioOutput keeps the gray warning through transient submit failur
     r->open();
     CHECK(r->driver.severity() == mm::MoonModule::Severity::Warning);
     CHECK(std::string(r->driver.status()).find("merges gray") != std::string::npos);
-    CHECK(r->driver.load() == doctest::Approx(2.0 / (160 * 16)));
+    CHECK(r->driver.outputForTest()->dutyAt(255) == doctest::Approx(2.0 / 160));
+    CHECK(r->driver.load() == doctest::Approx(1.0 / 16));
     mm::PioSeam::setStalled(true);
     r->driver.tick1s();
     CHECK(std::string(r->driver.status()).find("stalled") != std::string::npos);
@@ -138,4 +139,20 @@ TEST_CASE("Hub75PioOutput keeps the gray warning through transient submit failur
     r->driver.tick();
     r->driver.tick1s();
     CHECK(r->driver.severity() == mm::MoonModule::Severity::Status);
+}
+
+TEST_CASE("Hub75PioOutput reserves full row duty for stalls on a three-panel chain") {
+    mm::PioPortGuard guard;
+    auto r = std::make_unique<Rig>(3, 1, 64, 64, 0, false);
+    auto& d = r->driver;
+    d.bitDepth = 6;
+    d.blankBefore = 8;
+    d.blankAfter = 2;
+    d.setMaxCurrentForTest(2000);
+    r->open();
+    REQUIRE(d.outputForTest()->lights() == 12288);
+    CHECK(d.load() == doctest::Approx(1.0 / 32));
+    CHECK(d.outputForTest()->dutyPercent() == 31);
+    CHECK(d.brightnessCeiling() == 55);
+    CHECK(d.currentLimit() == doctest::Approx(77.0 / 357));
 }

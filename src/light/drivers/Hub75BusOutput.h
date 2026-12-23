@@ -159,6 +159,14 @@ public:
     float dutyAt(uint8_t level) const override {
         return dmaBytes_ ? geo_.dutyAt(level) : Hub75Output::dutyAt(level);
     }
+    /// Clocks on the wire per address, including repetitions.
+    uint64_t budgetPeriod() const override {
+        return dmaBytes_ ? static_cast<uint64_t>(geo_.passesPerRow()) * geo_.passWords() : Hub75Output::budgetPeriod();
+    }
+    /// OE clocks on the fitted drive.
+    uint64_t budgetPulse(uint8_t level) const override {
+        return dmaBytes_ ? geo_.litClocks(level) : Hub75Output::budgetPulse(level);
+    }
     /// The derived panel chain's total pixels, one light per pixel.
     size_t lights() const MM_NONBLOCKING override {
         return static_cast<size_t>(geo_.width) * geo_.height;

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/util/format.h"
 #include "light/drivers/DriverBase.h"
 #include "light/drivers/Hub75BusOutput.h"   // the output that drives the LCD_CAM and Parlio backends
 #include "light/drivers/Hub75GpioOutput.h"  // the output that drives the Pi 3/4's GPIO backend
@@ -94,11 +95,10 @@ public:
 
     /// A panel shows a level only as lit time, so brightness shortens the planes' windows rather than scaling values.
     bool dimsByTime() const MM_NONBLOCKING override { return true; }
-    /// One row in its scan is lit at a time, and that row for the drive's duty, so a 64x64 panel at 1/32 scan and 33% duty draws as 4,096 x 0.33 / 32 lights.
-    float load() const override { return output_ ? output_->dutyAt(255) / output_->scan() : 1.0f; }
-    /// Highest brightness the current budget allows on the active output.
-    uint8_t timeCeiling(float& share) const override {
-        return output_ ? output_->timeCeiling(share) : DriverBase::timeCeiling(share);
+    /// Budget one row at a time. PIO reserves a full row because a stalled transfer holds OE.
+    float load() const override {
+        if (!output_) return 1.0f;
+        return static_cast<float>(output_->budgetPulse(255)) / static_cast<float>(output_->budgetPeriod()) / output_->scan();
     }
     /// The panel chips draw per chip rather than per light.
     uint16_t idleCurrent() const override { return 0; }
@@ -173,7 +173,7 @@ public:
         }
 
         running_ = true;
-        showStatus();   // a rebuild before this prepare may have left the gains waiting for tables, which the status says too
+        prepareStatus();   // a rebuild before this prepare may have left the gains waiting for tables, which the status says too
     }
 
     /// Correct the frame into one 3-byte frame in the profile's order and hand it to the output.
@@ -203,7 +203,7 @@ public:
             if (parent()) parent()->quiesce();   // a resize frees the block the encode worker may be writing
             ensureWire(frameBytes, ScratchRam::AboveFloor);
         }
-        showStatus();   // the rebuild's verdicts take their place in the order
+        prepareStatus();   // the rebuild's verdicts take their place in the order
     }
 
     /// Let the output publish its measured readouts, then show the status its warning and the base's verdicts decide; MM_NONBLOCKING stays, or the base's contract widens and the compiler refuses.
@@ -214,9 +214,44 @@ public:
     }
 
 private:
-    /// The one status the running panel shows, the same one every call, in this order: the output's warning in full, the gains waiting for tables, then the output's describe() while all is healthy.
+    /// Fit a realizable pulse to the budget, then price the pixels at that pulse.
+    CurrentLimit priceLights(nrOfLightsType lights) const override {
+        CurrentLimit c;
+        if (!output_) return c;
+        // Divide in clock units. A pulse exactly on the budget boundary always fits.
+        const uint64_t full = output_->budgetPulse(255);
+        const uint64_t capacity = static_cast<uint64_t>(maxCurrent_) * output_->scan() * output_->budgetPeriod() / lightCurrent_;
+        const uint64_t affordable = capacity / lights;
+        if (affordable >= full) return c;
+        c.ceiling = output_->timeCeiling(std::max(affordable, full / kLimitDivisor));
+        const uint64_t pulse = output_->budgetPulse(c.ceiling);
+        c.limit = static_cast<float>(pulse) / static_cast<float>(full);
+        if (pulse > affordable) {
+            c.lit = static_cast<nrOfLightsType>(capacity / pulse);
+            c.verdict = LimitVerdict::Floor;
+        }
+        return c;
+    }
+    ScratchBuffer<char> combinedWarning_{*this};   ///< space for a full output warning and the lit count when the budget cuts pixels
+
+    /// Allocate off the tick. The short driver line still carries the count if memory is tight.
+    void prepareStatus() {
+        if (litLights() < lights_ && !combinedWarning_) combinedWarning_.resize(kHub75MessageMax + kFailBufLen);
+        showStatus();
+    }
+
+    /// Keep the current verdict visible alongside output warnings, including on the once-a-second refresh.
     void showStatus() MM_NONBLOCKING {
-        if (const char* warn = output_->warning()) { setStatus(warn, Severity::Warning); return; }
+        if (const char* warn = output_->warning()) {
+            if (litLights() < lights_ && (combinedWarning_ || failBuf())) {
+                char* line = combinedWarning_ ? combinedWarning_.data() : failBuf();
+                formatTo(line, combinedWarning_ ? combinedWarning_.count() : kFailBufLen, "maxCurrent: %u of %u lights lit. %s",
+                         static_cast<unsigned>(litLights()), static_cast<unsigned>(lights_), warn);
+                warn = line;
+            }
+            setStatus(warn, Severity::Warning);
+            return;
+        }
         if (gainsDropped_) { setStatus(kNoGainMemory, Severity::Warning); return; }
         showStatusLine(output_->describe());
     }

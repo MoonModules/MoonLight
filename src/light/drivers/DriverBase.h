@@ -36,8 +36,8 @@ namespace mm {
 /// - **From the settings alone**: the budget, the light count, a light's current and a panel's drive. It is computed when one of them changes and holds steady through a show, and assuming full white keeps it on the safe side, at the price of dimming dim content more than it needs.
 /// - **A brightness ceiling**: up to what the budget carries, the slider acts as with no budget, then brightness holds, so an effect keeps its contrast.
 /// - **Idle current first**: an addressable LED draws about 1 mA while black, which the budget pays before any light.
-/// - **A floor, then fewer lights**: the cap stops at 10% of full white or the first lit step if higher, and a smaller budget lights the first lights in wire order and names the count.
-/// - **HUB75 by its scan and duty**: one row in its scan is lit, for the share of time its drive predicts, so a pixel counts `lightCurrent` (24 mA by default) times duty ÷ scan, the scan as the N of a 1/N panel and the duty as a fraction (0.33 for 33%).
+/// - **A floor, then fewer lights**. The 10% target selects a realizable pulse or the first lit step if higher. Its cost sets the number of lights in wire order.
+/// - **HUB75 scan and duty**. One row in the scan lights for the predicted duty. Pi 5 PIO reserves a full row because a DMA stall can stretch a lit clock.
 class DriverBase : public MoonModule {
 public:
     /// This module's role, which is what the container filters its children by.
@@ -149,8 +149,10 @@ public:
         if (limit_ >= 1.0f) return 255;
         return dimsByTime() ? timeCeiling_ : correction_.brightnessCeiling();
     }
-    /// The lowest share of full white the limit goes to, keeping about 25 levels in an 8-bit table; a smaller budget lights fewer lights instead.
-    static constexpr float kLimitFloor = 0.1f;
+    /// The nominal minimum is one tenth of full white. Time drivers fit a whole pulse to it.
+    static constexpr uint32_t kLimitDivisor = 10;
+    /// The same minimum for drivers that scale color tables.
+    static constexpr float kLimitFloor = 1.0f / kLimitDivisor;
 
     /// Clear every shared status string, so a stopped driver leaves nothing behind; the owner calls it before destroying the driver, since a base destructor cannot prevent the vptr race.
     void release() override;
@@ -175,8 +177,21 @@ public:
     const char* defaultFixtureName() const { return defaultFixture_; }
 
 protected:
-    /// Time drivers may raise the floor to their first lit step. The budget then covers fewer lights.
-    virtual uint8_t timeCeiling(float& share) const { return static_cast<uint8_t>(std::max(1.0f, 255.0f * share)); }
+    /// Why the budget lights fewer lights than the window holds.
+    enum class LimitVerdict : uint8_t {
+        None,    ///< every light is lit
+        Floor,   ///< the budget carries fewer lights at the floor
+        Idle,    ///< the budget is below the lights' idle draw, so it cannot be the supply's rating
+    };
+    /// What the budget allows `lights`: the share of full white, how many are lit, and why fewer.
+    struct CurrentLimit {
+        uint8_t ceiling = 255;   ///< highest time-dimmed brightness the supply carries
+        float limit = 1.0f;   ///< the share of full white
+        nrOfLightsType lit = static_cast<nrOfLightsType>(~nrOfLightsType{0});   ///< every light unless the floor says fewer
+        LimitVerdict verdict = LimitVerdict::None;   ///< why fewer
+    };
+    /// Price a nonempty output with an active budget. A time driver prices the pulses it can show.
+    virtual CurrentLimit priceLights(nrOfLightsType lights) const;
     Layer* layer_ = nullptr;
 
     /// Visit every driver under this one's parent, this one included, in list order; role() confirms each, so the cast needs no RTTI.
@@ -344,19 +359,6 @@ private:
         effectiveBrightness_ = byTime ? std::min(level, brightnessCeiling()) : level;   // one store, since the encode task reads it
         return byTime ? 255 : level;
     }
-    /// Why the budget lights fewer lights than the window holds.
-    enum class LimitVerdict : uint8_t {
-        None,    ///< every light is lit
-        Floor,   ///< the budget carries fewer lights at the floor
-        Idle,    ///< the budget is below the lights' idle draw, so it cannot be the supply's rating
-    };
-    /// What the budget allows `lights`: the share of full white, how many are lit, and why fewer.
-    struct CurrentLimit {
-        uint8_t ceiling = 255;
-        float limit = 1.0f;   ///< the share of full white
-        nrOfLightsType lit = static_cast<nrOfLightsType>(~nrOfLightsType{0});   ///< every light unless the floor says fewer
-        LimitVerdict verdict = LimitVerdict::None;   ///< why fewer
-    };
     /// The model: the idle draw first, then full white within what is left, the floor, then fewer lights.
     CurrentLimit currentLimitFor(nrOfLightsType lights) const;
     /// Write the verdict's status line for `lights`, or retract it from the status when no verdict stands.

@@ -94,6 +94,11 @@ private:
     uint8_t scan() const override { return scanRate(); }
     Hub75Geometry lane_{};
     void appendTimingWarning(detail::Text& t) const override { appendGrayWarning(t, lane_); }
+    /// DMA starvation can stretch an active word. Reserve a full row at 255 and scale by the actual pulse ratios.
+    uint64_t budgetPeriod() const override { return budgetPulse(255); }
+    uint64_t budgetPulse(uint8_t level) const override {
+        return lights() ? lane_.litClocks(level) : Hub75Output::budgetPulse(level);
+    }
     float dutyAt(uint8_t level) const override {
         return lights() ? lane_.dutyAt(level) : Hub75Output::dutyAt(level);
     }

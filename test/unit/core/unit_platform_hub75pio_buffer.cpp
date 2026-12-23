@@ -732,7 +732,7 @@ TEST_CASE("Hub75PioBuffer: an early FIFO-empty poll after the blank still finds 
         faults.fifoEmptyEarly = true;
         mm::platform::stubBackendSetFaults(faults);
         const size_t rgb = static_cast<size_t>(o.cols) * o.rows * o.parallel * 3;
-        run.engine.publishRgb(uniform(rgb, 255).data());   // white: a chunk ends on a lit word
+        run.engine.publishRgb(uniform(rgb, 255).data());
         REQUIRE(mm::test::waitUntil([&] { return mm::platform::stubBackendSubmittedFrames() >= 8; }));
         run.engine.shutdown();
         CHECK(mm::platform::stubBackendBlanks() == 1);
@@ -848,4 +848,30 @@ TEST_CASE("Hub75PioBuffer: the triple buffer says a frame waits from its publish
     CHECK(t.published() == 3);
     t.reset(4);
     CHECK_FALSE(t.pending());   // a reset forgets a waiting frame
+}
+
+TEST_CASE("Hub75PioBuffer: DMA chunks end on dark latches across a three-panel chain") {
+    auto o = slowSmall();
+    o.cols = o.rows = 64;
+    o.panelsPerLane = 3;
+    o.scanRate = 32;
+    o.bitDepth = 6;
+    o.pixelClockHz = 10'000'000;
+    o.blankBefore = 8;
+    o.blankAfter = 2;
+    mm::test::PioRun run(o, StubQueueModel::Ring);
+    run.engine.setBrightness(178);
+    mm::test::settledChecksum(run.engine, uniform(192 * 64 * 3, 255));
+    std::vector<uint32_t> frame(36864);
+    REQUIRE(mm::platform::stubBackendCopyLastFrame(frame.data(), frame.size()) == frame.size());
+    const size_t words = mm::platform::stubBackendLastStart().config.xferBufSize / sizeof(uint32_t);
+    REQUIRE(words > 0);
+    CHECK(words == 85 * 192);
+    const uint32_t dark = 1u << mm::platform::kWideBitOe;
+    const uint32_t latch = 1u << mm::platform::kWideBitStb;
+    CHECK((frame[32767] & dark) == 0);
+    for (size_t i = 0; i < frame.size(); i += words) {
+        const auto end = std::min(i + words, frame.size()) - 1;
+        CHECK((frame[end] & (dark | latch)) == (dark | latch));
+    }
 }

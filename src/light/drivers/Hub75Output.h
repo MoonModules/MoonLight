@@ -173,22 +173,24 @@ public:
     /// Fraction of scan time a white pixel can light at this brightness, before row multiplexing.
     virtual float dutyAt(uint8_t level) const { return level / 255.0f; }
 
-    /// Find the last level whose rounded pulses fit. If even one step exceeds the budget, price that step for fewer lights.
-    uint8_t timeCeiling(float& share) const {
-        const float full = dutyAt(255);
-        const uint8_t level = lastLevelAt(full * share);
-        if (level == 255 || dutyAt(level) > 0) return level;
-        const float first = dutyAt(static_cast<uint8_t>(level + 1));
-        share = first / full;
-        return lastLevelAt(first);
+    /// Units per address period. The clocked outputs use whole clocks and the modeled PWM output uses fixed point.
+    virtual uint64_t budgetPeriod() const { return 255; }
+    /// White pulse length in the same units as budgetPeriod().
+    virtual uint64_t budgetPulse(uint8_t level) const { return level; }
+
+    /// Last affordable level, or the top of the first lit plateau when even one step costs too much.
+    uint8_t timeCeiling(uint64_t affordable) const {
+        const uint8_t level = lastLevelAt(affordable);
+        if (level == 255 || budgetPulse(level) > 0) return level;
+        return lastLevelAt(budgetPulse(static_cast<uint8_t>(level + 1)));
     }
 
     /// The end of a plateau keeps GPIO visible when the user disables temporal dithering.
-    uint8_t lastLevelAt(float allowed) const {
+    uint8_t lastLevelAt(uint64_t affordable) const {
         int low = 0, high = 255;
         while (low < high) {
             const int mid = (low + high + 1) / 2;
-            if (dutyAt(static_cast<uint8_t>(mid)) <= allowed) low = mid;
+            if (budgetPulse(static_cast<uint8_t>(mid)) <= affordable) low = mid;
             else high = mid - 1;
         }
         return static_cast<uint8_t>(low);

@@ -284,11 +284,11 @@ TEST_CASE("Hub75PioEngine: the backend starts with the clock's divider, the fram
         CHECK(start.config.xferBufCount == 4);
         CHECK(start.config.xferBufSize == run.engine.frameSlots() * 4);   // a frame under 64 KiB: one buffer holds it
     }
-    // A frame past 64 KiB takes the full buffer: 8-bit is 16,512 words, 66,048 bytes.
+    // An 8-bit pass has 129 words with holds. Only 127 complete passes fit in 64 KiB.
     mm::platform::Hub75PioOptions deep = pioSmall();
     deep.bitDepth = 8;
     mm::test::PioRun big(deep);
-    CHECK(mm::platform::stubBackendLastStart().config.xferBufSize == 65536);
+    CHECK(mm::platform::stubBackendLastStart().config.xferBufSize == 127 * 129 * 4);
 }
 
 TEST_CASE("Hub75PioEngine: the clock edge picks the program the backend loads") {

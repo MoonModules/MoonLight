@@ -10,15 +10,23 @@
 
 namespace mm::platform {
 
+uint32_t hub75PioChunkBytes(const Hub75Geometry& geo) {
+    const size_t words = std::min<size_t>(geo.frameSlots(), kPioXferBufSize / kBytesPerPixelClock);
+    const size_t pass = geo.passWords();
+    const size_t aligned = pass && pass <= words ? words - words % pass : words;
+    return static_cast<uint32_t>(aligned * kBytesPerPixelClock);
+}
+
 uint64_t hub75PioBufferBytes(const Hub75PioOptions& o) {
     const uint64_t lanes = o.parallel;
     const uint64_t width = static_cast<uint64_t>(o.cols) * o.panelsPerLane;
     const uint64_t height = o.rows;
-    const uint64_t frameSlots = o.geometry().frameSlots();
+    const auto geo = o.geometry();
+    const uint64_t frameSlots = geo.frameSlots();
     const uint64_t rgb = 3 * width * height * lanes * 3;                    // the RGB triple buffer
     const uint64_t laneSlots = lanes * frameSlots * sizeof(uint16_t);       // each lane's slot stream
     const uint64_t encoded = 3 * frameSlots * sizeof(uint32_t);             // the encoded triple buffer
-    const uint64_t ringBuffer = std::min<uint64_t>(kPioXferBufSize, frameSlots * kBytesPerPixelClock);
+    const uint64_t ringBuffer = hub75PioChunkBytes(geo);
     return rgb + laneSlots + encoded + kPioXferBufCount * ringBuffer;       // the blank, as deep as the DMA ring
 }
 

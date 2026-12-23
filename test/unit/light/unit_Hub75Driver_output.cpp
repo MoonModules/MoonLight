@@ -889,3 +889,58 @@ TEST_CASE("HUB75 prices the first lit step and the last affordable brightness on
     d.prepare();
     CHECK(d.brightnessCeiling() == 255);
 }
+
+TEST_CASE("HUB75 accepts the last affordable level at exact pulse costs") {
+    mm::PortGuard guard;
+    auto w = std::make_unique<WiredDriver>(64, 32);
+    auto& d = w->driver;
+    auto ceiling = [&](int budget) {
+        d.setMaxCurrentForTest(budget);
+        d.prepare();
+        d.rampBrightness(255);
+        return d.effectiveBrightness();
+    };
+    d.bitDepth = 5;
+    d.minRefresh = 1500;
+    d.blankBefore = d.blankAfter = 6;
+    CHECK(ceiling(79) == 20);
+    CHECK(ceiling(80) == 26);
+    CHECK(ceiling(81) == 26);
+    d.bitDepth = 6;
+    d.minRefresh = 60;
+    d.blankBefore = d.blankAfter = 4;
+    for (int budget : {335, 336, 337}) {
+        const auto level = ceiling(budget);
+        CHECK(d.outputForTest()->dutyAt(level) * 1536 == doctest::Approx(budget < 336 ? 288 : 336));
+    }
+}
+
+TEST_CASE("HUB75 counts lights at the quantized floor and keeps both warnings visible") {
+    mm::PortGuard guard;
+    auto w = std::make_unique<WiredDriver>(64, 32);
+    auto& d = w->driver;
+    d.bitDepth = 6;
+    d.minRefresh = 60;
+    d.blankBefore = d.blankAfter = 6;
+    d.setMaxCurrentForTest(80);
+    d.prepare();
+    CHECK(d.brightnessCeiling() == 20);
+    CHECK(d.currentLimit() == doctest::Approx(1.0 / 19));
+    CHECK(d.litLights() >= 2048);
+    CHECK(std::string(d.status()).find("lights lit") == std::string::npos);
+    d.minRefresh = 2000;
+    d.blankBefore = d.blankAfter = 8;
+    d.setMaxCurrentForTest(12);
+    d.prepare();
+    for (int tick = 0; tick < 2; ++tick) {
+        CHECK(d.litLights() == 1024);
+        CHECK(d.severity() == mm::MoonModule::Severity::Warning);
+        CHECK(std::string(d.status()).find("1024 of 2048 lights lit") != std::string::npos);
+        CHECK(std::string(d.status()).find("merges gray levels at full brightness. Reduce blanking or bit depth.") != std::string::npos);
+        d.tick1s();
+    }
+    d.setMaxCurrentForTest(0);
+    d.prepare();
+    CHECK(std::string(d.status()).find("lights lit") == std::string::npos);
+    CHECK(std::string(d.status()).find("merges gray") != std::string::npos);
+}

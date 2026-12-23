@@ -346,18 +346,16 @@ TEST_CASE("Hub75Driver counts one row in its scan for its duty, draws no idle cu
     }
     REQUIRE(load > 0);
     REQUIRE(load < 1.0f / 16);   // the duty counts: a row is lit only part of its time
-    // 512 lights at 24 mA times that load: 10 mA carries this many at a tenth of full white.
-    REQUIRE(10.0f < 512 * 24.0f * load * mm::DriverBase::kLimitFloor);   // below the floor, so the budget lights fewer lights
-    const auto lit = static_cast<mm::nrOfLightsType>(10.0f / (24.0f * load * mm::DriverBase::kLimitFloor));
-    REQUIRE(lit > 0);
-    REQUIRE(lit < 512);
+    // The 10% target selects four lit clocks in 112 per address. At 24 mA and 1/16 scan, 10 mA carries 186 pixels.
+    constexpr mm::nrOfLightsType lit = 186;
     auto r = rig();
     r->driver.setMaxCurrentForTest(10);
     r->open((std::to_string(lit) + " of 512 lights lit").c_str());
     CHECK(r->driver.idleCurrent() == 0);
     CHECK(r->driver.litLights() == lit);
     r->driver.rampBrightness(255);
-    CHECK(r->driver.effectiveBrightness() == 25);   // the ceiling: a tenth of full brightness, rounded down, in the planes' lit time
+    CHECK(r->driver.effectiveBrightness() == 25);
+    CHECK(r->driver.currentLimit() == doctest::Approx(4.0 / 60));
     CHECK(r->driver.correction().briLut[255] == 255);   // the table keeps every level
 
     r->paint(lit, 200, 100, 50);   // past the budget: dark

@@ -5,6 +5,7 @@
 #include "platform/Hub75Gpio.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 
@@ -163,6 +164,11 @@ private:
     /// The scan rate the panel runs at.
     uint8_t scan() const override { return scanRate(); }
     float pwmDuty_ = 1;
+    /// Round modeled PWM time up to a fraction of a row. Scaling by a power of two keeps the float's significant bits.
+    uint64_t budgetPeriod() const override { return 1ull << 32; }
+    uint64_t budgetPulse(uint8_t level) const override {
+        return static_cast<uint64_t>(std::ceil(dutyAt(level) * static_cast<float>(budgetPeriod())));
+    }
     float dutyAt(uint8_t level) const override {
         if (!lights()) return Hub75Output::dutyAt(level);
         // Budget the brightest code a carried fraction can produce, even if carryBits changes during playback.
