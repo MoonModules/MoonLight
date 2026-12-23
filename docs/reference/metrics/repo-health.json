@@ -1,5 +1,5 @@
 {
-  "commit": "ef2b90399",
+  "commit": "5e3148260",
   "flash": {
     "esp32": 2539488,
     "esp32s31": 2887824,
@@ -758,8 +758,8 @@
       }
     },
     "host-macos": {
-      "tick_us": 8,
-      "fps": 125000,
+      "tick_us": 12,
+      "fps": 83333,
       "scenario_p50": {
         "Effects_pipeline_builds_and_renders": {
           "p50": 7,
@@ -803,7 +803,7 @@
     "light": 42981,
     "platform": 38104,
     "ui": 16481,
-    "test": 118465,
+    "test": 118518,
     "moondeck": 37865
   },
   "comments": {
@@ -824,7 +824,7 @@
       "ratio": 0.252
     },
     "test": {
-      "lines": 9278,
+      "lines": 9285,
       "ratio": 0.09
     },
     "moondeck": {
@@ -838,7 +838,7 @@
   },
   "docs": {
     "md_files": 140,
-    "md_lines": 22440,
+    "md_lines": 22428,
     "plans_files": 21,
     "backlog_lines": 3357,
     "lessons_lines": 452,

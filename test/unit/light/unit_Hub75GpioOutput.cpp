@@ -35,7 +35,7 @@
 #include <memory>
 #include <string>
 #include "hub75_pi_bench.h"
-#include "hub75_blanking.h"   // mm::hub75SetBlanking
+#include "hub75_driver_fixture.h"   // mm::hub75SetBlanking
 #include "platform/platform_leds.h"   // Hub75Backend, hub75BackendLabel
 
 namespace {

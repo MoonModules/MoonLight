@@ -332,6 +332,7 @@ add_executable(mm_tests
     unit/light/unit_MoonI80Peripheral.cpp
     unit/light/unit_Hub75Driver_frame.cpp
     unit/light/unit_Hub75Driver_output.cpp
+    unit/light/unit_Hub75Driver_blanking.cpp
     unit/light/unit_Hub75Driver_pins.cpp
     unit/light/unit_Hub75Encode.cpp
     unit/light/unit_Hub75Driver_drive.cpp
