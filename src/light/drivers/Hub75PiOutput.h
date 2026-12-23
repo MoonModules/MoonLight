@@ -54,8 +54,11 @@ public:
     /// The wiring is fixed, so the output adds no wiring row above the peripheral select.
     void addWiringControls(ControlList& /*controls*/) override {}
 
-    /// No control changes the card's shape.
-    bool onControlChanged(const char* /*name*/) override { return false; }
+    /// No control changes the card's shape; a blanking change reaches the engine on the next frame, so the output restates what quotes the pair now.
+    bool onControlChanged(const char* name) override {
+        if (open_ && Hub75Settings::isBlankingControl(name)) applyBlanking();
+        return false;
+    }
 
     /// The planes the engine drives: 2 to the encoder's most.
     DepthRange depthRange() const override { return DepthRange{2, kHub75EncodeMaxBitDepth}; }
@@ -183,6 +186,8 @@ protected:
 
     /// Why the resolved wall and scan settings cannot open the seam, or null when valid.
     virtual const char* optionsRefusal(const DerivedWall& /*wall*/, char* /*out*/, size_t /*cap*/) const { return nullptr; }
+    /// Recompute what the output quotes from the blanking pair the card holds: the duty, as the seam's own pricing takes it.
+    virtual void refreshBlanking() = 0;
     /// Add the seam's controls: the depth, the edge and the `shown` rate last.
     virtual void addSeamControls(ControlList& controls) = 0;
     /// Open the seam with the current options and answer the canvas it forms; false when it would not open.
@@ -220,6 +225,18 @@ private:
         appendWalkWarning(t, wall);
         appendTimingWarning(t);
         baseLen_ = t.n < sizeof(message_) ? t.n : sizeof(message_) - 1;
+    }
+
+    /// Take the blanking pair into what the output quotes and rebuild the warning, which the running submit watch then extends again.
+    void applyBlanking() {
+        refreshBlanking();
+        char board[16];
+        std::snprintf(board, sizeof(board), "Pi %s", label_);
+        DerivedWall wall;
+        if (!resolveWall(wall, owner_->lanes, kParallelMax, board, nullptr, 0)) return;
+        message_[0] = '\0';
+        warnFit(wall);
+        failing_ = stalled_ = false;   // warnFit dropped their text: the next tick appends it again if they still hold
     }
 
     /// A stalled submit, or failed submits that rose in the last second, join the warning after its other parts, and leave it when they stop; a stall, the graver, shows alone.

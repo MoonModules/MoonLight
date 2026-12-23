@@ -202,7 +202,7 @@ int hub75GpioDumpFrame(Sink& sink, const GpioSubmitConfig& config,
     const size_t groupWords = shiftWords + config.holdWords;
     const size_t expect = static_cast<size_t>(config.bitDepth) * config.scanRows * groupWords;
     // The address the lines hold, so a row's planes do not rewrite it: -1 marks it unwritten this frame, so the first row always writes it, whatever the previous frame left behind.
-    if (!words || (config.blank() && (wordCount < expect || shiftWords < config.blank() + 2))) {
+    if (!words || (config.blank() && (wordCount < expect || !config.blankingFits()))) {
         pending = -1;
         return -1;
     }

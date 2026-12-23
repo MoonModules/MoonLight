@@ -58,6 +58,7 @@ constexpr size_t kStreamMaxEvents = kCaptureMaxBytes / sizeof(GpioDumpEvent);
 uint64_t submitted_ = 0;
 std::string setupLog_;
 std::atomic<uint32_t> failingWaits_{0};   // the OE pulse waits the timeout hook still fails
+std::atomic<uint32_t> failingReconfigures_{0};   // the retimes the failure hook still refuses
 
 /// The dump loop's recording sink: every write and pulser step lands in the stream, in order, up to the cap; the LEV reads are the slowdown delays, timing rather than signal, so the sink skips them.
 struct RecordSink {
@@ -105,6 +106,21 @@ class StubBackend : public GpioBackend {
         // Wire time per frame, the model the engine's predicted refresh uses (@xref{wire-time|Wire time}).
         frameNs_ = config.frameNs(plldHz(), hub75GpioColumnTimeNs(slowdown_));
         started_ = true;
+        return true;
+    }
+
+    bool reconfigure(const GpioSubmitConfig& config, std::string& error) override {
+        if (!hub75GpioCheckStart(started_, config, error)) return false;
+        if (failingReconfigures_.load() != 0) {   // a test hook: a PWM that would not restart
+            failingReconfigures_--;
+            error = "the PWM clock did not restart";
+            return false;
+        }
+        // The hardware backend's order between two frames: the last pulse done, the PWM restarted with OE held dark, the new timing in force.
+        logStep("pwm-reconfigure");
+        config_ = config;
+        pending_ = -1;
+        frameNs_ = config.frameNs(plldHz(), hub75GpioColumnTimeNs(slowdown_));
         return true;
     }
 
@@ -195,8 +211,11 @@ void gpioStubResetCapture() {
     submitted_ = 0;
     setupLog_.clear();
     failingWaits_.store(0);
+    failingReconfigures_.store(0);
 }
 
 void gpioStubTimeOutPulseWaits(uint32_t n) { failingWaits_.store(n); }
+
+void gpioStubFailReconfigures(uint32_t n) { failingReconfigures_.store(n); }
 
 }  // namespace mm::platform

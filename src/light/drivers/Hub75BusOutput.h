@@ -64,8 +64,9 @@ public:
         controls.addReadOnly("refresh", refreshStr_, sizeof(refreshStr_));
     }
 
-    /// Picking a board writes its map into the pin controls at once, which the card then shows.
+    /// Picking a board writes its map into the pin controls at once, which the card then shows; a blanking change reaches the encoder on the next frame and the status now.
     bool onControlChanged(const char* name) override {
+        if (Hub75Settings::isBlankingControl(name)) applyBlanking();
         if (std::strcmp(name, "board") != 0) return false;
         applyBoard();
         return true;
@@ -128,14 +129,9 @@ public:
         }
         geo_.bitDepth = fits;
         geo_.transitionBit = drive.transitionBit;
-        if (geo_.maxLitWords() == 0) {
-            std::snprintf(status_, sizeof(status_), "No lit clocks left in a %u-clock row. Reduce blanking.",
-                          static_cast<unsigned>(geo_.passWords()));
-            return status_;
-        }
         openedPicks_ = pickedTransitions();
         if (const char* why = startBus()) return why;
-        formatStatus(wall, fits, asked);
+        formatStatus(wall, geo_, asked);
         dmaBytes_ = geo_.frameBytes();   // the encoded frame the scan's DMA reads
         return nullptr;
     }
@@ -155,17 +151,13 @@ public:
 
     /// The scan rate the bus opened at.
     uint8_t scan() const override { return geo_.scanRate ? geo_.scanRate : 1; }
-    /// Budget the fitted drive, including repeats and dark clocks.
-    float dutyAt(uint8_t level) const override {
-        return dmaBytes_ ? geo_.dutyAt(level) : Hub75Output::dutyAt(level);
-    }
     /// Clocks on the wire per address, including repetitions.
     uint64_t budgetPeriod() const override {
-        return dmaBytes_ ? static_cast<uint64_t>(geo_.passesPerRow()) * geo_.passWords() : Hub75Output::budgetPeriod();
+        return dmaBytes_ ? geo_.addressClocks() : Hub75Output::budgetPeriod();
     }
     /// OE clocks on the fitted drive.
     uint64_t budgetPulse(uint8_t level) const override {
-        return dmaBytes_ ? geo_.litClocks(level) : Hub75Output::budgetPulse(level);
+        return dmaBytes_ ? cardGeometry().litClocks(level) : Hub75Output::budgetPulse(level);
     }
     /// The derived panel chain's total pixels, one light per pixel.
     size_t lights() const MM_NONBLOCKING override {
@@ -175,6 +167,8 @@ public:
     /// Pack the frame into the bit planes, brightness being the planes' lit time.
     void show(const uint8_t* rgb, uint8_t brightness) MM_NONBLOCKING override {
         geo_.brightness = brightness;
+        geo_.blankBefore = owner_->blankBefore;   // read each frame, so a blanking change lights the next one with no reopen
+        geo_.blankAfter = owner_->blankAfter;
         // One buffer: a frame drawn mid-scan can tear, which a second 256 KB frame would cost to avoid.
         hub75Encode(rgb, platform::hub75Buffer(hub_), geo_);   // a null buffer, as with no bus open, makes hub75Encode return 0
         platform::hub75Commit(hub_);
@@ -242,6 +236,21 @@ private:
         return status_;
     }
 
+    /// The running geometry with the card's blanking pair: show() alone writes geo_'s pair, on the worker, so the budget and the status read the card's.
+    Hub75Geometry cardGeometry() const {
+        Hub75Geometry g = geo_;
+        g.blankBefore = owner_->blankBefore;
+        g.blankAfter = owner_->blankAfter;
+        return g;
+    }
+
+    /// Restate the status and warning that quote the card's blanking pair; show() hands the pair to the encoder, and a pair with no lit clocks encodes dark and says so.
+    void applyBlanking() {
+        if (!dmaBytes_) return;   // closed: open() reads the pair
+        DerivedWall wall;
+        if (resolveWall(wall, 1, 1, "ESP32 HUB75", nullptr, 0)) formatStatus(wall, cardGeometry(), askedGeo_.bitDepth);
+    }
+
     /// Initialize the platform HUB75 bus with current pins and geometry and start continuous scan.
     const char* startBus() {
         const Hub75Settings& settings = *owner_;
@@ -266,25 +275,25 @@ private:
     }
 
     /// Populate running status and warnings (stepped-down depth and non-plain-row panels). The status keeps the wall's form and adds the refresh the drive computes and the duty it lights, so `64x64, 1/32 scan, 8-bit, 1,085 Hz, 44% duty (LCD_CAM)`.
-    void formatStatus(const DerivedWall& wall, uint8_t fits, uint8_t asked) {
+    void formatStatus(const DerivedWall& wall, const Hub75Geometry& g, uint8_t asked) {
         detail::Text s{status_, sizeof(status_)};
         if (wall.panelsPerLane > 1)
-            s.add("%ux%u (%ux %ux%u)", geo_.width, geo_.height, static_cast<unsigned>(wall.panelsPerLane),
+            s.add("%ux%u (%ux %ux%u)", g.width, g.height, static_cast<unsigned>(wall.panelsPerLane),
                   static_cast<unsigned>(wall.cols), static_cast<unsigned>(wall.rows));
         else
-            s.add("%ux%u", geo_.width, geo_.height);
-        const uint32_t hz = geo_.refreshHz(kHub75PclkHz);
+            s.add("%ux%u", g.width, g.height);
+        const uint32_t hz = g.refreshHz(kHub75PclkHz);
         char hzText[16];
         if (hz >= 1000) std::snprintf(hzText, sizeof(hzText), "%u,%03u", static_cast<unsigned>(hz / 1000), static_cast<unsigned>(hz % 1000));
         else std::snprintf(hzText, sizeof(hzText), "%u", static_cast<unsigned>(hz));
-        s.add(", 1/%u scan, %u-bit, %s Hz, %u%% duty (%s)", geo_.scanRate, geo_.bitDepth, hzText,
-              static_cast<unsigned>(geo_.dutyPercent()), platform::hub75Backend(hub_));
+        s.add(", 1/%u scan, %u-bit, %s Hz, %u%% duty (%s)", g.scanRate, g.bitDepth, hzText,
+              static_cast<unsigned>(g.dutyPercent()), platform::hub75Backend(hub_));
         warning_[0] = '\0';
         detail::Text t{warning_, sizeof(warning_)};
-        if (fits < asked)
-            t.add("running %u-bit: %u-bit leaves too little internal RAM for WiFi and the web UI", fits, asked);
+        if (g.bitDepth < asked)
+            t.add("running %u-bit: %u-bit leaves too little internal RAM for WiFi and the web UI", g.bitDepth, asked);
         appendWalkWarning(t, wall);
-        appendGrayWarning(t, geo_);
+        appendGrayWarning(t, g);
     }
 
     // One board's HUB75 wiring in ribbon order; -1 leaves that line to the user.

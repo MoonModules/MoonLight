@@ -92,14 +92,15 @@ TEST_CASE("Hub75PioOutput opens the wall with its controls: three lanes of two 1
     CHECK(std::string(r->driver.status()) == "256x192, 4-bit, PIO");
 }
 
-TEST_CASE("Hub75PioOutput reopens the panels on every PIO option and on nothing else") {
+TEST_CASE("Hub75PioOutput reopens the panels on every PIO option but blanking, which applies live, and on nothing else") {
     mm::PioPortGuard guard;
     auto r = Rig::raster(16, 32);
-    for (const char* n : {"lanes", "scan", "bitDepth", "clockEdge", "pixelClock", "blankBefore", "blankAfter", "peripheral"}) {
+    r->open();   // a running panel applies blanking live
+    for (const char* n : {"lanes", "scan", "bitDepth", "clockEdge", "pixelClock", "peripheral"}) {
         CAPTURE(n);
         CHECK(r->driver.affectsPrepare(n));
     }
-    for (const char* n : {"rows", "cols", "panelsPerLane", "curve", "localBrightness", "shown"}) {
+    for (const char* n : {"rows", "cols", "panelsPerLane", "curve", "localBrightness", "shown", "blankBefore", "blankAfter"}) {
         CAPTURE(n);
         CHECK_FALSE(r->driver.affectsPrepare(n));
     }
@@ -124,8 +125,8 @@ TEST_CASE("Hub75PioOutput keeps the gray warning through transient submit failur
     r->open();
     CHECK(r->driver.severity() == mm::MoonModule::Severity::Warning);
     CHECK(std::string(r->driver.status()).find("merges gray") != std::string::npos);
-    CHECK(r->driver.outputForTest()->dutyAt(255) == doctest::Approx(2.0 / 160));
-    CHECK(r->driver.load() == doctest::Approx(1.0 / 16));
+    CHECK(mm::textOf(r->driver, "duty") == "1%");   // the encoded waveform: 2 lit clocks of 160, 1.25%
+    CHECK(r->driver.outputForTest()->budgetPulse(255) == r->driver.outputForTest()->budgetPeriod());   // the budget reserves a full row
     mm::PioSeam::setStalled(true);
     r->driver.tick1s();
     CHECK(std::string(r->driver.status()).find("stalled") != std::string::npos);
@@ -151,8 +152,7 @@ TEST_CASE("Hub75PioOutput reserves full row duty for stalls on a three-panel cha
     d.setMaxCurrentForTest(2000);
     r->open();
     REQUIRE(d.outputForTest()->lights() == 12288);
-    CHECK(d.load() == doctest::Approx(1.0 / 32));
-    CHECK(d.outputForTest()->dutyPercent() == 31);
+    CHECK(d.outputForTest()->budgetPulse(255) == d.outputForTest()->budgetPeriod());   // a full row, at 1/32 scan
     CHECK(mm::textOf(d, "duty") == "31%");
     CHECK_FALSE(d.affectsPrepare("duty"));
     CHECK(d.brightnessCeiling() == 55);
@@ -162,4 +162,32 @@ TEST_CASE("Hub75PioOutput reserves full row duty for stalls on a three-panel cha
     CHECK(mm::textOf(d, "duty") == "33%");
     d.release();
     CHECK(mm::textOf(d, "duty").empty());
+}
+
+TEST_CASE("Hub75PioOutput applies blanking on the next frame with no reopen, and its duty readout and warning follow") {
+    mm::PioPortGuard guard;
+    auto r = Rig::raster(16, 32);
+    r->open();
+    auto& d = r->driver;
+    const auto opens = mm::platform::hub75PioTestPort().opens;
+    const std::string plain = mm::textOf(d, "duty");
+
+    d.blankBefore = 8;
+    d.blankAfter = 2;
+    d.onControlChanged("blankBefore");
+    CHECK(mm::textOf(d, "duty") != plain);   // the encoded waveform loses the dark clocks at once
+    CHECK(mm::platform::hub75PioTestPort().blankBefore == 0);   // the seam takes the pair with the next frame
+    d.tick();
+    CHECK(mm::platform::hub75PioTestPort().blankBefore == 8);
+    CHECK(mm::platform::hub75PioTestPort().blankAfter == 2);
+    CHECK(mm::platform::hub75PioTestPort().opens == opens);
+
+    d.blankBefore = d.blankAfter = 16;
+    d.onControlChanged("blankAfter");
+    CHECK(d.severity() == mm::MoonModule::Severity::Warning);
+    CHECK(std::string(d.status()).find("No lit clocks left") != std::string::npos);
+    d.blankBefore = d.blankAfter = 0;
+    d.onControlChanged("blankBefore");
+    CHECK(d.severity() == mm::MoonModule::Severity::Status);
+    CHECK(mm::textOf(d, "duty") == plain);
 }

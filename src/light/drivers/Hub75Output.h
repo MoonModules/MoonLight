@@ -86,9 +86,15 @@ public:
     uint8_t clockEdgeSel = kEdgeRising;
 
     /// Dark clocks before the latch. Raise for ghosts below bright rows.
+    /// @guide Applies live on every output. Leave two clocks free for the latch and light: a shorter window lowers peak brightness and can merge adjacent gray levels.
     uint8_t blankBefore = 0;
     /// Dark clocks after the latch. Try 2 for shifted rows or ghosts above.
     uint8_t blankAfter = 0;
+
+    /// Whether `name` is one of the two blanking controls, which apply live.
+    static bool isBlankingControl(const char* name) {
+        return std::strcmp(name, "blankBefore") == 0 || std::strcmp(name, "blankAfter") == 0;
+    }
 
     /// The scan options `scanSel` picks from: `auto` is half the panel's rows, with explicit overrides for folded-scan panels.
     enum : uint8_t { kScanAuto = 0, kScan4, kScan8, kScan16, kScan32, kScanCount };
@@ -168,10 +174,6 @@ public:
     virtual size_t lights() const MM_NONBLOCKING = 0;
     /// The scan rate of the drive it opened: one row in this many lit at a time, 1 where the output does not say, as if every row were lit.
     virtual uint8_t scan() const { return 1; }
-    /// The share of the time a lit row's LEDs are on at full brightness, in percent: 100 where the output does not say, as if always on.
-    uint8_t dutyPercent() const { return static_cast<uint8_t>(dutyAt(255) * 100 + 0.5f); }
-    /// Fraction of scan time a white pixel can light at this brightness, before row multiplexing.
-    virtual float dutyAt(uint8_t level) const { return level / 255.0f; }
 
     /// Units per address period. GPIO uses the reduced PWM timing ratio. The other outputs count whole clocks.
     virtual uint64_t budgetPeriod() const { return 255; }
@@ -347,9 +349,13 @@ protected:
         controls.addControl("blankAfter", owner_->blankAfter, 0, kHub75BlankMax);
     }
 
+    /// Warn when blanking leaves no lit clock in a pass, which encodes dark, or too few for every gray level.
     static void appendGrayWarning(detail::Text& t, Hub75Geometry g) {
         g.brightness = 255;
-        if ((g.blankBefore || g.blankAfter) && g.windowWords(0) == 0)
+        if (!g.blankBefore && !g.blankAfter) return;
+        if (g.maxLitWords() == 0)
+            t.add("%sNo lit clocks left in a %u-clock row. Reduce blanking.", t.n ? "; " : "", static_cast<unsigned>(g.passWords()));
+        else if (g.windowWords(0) == 0)
             t.add("%sblanking merges gray levels at full brightness. Reduce blanking or bit depth.", t.n ? "; " : "");
     }
 

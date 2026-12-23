@@ -118,9 +118,9 @@ TEST_CASE("Hub75Pio: a pushed frame arrives byte for byte") {
 TEST_CASE("Hub75Pio: the correction is handed over as given, brightness 0 included") {
     mm::PioPortGuard guard;
     REQUIRE(mm::platform::hub75PioOpen(benchWall()));
-    mm::platform::hub75PioCorrection(0);
+    mm::platform::hub75PioCorrection(0, 0, 0);
     CHECK(mm::platform::hub75PioTestPort().brightness == 0);
-    mm::platform::hub75PioCorrection(200);
+    mm::platform::hub75PioCorrection(200, 0, 0);
     CHECK(mm::platform::hub75PioTestPort().brightness == 200);
 }
 
@@ -380,7 +380,7 @@ TEST_CASE("Hub75PioStub: the correction reaches the engine, and the rate is the 
     mm::PioPortGuard guard(Hub75PioMode::Stub);
     mm::platform::setTestHub75PioFps(99);   // the recorder's lever, which the engine ignores
     REQUIRE(mm::platform::hub75PioOpen(mm::test::pioSmall()));
-    mm::platform::hub75PioCorrection(0);
+    mm::platform::hub75PioCorrection(0, 0, 0);
     CHECK(mm::platform::hub75PioTestPort().brightness == 0);
     std::vector<uint8_t> frame(64 * 32 * 3, 255);   // all white
     mm::platform::hub75PioPush(frame.data());
@@ -396,7 +396,7 @@ TEST_CASE("Hub75PioStub: the correction reaches the engine, and the rate is the 
 
 TEST_CASE("Hub75PioStub: a correction set before the open holds across it, so the first frames light at it") {
     mm::PioPortGuard guard(Hub75PioMode::Stub);
-    mm::platform::hub75PioCorrection(0);   // the output sets the correction ahead of its first push, before the engine opens
+    mm::platform::hub75PioCorrection(0, 0, 0);   // the output sets the correction ahead of its first push, before the engine opens
     REQUIRE(mm::platform::hub75PioOpen(mm::test::pioSmall()));
     const uint64_t submitted = mm::platform::stubBackendSubmittedFrames();
     std::vector<uint8_t> frame(64 * 32 * 3, 255);   // all white

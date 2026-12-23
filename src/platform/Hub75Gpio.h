@@ -85,8 +85,11 @@ struct Hub75GpioDuty {
     uint64_t period = 1;  ///< modeled time for all planes at one address
 };
 
-/// PWM timing at the opened board's clock and slowdown.
-Hub75GpioDuty hub75GpioDuty();
+/// PWM timing for `o` at this host's clock and slowdown, which the engine's own start resolves alike; it follows the blanking pair `o` holds.
+Hub75GpioDuty hub75GpioDuty(const Hub75GpioOptions& o);
+
+/// Whether the blanking pair `o` holds leaves lit columns in a pass; a pair that does not is refused at open, and a live change to it leaves the running pair in place.
+bool hub75GpioBlankingFits(const Hub75GpioOptions& o);
 
 /// Why the last open failed, or null when it did not.
 const char* hub75GpioLastError();
@@ -105,8 +108,8 @@ uint16_t hub75GpioHeight() MM_NONBLOCKING;
 /// Hand over one frame of tightly packed RGB, width*height*3 bytes; it shows at the next frame boundary, the newest frame winning. Returns at once: the encode thread encodes it and the refresh thread dumps it.
 void hub75GpioPush(const uint8_t* rgb) MM_NONBLOCKING;
 
-/// The brightness the engine scales the codes by, 0 to 255, and the fraction bits the dither carries between refreshes, 0 off, above kHub75GpioCarryBitsMax taken as the maximum; both hold across opens.
-void hub75GpioCorrection(uint8_t brightness, uint8_t carryBits) MM_NONBLOCKING;
+/// The brightness, 0 to 255, the dither's fraction bits (0 off, capped at kHub75GpioCarryBitsMax) and the blanking pair, held across opens; the pair retimes the PWM between two frames, and one with no lit column keeps the running pair.
+void hub75GpioCorrection(uint8_t brightness, uint8_t carryBits, uint8_t blankBefore, uint8_t blankAfter) MM_NONBLOCKING;
 
 /// Frames shown in the last second; it falls to 0 while every dump fails.
 uint16_t hub75GpioFps() MM_NONBLOCKING;
@@ -154,6 +157,8 @@ struct Hub75GpioTestPort {
     uint32_t closes = 0;                                         ///< closes of an open seam since the mode was set
     uint8_t brightness = 255;                                    ///< the last brightness handed over
     uint8_t carryBits = kHub75GpioCarryBitsDefault;              ///< the last carry bits handed over
+    uint8_t blankBefore = 0;                                     ///< the last blanking pair handed over
+    uint8_t blankAfter = 0;                                      ///< its after half
     size_t frames = 0;                                           ///< frames pushed since the last open: the recorder's count in Record mode, the engine's published count in Stub mode
     bool engineHoldsPanels = false;                              ///< whether the real engine, rather than the recorder, holds the panels
 };

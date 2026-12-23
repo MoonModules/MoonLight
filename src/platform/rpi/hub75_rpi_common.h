@@ -237,6 +237,13 @@ constexpr uint64_t kHub75StallMs = 2000;
 /// The least shutdown waits for the refresh thread before it reports the thread stuck, in milliseconds; a wall that takes long on the wire raises it (hub75_pio_engine.h, Shutdown).
 constexpr int kHub75JoinDeadlineMs = 3000;
 
+/// What the encode thread reads once a frame, so every lane of a frame is lit alike: the brightness and the blanking pair, which apply live.
+struct Hub75Live {
+    uint8_t brightness = 255;   ///< lit time of each plane's window, 0 to 255
+    uint8_t blankBefore = 0;    ///< dark clocks before the latch
+    uint8_t blankAfter = 0;     ///< dark clocks after the latch
+};
+
 /// The state and the open sequence both engines share, over their options `Options`: the buffers, the two threads, the counters and the accessors that read them (@xref{open-sequence|open sequence}, @xref{threads|threads}).
 template <class Options>
 class Hub75EngineBase {
@@ -253,6 +260,7 @@ class Hub75EngineBase {
         }
         if (!admit(o, error)) return false;
         options_ = o;
+        setBlanking(o.blankBefore, o.blankAfter);   // the open's pair, until the output hands the next
         sizeTheWall();
         if (!allocateWall(error)) return false;
         if (!firstFrame(error) || !startBackend(useStubBackend, error)) {
@@ -281,6 +289,12 @@ class Hub75EngineBase {
     }
     /// Sets the least time a submit may be in flight before the engine reads as stalled, in milliseconds; a big frame's own wire time can raise it.
     void setStallMs(uint64_t ms) { stallFloorMs_ = stallMs_ = ms; }
+
+    /// The blanking pair the next frames take, each clamped to kHub75BlankMax: it applies live, the encoder reading it once a frame, and open() sets it from the options.
+    void setBlanking(uint8_t before, uint8_t after) MM_NONBLOCKING {
+        blanking_.store(static_cast<uint16_t>(std::min<uint8_t>(before, kHub75BlankMax) | std::min<uint8_t>(after, kHub75BlankMax) << 8),
+                        std::memory_order_relaxed);
+    }
 
     /// The logical canvas width the output publishes, cols*panelsPerLane; valid after open().
     int width() const { return virtWidth_; }
@@ -363,12 +377,18 @@ class Hub75EngineBase {
     virtual void threadsStarted() {}
     /// Whether the encode thread encodes on this pass, `fresh` saying a new RGB frame was published; an engine that re-encodes the held frame, as a carrying dither does, overrides it.
     virtual bool encodeDue(bool fresh) { return fresh; }
-    /// Encodes one lane's strip of `rgb` into `slotWords` at `brightness`; false when the encoder refuses the geometry.
-    virtual bool encodeLane(const uint8_t* rgb, int lane, uint16_t* slotWords, uint8_t brightness) = 0;
+    /// Encodes one lane's strip of `rgb` into `slotWords` lit as `live` says; false when the encoder refuses the geometry.
+    virtual bool encodeLane(const uint8_t* rgb, int lane, uint16_t* slotWords, const Hub75Live& live) = 0;
     /// Repacks the lanes' slot streams into `out`, one frame of frameSlots_ words.
     virtual void repack(uint32_t* out) = 0;
     /// The refresh thread's body: submits the newest encoded frame until stop_ is set.
     virtual void refreshLoop() = 0;
+
+    /// The brightness and blanking the seam last set.
+    Hub75Live liveNow() const MM_NONBLOCKING {
+        const uint16_t pair = blanking_.load(std::memory_order_relaxed);
+        return {brightness_.load(), static_cast<uint8_t>(pair & 0xFF), static_cast<uint8_t>(pair >> 8)};
+    }
 
     /// Sets the join deadline for a wall whose shutdown needs `wireMs` milliseconds on the wire: that, or the floor, whichever is more.
     void sizeJoinDeadline(uint64_t wireMs) {
@@ -390,7 +410,7 @@ class Hub75EngineBase {
                 if (!refreshDone_.load()) {
                     wedged_.store(true);
                     // What the stop then did to the panel is the engine's to say, once it has run.
-                    shutdownError_ = "a submit did not return within " + std::to_string(joinDeadlineMs_) +
+                    shutdownError_ = "a submit did not return within " + std::to_string(joinDeadlineMs_.load()) +
                                      " ms: the backend stays held until a close after the refresh thread returns";
                     return false;
                 }
@@ -419,9 +439,9 @@ class Hub75EngineBase {
         const auto t0 = std::chrono::steady_clock::now();
         if (const uint32_t us = encodeDelayUs_.load()) std::this_thread::sleep_for(std::chrono::microseconds(us));
         if (takeEncodeFault()) return false;
-        const uint8_t brightness = brightness_.load();   // once a frame: every lane is lit alike
+        const Hub75Live live = liveNow();   // once a frame: every lane is lit alike
         for (int c = 0; c < lanes_; c++) {
-            if (!encodeLane(rgb, c, slots_[c].data(), brightness)) return false;
+            if (!encodeLane(rgb, c, slots_[c].data(), live)) return false;
         }
         repack(out);
         lastEncodeUs_ = hub75MicrosSince(t0);
@@ -451,11 +471,12 @@ class Hub75EngineBase {
     std::atomic<int> publishing_{0};         // publishRgb calls in flight; seq_cst with running_, so a publish sees the stop or the stop sees the publish
     std::atomic<uint64_t> submitEnteredMs_{0};   // when the refresh thread entered the submit it is in, 0 between submits
     uint64_t stallFloorMs_ = kHub75StallMs;  // the least a submit may take before the engine reads as stalled
-    uint64_t stallMs_ = kHub75StallMs;       // how long a submit may take before the engine reads as stalled: the floor, or more for a frame that takes long on the wire
+    std::atomic<uint64_t> stallMs_{kHub75StallMs};       // how long a submit may take before the engine reads as stalled: the floor, or more for a frame that takes long on the wire
     std::string shutdownError_;
     int joinFloorMs_ = kHub75JoinDeadlineMs;     // the least the join deadline may be
-    int joinDeadlineMs_ = kHub75JoinDeadlineMs;  // how long shutdown waits for the refresh thread: the floor, or more for a wall that takes long on the wire
+    std::atomic<int> joinDeadlineMs_{kHub75JoinDeadlineMs};  // how long shutdown waits for the refresh thread: the floor, or more for a wall that takes long on the wire
     std::atomic<uint8_t> brightness_{255};
+    std::atomic<uint16_t> blanking_{0};   // blankBefore | blankAfter << 8
     std::atomic<uint16_t> fps_{0};
 
     std::atomic<uint64_t> framesSubmitted_{0};   // the refresh thread writes it

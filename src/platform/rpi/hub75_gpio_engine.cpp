@@ -124,20 +124,44 @@ bool Hub75GpioEngine::startBackend(bool useStubBackend, std::string& error) {
         backend_.reset();
         return false;
     }
-    const auto config = hub75GpioSubmitConfig(options_);
-    if (!backend_->start(config, error)) {
+    config_ = hub75GpioSubmitConfig(options_);
+    if (!backend_->start(config_, error)) {
         backend_->close();
         backend_.reset();
         return false;
     }
-    lsbActualNs_ = config.timing(backend_->plldHz()).lsbActualNs;
     // The prediction uses the resolved slowdown, so a Pi 4 on auto quotes its slowdown-2 rate and a Pi 3 its slowdown-1 rate.
     columnTimeNs_ = hub75GpioColumnTimeNs(backend_->resolvedSlowdown());
-    predictedFrameNs_ = config.frameNs(backend_->plldHz(), columnTimeNs_);
+    retime();
+    return true;
+}
+
+void Hub75GpioEngine::retime() {
+    lsbActualNs_ = config_.timing(backend_->plldHz()).lsbActualNs;
+    predictedFrameNs_ = config_.frameNs(backend_->plldHz(), columnTimeNs_);
     // A dump that takes longer than a few frames' wire time is a stall, and the join deadline covers the dump the thread may be inside.
-    const uint64_t frameMs = (predictedFrameNs_ + 999'999) / 1'000'000;
+    const uint64_t frameMs = (predictedFrameNs_.load() + 999'999) / 1'000'000;
     stallMs_ = std::max<uint64_t>(stallFloorMs_, kStallFrames * frameMs);
     sizeJoinDeadline(kJoinFrames * frameMs);
+}
+
+bool Hub75GpioEngine::applyBlanking() {
+    const Hub75Live live = liveNow();
+    const bool same = live.blankBefore == config_.blankBefore && live.blankAfter == config_.blankAfter;
+    if (same && !retimeFailed_) return true;
+    GpioSubmitConfig next = config_;
+    next.blankBefore = live.blankBefore;
+    next.blankAfter = live.blankAfter;
+    if (!next.blankingFits()) return true;   // no lit column: the pair running stays, and the output's warning says so
+    std::string error;
+    if (!backend_->reconfigure(next, error)) {
+        submitErrors_++;
+        retimeFailed_ = true;   // the panel is dark until a retime lands, so the next frame retries even when the pair is set back to the one running
+        return false;
+    }
+    retimeFailed_ = false;
+    config_ = next;
+    retime();
     return true;
 }
 
@@ -211,6 +235,12 @@ void Hub75GpioEngine::refreshLoop() {
     requestRealtime();
     RefreshWindow window;
     while (!stop_.load()) {
+        // A blanking change retimes the pulser here, between two frames, with no dump in flight.
+        if (!applyBlanking()) {
+            window.count(fps_, false);   // the panel is dark until the PWM restarts: the rate falls to 0 and the output shows failing submits
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            continue;
+        }
         // Take the newest encoded frame if the encode thread published one since the last take, else dump the current frame again, as when the carry's next encode is late.
         encoded_.take();
         const auto t0 = std::chrono::steady_clock::now();
@@ -237,7 +267,7 @@ void Hub75GpioEngine::repack(uint32_t* out) {
     repackSlotsToGpio(hub75LaneSlots(slots_, lanes_).data(), lanes_, frameSlots_, tables_, out);
 }
 
-bool Hub75GpioEngine::encodeLane(const uint8_t* rgb, int lane, uint16_t* slotWords, uint8_t /*brightness*/) {
+bool Hub75GpioEngine::encodeLane(const uint8_t* rgb, int lane, uint16_t* slotWords, const Hub75Live& /*live*/) {
     // Lanes stack vertically and span the full canvas width, so a lane's strip is one contiguous run of the virtual frame (one memcpy, no per-pixel walk) and takes no gamma: MoonLight's correction applies the curve before the frame reaches the seam.
     const size_t stripBytes = static_cast<size_t>(laneWidth_) * laneHeight_ * 3;
     const uint8_t* src = rgb + static_cast<size_t>(lane) * stripBytes;
@@ -247,7 +277,7 @@ bool Hub75GpioEngine::encodeLane(const uint8_t* rgb, int lane, uint16_t* slotWor
         copyMappedPanels(src);
     }
     // The codes carry the brightness (the table of encodeDue, not the per-frame level the base reads), so the encoder lights every plane in full.
-    const Hub75Geometry geo = hub75LaneGeometry(options_, drivenWidth_, drivenHeight_, 255);
+    const Hub75Geometry geo = hub75LaneGeometry(options_, drivenWidth_, drivenHeight_, 255);   // the blanking pair moves no wire bit here: the repack keeps the six color bits, and the pulser times the lit window
     hub75DitherScale(strip_, remainder_[lane], steps_, options_.bitDepth, encodedCarryBits_);   // at 255 with the carry off, the scale is plain truncation
     // Default layout (the repack assumes it; see hub75_gpio_repack.h).
     const size_t bytes = hub75Encode(

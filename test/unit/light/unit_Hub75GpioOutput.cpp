@@ -35,6 +35,7 @@
 #include <memory>
 #include <string>
 #include "hub75_pi_bench.h"
+#include "hub75_blanking.h"   // mm::hub75SetBlanking
 #include "platform/platform_leds.h"   // Hub75Backend, hub75BackendLabel
 
 namespace {
@@ -330,13 +331,41 @@ TEST_CASE("Hub75GpioOutput checks shifted columns even when the encoder adds hol
     r->driver.blankAfter = 2;
     r->open();
     CHECK(std::string(r->driver.status()).find("Reduce blanking") != std::string::npos);
+    CHECK(r->driver.affectsPrepare("blankBefore"));   // a refused open waits for the pair that fits, so the control that names it reopens
     r->driver.blankBefore = 12;
     r->driver.prepare();
     CHECK(r->driver.severity() == mm::MoonModule::Severity::Status);
     CHECK(mm::GpioSeam::options().blankBefore == 12);
     CHECK(mm::GpioSeam::options().blankAfter == 2);
-    CHECK(r->driver.affectsPrepare("blankAfter"));
-    CHECK(r->driver.affectsPrepare("blankBefore"));
+    CHECK_FALSE(r->driver.affectsPrepare("blankAfter"));   // blanking applies live
+    CHECK_FALSE(r->driver.affectsPrepare("blankBefore"));
+}
+
+TEST_CASE("Hub75GpioOutput applies blanking on the next frame with no reopen, prices its duty, and keeps the pair that fits") {
+    mm::GpioPortGuard guard;
+    auto r = Rig::raster(16, 32);
+    r->open();
+    auto& d = r->driver;
+    const auto opens = mm::platform::hub75GpioTestPort().opens;
+    const auto& out = *d.outputForTest();
+    const auto [plainPulse, plainPeriod] = mm::hub75SetBlanking(d, 8, 2);
+    const uint64_t blankedPulse = out.budgetPulse(255), blankedPeriod = out.budgetPeriod();
+    CHECK(blankedPulse * plainPeriod != plainPulse * blankedPeriod);   // the budget prices the blanked pulser at once
+    d.tick();
+    CHECK(mm::platform::hub75GpioTestPort().blankBefore == 8);
+    CHECK(mm::platform::hub75GpioTestPort().blankAfter == 2);
+    CHECK(mm::platform::hub75GpioTestPort().opens == opens);
+
+    d.blankBefore = 13;   // 13 + 2 dark leave no lit column in a 16-column pass
+    d.onControlChanged("blankBefore");
+    CHECK(d.severity() == mm::MoonModule::Severity::Warning);
+    CHECK(std::string(d.status()).find("Reduce blanking") != std::string::npos);
+    CHECK(out.budgetPulse(255) == blankedPulse);   // the running pair keeps its price
+    CHECK(out.budgetPeriod() == blankedPeriod);
+    d.blankBefore = 12;
+    d.onControlChanged("blankBefore");
+    CHECK(d.severity() == mm::MoonModule::Severity::Status);
+    CHECK(out.budgetPulse(255) * blankedPeriod != blankedPulse * out.budgetPeriod());
 }
 
 TEST_CASE("HUB75 GPIO prices the Pi 4 divider even when the displayed duty rounds to zero") {
@@ -347,8 +376,10 @@ TEST_CASE("HUB75 GPIO prices the Pi 4 divider even when the displayed duty round
     r->out().pwmLsbNs = 50;
     r->out().slowdownSel = Output::kSlowdown2;
     r->open();
-    CHECK(r->driver.load() == doctest::Approx(144.0 / (64232 * 16)));
-    CHECK(r->driver.outputForTest()->dutyPercent() == 0);
+    const auto& lit = *r->driver.outputForTest();
+    CHECK(lit.budgetPulse(255) * 64232 == 144 * lit.budgetPeriod());   // the PWM steps of the 2-bit drive in 64,232 units of the address period
+    const auto& shown = *r->driver.outputForTest();
+    CHECK((shown.budgetPulse(255) * 100 + shown.budgetPeriod() / 2) / shown.budgetPeriod() == 0);   // a display rounding to whole percent reads 0
 
     r->out().pwmLsbNs = 3000;
     r->out().carryBits = 0;
@@ -357,7 +388,8 @@ TEST_CASE("HUB75 GPIO prices the Pi 4 divider even when the displayed duty round
     CHECK(r->driver.brightnessCeiling() == 64);   // one two-bit step, visible with dithering off
     CHECK(r->driver.litLights() < 128 * 32);
     r->out().carryBits = 4;
-    CHECK(r->driver.outputForTest()->dutyAt(64) * r->driver.litLights() * 24 / 16 <= 100);
+    const auto& gpio = *r->driver.outputForTest();
+    CHECK(static_cast<double>(gpio.budgetPulse(64)) / static_cast<double>(gpio.budgetPeriod()) * r->driver.litLights() * 24 / 16 <= 100);
 }
 
 TEST_CASE("HUB75 GPIO accepts exact PWM costs on Pi 3 and Pi 4") {

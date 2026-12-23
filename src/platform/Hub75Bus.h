@@ -125,16 +125,16 @@ struct Hub75Geometry {
         return rgbBytes <= kMaxFrameBytes && encodedBytes <= kMaxFrameBytes;
     }
 
+    /// Whether the scan divides the height into whole row pairs: the encoder has five address lines, so 32 steps at most, above that rows alias.
+    bool scanValid() const { return scanRate != 0 && scanRate <= 32 && height % scanRate == 0 && rowsPerScan() % 2 == 0; }
+
     /// Is this geometry encodable? Each step drives an upper and a lower row together, so an odd count leaves one unpaired.
     bool valid() const {
         if (blankBefore > kHub75BlankMax || blankAfter > kHub75BlankMax) return false;
         if (width == 0 || height == 0 || !panelColsValid()) return false;
         // The encoder's ceiling: above it the plane shift in hub75Encode goes negative and the cast wraps. A port limits the depth it takes below that, the ESP32 port at `kHub75ParlioMaxBitDepth`.
         if (bitDepth < 2 || bitDepth > kHub75EncodeMaxBitDepth) return false;
-        // The encoder has five address lines, so 32 steps: above that rows alias.
-        if (scanRate == 0 || scanRate > 32 || height % scanRate != 0) return false;
-        if (rowsPerScan() % 2 != 0) return false;
-        if (transitionBit > bitDepth) return false;
+        if (!scanValid() || transitionBit > bitDepth) return false;
         return fitsFrameLimit();
     }
 
@@ -168,12 +168,15 @@ struct Hub75Geometry {
     /// Times one scan row is clocked per frame on the wire: the t windowed planes once, and plane p from t up `2^(p-t+1)` times, which sums to `t + 2^(bitDepth-t+1) - 2`.
     size_t passesPerRow() const { return static_cast<size_t>(transition()) + (static_cast<size_t>(2) << (bitDepth - transition())) - 2; }
 
+    /// Clocks one address period puts on the wire, repeated planes included: the period the lit clocks share.
+    uint64_t addressClocks() const { return static_cast<uint64_t>(passesPerRow()) * passWords(); }
+
     /// Bytes one displayed frame puts on the wire, repeats included: the refresh math's frame, against `frameBytes()` that the encoder stores.
     size_t wireBytes() const { return passesPerRow() * scanRows() * passWords() * kBytesPerSlot; }
 
     /// Refresh in Hz this geometry reaches at shift clock `pclkHz`: one bus word per clock, so the clock over the words one displayed frame clocks, repeats included; 0 for an empty frame.
     uint32_t refreshHz(uint32_t pclkHz) const {
-        const uint64_t words = static_cast<uint64_t>(passesPerRow()) * scanRows() * passWords();
+        const uint64_t words = addressClocks() * scanRows();
         return words ? static_cast<uint32_t>(pclkHz / words) : 0;
     }
 
@@ -187,14 +190,11 @@ struct Hub75Geometry {
         return lit;
     }
 
-    /// Keep fractional duty in the current budget. A short window may light less than one percent.
-    float dutyAt(uint8_t level) const {
-        const uint64_t clocks = static_cast<uint64_t>(passesPerRow()) * passWords();
-        return clocks ? static_cast<float>(litClocks(level)) / static_cast<float>(clocks) : 0;
+    /// Full-brightness duty in percent, rounded: the lit clocks over the address period.
+    uint8_t dutyPercent() const {
+        const uint64_t clocks = addressClocks();
+        return clocks ? static_cast<uint8_t>((litClocks(255) * 100 + clocks / 2) / clocks) : 0;
     }
-
-    /// Full-brightness duty rounded for display.
-    uint8_t dutyPercent() const { return static_cast<uint8_t>(dutyAt(255) * 100 + 0.5f); }
 
     /// Slots one encoded frame occupies, each plane stored once since storing plane p 2^p times costs 258,048 bytes at 6 bits on a 64x64 panel against 24,576; each group is `passWords()` wide, hold words included.
     size_t frameSlots() const {

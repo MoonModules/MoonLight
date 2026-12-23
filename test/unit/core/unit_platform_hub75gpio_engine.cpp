@@ -682,6 +682,58 @@ TEST_CASE("HUB75 GPIO scales one divider across planes and charges dark clocks o
     CHECK(hub75GpioCheckOptions(o, error));
 }
 
+TEST_CASE("HUB75 GPIO retimes the pulser between two frames when blanking changes, keeps the pair that fits, and holds its one start") {
+    using namespace mm::platform;
+    gpioStubResetCapture();
+    Hub75GpioEngine engine;
+    std::string error;
+    auto o = gpioSmall();
+    o.cols = 16;   // one 16-column pass: 8 + 2 dark and the latch's two fit, 13 + 2 do not
+    o.pwmLsbNs = 3000;   // pulse-bound planes, whose time the blanked divider shortens
+    REQUIRE(engine.open(o, error, true));
+    REQUIRE(mm::test::waitFirstSubmit(engine));
+    const float plain = engine.refreshHz();
+
+    engine.setBlanking(8, 2);
+    CHECK(mm::test::waitUntil([&] { return gpioStubSetupLog().find("pwm-reconfigure") != std::string::npos; }));
+    CHECK(mm::test::waitUntil([&] { return engine.refreshHz() != plain; }));   // the predicted frame follows the pair
+    const uint64_t frames = engine.framesSubmitted();
+    CHECK(mm::test::waitUntil([&] { return engine.framesSubmitted() > frames + 1; }));   // frames go on after the retime
+    CHECK(gpioStubSetupLog() == "dark-values,directions,pwm-config,oe-mux,pwm-reconfigure");
+    CHECK(engine.submitErrors() == 0);
+
+    const float blanked = engine.refreshHz();
+    engine.setBlanking(13, 2);   // no lit column: the running pair stays
+    const uint64_t later = engine.framesSubmitted();
+    CHECK(mm::test::waitUntil([&] { return engine.framesSubmitted() > later + 2; }));
+    CHECK(gpioStubSetupLog() == "dark-values,directions,pwm-config,oe-mux,pwm-reconfigure");
+    CHECK(engine.refreshHz() == blanked);
+    CHECK(engine.submitErrors() == 0);
+    engine.shutdown();
+}
+
+TEST_CASE("HUB75 GPIO retries a retime the PWM refused on the next frame, also after the pair is set back to the running one") {
+    using namespace mm::platform;
+    gpioStubResetCapture();
+    Hub75GpioEngine engine;
+    std::string error;
+    auto o = gpioSmall();
+    o.cols = 16;
+    REQUIRE(engine.open(o, error, true));
+    REQUIRE(mm::test::waitFirstSubmit(engine));
+    const std::string opened = gpioStubSetupLog();
+
+    gpioStubFailReconfigures(1);
+    engine.setBlanking(8, 2);
+    CHECK(mm::test::waitUntil([&] { return engine.submitErrors() == 1; }));   // the refused retime counts as a failed submit
+    engine.setBlanking(0, 0);   // back to the pair the engine still holds: the retry must run all the same
+    CHECK(mm::test::waitUntil([&] { return gpioStubSetupLog() == opened + ",pwm-reconfigure"; }));
+    const uint64_t frames = engine.framesSubmitted();
+    CHECK(mm::test::waitUntil([&] { return engine.framesSubmitted() > frames + 1; }));
+    CHECK(engine.submitErrors() == 1);   // one failure, then the retime lands and frames go on
+    engine.shutdown();
+}
+
 TEST_CASE("HUB75 GPIO keeps the dark prefix and suffix across frames on both edges") {
     using namespace mm::platform;
     struct Trace {

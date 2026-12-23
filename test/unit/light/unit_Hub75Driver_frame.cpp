@@ -337,15 +337,16 @@ TEST_CASE("A HUB75 driver starts on the RGB profile") {
 
 TEST_CASE("Hub75Driver counts one row in its scan for its duty, draws no idle current, and lights only the lights its budget carries, at the limit in its lit time") {
     mm::PortGuard guard;
-    // The default drive's load, one row in sixteen for its duty, read from a panel with no budget.
-    float load = 0;
+    // The default drive's lit clocks and address period, read from a panel with no budget.
+    uint64_t pulse = 0, period = 0;
     {
         auto probe = rig();
         probe->open();
-        load = probe->driver.load();
+        pulse = probe->driver.outputForTest()->budgetPulse(255);
+        period = probe->driver.outputForTest()->budgetPeriod();
     }
-    REQUIRE(load > 0);
-    REQUIRE(load < 1.0f / 16);   // the duty counts: a row is lit only part of its time
+    REQUIRE(pulse > 0);
+    REQUIRE(pulse < period);   // the duty counts: a row is lit only part of its time
     // The 10% target selects four lit clocks in 112 per address. At 24 mA and 1/16 scan, 10 mA carries 186 pixels.
     constexpr mm::nrOfLightsType lit = 186;
     auto r = rig();
@@ -377,5 +378,6 @@ TEST_CASE("a HUB75 panel's current budget counts one row in its scan for the dut
     const int duty = std::stoi(status.substr(from, at - from));
     CHECK(duty > 0);
     CHECK(duty < 100);   // a plain 6-bit drive lights about a third
-    CHECK(r->driver.load() == doctest::Approx(60.0 / (16 * 7 * 16)));
+    const auto& out = *r->driver.outputForTest();
+    CHECK(out.budgetPulse(255) * 112 == 60 * out.budgetPeriod());   // 60 lit clocks in 112 per address
 }

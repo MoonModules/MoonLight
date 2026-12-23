@@ -171,6 +171,19 @@ class HwBackend : public GpioBackend {
         return true;
     }
 
+    bool reconfigure(const GpioSubmitConfig& config, std::string& error) override {
+        if (!hub75GpioCheckStart(started_, config, error)) return false;
+        // Between two frames: the last pulse finishes, no latched plane carries over, and OE is held dark as a GPIO output while the PWM clock restarts, the order start() follows.
+        if (!pulser_.waitPulseFinished()) pulseTimeouts_++;
+        pending_ = -1;
+        gpio_[kGpioSet0Idx] = kGpioOeBit;
+        setGpioFunction(shared::kOe, kGpioGpioOutput);
+        if (!pulser_.configure(pwm_, clk_, config.timing(plldHz()), plldHz(), error)) return false;   // OE stays a dark GPIO output, and the config in force stays the old one
+        config_ = config;
+        setGpioFunction(shared::kOe, kGpioGpioAlt5);
+        return true;
+    }
+
     int submitFrame(const uint32_t* words, size_t wordCount) override {
         if (!started_ || words == nullptr) return -1;
         // The shared dump loop over the register sink: the stub backend runs the same loop against a recorder (@xref{shared-dump-loop}).

@@ -81,8 +81,8 @@ uint16_t hub75PioHeight() MM_NONBLOCKING;
 /// Hand over one frame of tightly packed RGB, width*height*3 bytes; it shows at the next frame boundary, the newest frame winning. Returns at once: the encode thread encodes it and the refresh thread submits it.
 void hub75PioPush(const uint8_t* rgb) MM_NONBLOCKING;
 
-/// The brightness the engine lights the next frame at, 0 to 255, 0 dark, as lit time: the planes' windows shorten, the values stay whole; it holds across opens, so the output sets it before its first push.
-void hub75PioCorrection(uint8_t brightness) MM_NONBLOCKING;
+/// The brightness the next frame lights at, 0 to 255, as lit time (the windows shorten, the values stay whole), and the blanking pair, a pair with no lit clock encoding dark; set before the first push and with each frame.
+void hub75PioCorrection(uint8_t brightness, uint8_t blankBefore, uint8_t blankAfter) MM_NONBLOCKING;
 
 /// Frames shown in the last second; it falls to 0 while every submit fails.
 uint16_t hub75PioFps() MM_NONBLOCKING;
@@ -135,6 +135,8 @@ struct Hub75PioTestPort {
     uint32_t opens = 0;               ///< successful opens since the mode was set
     uint32_t closes = 0;              ///< closes of an open seam since the mode was set
     uint8_t brightness = 255;         ///< the last brightness handed over
+    uint8_t blankBefore = 0;          ///< the last blanking pair handed over
+    uint8_t blankAfter = 0;   ///< its after half
     size_t frames = 0;                ///< frames pushed since the last open: the recorder's count in Record mode, the engine's published count in Stub mode
     bool engineHoldsPanels = false;   ///< whether the real engine, rather than the recorder, holds the panels
 };

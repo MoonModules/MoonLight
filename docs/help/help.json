@@ -4757,7 +4757,8 @@
      "line": "The edge the chips sample on; every pixel one column over means the other."
     },
     "blankBefore": {
-     "line": "Dark clocks before the latch. Raise for ghosts below bright rows."
+     "line": "Dark clocks before the latch. Raise for ghosts below bright rows.",
+     "more": "Applies live on every output. Leave two clocks free for the latch and light: a shorter window lowers peak brightness and can merge adjacent gray levels."
     },
     "blankAfter": {
      "line": "Dark clocks after the latch. Try 2 for shifted rows or ghosts above."

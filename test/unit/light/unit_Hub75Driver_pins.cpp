@@ -130,7 +130,7 @@ TEST_CASE("Hub75Driver shares blanking between LCD_CAM and Parlio") {
         CHECK(mm::isVisible(d, name));
         CHECK(d.controls()[i].min == 0);
         CHECK(d.controls()[i].max == 16);
-        CHECK(d.affectsPrepare(name));
+        CHECK(d.affectsPrepare(name));   // a panel that is not running reopens on it; a running one applies it live
     }
     d.blankBefore = 8;
     d.blankAfter = 2;

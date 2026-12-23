@@ -73,8 +73,7 @@ protected:
     bool openSeam(uint16_t& width, uint16_t& height) override {
         const auto o = options();
         if (!platform::hub75PioOpen(o)) return false;
-        lane_ = o.geometry();
-        std::snprintf(dutyStr_, sizeof(dutyStr_), "%u%%", static_cast<unsigned>(lane_.dutyPercent()));
+        refreshBlanking();
         width = platform::hub75PioWidth();
         height = platform::hub75PioHeight();
         return true;
@@ -89,8 +88,13 @@ protected:
     uint16_t framesShown() const MM_NONBLOCKING override { return platform::hub75PioFps(); }
     uint32_t submitErrors() const MM_NONBLOCKING override { return platform::hub75PioSubmitErrors(); }
     bool seamStalled() const MM_NONBLOCKING override { return platform::hub75PioStalled(); }
-    /// The engine dims by lit time, so the seam's brightness is the global level alone.
-    void applyBrightness(uint8_t brightness) MM_NONBLOCKING override { platform::hub75PioCorrection(brightness); }
+    /// The encoded lane and its duty follow the blanking pair the card holds.
+    void refreshBlanking() override {
+        lane_ = options().geometry();
+        std::snprintf(dutyStr_, sizeof(dutyStr_), "%u%%", static_cast<unsigned>(lane_.dutyPercent()));
+    }
+    /// The engine dims by lit time, so the seam's brightness is the global level alone; the blanking pair rides along and applies on the next frame.
+    void applyBrightness(uint8_t brightness) MM_NONBLOCKING override { platform::hub75PioCorrection(brightness, owner_->blankBefore, owner_->blankAfter); }
     void push(const uint8_t* rgb) MM_NONBLOCKING override { platform::hub75PioPush(rgb); }
 
 private:
@@ -101,13 +105,10 @@ private:
     Hub75Geometry lane_{};
     char dutyStr_[5] = "";   ///< The share of row time lit at full brightness, as encoded before any DMA stalls.
     void appendTimingWarning(detail::Text& t) const override { appendGrayWarning(t, lane_); }
-    /// DMA starvation can stretch an active word. Reserve a full row at 255 and scale by the actual pulse ratios.
+    /// The PIO holds its last word when its FIFO runs dry, so OE stays on through a DMA stall and the encoded duty cannot bound the current: budget a full row at 255 and scale by the actual pulse ratios.
     uint64_t budgetPeriod() const override { return budgetPulse(255); }
     uint64_t budgetPulse(uint8_t level) const override {
         return lights() ? lane_.litClocks(level) : Hub75Output::budgetPulse(level);
-    }
-    float dutyAt(uint8_t level) const override {
-        return lights() ? lane_.dutyAt(level) : Hub75Output::dutyAt(level);
     }
 };
 

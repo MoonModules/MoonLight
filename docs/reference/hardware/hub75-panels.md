@@ -36,14 +36,14 @@ Steps: [Set up a driver or service for the hardware](../../moonwalk.md#driver-se
 - **`scan`** defaults to `auto`, half the panel rows on ESP32. Use the panel's documented rate for folded-scan panels. A 1/4-scan panel uses A and B, and a 1/32-scan panel uses A through E.
 - **`peripheral`** matters on a P4, which has one LCD_CAM and one Parlio: a board already driving LED strips from one needs the panel on the other.
 - **`clockEdge`**: every pixel one column over means the other edge.
-- **`blankBefore` and `blankAfter`** keep the panel dark for extra pixel clocks before and after the latch on every output. Each takes 0–16 clocks and defaults to 0. Leave two clocks per pass, one for the latch and one for light. Try 2 after the latch for shifted rows or faint copies above a bright row. For copies below it, raise the count before the latch. See the [8/2 bench result](hub75-bench.md#waveshare-esp32-s3).
+- **`blankBefore` and `blankAfter`** keep the panel dark for extra pixel clocks before and after the latch, live on every output. Each control's help gives its range and where to start; [Latch blanking](#latch-blanking) says what it costs, and the [8/2 bench result](hub75-bench.md#waveshare-esp32-s3) shows it on two panels.
 - **`fixture`** names the panel's color order: a panel showing red as blue takes the BGR profile. A new driver starts on RGB, and a wider profile gives its first three channels.
 
 ### Latch blanking
 
-LCD_CAM, Parlio and Pi 5 PIO scale every bit plane into the remaining time. Blanking applies once across a chain, including any hold words. Parallel ribbons share the same timing. More blanking reduces peak brightness and keeps the refresh rate fixed. If the shortest pulse rounds to zero even at full brightness, the card warns that gray levels merge. Reduce blanking or lower the bit depth.
+Every change applies on the next frame. LCD_CAM, Parlio and Pi 5 PIO scale every bit plane into the remaining time. Blanking applies once across a chain, including any hold words. Parallel ribbons share the same timing. More blanking reduces peak brightness and keeps the refresh rate fixed. If the shortest pulse rounds to zero even at full brightness, the card warns that gray levels merge. Reduce blanking or lower the bit depth.
 
-Pi 3/4 GPIO counts the columns it shifts on each ribbon after any Stripe conversion. It skips hold words. Its [hardware PWM timing](#dump-order) can reduce refresh.
+Pi 3/4 GPIO counts the columns it shifts on each ribbon after any Stripe conversion. It skips hold words. Its [hardware PWM timing](#dump-order) can reduce refresh, and it retimes the PWM between two frames when blanking changes. A pair that leaves no lit column keeps the running pair, and the card says so.
 
 ## Depth, refresh and brightness
 
@@ -68,9 +68,7 @@ If a panel flickers, `refresh` is the measured rate to report. Flicker only in t
 
 ### Power
 
-LCD_CAM and Parlio budget from lit clocks, including repeats and blanking, before rounding duty for display. Pi 3/4 GPIO uses the exact ratio of PWM pulse time to modeled row time and budgets for the brightest dithered code.
-
-On Pi 5 PIO, `duty` beside `shown` gives the encoded duty at full brightness. The budget reserves a full row at maximum brightness and scales with lit clocks. DMA chunks end on a dark latch when a pass fits in 64 KiB. Stalls inside a chunk can stretch a lit word.
+The budget prices the duty each output lights. LCD_CAM and Parlio count lit clocks, repeats and blanking included, before rounding duty for display. Pi 3/4 GPIO uses the exact ratio of PWM pulse time to modeled row time and budgets for the brightest dithered code. Pi 5 PIO budgets a full row at maximum brightness: the PIO holds its last word when its FIFO runs dry, so OE stays on through a DMA stall and the encoded duty cannot bound the current. Its `duty` beside `shown` reports the encoded waveform.
 
 At the 10% floor the driver chooses the highest step within that share, or the first lit step if higher. Its cost determines how many pixels can light.
 

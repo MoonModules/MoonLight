@@ -128,7 +128,7 @@ class Hub75PioEngine final : public Hub75EngineBase<Hub75PioOptions> {
     uint64_t bufferBytes() const override;
     void allocate() override;
     bool startBackend(bool useStubBackend, std::string& error) override;
-    bool encodeLane(const uint8_t* rgb, int lane, uint16_t* slotWords, uint8_t brightness) override;
+    bool encodeLane(const uint8_t* rgb, int lane, uint16_t* slotWords, const Hub75Live& live) override;
     void repack(uint32_t* out) override;
     void refreshLoop() override;
     void resetExtras() override { blankSent_.store(false); }

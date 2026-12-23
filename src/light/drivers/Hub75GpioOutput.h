@@ -132,8 +132,9 @@ protected:
     }
 
     bool openSeam(uint16_t& width, uint16_t& height) override {
-        if (!platform::hub75GpioOpen(options())) return false;
-        pwmDuty_ = platform::hub75GpioDuty();
+        const auto o = options();
+        if (!platform::hub75GpioOpen(o)) return false;
+        pwmDuty_ = platform::hub75GpioDuty(o);
         width = platform::hub75GpioWidth();
         height = platform::hub75GpioHeight();
         return true;
@@ -146,7 +147,17 @@ protected:
     uint32_t submitErrors() const MM_NONBLOCKING override { return platform::hub75GpioSubmitErrors(); }
     bool seamStalled() const MM_NONBLOCKING override { return platform::hub75GpioStalled(); }
     /// The engine scales its codes by the brightness, and carries `carryBits` of each pixel's lost shade to its next refresh.
-    void applyBrightness(uint8_t brightness) MM_NONBLOCKING override { platform::hub75GpioCorrection(brightness, carryBits); }
+    void applyBrightness(uint8_t brightness) MM_NONBLOCKING override {
+        platform::hub75GpioCorrection(brightness, carryBits, owner_->blankBefore, owner_->blankAfter);
+    }
+    /// The pulser's timing follows a pair that leaves lit columns; one that leaves none keeps the pair running, and the warning says so.
+    void refreshBlanking() override {
+        const auto o = options();
+        if (platform::hub75GpioBlankingFits(o)) pwmDuty_ = platform::hub75GpioDuty(o);
+    }
+    void appendTimingWarning(detail::Text& t) const override {
+        if (!platform::hub75GpioBlankingFits(options())) t.add("%sNo lit clocks left. Reduce blanking: the panels keep the last pair that fit.", t.n ? "; " : "");
+    }
     void push(const uint8_t* rgb) MM_NONBLOCKING override { platform::hub75GpioPush(rgb); }
 
 private:
@@ -172,9 +183,6 @@ private:
         const unsigned step = 1u << (8 - owner_->bitDepth);
         const unsigned top = (1u << owner_->bitDepth) - 1;
         return pwmDuty_.step * std::min(top, (level + step - 1) / step);
-    }
-    float dutyAt(uint8_t level) const override {
-        return static_cast<float>(budgetPulse(level)) / static_cast<float>(budgetPeriod());
     }
     /// Effective scan rate: explicit override when chosen, else rows/2 direct or rows/4 under Stripe (@xref{scan}).
     uint8_t scanRate() const {

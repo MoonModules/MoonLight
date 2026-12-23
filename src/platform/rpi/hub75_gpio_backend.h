@@ -193,6 +193,8 @@ struct GpioSubmitConfig {
     uint32_t columns() const { return static_cast<uint32_t>(laneWidth) * pairs; }
     /// Shift clocks reserved for blanking.
     uint32_t blank() const { return blankBefore + blankAfter; }
+    /// Whether the pair stays in range and leaves a lit column and the latch's two: the dump and the pulser's window need them.
+    bool blankingFits() const { return blankBefore <= kHub75BlankMax && blankAfter <= kHub75BlankMax && columns() >= blank() + 2; }
     /// PWM timing for the available window at the given source frequency.
     GpioPwmTiming timing(uint32_t hz) const { return hub75GpioPwmTiming(lsbNs, hz, columns(), blank()); }
 
@@ -235,6 +237,9 @@ class GpioBackend {
 
     /// Configures the PWM clock and the pulser for the config's LSB time, resolves the slowdown and muxes OE to the PWM, filling `error` and returning false on failure: @xref{dark-first-setup}.
     virtual bool start(const GpioSubmitConfig& config, std::string& error) = 0;
+
+    /// Retime a started backend to `config` between two frames on the submitting thread: the last pulse ends, the PWM restarts with OE dark; false, with `error`, when refused or the PWM stays down.
+    virtual bool reconfigure(const GpioSubmitConfig& config, std::string& error) = 0;
 
     /// Dumps one whole encoded frame to the panels and blocks until it is clocked out, which paces the refresh loop at the display rate: @xref{the-frame-dump}.
     virtual int submitFrame(const uint32_t* words, size_t wordCount) = 0;

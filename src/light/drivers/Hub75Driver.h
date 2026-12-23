@@ -56,7 +56,7 @@ inline Hub75Output* asHub75Output(NoPiOutput& /*output*/) { return nullptr; }
 ///
 /// An earlier Pi takes the GPIO output, which likewise stays selected when the engine refuses. Any other host takes the bus output and its refusal, or the test port's backends.
 ///
-/// **Latch blanking** applies to every output. Leave two clocks free for the latch and light. A shorter window lowers peak brightness and can merge adjacent gray levels.
+/// **Latch blanking** applies to every output, live: see the `blankBefore` and `blankAfter` controls.
 ///
 /// **Pi settings.** Both outputs set the lane count. PIO sets the pixel clock. GPIO sets multiplexing, carry, LSB time and slowdown.
 ///
@@ -95,11 +95,6 @@ public:
 
     /// A panel shows a level only as lit time, so brightness shortens the planes' windows rather than scaling values.
     bool dimsByTime() const MM_NONBLOCKING override { return true; }
-    /// Budget one row at a time. PIO reserves a full row because a stalled transfer holds OE.
-    float load() const override {
-        if (!output_) return 1.0f;
-        return static_cast<float>(output_->budgetPulse(255)) / static_cast<float>(output_->budgetPeriod()) / output_->scan();
-    }
     /// The panel chips draw per chip rather than per light.
     uint16_t idleCurrent() const override { return 0; }
 
@@ -129,11 +124,16 @@ public:
         // rebuildControls CLEARS first; a bare defineControls would append the rows again.
         if (name && (std::strcmp(name, "peripheral") == 0 || output_->onControlChanged(name))) rebuildControls();
         DriverBase::onControlChanged(name);
+        // Blanking applies live: the duty it leaves is what the budget prices, and the status quotes it.
+        if (name && running_ && isBlankingControl(name)) {
+            applyCurrentLimit(static_cast<nrOfLightsType>(lights_));
+            prepareStatus();
+        }
     }
 
     /// Whether changing `name` forces a re-prepare: the peripheral and what the output says; a correction control, such as the fixture, regrows a short frame through onCorrectionChanged instead.
     bool affectsPrepare(const char* name) const override {
-        return std::strcmp(name, "blankBefore") == 0 || std::strcmp(name, "blankAfter") == 0 ||
+        return (isBlankingControl(name) && !running_) ||   // live while the panel runs; a refused open waits for the pair that fits
                std::strcmp(name, "peripheral") == 0 || isLightsControl(name) || output_->affectsPrepare(name);
     }
 
@@ -234,9 +234,9 @@ private:
     }
     ScratchBuffer<char> combinedWarning_{*this};   ///< space for a full output warning and the lit count when the budget cuts pixels
 
-    /// Allocate off the tick. The short driver line still carries the count if memory is tight.
+    /// Allocate off the tick, only when the budget cuts lights and the output has a warning to join. The short driver line still carries the count if memory is tight.
     void prepareStatus() {
-        if (litLights() < lights_ && !combinedWarning_) combinedWarning_.resize(kHub75MessageMax + kFailBufLen);
+        if (litLights() < lights_ && output_->warning() && !combinedWarning_) combinedWarning_.resize(kHub75MessageMax + kFailBufLen);
         showStatus();
     }
 

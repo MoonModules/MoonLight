@@ -52,7 +52,6 @@ constexpr OptionRule<Hub75PioOptions> kPioRules[] = {
      "the panels form a canvas wider than 65,535"},
     {laneGeometryInvalid,
      "invalid lane geometry: height must be a multiple of the scan rate with an even rows-per-scan (e.g. 64-high at 1/32, 32-high at 1/16)"},
-    {[](const Hub75PioOptions& o) { return !o.geometry().maxLitWords(); }, "No lit clocks left. Reduce blanking."},
     {[](const Hub75PioOptions& o) { return hub75BufferBytesExceedCeiling(hub75PioBufferBytes(o)); }, "the wall's buffers exceed the engine's memory limit", bufferCeilingDetail},
 };
 

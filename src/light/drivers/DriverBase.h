@@ -36,8 +36,8 @@ namespace mm {
 /// - **From the settings alone**: the budget, the light count, a light's current and a panel's drive. It is computed when one of them changes and holds steady through a show, and assuming full white keeps it on the safe side, at the price of dimming dim content more than it needs.
 /// - **A brightness ceiling**: up to what the budget carries, the slider acts as with no budget, then brightness holds, so an effect keeps its contrast.
 /// - **Idle current first**: an addressable LED draws about 1 mA while black, which the budget pays before any light.
-/// - **A floor, then fewer lights**. The 10% target selects a realizable pulse or the first lit step if higher. Its cost sets the number of lights in wire order.
-/// - **HUB75 scan and duty**. One row in the scan lights for the predicted duty. Pi 5 PIO reserves a full row because a DMA stall can stretch a lit clock.
+/// - **A floor, then fewer lights**: the cap stops at 10% of full white, or at the first lit step when a whole pulse costs more, and a smaller budget lights the first lights in wire order and names the count.
+/// - **HUB75 by its scan and duty**: one row in its scan is lit, for the share of time its drive budgets, so a pixel counts `lightCurrent` (24 mA by default) times duty ÷ scan. A Pi 5 PIO budgets a full row, since its last word holds through a DMA stall.
 class DriverBase : public MoonModule {
 public:
     /// This module's role, which is what the container filters its children by.

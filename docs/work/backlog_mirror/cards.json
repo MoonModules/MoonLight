@@ -540,6 +540,16 @@
   "number": null
  },
  {
+  "title": "The preset read-ahead stops without waiting for a read in flight (2026-12-23)",
+  "area": "Core",
+  "module": "ControlModule",
+  "kind": "Restructure",
+  "status": "Backlog",
+  "process": "",
+  "card": "https://github.com/users/MoonModules/projects/5?pane=issue&itemId=354184896",
+  "number": null
+ },
+ {
   "title": "Wall time by SNTP, its server from DHCP (2026-12-13)",
   "area": "Core",
   "module": "",

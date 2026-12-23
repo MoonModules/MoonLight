@@ -33,7 +33,7 @@ constexpr OptionRule<Hub75GpioOptions> kGpioRules[] = {
      "invalid Stripe lane geometry: the driven panel (rows/2 high, cols*2 wide) must be a multiple of the scan rate with an even rows-per-scan (e.g. 32-high at 1/8, 64-high at 1/16)"},
     {laneGeometryInvalid,
      "invalid lane geometry: height must be a multiple of the scan rate with an even rows-per-scan (e.g. 64-high at 1/32, 32-high at 1/16)"},
-    {[](const Hub75GpioOptions& o) { return drivenGeometry(o).rowWords() < 2u + o.blankBefore + o.blankAfter; }, "No lit clocks left. Reduce blanking."},
+    {[](const Hub75GpioOptions& o) { return !hub75GpioSubmitConfig(o).blankingFits(); }, "No lit clocks left. Reduce blanking."},
     {[](const Hub75GpioOptions& o) { return hub75BufferBytesExceedCeiling(hub75GpioBufferBytes(o)); }, "the wall's buffers exceed the engine's memory limit", bufferCeilingDetail},
 };
 

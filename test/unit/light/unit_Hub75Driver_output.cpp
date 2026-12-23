@@ -7,6 +7,7 @@
 #include "../core/conditional_controls.h"   // mm::isHidden, mm::isVisible, mm::controlIndex
 #include "core/module/Control.h"
 #include "hub75_port.h"
+#include "hub75_blanking.h"   // mm::hub75SetBlanking
 #include "light/drivers/Correction.h"
 #include "correction_presets.h"   // rebuildFromPreset
 #include "light/drivers/Hub75Driver.h"
@@ -189,17 +190,66 @@ TEST_CASE("LCD_CAM blanking updates both reported duty and current budget") {
     mm::PortGuard guard;
     auto w = std::make_unique<WiredDriver>();
     auto& d = w->driver;
-    const float load = d.load();
+    const auto& out = *d.outputForTest();
+    const uint64_t plainPulse = out.budgetPulse(255), plainPeriod = out.budgetPeriod();
     d.blankBefore = 8;
     d.blankAfter = 2;
     d.prepare();
     CHECK(std::string(d.outputForTest()->describe()) == "16x32, 1/16 scan, 6-bit, 11,160 Hz, 18% duty (LCD_CAM)");
-    CHECK(d.load() < load);
-    CHECK(d.load() == doctest::Approx(20.0 / (16 * 7 * 16)));
+    CHECK(out.budgetPulse(255) * plainPeriod < plainPulse * out.budgetPeriod());   // fewer lit clocks in the address
+    CHECK(out.budgetPulse(255) * 112 == 20 * out.budgetPeriod());   // 20 lit clocks in 112 per address
 
     d.blankBefore = 16;
     d.prepare();
     CHECK(std::string(d.status()).find("Reduce blanking") != std::string::npos);
+}
+
+TEST_CASE("LCD_CAM blanking applies on the next frame with no reopen, and its status, warning and budget follow at once") {
+    mm::PortGuard guard;
+    auto w = std::make_unique<WiredDriver>();
+    auto& d = w->driver;
+    std::memset(w->source.data(), 255, w->source.bytes());
+    d.tick();
+    size_t bytes = 0;
+    std::vector<uint8_t> before(mm::platform::hub75TestFrame(&bytes), mm::platform::hub75TestFrame(&bytes) + bytes);
+    const auto deinits = mm::platform::hub75TestPort().deinits;
+    const auto& out = *d.outputForTest();
+    const auto [plainPulse, plainPeriod] = mm::hub75SetBlanking(d, 8, 2);
+    CHECK(std::string(d.outputForTest()->describe()) == "16x32, 1/16 scan, 6-bit, 11,160 Hz, 18% duty (LCD_CAM)");
+    CHECK(out.budgetPulse(255) * plainPeriod < plainPulse * out.budgetPeriod());
+    d.tick();
+    CHECK(mm::platform::hub75TestPort().deinits == deinits);   // the peripheral stays open
+    std::vector<uint8_t> after(mm::platform::hub75TestFrame(&bytes), mm::platform::hub75TestFrame(&bytes) + bytes);
+    CHECK(after != before);   // the next frame carries the dark clocks
+    d.blankBefore = d.blankAfter = 16;
+    d.onControlChanged("blankAfter");
+    CHECK(d.severity() == mm::MoonModule::Severity::Warning);
+    CHECK(std::string(d.status()).find("No lit clocks left") != std::string::npos);
+    d.tick();   // a pair with no lit clock encodes a dark frame and does not crash
+    d.blankBefore = d.blankAfter = 0;
+    d.onControlChanged("blankBefore");
+    CHECK(std::string(d.status()) == kHealthyStatus);
+    CHECK(out.budgetPulse(255) * plainPeriod == plainPulse * out.budgetPeriod());
+}
+
+TEST_CASE("A live blanking change moves the current budget to what a reopen with that pair gives") {
+    mm::PortGuard guard;
+    auto w = std::make_unique<WiredDriver>();
+    auto& d = w->driver;
+    d.setMaxCurrentForTest(10);
+    d.prepare();
+    const uint8_t plainCeiling = d.brightnessCeiling();
+    const mm::nrOfLightsType plainLit = d.litLights();
+    d.blankBefore = 8;
+    d.blankAfter = 2;
+    d.onControlChanged("blankBefore");
+    const uint8_t liveCeiling = d.brightnessCeiling();
+    const mm::nrOfLightsType liveLit = d.litLights();
+    CHECK((liveCeiling != plainCeiling || liveLit != plainLit));   // fewer lit clocks cost less current
+
+    d.prepare();   // the same pair through a reopen
+    CHECK(d.brightnessCeiling() == liveCeiling);
+    CHECK(d.litLights() == liveLit);
 }
 
 TEST_CASE("A HUB75 frame takes the deepest bit depth whose planes fit the budget, none when even two planes exceed it") {
@@ -872,10 +922,11 @@ TEST_CASE("HUB75 prices the first lit step and the last affordable brightness on
     d.setMaxCurrentForTest(24);
     d.prepare();
     REQUIRE(mm::platform::hub75TestPort().transitionBit == 1);
-    REQUIRE(d.load() == doctest::Approx(4.0 / (32 * 16)));
+    REQUIRE(d.outputForTest()->budgetPulse(255) * 32 == 4 * d.outputForTest()->budgetPeriod());   // 4 lit clocks in 32 per address
     auto& output = *d.outputForTest();
-    CHECK(output.dutyAt(31) == 0);
-    CHECK(output.dutyAt(32) == doctest::Approx(1.0 / 32));
+    auto share = [&](uint8_t level) { return static_cast<double>(output.budgetPulse(level)) / static_cast<double>(output.budgetPeriod()); };
+    CHECK(output.budgetPulse(31) == 0);
+    CHECK(share(32) == doctest::Approx(1.0 / 32));
     CHECK(d.brightnessCeiling() == 95);   // 32 through 95 all light one clock
     CHECK(d.litLights() == 512);
     CHECK(std::string(d.status()).find("at 25%") != std::string::npos);
@@ -883,8 +934,8 @@ TEST_CASE("HUB75 prices the first lit step and the last affordable brightness on
     d.prepare();
     d.rampBrightness(255);
     CHECK(d.effectiveBrightness() == 159);
-    CHECK(output.dutyAt(159) * 24 * 1024 / 16 <= 98);
-    CHECK(output.dutyAt(160) * 24 * 1024 / 16 > 98);
+    CHECK(share(159) * 24 * 1024 / 16 <= 98);
+    CHECK(share(160) * 24 * 1024 / 16 > 98);
     d.setMaxCurrentForTest(0);
     d.prepare();
     CHECK(d.brightnessCeiling() == 255);
@@ -911,7 +962,8 @@ TEST_CASE("HUB75 accepts the last affordable level at exact pulse costs") {
     d.blankBefore = d.blankAfter = 4;
     for (int budget : {335, 336, 337}) {
         const auto level = ceiling(budget);
-        CHECK(d.outputForTest()->dutyAt(level) * 1536 == doctest::Approx(budget < 336 ? 288 : 336));
+        const auto& out = *d.outputForTest();
+        CHECK(static_cast<double>(out.budgetPulse(level)) / static_cast<double>(out.budgetPeriod()) * 1536 == doctest::Approx(budget < 336 ? 288 : 336));
     }
 }
 

@@ -1,6 +1,6 @@
 # HUB75 bench record
 
-The Raspberry Pi benches below cover `shown` rates, the conditions of each reading, and predictions against readings. Setup and settings are in [Driving a HUB75 panel](hub75-panels.md#raspberry-pi-5-rp1-pio) for the Pi 5 and [for the Pi 3/4](hub75-panels.md#raspberry-pi-34-pi-gpio). `shown` is the driver's measured refresh. BENCH-V2 and BENCH-V8 name the bench rounds of 2026-11-13 on the wall, and BENCH-V3 to V7 those of the Pi 4 sign.
+The Waveshare ESP32-S3 blanking bench and the Raspberry Pi benches record `shown` rates, the conditions of each reading, and predictions against readings. Setup and settings are in [Driving a HUB75 panel](hub75-panels.md#raspberry-pi-5-rp1-pio) for the Pi 5 and [for the Pi 3/4](hub75-panels.md#raspberry-pi-34-pi-gpio). `shown` is the driver's measured refresh. BENCH-V2 and BENCH-V8 name the bench rounds of 2026-11-13 on the wall, and BENCH-V3 to V7 those of the Pi 4 sign.
 
 First light and the baseline ran on builds whose engine reached the PIO through piolib, a library the kernel-interface backend (`/dev/pio0`, [Kernels](hub75-panels.md#kernels)) replaces. [The kernel-interface backend](#the-kernel-interface-backend-2026-11-20) measures that backend against the baseline's binary on one wall, and on a second kernel.
 
@@ -14,7 +14,7 @@ The wall rendered at about **65 fps at 6 bits** and **76 fps at 4 bits**. These 
 
 ## Raspberry Pi 5 (RP1 PIO)
 
-The Pi 5 measurements and wire-time calculations below retain the historical `latchBlank` settings of those builds. The shared [blanking controls](hub75-panels.md#latch-blanking) keep the frame length fixed.
+The Pi 5 measurements and wire-time calculations below are `latchBlank` readings. The shared [blanking controls](hub75-panels.md#latch-blanking) keep the frame length fixed.
 
 The bench is a 256x192 wall on a Pi 5: six 128x64 panels, 2 to a lane, 3 lanes in parallel.
 

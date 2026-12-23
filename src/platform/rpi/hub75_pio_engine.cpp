@@ -175,10 +175,12 @@ void Hub75PioEngine::repack(uint32_t* out) {
     repackSlots(hub75LaneSlots(slots_, lanes_).data(), lanes_, frameSlots_, tables_, out);
 }
 
-bool Hub75PioEngine::encodeLane(const uint8_t* rgb, int lane, uint16_t* slotWords, uint8_t brightness) {
+bool Hub75PioEngine::encodeLane(const uint8_t* rgb, int lane, uint16_t* slotWords, const Hub75Live& live) {
     // Lanes stack vertically and span the full canvas width, so a lane's strip is one contiguous run of the virtual frame, encoded in place, and takes no gamma: MoonLight's correction applies the curve before the frame reaches the seam.
     const size_t stripBytes = static_cast<size_t>(laneWidth_) * laneHeight_ * 3;
-    const Hub75Geometry geo = options_.geometry(brightness);
+    Hub75Geometry geo = options_.geometry(live.brightness);
+    geo.blankBefore = live.blankBefore;   // the pair applies live: no reopen, no change to the frame's size
+    geo.blankAfter = live.blankAfter;
     // Default layout (the repack assumes it; see hub75_pio_repack.h).
     const size_t bytes = hub75Encode(
         rgb + static_cast<size_t>(lane) * stripBytes, reinterpret_cast<uint8_t*>(slotWords), geo);
