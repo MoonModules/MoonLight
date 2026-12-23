@@ -401,8 +401,8 @@ bool writtenInPieces(const ControlDescriptor& c);
 /// Append the next piece of what writeControlValue then writeControlMetadata write whole, false once the last is out. One piece is a row or an option, so no piece needs a large buffer.
 bool writeControlPiece(JsonSink& sink, const ControlDescriptor& c, ControlCursor& at);
 
-/// The longest option or palette name a value is saved and matched by; a parsed value longer than this was truncated, so it matches no option.
-inline constexpr size_t kMaxLabel = 63;
+/// The longest option or palette name a value is saved and matched by, a file path a picker lists among them; a parsed value longer than this was truncated, so it matches no option.
+inline constexpr size_t kMaxLabel = 127;
 
 /// What an apply did, which each caller maps onto its own reporting.
 enum class ApplyResult : uint8_t {

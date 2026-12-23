@@ -433,10 +433,11 @@ private:
     Buffer fadeFrame_;   ///< the outgoing look's composite, during a crossfade
     ScratchBuffer<uint8_t> fadeKeys_{*this};   ///< a positional style's key per light, from the layout at the fade's start
     bool palettesListed_ = false;   ///< the first prepare listed the palette scripts; a file change lists them again
-    /// The output and the outgoing frame in the card's memory readout.
+    /// The output, the outgoing frame and the transition's keys in the card's memory readout.
     void countBytes() {
         HeapBytes bytes = outputBuffer_.heap();
         bytes += fadeFrame_.heap();
+        bytes += heapOf(fadeKeys_.data(), fadeKeys_.count());
         setDynamicBytes(bytes);
     }
 

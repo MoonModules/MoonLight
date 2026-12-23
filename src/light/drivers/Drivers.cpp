@@ -518,7 +518,7 @@ void Drivers::sizeFadeFrame(const SourceShape& shape) {
     if (!fading()) {
         fadeFrame_.free();
         fadeKeys_.resize(0);
-    } else if (!outputBuffer_.data() || !fadeFrame_.allocate(shape.lights, shape.channels) || !buildFadeKeys(shape)) {
+    } else if (!outputBuffer_.data() || !fadeFrame_.allocate(shape.lights, shape.channels, platform::MemoryTier::Optional) || !buildFadeKeys(shape)) {
         fadeFrame_.free();
         fadeKeys_.resize(0);
         if (outputBuffer_.data()) setStatus(kFadeShort, Severity::Warning);   // a missing output says so itself
@@ -531,7 +531,7 @@ namespace {
 
 /// The box the layout's lights span, which a positional style's keys are relative to.
 transition::Box layoutBox(const Layouts& layouts) {
-    struct Walk { transition::Box box; bool first = true; } w;
+    struct Walk { transition::Box box; bool first = true; } walk;
     layouts.placeLights(CoordSink{[](void* c, nrOfLightsType, lengthType x, lengthType y, lengthType z) {
         if (!validLayoutSlot(x, y, z)) return;   // a slot the layout leaves unplaced stays out of the box
         auto& w = *static_cast<Walk*>(c);
@@ -541,8 +541,8 @@ transition::Box layoutBox(const Layouts& layouts) {
             w.box.hi[a] = w.first ? p[a] : std::max(w.box.hi[a], p[a]);
         }
         w.first = false;
-    }, nullptr, &w});
-    return w.box;
+    }, nullptr, &walk});
+    return walk.box;
 }
 
 }  // namespace
@@ -559,11 +559,11 @@ bool Drivers::buildFadeKeys(const SourceShape& shape) {
         for (nrOfLightsType i = 0; i < n; i++) fadeKeys_[i] = transition::keyOf(strip, i, static_cast<lengthType>(i), 0, 0);
         return true;
     }
-    struct Walk { transition::Sweep sweep; ScratchBuffer<uint8_t>* keys; } w{transition::sweepOf(t, layoutBox(*layouts)), &fadeKeys_};
+    struct Walk { transition::Sweep sweep; ScratchBuffer<uint8_t>* keys; } walk{transition::sweepOf(t, layoutBox(*layouts)), &fadeKeys_};
     layouts->placeLights(CoordSink{[](void* c, nrOfLightsType idx, lengthType x, lengthType y, lengthType z) {
         auto& w = *static_cast<Walk*>(c);
         if (idx < w.keys->count() && validLayoutSlot(x, y, z)) (*w.keys)[idx] = transition::keyOf(w.sweep, idx, x, y, z);
-    }, nullptr, &w});
+    }, nullptr, &walk});
     return true;
 }
 

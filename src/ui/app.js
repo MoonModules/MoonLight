@@ -720,7 +720,7 @@ async function sendControl(moduleName, controlName, value) {
         else if (moduleName === "Firmware" && controlName === "image") refetchState({ rebuild: true });
         // A MoonCloud card draws what the server holds, which no state carries. Consent decides whether it reads at all, so a consent write redraws the card; a post that settles later re-reads it from updateValues.
         else if ((mod?.type === "MoonTalkModule" || mod?.type === "MoonStatsModule") && controlName === "consent") {
-            moonCloudGeneration++;
+            bumpMoonCloud(mod.name);
             moonCloudStatsCache.clear();
             moonTalkCache = null;
             refetchState({ rebuild: true });
@@ -6521,7 +6521,11 @@ async function relayMoonCloudOutbox() {
 
 let moonCloudStatsCache = new Map();   // filter query -> stats, so switching back is free
 let moonCloudFilter = {};              // dimension -> value the reader chose
-let moonCloudGeneration = 0;           // bumped on a control write; older answers are dropped
+const moonCloudGenerations = new Map(); // card name -> generation, bumped when that card reads again; its older answers are dropped
+/// Start a new generation of `name`'s answers, so the ones still in flight are dropped.
+function bumpMoonCloud(name) { moonCloudGenerations.set(name, (moonCloudGenerations.get(name) ?? 0) + 1); }
+/// The MoonCloud member as the current state has it, so a card kept across a value patch reads its consent now; null once it is gone.
+function liveMoonCloud(name) { return (state && Array.isArray(state.modules) && findModule(name)) || null; }
 let moonTalkCache = null;
 /// A message's send time as the board shows it: day, month and time, and the year when it is not this one.
 function moonTalkWhen(sentAt, now) {
@@ -6534,7 +6538,7 @@ function rereadSettledMoonCloud(mod) {
     const card = moonCloudCards.get(mod.name);
     if (!card || card.marker === moonCloudMarker(mod)) return;
     card.marker = moonCloudMarker(mod);
-    moonCloudGeneration++;
+    bumpMoonCloud(mod.name);
     card.reload();
 }
 // Each MoonCloud card drawn, by module name: the settle marker it was drawn with and how it reads the server again.
@@ -6810,18 +6814,18 @@ function renderMoonCloudStats(host, mod) {
         // Without consent NOTHING is fetched: the headings are a constant in this file, so the card
         // draws its own shape. A request would carry no identifier and still be a call to our server
         // from a device whose owner said no.
-        if (!consented(mod)) { draw(null, true); return; }
+        if (!consented(liveMoonCloud(mod.name))) { draw(null, true); return; }
         // `*Label` is what the filter bar shows, not something the server knows: the bounds are the
         // filter, and sending a label would be an unknown parameter.
         const sent = Object.fromEntries(
             Object.entries(moonCloudFilter).filter(([k]) => !k.endsWith("Label")));
         const query = new URLSearchParams(sent).toString();
         if (moonCloudStatsCache.has(query)) { draw(moonCloudStatsCache.get(query), true); return; }
-        const generation = moonCloudGeneration;
+        const generation = moonCloudGenerations.get(mod.name);
         fetch(kMoonCloudUrl + "/api/stats" + (query ? `?${query}` : ""), { cache: "no-store" })
             .then(r => r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`)))
             .then(stats => {
-                if (generation !== moonCloudGeneration) return;   // a newer write superseded this
+                if (generation !== moonCloudGenerations.get(mod.name)) return;   // a newer read of this card superseded this
                 moonCloudStatsCache.set(query, stats);
                 draw(stats, true);
             })
@@ -7318,13 +7322,13 @@ function renderMoonTalk(host, mod) {
         // rather than left holding the empty draw, because a cached `[]` from an unconsented card is
         // not an answer: consenting rebuilt the card, the cache hit below returned that empty array,
         // and the board stayed blank until a manual refresh.
-        if (!consented(mod)) { moonTalkCache = null; draw([], true, false); return; }
+        if (!consented(liveMoonCloud(mod.name))) { moonTalkCache = null; draw([], true, false); return; }
         if (!force && moonTalkCache) { draw(moonTalkCache, true); return; }
-        const generation = moonCloudGeneration;
+        const generation = moonCloudGenerations.get(mod.name);
         fetch(kMoonCloudUrl + "/api/talk", { cache: "no-store" })
             .then(r => r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`)))
             .then(d => {
-                if (generation !== moonCloudGeneration) return;   // a newer write superseded this
+                if (generation !== moonCloudGenerations.get(mod.name)) return;   // a newer read of this card superseded this
                 moonTalkCache = d?.messages ?? [];
                 draw(moonTalkCache, true);
             })

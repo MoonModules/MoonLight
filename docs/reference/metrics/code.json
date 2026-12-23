@@ -1,9 +1,9 @@
 {
  "#define used as a constant": 1,
  "(duplicated lines)": 3313,
- "(total)": 1534,
+ "(total)": 1529,
  "blocking call on the render path": 198,
- "complex function": 253,
+ "complex function": 252,
  "deeply nested": 94,
  "duplicated block": 760,
  "large file": 23,
@@ -13,5 +13,5 @@
  "module type in the UI": 36,
  "mutable static state": 27,
  "name spread": 23,
- "raw allocation in light": 11
+ "raw allocation in light": 7
 }

@@ -3,7 +3,6 @@
 
 #include "core/module/Scheduler.h"
 #include "platform/platform_clock.h"
-#include "platform/platform_heap.h"
 
 #include <cstring>
 #include <utility>   // std::exchange in prepare
@@ -217,7 +216,15 @@ void PictureService::prepare() {
         return;
     }
     // A source that failed to open, or to get a task to run in, has no frame to fill the pictures with: its status stays and the pictures go.
-    if (!activeSource_->open(*this) || (activeSource_->runsInTask() && !startWorker())) dropPictures();
+    if (!openSource() || (activeSource_->runsInTask() && !startWorker())) dropPictures();
+}
+
+bool PictureService::openSource() {
+    const bool held = a_.data() != nullptr;   // the source before held its pictures through the open, room a smaller one may need
+    if (activeSource_->open(*this)) return true;
+    if (!held) return false;   // no room to give back, so one more try fails the same way
+    dropPictures();
+    return activeSource_->open(*this);
 }
 
 void PictureService::parkSource(bool trimmed) {
@@ -244,7 +251,7 @@ void PictureService::freePictures() {
 }
 
 void PictureService::allocateBackBuffer(size_t bytes, bool writerTask) {
-    const bool wantBack = writerTask && !onePictureForTest_ && platform::fitsWithReserve(bytes, memoryTier());
+    const bool wantBack = writerTask && !onePictureForTest_;   // the resize checks the service's tier
     back_ = (wantBack && b_.resize(bytes)) ? b_.data() : nullptr;
     if (!back_) b_.resize(0);
     if (writerTask && !back_) {

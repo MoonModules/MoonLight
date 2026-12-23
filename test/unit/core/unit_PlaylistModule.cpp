@@ -258,7 +258,7 @@ TEST_CASE("A renamed preset is renamed in a saved playlist whatever its JSON's s
     CHECK(doc.find(R"("duration":2)") != std::string::npos);   // the item's other fields kept
 }
 
-// A playlist just under the document limit outgrows it with a longer name; read back it would be refused, so it keeps its file and the card says which playlist still names the old one.
+// A playlist close to the document limit outgrows it with a longer name; read back it would be refused, so it keeps its file and the card says which playlist still names the old one.
 TEST_CASE("A saved playlist a rename would carry past the document limit keeps its file, said so") {
     Show s;
     s.load(R"([{"preset":"rainbow","duration":2}])");
@@ -414,6 +414,18 @@ TEST_CASE("Playlist item of duration 0 plays until its look ends, and played aga
     EndingEffect::endsSoFar = 1;
     s.frame();
     CHECK(s.playlist->playingItem() == 1);
+}
+
+// The look before a playlist may already have reached ends of its own: an item of 0 seconds waiting to apply plays first, and counts ends from its own look.
+TEST_CASE("Playlist item of duration 0 started over a look that already ended applies before it waits for an end") {
+    Show s;
+    mm::ModuleFactory::registerType<EndingEffect>("EndingEffect");
+    s.swapEffect("EndingEffect");
+    EndingEffect::endsSoFar = 5;   // the look playing before the playlist reached its end five times
+    s.load("[{\"preset\":\"noise\",\"duration\":0},{\"preset\":\"rainbow\",\"duration\":2}]");
+    CHECK(s.playlist->playingItem() == 0);
+    CHECK(std::strcmp(s.effectType(), "NoiseEffect") == 0);
+    EndingEffect::endsSoFar = 0;
 }
 
 TEST_CASE("Playlist restored paused applies no item, and plays it as play starts") {
@@ -659,7 +671,7 @@ static void saveRepeating(Show& s, const char* name, const char* item, int n) {
     s.save(name, "Playlist");
 }
 
-// Repeated nesting multiplies: ten items naming ten items naming a playlist of missing presets is over a hundred files read for nothing. A walk stops at kMaxNestedReads, and a save's check reads each playlist once, so the save goes through.
+// Repeated nesting multiplies: ten items naming ten items naming a playlist of missing presets is over a hundred files read, every one skipped. A walk stops at kMaxNestedReads, and a save's check reads each playlist once, so the save goes through.
 TEST_CASE("Playlist walk stops at the bound on nested playlists read, said so, and a save checks each nested playlist once") {
     Show s;
     saveRepeating(s, "c", "gone", 2);
@@ -716,6 +728,20 @@ TEST_CASE("Control switched off stops reading ahead and frees the look it read")
     s.load(kTwoLooks, repeatMember(mm::PlaylistModule::kRepeatAll).c_str());
     REQUIRE(readAhead(s));
     s.control->release();
+    CHECK_FALSE(s.control->readAheadState().running());
+    CHECK_FALSE(s.control->readAheadState().ready());
+}
+
+// The playlist reaches Control whatever its switch: a step after Control is switched off applies its look from the file and starts no read-ahead task again.
+TEST_CASE("Control switched off reads no look ahead for the next playlist step") {
+    Show s;
+    s.load(kTwoLooks, repeatMember(mm::PlaylistModule::kRepeatAll).c_str());
+    REQUIRE(readAhead(s));
+    s.scheduler.setEnabled(s.control, false);
+    s.frame();
+    REQUIRE_FALSE(s.control->readAheadState().running());
+    s.advance(2000);
+    CHECK(std::strcmp(s.effectType(), "RainbowEffect") == 0);
     CHECK_FALSE(s.control->readAheadState().running());
     CHECK_FALSE(s.control->readAheadState().ready());
 }

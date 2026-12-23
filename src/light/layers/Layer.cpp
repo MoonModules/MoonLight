@@ -128,8 +128,9 @@ void Layer::ensureLiveScratch() {
     if (liveScratch_) { platform::free(liveScratch_); liveScratch_ = nullptr; }
     liveScratchBytes_ = 0;
     if (bytes != 0) {   // no live modifier → no scratch held
-        liveScratch_ = static_cast<uint8_t*>(platform::alloc(bytes));
-        if (liveScratch_) liveScratchBytes_ = bytes;  // alloc-fail → applyLivePass no-ops, static frame shows
+        liveScratch_ = static_cast<uint8_t*>(platform::allocInTier(bytes, platform::MemoryTier::Mapping));
+        if (liveScratch_) liveScratchBytes_ = bytes;
+        else setStatus("live modifier paused: not enough memory", Severity::Warning);   // applyLivePass no-ops, the static frame shows
     }
     setDynamicBytes(heldBytes());                  // the readout counts the snapshot beside the buffer and the mapping, after every change to it
 }
@@ -378,13 +379,6 @@ bool Layer::buildFoldedLUT(const Coord3D& logical,
     return true;
 }
 
-bool Layer::canAllocate(size_t bytesNeeded, platform::MemoryTier tier) {
-    // Internal RAM at its reserve refuses even a buffer bound for PSRAM: the network stack lives there.
-    const size_t internalHeap = platform::freeInternalHeap();
-    if (internalHeap > 0 && internalHeap <= platform::HEAP_RESERVE) return false;
-    return platform::fitsWithReserve(bytesNeeded, tier);
-}
-
 uint8_t Layer::requiredChannels() const {
     const FixtureChannels& f = fixture_;
     uint8_t top = 0;
@@ -395,11 +389,10 @@ uint8_t Layer::requiredChannels() const {
 
 bool Layer::tryAllocate(nrOfLightsType count, platform::MemoryTier tier) {
     if (channelsPerLight_ == 0 || static_cast<size_t>(count) > std::numeric_limits<size_t>::max() / channelsPerLight_) return false;
-    if (!buffer_.holds(count, channelsPerLight_) && !canAllocate(static_cast<size_t>(count) * channelsPerLight_, tier)) return false;
-    if (buffer_.allocate(count, channelsPerLight_)) return true;
-    // allocate refused despite the canAllocate check, so degrade
-    std::printf("  DEGRADE  buffer_.allocate failed for %u lights\n", static_cast<unsigned>(count));
-    return false;
+    // Internal RAM at its reserve refuses even a buffer bound for PSRAM: the network stack lives there.
+    const size_t internalHeap = platform::freeInternalHeap();
+    if (!buffer_.holds(count, channelsPerLight_) && internalHeap > 0 && internalHeap <= platform::HEAP_RESERVE) return false;
+    return buffer_.allocate(count, channelsPerLight_, tier);
 }
 
 nrOfLightsType Layer::halveBox() {

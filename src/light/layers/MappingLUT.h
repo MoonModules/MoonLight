@@ -70,11 +70,11 @@ public:
             free();
             return false;
         }
-        // Only the destinations array can hit the fragmentation cliff; offsets is small.
+        // In the mapping tier, as the destinations are: a light's run start each.
         const size_t offsetBytes = (static_cast<size_t>(logicalCount) + 1) * sizeof(nrOfLightsType);
         if (!(offsets_ && offsetsBytes_ == offsetBytes)) {
             platform::free(offsets_);
-            offsets_ = static_cast<nrOfLightsType*>(platform::alloc(offsetBytes));
+            offsets_ = static_cast<nrOfLightsType*>(platform::allocInTier(offsetBytes, platform::MemoryTier::Mapping));
             if (!offsets_) { free(); return false; }
             offsetsBytes_ = offsetBytes;
         }
@@ -247,11 +247,8 @@ private:
         destinationsBytes_ = 0;
 
         // One block when the largest free one holds it with the mapping tier's reserve left; a host reports no limit, so it takes the flat path too.
-        if (platform::fitsWithReserve(destBytes, platform::MemoryTier::Mapping)) {
-            destinations_ = static_cast<nrOfLightsType*>(platform::alloc(destBytes));
-            if (destinations_) { destinationsBytes_ = destBytes; paged_ = false; return true; }
-            // Fall through to paging if the single alloc lost a race.
-        }
+        destinations_ = static_cast<nrOfLightsType*>(platform::allocInTier(destBytes, platform::MemoryTier::Mapping));
+        if (destinations_) { destinationsBytes_ = destBytes; paged_ = false; return true; }
 
         // Else page it, the reserve checked against the whole pages it allocates, each in a block of its own.
         int needed = static_cast<int>((maxDestinations + kPageEntries - 1) / kPageEntries);
@@ -259,8 +256,8 @@ private:
         constexpr size_t kPageBytes = static_cast<size_t>(kPageEntries) * sizeof(nrOfLightsType);
         if (!platform::fitsWithReserve(static_cast<size_t>(needed) * kPageBytes, platform::MemoryTier::Mapping, kPageBytes)) return false;
         for (int p = 0; p < needed; p++) {
-            pages_[p] = static_cast<nrOfLightsType*>(
-                platform::alloc(kPageBytes));
+            // Each page checked as it is taken, since the pages may all come out of the one large block.
+            pages_[p] = static_cast<nrOfLightsType*>(platform::allocInTier(kPageBytes, platform::MemoryTier::Mapping));
             if (!pages_[p]) {
                 // Partial failure: unwind the pages we got (reverse order).
                 for (int q = p - 1; q >= 0; q--) { platform::free(pages_[q]); pages_[q] = nullptr; }

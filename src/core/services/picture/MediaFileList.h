@@ -21,6 +21,8 @@ public:
     static constexpr uint8_t kMaxFiles = 64;
     /// Maximum byte length of a stored file path, including NUL.
     static constexpr size_t kPathCap = 128;
+    /// A listed path is a select's label, so it fits one.
+    static_assert(kPathCap - 1 <= kMaxLabel, "a listed path is a select's label, saved and matched whole");
     /// Maximum directory recursion depth during a filesystem scan.
     static constexpr uint8_t kMaxScanDepth = 6;
 

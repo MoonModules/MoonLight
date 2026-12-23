@@ -89,6 +89,7 @@ public:
         sink_.prepare(/*senderMapped=*/true);   // an FSEQ frame is already in wiring order, the same shape NetworkReceiveEffect's sender-mapped frames take, so a serpentine layout is not applied twice
         sizeExpandBuf();
         if (files_.needsScan()) rescanFiles();   // the list is freed on release, so an enabled effect rebuilds it
+        if (state_ == PlayState::Stopped && files_.count() == 0) endPending_ = true;   // no show to play is its end, which a playlist item waiting for one moves on at
         if (state_ == PlayState::Stopped && files_.count() > 0) {
             // Set before loadTrack: its own refreshStatus() must see Playing already, though loadTrack corrects this back on its own failure paths.
             state_ = PlayState::Playing;
@@ -100,12 +101,16 @@ public:
     void release() override {
         closeTrackStream();
         state_ = PlayState::Stopped;
+        endPending_ = false;   // an end the released player owed counts no more
         files_.release(fileIndex_);
+        rebuildControls();   // `file` turns to the kept path, as the list's options are gone
         EffectBase::release();
     }
 
     /// Render last tick's decoded frame, then decode the next due one: the blocking read lives here, never in `tick()`, at most one frame per call.
     void tick20ms() MM_NONBLOCKING override {
+        // An end raised while the look was applied counts from the first tick, after the playlist took its count.
+        if (endPending_) { endPending_ = false; ends_.fetch_add(1, std::memory_order_relaxed); }
         if (state_ != PlayState::Playing) return;
         const uint32_t now = elapsed();
         const uint32_t stepMs = effectiveStepMs();
@@ -215,6 +220,7 @@ private:
     uint8_t  fileIndex_ = 0;       ///< the picked file, saved as its path
     bool     loop_ = true;         ///< start the file again after its last frame
     std::atomic<uint32_t> ends_{0};   ///< the times the file reached its last frame, read by the playlist's thread
+    bool endPending_ = false;          ///< a failed or absent show, counted as an end at the next tick
     size_t lastWritten_ = 0;   ///< the bytes the last frame wrote, so a file of fewer channels darkens the rest
     uint8_t  fpsSource_ = kFpsFromFile;   ///< where the rate comes from: the file's step time, or fps_
     uint8_t  fps_ = 30;   ///< the manual playback rate; 1000/fps milliseconds per frame
@@ -367,12 +373,12 @@ private:
         return true;
     }
 
-    /// Report why a track did not load or play, stop the transport and rewind, and count it as an end, so a playlist item waiting for one moves on; always false, so a failure path returns it.
+    /// Report why a track did not load or play, stop the transport and rewind, and count it as an end at the next tick, so a playlist item waiting for one moves on; always false, so a failure path returns it.
     bool failLoad(const char* message) {
         setStatus(message, Severity::Error);
         state_ = PlayState::Stopped;
         frameIndex_ = 0;
-        ends_.fetch_add(1, std::memory_order_relaxed);
+        endPending_ = true;
         return false;
     }
 

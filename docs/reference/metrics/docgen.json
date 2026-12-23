@@ -1,9 +1,9 @@
 {
- "(total)": 840,
+ "(total)": 832,
  "appendix sections nothing refers to": 114,
  "member deep dives": 20,
  "multi-line comment blocks": 137,
- "over-wide comment lines": 290,
- "over-wide doc lines": 17,
+ "over-wide comment lines": 283,
+ "over-wide doc lines": 16,
  "split paragraphs": 262
 }

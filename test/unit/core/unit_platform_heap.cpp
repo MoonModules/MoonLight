@@ -40,18 +40,37 @@ TEST_CASE("A lower memory tier is refused where a higher one still fits") {
     CHECK_FALSE(mm::platform::fitsWithReserve(4096, MemoryTier::Optional));  // keeps 64 KB, the most
 }
 
-TEST_CASE("Every tier above the lights keeps the network's largest block from a piece cut from it, where the lights tier takes from it") {
-    TestHeap heap(120 * 1024, 80 * 1024);   // 40 KB outside the largest block
-    CHECK(mm::platform::fitsWithReserve(45 * 1024, MemoryTier::Lights));
-    for (MemoryTier tier : {MemoryTier::AllLights, MemoryTier::Effect, MemoryTier::Mapping, MemoryTier::Optional})
-        CHECK_FALSE(mm::platform::fitsWithReserve(45 * 1024, tier));   // cut from the block, 35 KB of it would be left
-    CHECK(mm::platform::fitsWithReserve(30 * 1024, MemoryTier::Optional));   // the heap outside the block holds it
+TEST_CASE("Every tier above the lights gives back a piece cut from the network's largest block, where the lights tier keeps it") {
+    TestHeap heap(200 * 1024, 48 * 1024);
+    mm::platform::setTestOutsidePiece(8 * 1024);   // fragments of 8 KB outside the 48 KB block
+    void* lights = mm::platform::allocInTier(12 * 1024, MemoryTier::Lights);
+    CHECK(lights != nullptr);   // the lights take from the block
+    mm::platform::free(lights);
+    for (MemoryTier tier : {MemoryTier::AllLights, MemoryTier::Effect, MemoryTier::Mapping, MemoryTier::Optional}) {
+        CHECK(mm::platform::allocInTier(12 * 1024, tier) == nullptr);   // cut from the block, 36 KB of it would be left
+        CHECK(mm::platform::maxAllocBlock() == 48 * 1024);              // and given back
+    }
+    mm::platform::setTestOutsidePiece(0);
 }
 
-TEST_CASE("A small piece fits every tier with the largest block at the network's minimum, since the heap outside it holds the piece") {
-    TestHeap heap(100 * 1024, mm::platform::MIN_FREE_BLOCK + 1024);
-    for (MemoryTier tier : {MemoryTier::AllLights, MemoryTier::Effect, MemoryTier::Mapping, MemoryTier::Optional})
-        CHECK(mm::platform::fitsWithReserve(192, tier));
+TEST_CASE("A piece the fragments outside the largest block hold fits every tier, the block at the network's minimum") {
+    TestHeap heap(100 * 1024, mm::platform::MIN_FREE_BLOCK);
+    mm::platform::setTestOutsidePiece(1024);
+    for (MemoryTier tier : {MemoryTier::AllLights, MemoryTier::Effect, MemoryTier::Mapping, MemoryTier::Optional}) {
+        void* p = mm::platform::allocInTier(192, tier);
+        CHECK(p != nullptr);
+        mm::platform::free(p);
+    }
+    mm::platform::setTestOutsidePiece(0);
+}
+
+TEST_CASE("A piece from the fragments fits a tier above the lights with the largest block already under the network's minimum, since it leaves that block as it was") {
+    TestHeap heap(100 * 1024, 36 * 1024);
+    mm::platform::setTestOutsidePiece(1024);
+    void* p = mm::platform::allocInTier(512, MemoryTier::Optional);
+    CHECK(p != nullptr);
+    mm::platform::free(p);
+    mm::platform::setTestOutsidePiece(0);
 }
 
 TEST_CASE("The low-memory signal answers the network's own room: the heap under HEAP_RESERVE or the largest block under MIN_FREE_BLOCK") {

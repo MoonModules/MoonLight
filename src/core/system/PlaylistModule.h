@@ -92,7 +92,7 @@ public:
     static constexpr uint8_t kMaxItems = 64;
     /// How many playlists deep an item may nest below the loaded one.
     static constexpr uint8_t kMaxDepth = 3;
-    /// How many nested playlists one walk reads: a step that plays enters at most kMaxDepth, so only nesting that plays nothing meets it, @xref{nesting}.
+    /// How many nested playlists one walk reads: a step that plays enters at most kMaxDepth, so only nesting whose items all skip meets it, @xref{nesting}.
     static constexpr uint8_t kMaxNestedReads = 64;
     /// How the player goes on at the end of an item, index-aligned with the `repeat` options.
     enum Repeat : uint8_t { kRepeatOff, kRepeatOne, kRepeatAll, kRepeatCount };
@@ -686,7 +686,7 @@ private:
         if (!effectivelyEnabled() || !playing_ || !positioned_ || !count_) return;
         const uint8_t wasItem = current();
         const uint8_t wasDepth = depth_;
-        if (timeUp()) {
+        if (!applyDue_ && timeUp()) {   // an item waiting to apply plays first, whatever the look before it reached
             const uint32_t now = platform::millis();
             const uint32_t ended = leaf().duration ? itemStartMs_ + leafMs() : now;   // an item that plays until its look ends ends now
             if (!walk(+1, false, true)) { stop(); return; }   // the last item played: paused at the first, as a stop leaves it

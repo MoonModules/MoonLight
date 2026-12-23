@@ -8,8 +8,17 @@
 
 // Restores the maxAllocBlock cap to 0 (unlimited) on scope exit so a forced-paging case can't leak the cap into later tests.
 struct BlockCapGuard {
-    ~BlockCapGuard() { mm::platform::setTestMaxAllocBlock(0); }
+    ~BlockCapGuard() {
+        mm::platform::setTestMaxAllocBlock(0);
+        mm::platform::setTestOutsidePiece(0);
+    }
 };
+/// Cap the largest block at one page above the network's block, with page-sized fragments outside it: a single table of more than a page is cut from the block and given back, and the pages fit the fragments.
+static void capBlockAtOnePage() {
+    const size_t page = static_cast<size_t>(mm::MappingLUT::kPageEntries) * sizeof(mm::nrOfLightsType);
+    mm::platform::setTestMaxAllocBlock(page + mm::platform::MIN_FREE_BLOCK);
+    mm::platform::setTestOutsidePiece(page);
+}
 
 // A fresh LUT carries no mapping (hasLUT==false, logicalCount==0); BlendMap takes the fast identity copy path.
 TEST_CASE("MappingLUT default is identity (no LUT)") {
@@ -93,8 +102,7 @@ TEST_CASE("MappingLUT 1:N mapping") {
 // Where no single block fits (the test cap forces it), build() pages the destinations, and the mapping reads back as a single block's does; isPaged() confirms the paging engaged.
 TEST_CASE("MappingLUT paged destinations read back identically") {
     BlockCapGuard guard;
-    // Cap the largest block at one page above the network's block, below a 5000-destination array, so the single block is refused and the table pages.
-    mm::platform::setTestMaxAllocBlock(static_cast<size_t>(mm::MappingLUT::kPageEntries) * sizeof(mm::nrOfLightsType) + mm::platform::MIN_FREE_BLOCK);
+    capBlockAtOnePage();   // a 5000-destination array cut from the block is refused, and the table pages
 
     mm::MappingLUT lut;
     REQUIRE(lut.build(3, 5000));
@@ -188,6 +196,7 @@ TEST_CASE("MappingLUT built in place maps as one filled in logical order") {
     const size_t page = static_cast<size_t>(mm::MappingLUT::kPageEntries) * sizeof(mm::nrOfLightsType);
     for (const size_t cap : {size_t{1} << 20, page + mm::platform::MIN_FREE_BLOCK}) {   // a single block, then pages: one page past the network's block, under more than a page of destinations
         mm::platform::setTestMaxAllocBlock(cap);
+        mm::platform::setTestOutsidePiece(cap == page + mm::platform::MIN_FREE_BLOCK ? page : 0);   // the pages fit the fragments outside the block
         // Wire order (logical, physical): cell 2 first, cell 0 split around it, cell 1 empty, and cell 3 past a page.
         std::vector<std::pair<mm::nrOfLightsType, mm::nrOfLightsType>> wire = {{2, 7}, {0, 3}, {2, 8}, {0, 4}, {3, 9}};
         std::vector<mm::nrOfLightsType> run3 = {9};

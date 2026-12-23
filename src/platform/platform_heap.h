@@ -21,7 +21,7 @@
 ///
 /// A layer reduced for memory allocates in the lights tier, so a board short of memory still lights its lights; the preview sizes itself to the block every tier above the lights keeps, with a floor of 256 points past it.
 ///
-/// Every tier above the lights also keeps MIN_FREE_BLOCK as its largest free block, since the network needs that block whoever splits it; a piece the heap outside that block holds leaves it whole. The lights take from it, so a board that lights its lights only that way still does.
+/// Every tier above the lights also keeps MIN_FREE_BLOCK as its largest free block, since the network needs that block whoever splits it. Which block a piece comes out of the heap decides, so `allocInTier` allocates, then checks, and gives back a piece that cut it. The lights take from it, so a board that lights its lights only that way still does.
 ///
 /// The low-memory signal fires where the network's own room is gone, and asks every module to give back what is optional. Above that, the optional tier refuses new optional memory under its reserve and keeps what already runs.
 ///
@@ -112,6 +112,8 @@ size_t maxExecAllocBlock();
 void setTestMaxAllocBlock(size_t bytes);
 /// Refuse every allocation of at least `bytes`, 0 being none refused, so a test meets out-of-memory on a growing buffer. Host only.
 void setTestAllocRefusedFrom(size_t bytes);
+/// The largest piece the heap holds outside its largest block, 0 being none set: a larger allocation is cut from the block maxAllocBlock caps, which shrinks by it until it is freed, so a test meets a fragmented heap. Host only.
+void setTestOutsidePiece(size_t bytes);
 /// Total heap capacity, internal plus PSRAM.
 size_t totalHeap();
 /// Total internal heap capacity.
@@ -132,18 +134,26 @@ enum class MemoryTier : uint8_t {
 };
 /// The free heap each tier leaves, one per MemoryTier: 8 KB apart, which separates the tiers and still leaves a board of 4 MB its room.
 inline constexpr size_t kTierReserve[] = {HEAP_RESERVE, 40 * 1024, 48 * 1024, 56 * 1024, 64 * 1024};
-/// Whether a piece of `piece` bytes leaves the largest block `block` of `free` its MIN_FREE_BLOCK: a piece the heap outside the block holds leaves it whole, a larger one is cut from it.
-inline bool keepsNetworkBlock(size_t piece, size_t free, size_t block) {
-    const size_t outside = free > block ? free - block : 0;
-    return (free != 0 && piece <= outside) || block - piece >= MIN_FREE_BLOCK;
-}
-/// Whether `bytes` fit with `tier`'s reserve left, its largest piece `blockBytes` (all of it, by default) in one free block: the check every growing allocation makes first. A platform reporting 0 for a figure sets no limit there.
+/// Whether `bytes` fit with `tier`'s reserve left, its largest piece `blockBytes` (all of it, by default) in one free block: the check before an allocation. A platform reporting 0 for a figure sets no limit there.
 inline bool fitsWithReserve(size_t bytes, MemoryTier tier = MemoryTier::Lights, size_t blockBytes = SIZE_MAX) {
     const size_t piece = blockBytes < bytes ? blockBytes : bytes;
     const size_t free = freeHeap(), block = maxAllocBlock();
-    if (block != 0 && (block < piece || (tier != MemoryTier::Lights && !keepsNetworkBlock(piece, free, block)))) return false;
+    if (block != 0 && block < piece) return false;
     const size_t reserve = kTierReserve[static_cast<uint8_t>(tier)];
     return free == 0 || (free > reserve && free - reserve >= bytes);
+}
+/// `bytes` from `allocate` for `tier`, or null: checked before, and above the lights tier given back when it cut the largest block under MIN_FREE_BLOCK, which no figure foretells on a fragmented heap.
+inline void* allocInTier(size_t bytes, MemoryTier tier, void* (*allocate)(size_t) = alloc) {
+    if (!fitsWithReserve(bytes, tier)) return nullptr;
+    if (tier == MemoryTier::Lights) return allocate(bytes);
+    const size_t before = maxAllocBlock();
+    void* p = allocate(bytes);
+    const size_t after = p ? maxAllocBlock() : 0;
+    if (after != 0 && after < MIN_FREE_BLOCK && after < before) {
+        free(p);
+        return nullptr;
+    }
+    return p;
 }
 /// Whether the network's own room is gone, the heap under HEAP_RESERVE or its largest block under MIN_FREE_BLOCK: what the low-memory signal answers. A platform reporting 0 for a figure sets no limit there.
 inline bool shortOfMemory() {

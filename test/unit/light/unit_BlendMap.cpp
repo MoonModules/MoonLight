@@ -74,7 +74,12 @@ TEST_CASE("blendMap 1:N mapping duplicates pixels") {
 
 // A paged LUT, forced by the largest-block cap, blends a frame byte-identical to a single-block one: paging is an allocation detail, which a fragmented heap on a board with internal RAM alone takes.
 TEST_CASE("blendMap is identical for single-alloc and paged LUTs") {
-    struct Cap { ~Cap() { mm::platform::setTestMaxAllocBlock(0); } } cap;
+    struct Cap {
+        ~Cap() {
+            mm::platform::setTestMaxAllocBlock(0);
+            mm::platform::setTestOutsidePiece(0);
+        }
+    } cap;
 
     // 200 logical → up to 5000 physical destinations: large enough that paging spans multiple 4096-entry pages, with a run crossing a page boundary.
     const mm::nrOfLightsType logical = 200, physical = 5000;
@@ -100,7 +105,9 @@ TEST_CASE("blendMap is identical for single-alloc and paged LUTs") {
     mm::platform::setTestMaxAllocBlock(0);          // unlimited → single block
     fill(single);
     CHECK_FALSE(single.isPaged());
-    mm::platform::setTestMaxAllocBlock(static_cast<size_t>(mm::MappingLUT::kPageEntries) * sizeof(mm::nrOfLightsType) + mm::platform::MIN_FREE_BLOCK);   // one page past the network's block: the table pages
+    const size_t page = static_cast<size_t>(mm::MappingLUT::kPageEntries) * sizeof(mm::nrOfLightsType);
+    mm::platform::setTestMaxAllocBlock(page + mm::platform::MIN_FREE_BLOCK);   // one page past the network's block
+    mm::platform::setTestOutsidePiece(page);   // the single table cut from it is given back, and the pages fit the fragments outside it
     fill(paged);
     CHECK(paged.isPaged());
 

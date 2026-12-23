@@ -210,6 +210,8 @@ private:
     void syncSourceSelection();
     void allocateBackBuffer(size_t bytes, bool writerTask);
     void dropPictures();
+    /// Open the active source, once more with the pictures dropped when it failed while they were held; whether it opened.
+    bool openSource();
     /// Close down to the file list and free the pictures, the state with no reader; `trimmed` says the board ran short of memory.
     void parkSource(bool trimmed);
     /// Start the worker task, false when the platform has none to give: the source is closed and the status says so.

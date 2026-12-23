@@ -451,7 +451,52 @@ TEST_CASE("play of a file gone from disk fails gracefully rather than pretending
     CHECK(e.stateForTest() == FseqPlayerEffect::PlayState::Stopped);
     REQUIRE(e.status() != nullptr);
     CHECK(e.severity() == MoonModule::Severity::Error);
+    CHECK(e.ends() == 0);   // counted at the next tick, after a playlist applying this look took its count
+    e.tick20ms();
     CHECK(e.ends() == 1);
+}
+
+// A playlist item of 0 seconds waits for its look's end; a player with no show to play ends at once rather than holding the playlist.
+TEST_CASE("a player with no .fseq file to play counts an end at its first tick") {
+    SdFixture sd;
+    Scene s;
+    auto& e = s.effect;
+    e.setup();
+    REQUIRE(e.fileCountForTest() == 0);
+    e.prepare();
+    CHECK(e.ends() == 0);
+    e.tick20ms();
+    CHECK(e.ends() == 1);
+}
+
+// An end owed when the player was switched off is not counted after it is switched on again.
+TEST_CASE("a released player counts no end it owed before the release") {
+    SdFixture sd;
+    Scene s;
+    auto& e = s.effect;
+    e.setup();
+    e.prepare();   // no file to play: an end is owed at the next tick
+    e.release();
+    e.tick20ms();
+    CHECK(e.ends() == 0);
+}
+
+// The file select's options live in the list a release frees, so a state save after a disable reads the kept path, not freed options.
+TEST_CASE("a released player shows its file as the kept path") {
+    SdFixture sd;
+    sd.writeFseq("/sd/a.fseq", makeFseqV1Bytes(10, 2));
+    Scene s;
+    auto& e = s.effect;
+    e.setup();
+    const auto fileType = [&e]() {
+        for (uint8_t i = 0; i < e.controls().count(); i++)
+            if (std::strcmp(e.controls()[i].name, "file") == 0) return e.controls()[i].type;
+        FAIL("no file control");
+        return ControlType::Bool;
+    };
+    REQUIRE(fileType() == ControlType::Select);
+    e.release();
+    CHECK(fileType() == ControlType::Text);
 }
 
 TEST_CASE("pause only takes effect while playing") {

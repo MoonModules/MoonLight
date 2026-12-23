@@ -559,6 +559,7 @@ public:
 
     /// Read the look `name` ahead, off the render loop, so applying it next takes it from memory: @xref{reading-a-look-ahead}. Any other preset, or none, is left out.
     void readAhead(const char* name) {
+        if (!effectivelyEnabled()) return;   // a disabled Control holds no task; the apply reads its file
         const Preset* p = name ? presetNamed(name) : nullptr;
         if (!p || !isLookOnly(static_cast<uint8_t>(p - presets_))) return;
         char path[128];
@@ -1482,7 +1483,9 @@ private:
             json::JsonDoc doc;
             const bool parsed = json::parse(body, doc);   // the document keeps its own copy
             platform::free(body);
-            if (!parsed || !renameItems(doc, from, to)) continue;
+            const Renamed r = parsed ? renameItems(doc, from, to) : Renamed::None;
+            if (r == Renamed::None) continue;
+            if (r == Renamed::Failed) { setStatusf(Severity::Warning, "%s still names %s: out of memory renaming it", presets_[i].name, from); continue; }
             JsonSink out;
             json::write(out, doc, doc.rootNode());
             if (out.overflowed() || out.size() > kStateDocumentMax)
@@ -1491,10 +1494,12 @@ private:
                 setStatusf(Severity::Warning, "%s still names %s: its file could not be written", presets_[i].name, from);
         }
     }
-    /// Set `to` on every item of the document's playlist whose preset is `from`; whether any was.
-    static bool renameItems(json::JsonDoc& doc, const char* from, const char* to) {
+    /// What renaming a document's items came to: none matched, all renamed, or an edit failed, which leaves the file as it was.
+    enum class Renamed : uint8_t { None, All, Failed };
+    /// Set `to` on every item of the document's playlist whose preset is `from`.
+    static Renamed renameItems(json::JsonDoc& doc, const char* from, const char* to) {
         const json::JsonNode* items = json::member(doc, json::member(doc, doc.rootNode(), "Playlist"), "items");
-        if (!items || items->type != json::JsonType::Array) return false;
+        if (!items || items->type != json::JsonType::Array) return Renamed::None;
         bool any = false;
         int index = 0;
         for (int i = items->firstChild; i >= 0; index++) {
@@ -1505,9 +1510,10 @@ private:
             if (!preset || preset->type != json::JsonType::String || std::strcmp(preset->str, from) != 0) continue;
             char pointer[40];
             mm::formatTo(pointer, sizeof(pointer), "/Playlist/items/%d/preset", index);
-            any = json::setString(doc, pointer, to) || any;
+            if (!json::setString(doc, pointer, to)) return Renamed::Failed;
+            any = true;
         }
-        return any;
+        return any ? Renamed::All : Renamed::None;
     }
 
     /// Report through the base's status, the way every module does, so the UI shows it in the card's status chip.

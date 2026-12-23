@@ -360,9 +360,6 @@ private:
     std::atomic<uint32_t> workerAccumUs_{0};   ///< worker time since the last publish, added from the worker's thread
     uint32_t workerUs_ = 0;                    ///< the worker time per frame the last second averaged
 
-    /// Whether the heap affords `bytesNeeded` with `tier`'s reserve left, internal RAM above its reserve too.
-    static bool canAllocate(size_t bytesNeeded, platform::MemoryTier tier);
-
     /// The empty box: no buffer, no mapping, no live snapshot, no status, which a layer with no lights and a switched-off one both are.
     void freeFrame();
     /// The card's status after a prepare: the box's size, or a warning when a 1D effect meets a row.
