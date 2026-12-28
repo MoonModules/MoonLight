@@ -5,7 +5,7 @@ class LinesEffect {
 
   int dimensions() { return 2; }
 
-  string tags() { return "💫"; }
+  string tags() { return "💫🧩"; }
 
   void defineControls() {
     addControl("bpm", bpm, 1, 240); // how fast the cross sweeps

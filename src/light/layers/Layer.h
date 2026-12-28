@@ -146,9 +146,10 @@ public:
             if (!child(i)->enabled()) continue;
             auto* eff = static_cast<EffectBase*>(child(i));
             uint32_t start = platform::micros();
+            eff->drawn = eff->dimensions();
             eff->tick();
             // The effect writes only its own slice; the framework duplicates it across the rest.
-            extrude(eff->dimensions());
+            extrude(eff->drawn);
             bufferGen_++;   // this effect wrote the shared buffer; see bufferGen()
             addChildTimeUs(eff, platform::micros() - start);
         }
@@ -454,6 +455,11 @@ inline draw::Canvas EffectBase::canvas() {
     if (footprint() == Footprint::Region && !l->projects()) {   // a mirrored effect draws its own lights as their own whole, wherever the device sits; a volume is its own whole
         cv.origin = l->origin();
         cv.whole = l->whole();
+        // An axis the effect leaves to the layer is extruded from this device's first slice, so along it the device's lights are their own whole: depth for a 2D effect, width as well for a 1D one.
+        const Dim dim = drawn;
+        const bool inWall = cv.whole.x != 0;   // a device alone has no wall, and its canvas reads its own size
+        if (inWall && dim != Dim::D3) { cv.origin.z = 0; cv.whole.z = box.z; }
+        if (inWall && dim == Dim::D1) { cv.origin.x = 0; cv.whole.x = box.x; }
     }
     return cv;
 }

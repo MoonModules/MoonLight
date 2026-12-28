@@ -1,5 +1,5 @@
 /// @module Layouts
-/// @also Layer, RainEffect, PlanesEffect, LinesEffect, TruchetEffect, RaymarchEffect, PlasmaEffect, SphereMoveEffect, LissajousEffect, RipplesEffect, BouncingBallsEffect, PaintBrushEffect
+/// @also Layer, RainEffect, PlanesEffect, LinesEffect, TruchetEffect, RaymarchEffect, PlasmaEffect, SphereMoveEffect, LissajousEffect, RipplesEffect, BouncingBallsEffect, PaintBrushEffect, TwinkleEffect, MoonLiveEffect
 
 /// A device placed in a wall of several, its position and the wall's size on its Layouts: a region effect's tiles rendered apart, each only its own lights, equal the whole wall rendered at once, and a mirrored effect draws as it always has.
 
@@ -17,6 +17,8 @@
 #include "light/effects/RipplesEffect.h"
 #include "light/effects/SphereMoveEffect.h"
 #include "light/effects/TruchetEffect.h"
+#include "MoonLiveEffectScene.h"
+#include "moonlive_script_files.h"   // scriptRoot, readText: the shipped scripts as files
 #include "core/services/AudioService.h"
 #include "core/util/ModuleFactory.h"
 #include "module_types.h"
@@ -43,11 +45,12 @@ struct Spot {
     lengthType d = 1, z = 0, wallD = 1;
 };
 
-/// Render `frames` ticks 20 ms apart on a device at `at`, and return its bytes.
-template <typename EffectT, typename Setup>
-std::vector<uint8_t> render(Setup setup, Spot at, uint16_t frames) {
-    auto effect = std::make_unique<EffectT>();
-    setup(*effect);
+bool anyLit(const std::vector<uint8_t>& bytes) {
+    return std::ranges::any_of(bytes, [](uint8_t b) { return b != 0; });
+}
+
+/// Render `frames` ticks 20 ms apart of `effect` on a device at `at`, and return its bytes.
+std::vector<uint8_t> renderAt(MoonModule& effect, Spot at, uint16_t frames) {
     LayerFixture fx(at.w, at.h, at.d);
     Devices devices;   // the wall the group sync would derive, set as it would set it
     devices.setWall(WallPlace{0, 0, 0, static_cast<uint16_t>(at.wallW), static_cast<uint16_t>(at.wallH), static_cast<uint16_t>(at.wallD)});
@@ -56,24 +59,40 @@ std::vector<uint8_t> render(Setup setup, Spot at, uint16_t frames) {
     fx.layouts.positionX = at.x;
     fx.layouts.positionY = at.y;
     fx.layouts.positionZ = at.z;
-    fx.add(*effect);
+    fx.add(effect);
     fx.layouts.prepare();   // its own size, which the place carries
     fx.layouts.tick1s();    // the place out and the wall in, as each second does
     for (uint16_t f = 0; f < frames; f++) fx.tickAt(1000 + static_cast<uint32_t>(f) * 20);
     std::vector<uint8_t> bytes = fx.frame();
-    fx.layer.removeChild(effect.get());
+    fx.layer.removeChild(&effect);
     return bytes;
 }
 
-/// Whether every tile of the wall, rendered alone at its place, equals its part of the whole wall rendered at once.
+/// Render an effect of type `EffectT`, set up by `setup`, as `renderAt` does.
 template <typename EffectT, typename Setup>
-void checkSplitEqualsWhole(Setup setup, uint16_t frames) {
+std::vector<uint8_t> render(Setup setup, Spot at, uint16_t frames) {
+    auto effect = std::make_unique<EffectT>();
+    setup(*effect);
+    return renderAt(*effect, at, frames);
+}
+
+/// Render a registered effect type, its controls at their defaults, as `renderAt` does.
+std::vector<uint8_t> renderType(const char* type, Spot at, uint16_t frames) {
+    std::unique_ptr<MoonModule> effect(ModuleFactory::create(type));
+    REQUIRE(effect);
+    return renderAt(*effect, at, frames);
+}
+
+/// Whether every tile of the wall, rendered alone at its place by `draw`, equals its part of the whole wall rendered at once.
+template <typename Draw>
+void checkTilesEqualWall(Draw draw, uint16_t frames) {
     ScopedTestClock clock(1000);
-    const std::vector<uint8_t> wall = render<EffectT>(setup, Spot{kWall, kWall, 0, 0, 0, 0}, frames);
+    const std::vector<uint8_t> wall = draw(Spot{kWall, kWall, 0, 0, 0, 0}, frames);
+    CHECK(anyLit(wall));   // a dark picture would split into dark parts and prove nothing
     for (int ty = 0; ty < kTiles; ty++)
         for (int tx = 0; tx < kTiles; tx++) {
             const lengthType ox = static_cast<lengthType>(tx * kTile), oy = static_cast<lengthType>(ty * kTile);
-            const std::vector<uint8_t> tile = render<EffectT>(setup, Spot{kTile, kTile, ox, oy, kWall, kWall}, frames);
+            const std::vector<uint8_t> tile = draw(Spot{kTile, kTile, ox, oy, kWall, kWall}, frames);
             REQUIRE(tile.size() == static_cast<size_t>(kTile) * kTile * 3);
             for (lengthType y = 0; y < kTile; y++) {
                 const size_t mine = static_cast<size_t>(y) * kTile * 3;
@@ -84,26 +103,36 @@ void checkSplitEqualsWhole(Setup setup, uint16_t frames) {
         }
 }
 
-/// Whether two cubes stacked in depth, each rendered alone at its place, equal one cube twice as deep rendered at once.
-template <typename EffectT, typename Setup>
-void checkStackEqualsWhole(Setup setup, uint16_t frames) {
+/// Whether two cubes stacked in depth, each rendered alone at its place by `draw`, equal one cube twice as deep rendered at once.
+template <typename Draw>
+void checkCubesEqualStack(Draw draw, uint16_t frames) {
     ScopedTestClock clock(1000);
     Spot deep{kTile, kTile, 0, 0, 0, 0};
     deep.d = 2 * kTile;
-    const std::vector<uint8_t> whole = render<EffectT>(setup, deep, frames);
+    const std::vector<uint8_t> whole = draw(deep, frames);
+    CHECK(anyLit(whole));
     const size_t layer = static_cast<size_t>(kTile) * kTile * kTile * 3;   // one cube's bytes, z the outermost axis
+    REQUIRE(whole.size() == 2 * layer);
     for (lengthType z = 0; z < 2 * kTile; z += kTile) {
         Spot cube{kTile, kTile, 0, 0, kTile, kTile};
         cube.d = kTile; cube.z = z; cube.wallD = 2 * kTile;
-        const std::vector<uint8_t> part = render<EffectT>(setup, cube, frames);
+        const std::vector<uint8_t> part = draw(cube, frames);
         REQUIRE(part.size() == layer);
         CAPTURE(z);
         CHECK(std::memcmp(part.data(), whole.data() + static_cast<size_t>(z / kTile) * layer, layer) == 0);
     }
 }
 
-bool anyLit(const std::vector<uint8_t>& bytes) {
-    return std::ranges::any_of(bytes, [](uint8_t b) { return b != 0; });
+/// The nine-board check for an effect of type `EffectT`, set up by `setup`.
+template <typename EffectT, typename Setup>
+void checkSplitEqualsWhole(Setup setup, uint16_t frames) {
+    checkTilesEqualWall([&](Spot at, uint16_t n) { return render<EffectT>(setup, at, n); }, frames);
+}
+
+/// The stacked-cubes check for an effect of type `EffectT`, set up by `setup`.
+template <typename EffectT, typename Setup>
+void checkStackEqualsWhole(Setup setup, uint16_t frames) {
+    checkCubesEqualStack([&](Spot at, uint16_t n) { return render<EffectT>(setup, at, n); }, frames);
 }
 
 }  // namespace
@@ -219,6 +248,11 @@ TEST_CASE("Bouncing Balls on each of nine boards draws its part of one forest, a
     checkSplitEqualsWhole<BouncingBallsEffect>([](BouncingBallsEffect&) {}, 120);
 }
 
+// A plane effect draws one plane, which the layer copies through the depth, so both cubes of a stack show the plane the whole shows.
+TEST_CASE("Two cubes stacked in depth each show the one forest of Bouncing Balls, a plane effect's picture copied through the depth") {
+    checkStackEqualsWhole<BouncingBallsEffect>([](BouncingBallsEffect&) {}, 120);
+}
+
 #if MM_HEAVY_COMPUTE
 TEST_CASE("Raymarch on each of nine boards marches its share of one scene") {
     checkSplitEqualsWhole<RaymarchEffect>([](RaymarchEffect&) {}, 30);
@@ -291,3 +325,126 @@ TEST_CASE("PaintBrush's jitter depends on the time alone, so a board that render
     };
     CHECK(endpoints({1000, 1040, 1080}) == endpoints({1000, 1080}));
 }
+
+TEST_CASE("Every region effect draws its part of one picture, on each of nine boards and in each of two stacked cubes") {
+    registerModuleTypes();
+    FrozenMusic music;
+    int regions = 0;
+    for (uint8_t i = 0; i < ModuleFactory::typeCount(); i++) {
+        if (ModuleFactory::typeRole(i) != ModuleRole::Effect || !ModuleFactory::typeDocPath(i)[0]) continue;
+        const char* type = ModuleFactory::typeName(i);
+        std::unique_ptr<MoonModule> probe(ModuleFactory::create(type));
+        REQUIRE(probe);
+        if (static_cast<EffectBase*>(probe.get())->footprint() != EffectBase::Footprint::Region) continue;
+        CAPTURE(std::string(type));
+        const auto draw = [type](Spot at, uint16_t frames) { return renderType(type, at, frames); };
+        checkTilesEqualWall(draw, 40);
+        checkCubesEqualStack(draw, 40);
+        regions++;
+    }
+    CHECK(regions > 0);
+}
+
+#if MM_MOONLIVE_HAS_HOST_JIT
+
+namespace {
+
+/// A script effect on `source`, set up as a prepare finds it.
+auto scripted(const char* source) {
+    return [source](MoonLiveEffect& e) {
+        e.defineControls();
+        e.setScript(mmWriteScript(source));
+    };
+}
+
+/// A dotted field, a line sweeping the picture and a circle around its middle, each sized by `width` and `height`.
+constexpr const char* kPicture = R"(
+  void tick() {
+    fill(0, 0, 0);
+    for (int y = 0; y < height; y = y + 4) {
+      for (int x = 0; x < width; x = x + 3) { setPaletteColor(x, y, x * 255 / width, 255); }
+    }
+    int at = scale(beat(30, t), width);
+    line(at, 0, width - 1 - at, height - 1, 255, 255, 255);
+    circle(width / 2, height / 2, width / 3, 2, 0, 0, 255);
+  }
+})";
+
+}  // namespace
+
+TEST_CASE("A script carrying the SuperSync tag draws its part of one picture on each of nine boards, sized by the wall") {
+    const std::string source = std::string("class T {\n  string tags() { return \"🧩\"; }") + kPicture;
+    checkSplitEqualsWhole<MoonLiveEffect>(scripted(source.c_str()), 30);
+}
+
+TEST_CASE("A script without the SuperSync tag shows its whole picture on a board of a wall, as on a board alone") {
+    const std::string source = std::string("class T {") + kPicture;
+    ScopedTestClock clock(1000);
+    const std::vector<uint8_t> alone = render<MoonLiveEffect>(scripted(source.c_str()), Spot{kTile, kTile, 0, 0, 0, 0}, 30);
+    const std::vector<uint8_t> placed = render<MoonLiveEffect>(scripted(source.c_str()), Spot{kTile, kTile, kTile, kTile, kWall, kWall}, 30);
+    CHECK(anyLit(alone));
+    CHECK(placed == alone);
+}
+
+TEST_CASE("A tagged particle script throws one fountain across nine boards, its sparks bouncing off the wall's edges") {
+    checkSplitEqualsWhole<MoonLiveEffect>(scripted(R"(class T {
+  string tags() { return "🧩"; }
+  void defineControls() { pool(120); }
+  void tick() {
+    fill(0, 0, 0);
+    emit(width / 2, height - 1, 47152 + beatsin(9, t, 9000), 90 * height / 4, 4, 160, scale(beat(4, t), 256));
+    gravity(18 * height / 16);
+    step();
+    bounce(200);
+    age(1);
+    render(160);
+  }
+})"), 60);
+}
+
+TEST_CASE("A script's light() colors each light from its place in the picture, one gradient across nine boards") {
+    checkSplitEqualsWhole<MoonLiveEffect>(scripted(R"(class T {
+  string tags() { return "🧩"; }
+  RGB light() { return RGB(xPos * 255 / width, yPos * 255 / height, scale(beat(30, t), 256)); }
+})"), 20);
+}
+
+TEST_CASE("A script's random16 in light() sparkles one picture across nine boards, each light's draw the same on every board") {
+    checkSplitEqualsWhole<MoonLiveEffect>(scripted(R"(class T {
+  string tags() { return "🧩"; }
+  RGB light() {
+    int v = random16(256);
+    if (random16(8) == 0) { return RGB(v, v, 255); }
+    return RGB(0, 0, v / 4);
+  }
+})"), 20);
+}
+
+TEST_CASE("A tagged script's emitTrail throws one moving head into the trail across nine boards, each board keeping its part") {
+    checkSplitEqualsWhole<MoonLiveEffect>(scripted(R"(class T {
+  string tags() { return "🧩"; }
+  void defineControls() { trail(1); }
+  void tick() {
+    trailDecay(400);
+    emitTrail(scale(beat(40, t), width), scale(beat(25, t), height), 0, scale(beat(10, t), 256), 255, 3);
+  }
+})"), 40);
+}
+
+TEST_CASE("Every shipped script carrying the SuperSync tag draws its part of one picture, on each of nine boards and in each of two stacked cubes" * doctest::skip(!scriptsPresent())) {
+    FrozenMusic music;
+    int tagged = 0;
+    for (const auto& e : std::filesystem::recursive_directory_iterator(scriptRoot() / "effects")) {
+        if (!e.is_regular_file()) continue;
+        const std::string src = readText(e.path());
+        const size_t tags = src.find("tags()");
+        if (tags == std::string::npos || src.substr(tags, src.find('\n', tags) - tags).find("🧩") == std::string::npos) continue;
+        CAPTURE(e.path().filename().string());
+        checkSplitEqualsWhole<MoonLiveEffect>(scripted(src.c_str()), 40);
+        checkStackEqualsWhole<MoonLiveEffect>(scripted(src.c_str()), 40);
+        tagged++;
+    }
+    CHECK(tagged > 0);
+}
+
+#endif  // MM_MOONLIVE_HAS_HOST_JIT

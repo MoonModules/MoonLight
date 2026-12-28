@@ -5,7 +5,7 @@
 /// How an applied look replaces the one before it: the video editor's set, a cut, a crossfade, and the positional styles that sweep the incoming look over the lights, or one of them drawn at random each time.
 
 #include "core/util/ActiveInstance.h"   // the seat the domain playing the look claims
-#include "core/util/math8.h"   // Random8: a random transition's draw
+#include "core/util/math16.h"   // Random: a random transition's draw
 #include "platform/nonblocking.h"   // MM_NONBLOCKING: a playlist's tick counts the look's ends
 
 #include <cstddef>
@@ -33,7 +33,7 @@ constexpr bool hasAngle(Transition style) { return style == Transition::Wipe || 
 constexpr bool hasSide(Transition style) { return hasAngle(style) || style == Transition::Iris; }
 
 /// `t` with a random style drawn: any but the cut, an angle in steps of 45 degrees, and in or out; any other style as it is.
-inline LookTransition drawn(LookTransition t, Random8& rng) {
+inline LookTransition drawn(LookTransition t, Random& rng) {
     if (t.style != Transition::Random) return t;
     t.style = static_cast<Transition>(rng.below(static_cast<uint8_t>(Transition::Crossfade), static_cast<uint8_t>(Transition::Random)));
     t.angle = static_cast<uint16_t>(rng.below(8) * 45);

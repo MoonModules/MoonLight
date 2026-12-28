@@ -104,11 +104,22 @@ inline uint32_t audioDrive(const AudioFrame* frame, uint16_t i, uint16_t slots) 
     return (level * FrameTime::kOne) / (255 * 4) + (mag * FrameTime::kOne * 7) / (255 * 4);
 }
 
+/// Three sub-pixel values along x, y and z: a place in a cube, or a velocity through it.
+struct Point {
+    draw::pos_t x = 0;   ///< along the first axis
+    draw::pos_t y = 0;   ///< along the second axis
+    draw::pos_t z = 0;   ///< along the third axis
+};
+
 struct Pool {
     draw::pos_t* x = nullptr;    ///< position along the first axis, in sub-pixels
     draw::pos_t* y = nullptr;    ///< position along the second axis, in sub-pixels
     draw::pos_t* vx = nullptr;   ///< velocity along the first axis
     draw::pos_t* vy = nullptr;   ///< velocity along the second axis
+    /// Position along the third axis, in sub-pixels. OPTIONAL, with `vz`: with both the pool is deep, its particles moving through a cube; with neither it is flat, every particle in the front plane.
+    draw::pos_t* z = nullptr;
+    /// Velocity along the third axis, the other half of a deep pool.
+    draw::pos_t* vz = nullptr;
     /// Lifetime in reference frames; 0 = dead. SIXTEEN bits, not eight.
     uint16_t*    ttl = nullptr;
     uint8_t*     hue = nullptr;    ///< palette index per particle
@@ -124,6 +135,9 @@ struct Pool {
     /// The next emit seed, a golden-ratio step from the last, since a fixed one throws identical sparks every frame.
     uint32_t nextSeed() { return seed_ += 0x9E3779B9u; }
 
+    /// Whether the pool carries the third axis.
+    bool deep() const { return z && vz; }
+
     /// Whether every lane is allocated and the pool holds room for at least one particle.
     bool valid() const { return x && y && vx && vy && ttl && hue && count > 0; }
     // `acc` and `size` are optional: a pool without them loses sub-unit forces and per-particle radius, rather than being invalid.
@@ -132,6 +146,7 @@ struct Pool {
     void clear() {
         for (uint16_t i = 0; i < count; i++) {
             ttl[i] = 0; x[i] = y[i] = vx[i] = vy[i] = 0; hue[i] = 0;
+            if (deep()) z[i] = vz[i] = 0;
             if (acc) acc[i] = 0;
             if (size) size[i] = 0;
         }
@@ -144,12 +159,18 @@ struct Pool {
         return count;
     }
 
-    /// Bring one particle to life. Returns false when the pool is full, so an emitter can stop rather than overwrite a living particle.
+    /// Bring one particle to life in the front plane. Returns false when the pool is full, so an emitter can stop rather than overwrite a living particle.
     bool spawn(draw::pos_t px, draw::pos_t py, draw::pos_t svx, draw::pos_t svy,
                uint16_t life, uint8_t color, uint8_t radius = 0) {
+        return spawn3({px, py, 0}, {svx, svy, 0}, life, color, radius);
+    }
+
+    /// Bring one particle to life at a place in a cube, moving through it; a flat pool keeps it in the front plane.
+    bool spawn3(Point at, Point velocity, uint16_t life, uint8_t color, uint8_t radius = 0) {
         const uint16_t i = findFree();
         if (i >= count) return false;
-        x[i] = px; y[i] = py; vx[i] = svx; vy[i] = svy;
+        x[i] = at.x; y[i] = at.y; vx[i] = velocity.x; vy[i] = velocity.y;
+        if (deep()) { z[i] = at.z; vz[i] = velocity.z; }
         ttl[i] = life == 0 ? 1 : life;      // life 0 would be born dead; clamp so a spawn always shows
         hue[i] = color;
         if (size) size[i] = radius;
@@ -170,13 +191,18 @@ struct Pool {
     }
 
     /// A constant push in any direction: wind, a tilt control, a thrust.
-    void force(draw::pos_t fx, draw::pos_t fy, uint32_t scale = FrameTime::kOne) {
+    void force(draw::pos_t fx, draw::pos_t fy, uint32_t scale = FrameTime::kOne) { force3(fx, fy, 0, scale); }
+
+    /// A constant push in any direction of a cube; a flat pool takes its x and y.
+    void force3(draw::pos_t fx, draw::pos_t fy, draw::pos_t fz, uint32_t scale = FrameTime::kOne) {
         const int32_t dx = scaleSigned(fx, static_cast<int32_t>(scale), FrameTime::kOne);
         const int32_t dy = scaleSigned(fy, static_cast<int32_t>(scale), FrameTime::kOne);
+        const int32_t dz = scaleSigned(fz, static_cast<int32_t>(scale), FrameTime::kOne);
         for (uint16_t i = 0; i < count; i++)
             if (ttl[i]) {
                 vx[i] = static_cast<draw::pos_t>(vx[i] + dx);
                 vy[i] = static_cast<draw::pos_t>(vy[i] + dy);
+                if (deep()) vz[i] = static_cast<draw::pos_t>(vz[i] + dz);
             }
     }
 
@@ -208,6 +234,7 @@ struct Pool {
             if (ttl[i]) {
                 vx[i] = static_cast<draw::pos_t>(scaleSigned(vx[i], keep, 256));
                 vy[i] = static_cast<draw::pos_t>(scaleSigned(vy[i], keep, 256));
+                if (deep()) vz[i] = static_cast<draw::pos_t>(scaleSigned(vz[i], keep, 256));
             }
     }
 
@@ -238,6 +265,7 @@ struct Pool {
             if (ttl[i]) {
                 x[i] = static_cast<draw::pos_t>(x[i] + scaleSigned(vx[i], static_cast<int32_t>(scale), FrameTime::kOne));
                 y[i] = static_cast<draw::pos_t>(y[i] + scaleSigned(vy[i], static_cast<int32_t>(scale), FrameTime::kOne));
+                if (deep()) z[i] = static_cast<draw::pos_t>(z[i] + scaleSigned(vz[i], static_cast<int32_t>(scale), FrameTime::kOne));
             }
     }
 
@@ -256,6 +284,7 @@ struct Pool {
                 const uint32_t s = (scale * drive(i)) / FrameTime::kOne;
                 x[i] = static_cast<draw::pos_t>(x[i] + scaleSigned(vx[i], static_cast<int32_t>(s), FrameTime::kOne));
                 y[i] = static_cast<draw::pos_t>(y[i] + scaleSigned(vy[i], static_cast<int32_t>(s), FrameTime::kOne));
+                if (deep()) z[i] = static_cast<draw::pos_t>(z[i] + scaleSigned(vz[i], static_cast<int32_t>(s), FrameTime::kOne));
             }
     }
 
@@ -292,6 +321,17 @@ struct Pool {
         }
     }
 
+    /// bounce() in a cube `d` deep: the front and back walls reflect as the other four do.
+    void bounce3(draw::pos_t w, draw::pos_t h, draw::pos_t d, uint16_t e, uint8_t roughness = 0, uint32_t seed = 0) {
+        bounce(w, h, e, roughness, seed);
+        if (!deep()) return;
+        for (uint16_t i = 0; i < count; i++) {
+            if (!ttl[i]) continue;
+            if (z[i] < 0)      { z[i] = 0; vz[i] = static_cast<draw::pos_t>(-scaleSigned(vz[i], e, 256)); }
+            else if (z[i] > d) { z[i] = d; vz[i] = static_cast<draw::pos_t>(-scaleSigned(vz[i], e, 256)); }
+        }
+    }
+
     /// Reduce one coordinate into 0..span, in constant time.
     static draw::pos_t wrapCoord(draw::pos_t v, draw::pos_t span) {
         if (v >= 0 && v <= span) return v;                       // the common case, no divide
@@ -316,6 +356,14 @@ struct Pool {
             if (!ttl[i]) continue;
             if (x[i] < -margin || x[i] > w + margin || y[i] < -margin || y[i] > h + margin) ttl[i] = 0;
         }
+    }
+
+    /// killOutside() in a cube `d` deep: a particle past the front or the back dies as one past a side does.
+    void killOutside3(draw::pos_t w, draw::pos_t h, draw::pos_t d, draw::pos_t margin = 0) {
+        killOutside(w, h, margin);
+        if (!deep()) return;
+        for (uint16_t i = 0; i < count; i++)
+            if (ttl[i] && (z[i] < -margin || z[i] > d + margin)) ttl[i] = 0;
     }
 
     // --- Emitters -------------------------------------------------------------------------------
@@ -403,7 +451,7 @@ struct Pool {
 
     // --- Rendering ------------------------------------------------------------------------------
 
-    /// Draw every live particle. Additive sub-pixel by default, so overlapping particles brighten and motion is smooth.
+    /// Draw every live particle, at its depth in a deep pool. Additive sub-pixel by default, so overlapping particles brighten and motion is smooth. A sized particle's disc is a flat pool's: a deep one draws points.
     void render(const draw::Canvas& cv, uint16_t maxLife = 255,
                 RenderStyle style = RenderStyle::Splat) const {
         const uint16_t scale = maxLife == 0 ? 1 : maxLife;
@@ -413,17 +461,19 @@ struct Pool {
                 ? 255
                 : static_cast<uint8_t>((static_cast<uint32_t>(ttl[i]) * 255u) / scale);
             const RGB c = colorFromPalette(*Palettes::active(), hue[i], bri);
+            const draw::pos_t depth = deep() ? z[i] : 0;
             const uint8_t radius = size ? size[i] : 0;
-            if (radius > 0) {
+            if (radius > 0 && !deep()) {
                 // A sized particle is a disc, which is what makes a pool read as blobs rather than as a scatter of points: the signature look of a particle system.
                 draw::fillCircle(cv, static_cast<lengthType>(draw::toPixel(x[i])),
                                  static_cast<lengthType>(draw::toPixel(y[i])),
                                  static_cast<lengthType>(radius), c);
             } else if (style == RenderStyle::Splat) {
-                draw::splat(cv, x[i], y[i], c);
+                draw::splat(cv, x[i], y[i], depth, c);
             } else {
                 draw::pixel(cv, {static_cast<lengthType>(draw::toPixel(x[i])),
-                                 static_cast<lengthType>(draw::toPixel(y[i])), 0}, c);
+                                 static_cast<lengthType>(draw::toPixel(y[i])),
+                                 static_cast<lengthType>(draw::toPixel(depth))}, c);
             }
         }
     }

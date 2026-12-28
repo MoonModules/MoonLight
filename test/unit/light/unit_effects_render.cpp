@@ -138,6 +138,21 @@ TEST_CASE("RipplesEffect writes non-zero RGB") {
     CHECK(ctx.hasNonZero());
 }
 
+TEST_CASE("Ripples still moves from one frame to the next after 46 days of fleet time") {
+    constexpr uint32_t kDays46 = 4000000000u;   // a float holds this many milliseconds to the nearest 256
+    mm::golden::ScopedTestClock clock(kDays46);
+    mm::RipplesEffect effect;
+    mm::golden::LayerFixture fx(16, 16, 16);
+    fx.add(effect);
+    fx.tickAt(kDays46);
+    const std::vector<uint8_t> first = fx.frame();
+    fx.tickAt(kDays46 + 40);   // inside one 50 ms hue step, so only the wave moves
+    const std::vector<uint8_t> next = fx.frame();
+    fx.layer.removeChild(&effect);
+    CHECK(mm::golden::litLights(first) > 0);
+    CHECK(first != next);
+}
+
 // Ripples lights one pixel per column at a sine-driven height, so the surface holds at least two distinct colors (wavefront vs background), scan the whole buffer, corner-pair would be too strict.
 TEST_CASE("RipplesEffect spatial variation") {
     Ctx ctx(32, 32);

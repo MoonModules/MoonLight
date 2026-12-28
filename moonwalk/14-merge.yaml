@@ -153,7 +153,7 @@ processes:
         detail: |
           The Reviewer reads before the checks run.
 
-          Its scope: boundaries, bespoke conventions, unnecessary abstractions, duplication, the hot path, spec conformance and bloat. It also asks whether every setting names the user who needs it, whether a change touching many areas signals coupling, and whether two adjacent sections of a page carry one topic.
+          Its scope: boundaries, bespoke conventions, unnecessary abstractions, duplication, the hot path, spec conformance and bloat. It asks where the change's complexity lives, inside one module or between modules, and names each concept more than one module now has to know, each contract between two files that only a convention holds, and each addition to an interface every module author reads: does it belong once in the core, behind that interface? A plan says where its new complexity lives and what a module author knows afterwards. It also asks whether every setting names the user who needs it, and whether two adjacent sections of a page carry one topic.
       - id: feedback
         say: Address every review finding.
         when: { process: review-finding }

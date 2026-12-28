@@ -54,7 +54,7 @@ public:
     /// Size and clear the trail, hold room for the most boids, and seed the predator.
     void prepare() override {
         if (!flock_.prepare(*this, width(), height(), channelsPerLight(), kMaxBoids)) return;
-        rng_ = Random8{boids::kSeed};                      // every prepare starts the same flight
+        rng_ = Random{boids::kSeed};                      // every prepare starts the same flight
         boids::seed(predator_, rng_);
         filled_ = 0;
         steps_ = 0;
@@ -90,7 +90,7 @@ private:
     uint8_t filled_ = 0;                    ///< how many boids exist, which `count` can move
     uint32_t steps_ = 0;                    ///< steps taken, which time the palette
     boids::StepClock clock_;
-    Random8 rng_{boids::kSeed};
+    Random rng_{boids::kSeed};
 
     /// How many boids fly: @xref{after-auroras-flock|a third of the width}, unless `count` says.
     uint8_t flockSize(lengthType w) const {

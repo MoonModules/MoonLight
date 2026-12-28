@@ -47,6 +47,8 @@ processes:
         actor: agent
         when: { manual: "Beside the first gate run, on about ten files across areas or on request." }
         detail: |
+          Its scope is [the merge Reviewer's](moonwalk.md#pre-merge), read over the staged diff.
+
           The Reviewer uses no local core, so `run_gates.py` runs while it reads; its findings and the run's then go in one batch and one rerun, which the cache keeps to the gates whose inputs moved. A review reads a frozen diff, so a file restaged while it reads is read again. Its findings are processed as [Process a review finding](moonwalk.md#review-finding) says.
       - id: every
         section: Every change

@@ -8,7 +8,7 @@ class BreatheEffect {
 
   int dimensions() { return 1; }
 
-  string tags() { return "💫"; }
+  string tags() { return "💫🧩"; }
 
   void defineControls() {
     addControl("bpm", bpm, 1, 60); // breaths per minute

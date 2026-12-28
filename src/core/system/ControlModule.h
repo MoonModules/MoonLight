@@ -1658,7 +1658,7 @@ private:
     uint32_t displayRevision_ = 1;   ///< bumped by every change to the display line
     uint32_t displayMirrored_ = 0;   ///< the displayRevision_ surfaces were last sent
     uint32_t nextId_ = 0;
-    Random8 transitionRng_;   ///< draws a random transition
+    Random transitionRng_;   ///< draws a random transition
     uint8_t padTransition_ = static_cast<uint8_t>(Transition::Cut);   ///< how a pad's look comes in
     uint8_t padFade_ = 2;                                            ///< seconds a pad's transition takes
     /// The name the next save gives its preset.

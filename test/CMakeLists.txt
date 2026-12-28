@@ -457,6 +457,12 @@ add_executable(mm_bench bench/bench_kernels.cpp)
 target_include_directories(mm_bench PRIVATE ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(mm_bench PRIVATE mm_core mm_platform)
 
+# Effect sweep: each effect and script through six sizes against the hard checks of a reference effect. A report,
+# not a test: moondeck/check/bench_effects.py runs it in parallel and writes the table.
+add_executable(mm_effects bench/bench_effects.cpp)
+target_include_directories(mm_effects PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(mm_effects PRIVATE mm_module_types mm_light mm_core mm_platform)
+
 # Tempo harness: decoded audio through AudioService's block analysis, one line per frame. A report,
 # not a test: moondeck/check/bench_tempo.py pipes files through it and scores the tempo.
 add_executable(mm_tempo bench/bench_tempo.cpp)

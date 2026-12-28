@@ -7,7 +7,7 @@
 #include "core/util/JsonUtil.h"
 #include "core/util/HeapBytes.h"   // heapOf: the items blocks in the memory readout
 #include "core/util/format.h"   // formatTo: the now-playing line, nonblocking
-#include "core/util/math8.h"   // Random8: a fresh shuffle each pass
+#include "core/util/math16.h"   // Random: a fresh shuffle each pass
 #include "platform/platform_clock.h"   // millis
 #include "platform/platform_heap.h"   // alloc, free: the items
 
@@ -866,7 +866,7 @@ private:
     bool applyDue_ = false;           ///< the item that plays waits to be applied; the tick and the boundary both run on the loop task
     bool stepAsked_ = false;          ///< a step waits at the frame boundary
     bool actedPlaying_ = false;       ///< the play state play() or pause() last acted on, so only a change of `playing` moves the timer
-    Random8 rng_{0x9E3779B9u};
+    Random rng_{0x9E3779B9u};
 };
 
 }  // namespace mm

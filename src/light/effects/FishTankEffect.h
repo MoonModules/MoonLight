@@ -1,7 +1,7 @@
 #pragma once
 
 #include "core/util/math16.h"      // BeatPhase: the shared tail-beat clock
-#include "core/util/math8.h"       // Random8: fixed-seed spawn variation, golden-reproducible
+#include "core/util/math16.h"      // Random: fixed-seed spawn variation, golden-reproducible
 #include "light/effects/AudioEffectBase.h"   // the analysis, while this effect reads it
 #include "light/powerfunctions/particles.h"  // Pool: the movable-things kernel the fish ride
 
@@ -311,7 +311,7 @@ private:
     ScratchBuffer<uint8_t> entry_{*this};   ///< each fish's palette entry
     particles::FrameTime time_;             ///< the physics clock
     BeatPhase beat_;                        ///< the shared tail-beat clock
-    Random8 rng_;                           ///< fixed-seed, so the goldens reproduce
+    Random rng_;                           ///< fixed-seed, so the goldens reproduce
 };
 
 }  // namespace mm

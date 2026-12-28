@@ -95,6 +95,7 @@ Contrast with signed distance fields below: same shapes, opposite approach, diff
 | `draw::line` | A straight line between two points (3D Bresenham) | GEQ3D, PaintBrush | — |
 | `draw::bar` | A run of cells growing from an origin along one axis, colored per cell, the audio-meter staple | AudioSpectrum, GEQ, Spectrum | — |
 | `draw::fillCircle` | A filled disc (midpoint algorithm), colored per row | Echo | — |
+| `draw::fillBox` | A filled box between two corners, a plane or a slab where one axis is thin, clipped once to the device's part of the picture | Lines | — |
 | `draw::text` | Draws a string, returning its pixel width (`glyph` is reached through it, not called directly) | DemoReel, Text | — |
 | `draw::sprite` | Blits one frame of a small palette-indexed bitmap (index 0 = transparent key), clipped at every edge, the multi-color sibling of `glyph`; movement belongs to the particle pool, never to the sprite | FlyingToasters | — |
 | `draw::circle` | A circle outline on integer coordinates, exact and symmetric | *(no caller yet)* | — |
@@ -220,6 +221,7 @@ The framerate rule lives here too: everything in this group is driven by elapsed
 | `OscillatorBank` | N independent low-frequency oscillators advanced once per frame and read per pixel, each with its own rate, shape, range and phase offset. Their phases are held together, so oscillators sharing a rate keep their relationship for as long as the device runs | Aurora, PolarNoise, Trails, Nebula, Fluid | — |
 | `map32` | Maps a value between ranges, clamped, with the fencepost handled once so the last column is never lost | FreqMatrix, FreqSaws, GEQ, GEQ3D, Spectrum, StarField | — |
 | `hashInt` | Hashes position and time to a random-looking but reproducible value, so devices agree without exchanging anything | Dissolve, WaterRipple | — |
+| `Random` | The random generator in sequence: the scramble `hashInt` ends in, of a seed and a count, so a run's next draw and a light's keyed draw come from one generator | Fire, Rings, GameOfLife | — |
 | `peakHold` | Rises instantly to a new high then decays slowly, the falling peak dot every VU meter has | Spectrum | — |
 | `smoothFollow` | Moves a value a fraction of the way toward its target each frame, so it stops jittering | Spectrum | — |
 | `easeInOutQuad` | Accelerates from rest and decelerates to rest, so motion reads as deliberate rather than mechanical | Dissolve | — |
@@ -249,7 +251,7 @@ A script reaches the same kernel through [the script vocabulary](moonlive.md#the
 
 | Power function | What it does | Effects | Modifiers |
 |---|---|---|---|
-| `Pool` | The state: SoA positions, velocities, life, hue and optional size over caller-owned buffers. Owns nothing, allocates nothing | Fireworks, Ballpit, Particles | — |
+| `Pool` | The state: SoA positions, velocities, life, hue and optional size over caller-owned buffers. Owns nothing, allocates nothing. With the optional `z` and `vz` lanes it is deep: `spawn3`, `force3`, `bounce3` and `killOutside3` are the cube's forms, and `step`, `drag` and `render` follow the depth | Fireworks, Ballpit, Particles | — |
 | `gravity`, `force`, `drag`, `attract` | The forces. Each is one pass over one array, so an effect pays only for the ones it uses | Fireworks, Ballpit | — |
 | `forceSmall` | A force too weak to move an integer velocity, accumulated until it does, what makes a light breeze read as inertia rather than as nothing | *(no caller yet)* | — |
 | `step` | Semi-implicit Euler: position integrates the already-updated velocity, which is what stays stable under a constant force | Fireworks, Ballpit, Particles | — |

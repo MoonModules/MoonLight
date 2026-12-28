@@ -106,7 +106,7 @@ TEST_CASE("A keyed mix shows each light at its own level, a dip to black passes 
 }
 
 TEST_CASE("A random transition draws a style other than the cut, an angle in steps of 45 degrees, and a side; any other style stays as asked") {
-    mm::Random8 rng(7);
+    mm::Random rng(7);
     bool seen[static_cast<size_t>(Transition::Count)] = {};
     for (int i = 0; i < 200; i++) {
         const LookTransition t = mm::drawn({Transition::Random, 2000}, rng);

@@ -124,7 +124,7 @@ private:
     bool    firstFrame_ = true;   ///< arms the one-shot wipe after a rebuild
     uint8_t freqBand_   = 0;      ///< the band cursor, advanced each frame
     int     scanPos_    = 0;      ///< the sweep's position
-    Random8 rng_;                 ///< the random dot's placement
+    Random rng_;                 ///< the random dot's placement
 };
 
 } // namespace mm

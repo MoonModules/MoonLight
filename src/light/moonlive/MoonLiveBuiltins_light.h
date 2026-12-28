@@ -9,7 +9,6 @@
 #include "core/moonlive/MoonLive.h"
 #include "core/moonlive/MoonLiveIr.h"   // kArg3: the register `t` is passed in
 
-#include <atomic>
 #include <cstdint>
 #include <limits>   // numeric_limits<lengthType>: the clamp in mm_light_circle
 
@@ -17,7 +16,6 @@
 #include "core/util/math16.h"   // beat16 / triwave16: full-range waveforms
 #include "light/powerfunctions/shader.h"  // shader::smoothstep, the GLSL vocabulary, already in fixed point
 #include "core/util/noise.h"    // inoise8: the shared gradient-noise field
-#include "core/util/ThreadSlot.h"   // the per-thread table the sinks live in
 #include <cstring>
 #include "core/services/AudioService.h"   // the audio vocabulary reads the latest frame
 #include "light/powerfunctions/draw.h"    // draw::line, the shared 3D Bresenham a script draws with
@@ -149,212 +147,6 @@ extern "C" inline uint32_t mm_light_osc(const uintptr_t* args, uint32_t, const u
     }
 }
 
-/// Where setPalEntry writes, carrying an index rather than a light.
-using PalFn = void (*)(void* ctx, uint8_t index, uint8_t r, uint8_t g, uint8_t b);
-struct PalSink { PalFn fn = nullptr; void* ctx = nullptr; };
-
-/// The five fixture roles, in the order FixtureChannels declares them.
-enum class MotionAxis : uint8_t { Pan = 0, Tilt = 1, Zoom = 2, Rotate = 3, Gobo = 4 };
-/// Where the motion setters send their writes, a sink rather than an inline store, since the channel map is invisible to the engine.
-using MotionFn = void (*)(void* ctx, MotionAxis axis, uint32_t index, uint8_t value);
-struct MotionSink { MotionFn fn = nullptr; void* ctx = nullptr; };
-
-/// Where trail(1) sends its request for a plane.
-using TrailSizeFn = bool (*)(void* ctx, bool want);
-/// Where trail(1) sends its request for a plane.
-struct TrailSizeSink { TrailSizeFn fn = nullptr; void* ctx = nullptr; };
-
-/// Where pool(n) sends its sizing request; sizing and the per-frame handle are two sinks, since sizing allocates and the handle must not.
-using PoolSizeFn = uint16_t (*)(void* ctx, uint16_t count);
-/// Where pool(n) sends its sizing request.
-struct PoolSizeSink { PoolSizeFn fn = nullptr; void* ctx = nullptr; };
-/// Where the per-frame particle builtins find the pool.
-struct PoolSink { particles::Pool* pool = nullptr; uint32_t scale = particles::FrameTime::kOne; };
-
-/// The trail plane a script advects and decays, and the frame's delta; a data handle rather than a function sink, since the binding owns the planes and the ping-pong.
-struct FlowSink {
-    uint16_t* a = nullptr;          ///< one of the two planes, three uint16 per light
-    uint16_t* b = nullptr;          ///< the other; which one holds the trail is `front`
-    bool* front = nullptr;          ///< true: `a` holds the trail; false: `b` does; points at the binding's own flag, since a copy would hold only for an even number of swaps
-    const uint32_t* frame = nullptr;   ///< the binding's frame counter, for fieldRate
-    lengthType w = 0, h = 0, d = 0;    ///< the plane's extent
-    uint32_t dtMs = 0;                 ///< milliseconds this frame covered
-    /// The plane holding the trail.
-    uint16_t* live() const { return !front ? nullptr : (*front ? a : b); }
-    /// The plane the next advect writes into.
-    uint16_t* spare() const { return !front ? nullptr : (*front ? b : a); }
-};
-
-namespace detail {
-/// Every sink one run installs, in the slot its thread claims (ThreadSlot.h).
-struct SinkSlot { std::atomic<uintptr_t> owner{0}; AddLightSink sink; draw::Canvas canvas;
-                  FadeSink fade;             ///< where fade sends its request
-                  MotionSink motion;         ///< where the motion setters send their writes
-                  CoordSink coord;           ///< where setXYZ sends a folded coordinate
-                  PalSink pal;               ///< where setPalEntry writes
-                  PoolSizeSink poolSize;     ///< where pool(n) sends its sizing request
-                  PoolSink pool;             ///< the live particle pool
-                  FlowSink flow;             ///< the trail planes this run may advect
-                  TrailSizeSink trailSize;   ///< where trail(1) asks for a plane
-                };
-/// A slot for each thread that may render layers at once, and one for a script compiled or tested off the render path; constinit rather than function-local statics, whose thread-safe guard is a lock.
-inline constinit SinkSlot gSinkSlots[platform::renderThreads + 1]{};
-/// Permanently empty, so a third concurrent runner's addLight calls no-op; never installed into, since a shared sink would let two overflow threads alias each other.
-inline const AddLightSink& sinkOverflow() { static const AddLightSink s; return s; }
-/// The canvas twin of sinkOverflow, whose data stays null.
-inline const draw::Canvas& canvasOverflow() { static const draw::Canvas c{}; return c; }
-
-/// The slot this thread owns, taking a free one when `claim` is set.
-inline SinkSlot* ownedSlot(bool claim) MM_NONBLOCKING { return ownedThreadSlot(gSinkSlots, claim); }
-/// Release the slot once every sink it carries is detached; the halves detach independently, so an early release hands a live context to the next claimer.
-inline void releaseIfEmpty(SinkSlot* s) MM_NONBLOCKING {
-    // Every sink the slot carries, since one unnamed here lets a claimer reach an ended run.
-    if (s && !s->sink.fn && !s->sink.ctx && !s->canvas.data && !s->fade.fn &&
-        !s->motion.fn && !s->coord.fn && !s->pal.fn && !s->poolSize.fn && !s->pool.pool &&
-        !s->flow.a && !s->trailSize.fn)
-        releaseThreadSlot(s);
-}
-}  // namespace detail
-
-/// The addLight sink for this thread, or an empty one; a read never claims, since claiming here would pin a slot that nothing ever releases.
-inline const AddLightSink& addLightSink() {
-    detail::SinkSlot* s = detail::ownedSlot(false);
-    return s ? s->sink : detail::sinkOverflow();
-}
-
-/// The fade sink for this thread, or an empty one; reading claims no slot.
-inline const FadeSink& fadeSink() MM_NONBLOCKING {
-    detail::SinkSlot* s = detail::ownedSlot(false);
-    static constexpr FadeSink none{};
-    return s ? s->fade : none;
-}
-
-/// Point fade() at the layer for one run, nullptr to detach; installed with the draw canvas, so fade from a layout or a modifier reaches no sink.
-inline void setFadeSink(FadeFn fn, void* ctx) MM_NONBLOCKING {
-    detail::SinkSlot* s = detail::ownedSlot(fn != nullptr);
-    if (!s) return;
-    s->fade = {fn, ctx};
-    if (!fn) detail::releaseIfEmpty(s);
-}
-
-/// The coordinate sink for this thread, or an empty one; reading claims no slot.
-inline const CoordSink& coordSink() MM_NONBLOCKING {
-    detail::SinkSlot* s = detail::ownedSlot(false);
-    static constexpr CoordSink none{};
-    return s ? s->coord : none;
-}
-
-/// Point setXYZ at the modifier for one run; nullptr to detach.
-inline void setCoordSink(CoordFn fn, void* ctx) MM_NONBLOCKING {
-    detail::SinkSlot* s = detail::ownedSlot(fn != nullptr);
-    if (!s) return;
-    s->coord = {fn, ctx};
-    if (!fn) detail::releaseIfEmpty(s);
-}
-
-/// The palette sink for this thread, or an empty one; reading claims no slot.
-inline const PalSink& palSink() MM_NONBLOCKING {
-    detail::SinkSlot* s = detail::ownedSlot(false);
-    static constexpr PalSink none{};
-    return s ? s->pal : none;
-}
-
-/// Point setPalEntry at the palette binding for one run, nullptr to detach; installed around a single tick, so a script only writes the palette it was invoked to fill.
-inline void setPalSink(PalFn fn, void* ctx) MM_NONBLOCKING {
-    detail::SinkSlot* s = detail::ownedSlot(fn != nullptr);
-    if (!s) return;
-    s->pal = {fn, ctx};
-    if (!fn) detail::releaseIfEmpty(s);
-}
-
-/// The motion sink for this thread, or an empty one; reading claims no slot.
-inline const MotionSink& motionSink() MM_NONBLOCKING {
-    detail::SinkSlot* s = detail::ownedSlot(false);
-    static constexpr MotionSink none{};
-    return s ? s->motion : none;
-}
-
-/// Point setPan and setTilt at the effect for one run, nullptr to detach; installed with the draw canvas, so setPan from a layout reaches no sink.
-inline void setMotionSink(MotionFn fn, void* ctx) MM_NONBLOCKING {
-    detail::SinkSlot* s = detail::ownedSlot(fn != nullptr);
-    if (!s) return;
-    s->motion = {fn, ctx};
-    if (!fn) detail::releaseIfEmpty(s);
-}
-
-/// The pool sizing sink for this thread, or an empty one; reading claims no slot.
-inline const PoolSizeSink& poolSizeSink() MM_NONBLOCKING {
-    detail::SinkSlot* s = detail::ownedSlot(false);
-    static constexpr PoolSizeSink none{};
-    return s ? s->poolSize : none;
-}
-
-/// Point pool(n) at the binding that owns the buffers for one defineControls run, nullptr to detach; installed with the control sink, as sizing and declaring are one moment.
-inline void setPoolSizeSink(PoolSizeFn fn, void* ctx) {
-    detail::SinkSlot* s = detail::ownedSlot(fn != nullptr);
-    if (!s) return;
-    s->poolSize = {fn, ctx};
-    if (!fn) detail::releaseIfEmpty(s);
-}
-
-/// The live pool for this thread, or an empty handle; reading claims no slot.
-inline const PoolSink& poolSink() MM_NONBLOCKING {
-    detail::SinkSlot* s = detail::ownedSlot(false);
-    static constexpr PoolSink none{};
-    return s ? s->pool : none;
-}
-
-/// Point the per-frame particle builtins at the pool for one run, nullptr to detach; installed with the draw canvas, so step() from a layout reaches no pool.
-inline void setPoolSink(particles::Pool* pool, uint32_t scale) MM_NONBLOCKING {
-    detail::SinkSlot* s = detail::ownedSlot(pool != nullptr);
-    if (!s) return;
-    s->pool = {pool, scale};
-    if (!pool) detail::releaseIfEmpty(s);
-}
-
-/// Where trail() asks for its plane, during defineControls only.
-inline const TrailSizeSink& trailSizeSink() MM_NONBLOCKING {
-    detail::SinkSlot* s = detail::ownedSlot(false);
-    static constexpr TrailSizeSink none{};
-    return s ? s->trailSize : none;
-}
-
-/// Install the trail sizer for one defineControls() run; nullptr to detach.
-inline void setTrailSizeSink(TrailSizeFn fn, void* ctx) MM_NONBLOCKING {
-    detail::SinkSlot* s = detail::ownedSlot(fn != nullptr);
-    if (!s) return;
-    s->trailSize = {fn, ctx};
-    if (!fn) detail::releaseIfEmpty(s);
-}
-
-/// The trail plane this run may advect and decay, or an empty handle.
-inline FlowSink& flowSink() MM_NONBLOCKING {
-    detail::SinkSlot* s = detail::ownedSlot(false);
-    static constinit FlowSink none{};
-    return s ? s->flow : none;
-}
-
-/// Hand the flow builtins their planes for one run, where a null plane detaches; the binding reads the flag afterwards to learn which plane holds the trail.
-inline void setFlowSink(const FlowSink& f) MM_NONBLOCKING {
-    detail::SinkSlot* s = detail::ownedSlot(f.a != nullptr);
-    if (!s) return;
-    s->flow = f;
-    if (!f.a) detail::releaseIfEmpty(s);
-}
-
-/// Point addLight, addGap, and nextPanel at a consumer for one run, nullptr to detach; detaching releases the slot unless another half is live, so passing tasks do not exhaust it.
-inline void setAddLightSink(AddLightFn fn, void* ctx, AddLightFn gapFn = nullptr, NextPanelFn panelFn = nullptr, BeginPanelFn beginFn = nullptr) {
-    if (!fn && !ctx) {
-        // Clear first, release last, so the slot never looks free while it still holds a sink.
-        detail::SinkSlot* s = detail::ownedSlot(false);
-        if (s) { s->sink = {}; detail::releaseIfEmpty(s); }
-        return;   // unowned: the overflow holds no sink to clear
-    }
-    // Only into an owned slot, since the shared overflow would alias two threads' contexts.
-    detail::SinkSlot* s = detail::ownedSlot(true);
-    if (s) s->sink = {fn, ctx, gapFn, panelFn, beginFn};
-}
-
 /// Place one light at the script's coordinates through this thread's layout sink.
 extern "C" inline uint32_t mm_light_addLight(const uintptr_t* args, uint32_t, const uint8_t*) {
     const uint32_t x = uint32_t(args[0]), y = uint32_t(args[1]), z = uint32_t(args[2]);
@@ -388,23 +180,6 @@ extern "C" inline uint32_t mm_light_nextPanel(const uintptr_t*, uint32_t, const 
     return 0;
 }
 
-/// The canvas the draw builtins render into, valid for one run, or an empty one; it sits in the addLight sink's per-thread slot, since `thread_local` is unusable on the ESP32.
-inline const draw::Canvas& drawCanvas() {
-    detail::SinkSlot* s = detail::ownedSlot(false);   // a read never claims
-    return s ? s->canvas : detail::canvasOverflow();
-}
-/// Point the draw builtins at a canvas for one run; an empty one detaches.
-inline void setDrawCanvas(const draw::Canvas& cv) MM_NONBLOCKING {
-    if (!cv.data) {
-        // Clear first, release last, the order the sink detach keeps.
-        detail::SinkSlot* s = detail::ownedSlot(false);
-        if (s) { s->canvas = {}; detail::releaseIfEmpty(s); }
-        return;
-    }
-    detail::SinkSlot* s = detail::ownedSlot(true);
-    if (s) s->canvas = cv;
-}
-
 /// Write one of the sixteen active palette entries, as red, green and blue; the index is bounded rather than wrapped, since a stray write reads as an engine fault.
 extern "C" inline uint32_t mm_light_setPalEntry(const uintptr_t* args, uint32_t, const uint8_t*) {
     const PalSink& s = palSink();
@@ -431,7 +206,8 @@ extern "C" inline uint32_t mm_light_setPaletteColorZ(const uintptr_t* args, uint
     const draw::Canvas& cv = drawCanvas();
     if (!cv.data) return 0;                       // no canvas installed (a layout, a modifier)
     const uint32_t x = uint32_t(args[0]), y = uint32_t(args[1]), z = uint32_t(args[2]);
-    if (x >= uint32_t(cv.dims.x) || y >= uint32_t(cv.dims.y) || z >= uint32_t(cv.dims.z)) return 0;
+    const Coord3D picture = cv.extent();   // a position in the script's picture, which the canvas maps to this device's lights
+    if (x >= uint32_t(picture.x) || y >= uint32_t(picture.y) || z >= uint32_t(picture.z)) return 0;
     draw::pixel(cv, Coord3D{lengthType(x), lengthType(y), lengthType(z)},
                 colorFromPalette(*Palettes::active(), byteArg(args[3]), byteArg(args[4])));
     return 0;
@@ -442,7 +218,8 @@ extern "C" inline uint32_t mm_light_setPaletteColor(const uintptr_t* args, uint3
     const draw::Canvas& cv = drawCanvas();
     if (!cv.data) return 0;                       // no canvas installed (a layout, a modifier)
     const uint32_t x = uint32_t(args[0]), y = uint32_t(args[1]);
-    if (x >= uint32_t(cv.dims.x) || y >= uint32_t(cv.dims.y)) return 0;
+    const Coord3D picture = cv.extent();
+    if (x >= uint32_t(picture.x) || y >= uint32_t(picture.y)) return 0;
     draw::pixel(cv, Coord3D{lengthType(x), lengthType(y), 0},
                 colorFromPalette(*Palettes::active(), byteArg(args[2]), byteArg(args[3])));
     return 0;
@@ -524,6 +301,7 @@ extern "C" inline uint32_t mm_light_emitTrail(const uintptr_t* args, uint32_t, c
     const RGB c = colorFromPalette(*Palettes::active(), byteArg(args[3]), byteArg(args[4]));
     const int32_t r = signedArg(args[5]);
     const int32_t rad = r < 0 ? 0 : (r > 32 ? 32 : r);          // a runaway radius loops the frame
+    const Coord3D at = drawCanvas().origin;                     // the trail planes hold this device's lights, the position is in the script's picture
     const uint16_t wr = uint16_t((c.r << 8) | c.r);             // the byte repeats, so a full head
     const uint16_t wg = uint16_t((c.g << 8) | c.g);             // reaches 65535 rather than 65280
     const uint16_t wb = uint16_t((c.b << 8) | c.b);
@@ -531,9 +309,9 @@ extern "C" inline uint32_t mm_light_emitTrail(const uintptr_t* args, uint32_t, c
         for (int32_t dx = -rad; dx <= rad; dx++) {
             if (dx * dx + dy * dy > rad * rad) continue;        // a disc, not a square
             // Widened, since a coordinate near INT32_MAX overflows before the bounds test runs.
-            const int64_t x = static_cast<int64_t>(cx) + dx, y = static_cast<int64_t>(cy) + dy;
-            if (x < 0 || y < 0 || cz < 0 || x >= f.w || y >= f.h || cz >= f.d) continue;
-            const size_t off = (size_t(cz) * f.h * f.w + size_t(y) * f.w + size_t(x)) * 3;
+            const int64_t x = static_cast<int64_t>(cx) + dx - at.x, y = static_cast<int64_t>(cy) + dy - at.y, z = static_cast<int64_t>(cz) - at.z;
+            if (x < 0 || y < 0 || z < 0 || x >= f.w || y >= f.h || z >= f.d) continue;
+            const size_t off = (size_t(z) * f.h * f.w + size_t(y) * f.w + size_t(x)) * 3;
             plane[off + 0] = wr;
             plane[off + 1] = wg;
             plane[off + 2] = wb;
@@ -741,7 +519,7 @@ extern "C" inline uint32_t mm_light_step(const uintptr_t*, uint32_t, const uint8
     const draw::Canvas& cv = drawCanvas();
     p.pool->step(p.scale);
     if (cv.data)
-        p.pool->killOutside(draw::toSub(cv.dims.x), draw::toSub(cv.dims.y), draw::toSub(2));
+        p.pool->killOutside(draw::toSub(cv.extent().x), draw::toSub(cv.extent().y), draw::toSub(2));
     return 0;
 }
 
@@ -752,8 +530,8 @@ extern "C" inline uint32_t mm_light_bounce(const uintptr_t* args, uint32_t, cons
     const draw::Canvas& cv = drawCanvas();
     if (!cv.data) return 0;
     // The last valid pixel, since a ball clamped one past the end renders nowhere.
-    p.pool->bounce(draw::toSub(static_cast<lengthType>(cv.dims.x - 1)),
-                   draw::toSub(static_cast<lengthType>(cv.dims.y - 1)),
+    p.pool->bounce(draw::toSub(static_cast<lengthType>(cv.extent().x - 1)),
+                   draw::toSub(static_cast<lengthType>(cv.extent().y - 1)),
                    static_cast<uint16_t>(uint32_t(args[0])));
     return 0;
 }
@@ -785,16 +563,32 @@ extern "C" inline uint32_t mm_light_render(const uintptr_t* args, uint32_t, cons
     return 0;
 }
 
-/// Draw a straight segment on the effect's canvas, at depth zero; endpoints are clamped, since an unsigned negative would march the walker for billions of steps.
-extern "C" inline uint32_t mm_light_line(const uintptr_t* args, uint32_t, const uint8_t*) {
-    const draw::Canvas& cv = drawCanvas();
-    if (!cv.data) return 0;
+namespace detail {
+/// A script's point as a place in the picture, each axis clamped into it, since an unsigned negative would march the line walker for billions of steps.
+inline Coord3D pointInPicture(const draw::Canvas& cv, uintptr_t x, uintptr_t y, uintptr_t z) {
     const auto clampAxis = [](uintptr_t v, lengthType n) -> lengthType {
         return v >= uintptr_t(n) ? lengthType(n > 0 ? n - 1 : 0) : lengthType(v);
     };
-    const Coord3D a{clampAxis(args[0], cv.dims.x), clampAxis(args[1], cv.dims.y), 0};
-    const Coord3D b{clampAxis(args[2], cv.dims.x), clampAxis(args[3], cv.dims.y), 0};
-    draw::line(cv, a, b, RGB{uint8_t(args[4]), uint8_t(args[5]), uint8_t(args[6])});
+    const Coord3D picture = cv.extent();
+    return {clampAxis(x, picture.x), clampAxis(y, picture.y), clampAxis(z, picture.z)};
+}
+}  // namespace detail
+
+/// Draw a straight segment on the effect's canvas, in its front plane.
+extern "C" inline uint32_t mm_light_line(const uintptr_t* args, uint32_t, const uint8_t*) {
+    const draw::Canvas& cv = drawCanvas();
+    if (!cv.data) return 0;
+    draw::line(cv, detail::pointInPicture(cv, args[0], args[1], 0), detail::pointInPicture(cv, args[2], args[3], 0),
+               RGB{uint8_t(args[4]), uint8_t(args[5]), uint8_t(args[6])});
+    return 0;
+}
+
+/// Draw a straight segment between two points of a cube, the same walker with a depth at each end.
+extern "C" inline uint32_t mm_light_line3(const uintptr_t* args, uint32_t, const uint8_t*) {
+    const draw::Canvas& cv = drawCanvas();
+    if (!cv.data) return 0;
+    draw::line(cv, detail::pointInPicture(cv, args[0], args[1], args[2]), detail::pointInPicture(cv, args[3], args[4], args[5]),
+               RGB{uint8_t(args[6]), uint8_t(args[7]), uint8_t(args[8])});
     return 0;
 }
 
@@ -831,6 +625,7 @@ inline void writeSysVarSlot(uint8_t* arenaSlot, uint32_t value) MM_NONBLOCKING {
 
 /// The entry points the light domain calls, looked up by name in the emitted block. A name is a moment rather than a role, so an entry a script did not define is not called.
 inline constexpr const char* kEntryTick        = "tick";           // an effect, per frame
+inline constexpr const char* kEntryLight       = "light";          // an effect, per light: its color from its place in the picture
 inline constexpr const char* kEntryPlaceLights = "placeLights";  // a layout, placing lights
 inline constexpr const char* kEntryModify       = "modifyLogical"; // a modifier, folding one light
 
@@ -984,6 +779,8 @@ inline const BuiltinTable& lightBuiltins() {
     t.add(paletteRGB);
     // Append to preserve the built-in indices of existing compiled scripts.
     t.add({"beginPanel", 2, false, BuiltinKind::Call, &mm_light_beginPanel, {}});
+    // line3 is line with a depth at each end, the edge of a wireframe in a cube.
+    t.add({"line3", 9, /*returns*/ false, BuiltinKind::Call, &mm_light_line3, {}});
     // Caught here, since a dropped registration surfaces much later as an unknown function.
     MM_ASSERT_NO_BUILTIN_OVERFLOW(t);
         return t;

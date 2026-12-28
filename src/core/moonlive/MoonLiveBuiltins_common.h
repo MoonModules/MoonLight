@@ -4,12 +4,13 @@
 #include "core/moonlive/MoonLiveBuiltins.h"
 #include "core/util/ThreadSlot.h"   // the per-thread table the control sink lives in
 #include "core/util/math8.h"    // beatsin16: the shared time vocabulary
-#include "core/util/math16.h"   // beat16 / sin16 / cos16: full-range waveforms
+#include "core/util/math16.h"   // beat16 / sin16 / cos16: full-range waveforms; hashInt: the random generator
 #include "core/util/noise.h"    // inoise8: the shared gradient-noise field
 
 #include <atomic>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <initializer_list>   // the same-type builtins register from a braced list
 
 /// The domain-neutral half of the script vocabulary: arithmetic, waveforms, noise, randomness and print.
@@ -39,15 +40,59 @@ inline std::atomic<uint32_t>& printBudget() { static std::atomic<uint32_t> n{0};
 /// Grant a fresh print burst, called from a binding's prepare alongside the compile.
 inline void resetPrintBudget() { printBudget().store(32, std::memory_order_relaxed); }
 
+/// What a keyed run draws its randoms from: the place it is visiting, the moment, and how many draws that place made this moment.
+struct RandomKey {
+    /// Where the run writes the place it visits: three 32-bit values in a row, x, y and z, read when a draw is made, so only a run that draws pays for them.
+    const uint8_t* place = nullptr;
+    uint32_t tick = 0;    ///< the moment, the same on every device
+    uint32_t draws = 0;   ///< draws made at this place, which the run zeroes at each one
+};
+
+namespace detail {
+/// One thread's random key, owned by the thread whose id it holds.
+struct RandomSlot { std::atomic<uintptr_t> owner{0}; RandomKey key; };
+/// The random-key slots, one for each render thread and one for the caller.
+inline constinit RandomSlot gRandomSlots[platform::renderThreads + 1]{};
+/// How many keyed runs are under way, so a draw outside one costs a single load.
+inline constinit std::atomic<uint32_t> gKeyedRuns{0};
+}  // namespace detail
+
+/// Key this thread's `random16` for a run that visits places, one call a place, on the place `place` names and the moment `tick`. Null when the table is full, and the run then draws from the sequence.
+inline RandomKey* claimRandomKey(const uint8_t* place, uint32_t tick) MM_NONBLOCKING {
+    detail::RandomSlot* s = ownedThreadSlot(detail::gRandomSlots, true);
+    if (!s) return nullptr;
+    s->key = {place, tick, 0};
+    detail::gKeyedRuns.fetch_add(1, std::memory_order_relaxed);
+    return &s->key;
+}
+
+/// End the keyed run `key` names, so this thread's `random16` draws from the sequence again.
+inline void releaseRandomKey(RandomKey* key) MM_NONBLOCKING {
+    if (!key) return;
+    detail::gKeyedRuns.fetch_sub(1, std::memory_order_relaxed);
+    releaseThreadSlot(ownedThreadSlot(detail::gRandomSlots, false));
+}
+
+/// A hash of three values, 0..65535: random-looking and the same on every device, so a script keys a draw on a place or a moment.
+extern "C" inline uint32_t mm_ml_hash(const uintptr_t* args, uint32_t, const uint8_t*) {
+    return hashInt(uint32_t(args[0]), uint32_t(args[1]), uint32_t(args[2]));
+}
+
+/// A value in `[0, n)` from the one generator: keyed on the place and the moment inside a keyed run, the next of this device's sequence elsewhere.
 extern "C" inline uint32_t mm_ml_random16(const uintptr_t* args, uint32_t, const uint8_t*) {
     const uint32_t n = uint32_t(args[0]);
+    if (!n) return 0u;
+    detail::RandomSlot* s = detail::gKeyedRuns.load(std::memory_order_relaxed) ? ownedThreadSlot(detail::gRandomSlots, false) : nullptr;
+    if (s) {
+        RandomKey& k = s->key;
+        uint32_t at[3];
+        std::memcpy(at, k.place, sizeof(at));
+        // The moment and the draw's number share the seed, each spread by an odd multiplier of its own: a seed one above another gives a dependent draw, and one multiplier for both would make a moment's second draw the next moment's first.
+        return hashInt(at[0], at[1], at[2], k.tick * 0x9E3779B1u + k.draws++ * 0x85EBCA6Bu) % n;
+    }
     // Atomic: two threads run scripts at once, and a lost update repeats a "random" value.
-    static std::atomic<uint32_t> seed{0x2545F491u};
-    uint32_t prev = seed.load(std::memory_order_relaxed), next;
-    do {
-        next = prev * 1664525u + 1013904223u;
-    } while (!seed.compare_exchange_weak(prev, next, std::memory_order_relaxed));
-    return n ? (next >> 16) % n : 0u;
+    static std::atomic<uint32_t> count{0};
+    return Random::at(0x2545F491u, count.fetch_add(1, std::memory_order_relaxed)) % n;
 }
 
 /// The signed remainder, which is the wrap a cyclic animation needs; zero divisor answers 0.
@@ -233,6 +278,7 @@ inline void addCommonBuiltins(BuiltinTable& t) {
     t.add({"turn", 1, /*returns*/ true, BuiltinKind::Call, &mm_ml_turn, {}});
     t.add({"scale", 2, /*returns*/ true, BuiltinKind::Call, &mm_ml_scale, {}});
     t.add({"random16", 1, /*returns*/ true, BuiltinKind::Call, &mm_ml_random16, {}});
+    t.add({"hash", 3, /*returns*/ true, BuiltinKind::Call, &mm_ml_hash, {}});
     // print: the script author's only debugger.
     t.add({"print", 1, /*returns*/ true, BuiltinKind::Call, &mm_ml_print, {}});
     // addControl declares a setting; bit 1 of byRef passes the member's offset and type, not its value.

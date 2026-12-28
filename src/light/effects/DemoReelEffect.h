@@ -107,7 +107,7 @@ private:
     MoonModule* current_ = nullptr;      ///< the live hosted effect, owned and deleted on swap
     Dim currentDim_ = Dim::D3;           ///< the child's dimensionality, cached to drive the extrude
     uint32_t lastSwitchMs_ = 0;          ///< when the reel last advanced
-    Random8 rng_;                        ///< the shuffle and palette picks
+    Random rng_;                        ///< the shuffle and palette picks
 
     /// Collect every Effect-role type in the registry except this one.
     void buildEligibleList() {

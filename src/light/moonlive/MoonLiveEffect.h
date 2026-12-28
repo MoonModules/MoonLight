@@ -5,6 +5,7 @@
 #include "core/moonlive/MoonLiveScript.h"
 #include "light/moonlive/MoonLiveParticles.h"
 #include "light/moonlive/MoonLiveBuiltins_light.h"
+#include <memory>   // assume_aligned
 #include <cstring>
 #include <cstdio>
 
@@ -52,6 +53,9 @@ public:
     /// The axes this script paints, which a silent script leaves at two, and which the layer extrudes on.
     Dim dimensions() const override { return script_.dimensions(); }
 
+    /// A script carrying the SuperSync tag draws its part of the wall's one picture; any other shows its whole picture on each device, since nobody tests what a user writes.
+    Footprint footprint() const MM_NONBLOCKING override { return region_ ? Footprint::Region : Footprint::Mirrored; }
+
     /// Publish the script name, and every control the script declares, each bound by reference to its arena slot so a slider write needs no recompile.
     void defineControls() override {
         // The script name rather than its text, so a module costs bytes instead of a kilobyte.
@@ -76,6 +80,9 @@ public:
         // The script sizes its own pool and trail from defineControls(), which sync() runs after a compile.
         script_.setDefineHook(&MoonLiveEffect::attachSizers, this);
         script_.sync(moonlive::effectSysVars(), *this, moonlive::lightBuiltins());
+        const char* scriptTags = script_.tags();
+        region_ = scriptTags && std::strstr(scriptTags, "🧩");
+        lights_ = script_.engine().retTypeOf(moonlive::kEntryLight) == moonlive::RetType::Struct;   // RGB or Coord3D, the two structs a script knows, three fields each
         notes_.set(script_.demands() & AudioDemand::bitOf(AudioFeature::Notes));   // a script calling a note builtin needs the notes running
         analysis_.set(script_.demands() & AudioDemand::bitOf(AudioFeature::Bands));   // and one calling a band, onset or peak builtin the analysis
         // The planes follow the fixture, so a resize re-sizes them though the script did not.
@@ -90,12 +97,14 @@ public:
         const auto cpl = channelsPerLight();
         if (cpl < 3) return;
         if (!script_.ok()) return;
-        // Refreshed before the run, since a layer resizes live and stale width draws the old box.
-        writeSysVar(moonlive::kSysWidth,  width());
-        writeSysVar(moonlive::kSysHeight, height());
-        writeSysVar(moonlive::kSysDepth,  depth());
+        // Its picture's size: the wall's for a region script, this device's lights otherwise. Refreshed before the run, since a layer resizes live and stale width draws the old box.
+        const draw::Canvas cv = canvas();
+        const Coord3D picture = cv.extent();
+        writeSysVar(moonlive::kSysWidth,  picture.x);
+        writeSysVar(moonlive::kSysHeight, picture.y);
+        writeSysVar(moonlive::kSysDepth,  picture.z);
         // Installed for one run and detached after, so a script draws only into its own layer.
-        moonlive::setDrawCanvas(canvas());
+        moonlive::setDrawCanvas(cv);
         // fade(amt) asks the layer, which collects the request and applies it once per frame.
         moonlive::setFadeSink([](void* ctx, uint8_t amt) {
             if (Layer* l = static_cast<MoonLiveEffect*>(ctx)->layer()) l->fadeToBlackBy(amt);
@@ -135,6 +144,7 @@ public:
         // Run `tick` when the script defined one: a script defining only a fold renders nothing.
         if (script_.engine().hasEntry(moonlive::kEntryTick))
             script_.engine().run(buffer(), nrOfLights(), cpl, elapsed(), moonlive::kEntryTick);
+        if (lights_) runLights(cv);
         // The one narrowing step a script cannot do itself, without which the plane is never read.
         if (trailA_) {
             moonlive::setFlowSink({});
@@ -172,6 +182,38 @@ private:
         moonlive::writeSysVarSlot(script_.engine().controlSlot(offset), value);
     }
 
+    /// Run the script's `light()` for each of this device's lights, `xPos`, `yPos` and `zPos` its place in the picture, and write the RGB it answers: a fragment shader on the lights, as a compiled `light()` effect is.
+    void runLights(const draw::Canvas& cv) MM_NONBLOCKING {
+        auto& engine = script_.engine();
+        // Everything a light does not change is found once: the entry, where the place goes and where the answer comes back.
+        const moonlive::CtrlFn light = engine.entry(moonlive::kEntryLight);
+        static_assert(moonlive::kSysY == moonlive::kSysX + 4 && moonlive::kSysZ == moonlive::kSysX + 8 && moonlive::kSysX % 4 == 0,
+                      "xPos, yPos and zPos are three aligned words in a row");
+        uint8_t* slots = engine.controlSlot(moonlive::kSysX);
+        // An RGB's fields are bytes the script narrowed, each the low byte of its answer's word.
+        const uint8_t* red = engine.answerField(0);
+        if (!light || !slots || !red) return;   // the arena exists from here on, so every field of the answer does
+        const uint8_t* green = engine.answerField(1);
+        const uint8_t* blue = engine.answerField(2);
+        uint32_t* place = std::assume_aligned<4>(reinterpret_cast<uint32_t*>(slots));
+        const uint32_t now = elapsed();
+        // `random16` in `light()` answers by the light's place and a 20 ms tick of fleet time, one sparkle across a wall; a full key table leaves a spare nobody reads.
+        moonlive::RandomKey spare;
+        moonlive::RandomKey* claimed = moonlive::claimRandomKey(slots, now / 20);
+        moonlive::RandomKey& key = claimed ? *claimed : spare;
+        uint8_t scratch[3] = {0, 0, 0};   // the run buffer, which `light()` leaves alone: its answer is its return
+        Coord3D row{0, -1, -1};   // the row last written, so y and z are stored once a row whatever order the walker visits in
+        // The walker a compiled `light()` uses, a row pointer and one bounds check a row.
+        draw::eachLight(cv, [&](Coord3D p) {
+            place[0] = static_cast<uint32_t>(p.x);
+            if (p.y != row.y || p.z != row.z) { row = p; place[1] = static_cast<uint32_t>(p.y); place[2] = static_cast<uint32_t>(p.z); }
+            key.draws = 0;
+            engine.call(light, scratch, now);
+            return RGB{*red, *green, *blue};
+        });
+        moonlive::releaseRandomKey(claimed);
+    }
+
     /// Free the pool and trail before a compile, so it has their memory (two 16-bit planes are 96 KB on a 20-cube). Then attach pool(n) and trail(1) for its defineControls run, or detach them.
     static void attachSizers(void* ctx, moonlive::DefinePhase phase) {
         auto* self = static_cast<MoonLiveEffect*>(ctx);
@@ -206,6 +248,8 @@ private:
     bool                    trailWanted_ = false;
     uint32_t                lastTickMs_ = 0;
     bool                    tickStarted_ = false;   ///< has a frame been timed yet
+    bool                    region_ = false;        ///< the script carries the SuperSync tag, read at prepare
+    bool                    lights_ = false;        ///< the script defines `light()` answering a color, read at prepare
     lengthType              trailW_ = 0, trailH_ = 0, trailD_ = 0;  ///< the shape the planes hold
 
     /// Blit the trail plane onto the layer through draw::blit16, like the compiled effects.

@@ -243,7 +243,7 @@ TEST_CASE("boids stop a tick's steps once they have spent its time") {
 
 // The wind pushes one boid at a time, on about one step in 64.
 TEST_CASE("boids feel the wind one at a time, now and then") {
-    mm::Random8 rng(1234);
+    mm::Random rng(1234);
     int calls = 6400, pushes = 0;
     for (int i = 0; i < calls; i++) {
         mm::boids::Boid flock[8] = {};

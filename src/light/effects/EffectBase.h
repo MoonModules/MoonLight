@@ -76,6 +76,8 @@ public:
 
     /// The layer's surface as one value, placed in the wall for a region effect, read once a frame since extents can change between ticks.
     mm::draw::Canvas canvas();
+    /// `dimensions()` as the layer read it before this frame's tick, which `canvas()` shapes a region picture by: a stored value keeps `canvas()` a call the compiler verifies as nonblocking.
+    Dim drawn = Dim::D3;
 
     /// Aim a fixture, a no-op on an absent channel, and never scaled by brightness.
     void setPan(nrOfLightsType index, uint8_t value);

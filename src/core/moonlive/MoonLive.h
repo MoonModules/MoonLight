@@ -103,6 +103,15 @@ public:
         else if (anim_) anim_(buf, nLights, cpl, t);          // hand-encoded animated fill
     }
 
+    /// Field `f` of the struct answer the last call left, the low byte of its word: where the compiler's `return` stores it.
+    const uint8_t* answerField(uint8_t f) { return controlSlot(scriptArgOffset(f)); }
+
+    /// Call an entry that entry() found, for a caller running it once a light: the lookup by name stays out of the loop. `f` and the arena exist, which the caller checked once.
+    void call(CtrlFn f, uint8_t* buf, uint32_t t) const {
+        ctrlArena_[kDepthSlot] = 0;   // the same fresh-depth contract as run()
+        f(buf, 1, 3, t, ctrlArena_);
+    }
+
     /// Run the entry point called `name` and return its answer, or `fallback` when it has none, which differs from 0 as "did not say" differs from "said 0".
     uintptr_t runValue(const char* name, RetType want, uintptr_t fallback = 0,
                        uint8_t* buf = nullptr, uint32_t nLights = 0, uint8_t cpl = 0,

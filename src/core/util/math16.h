@@ -288,15 +288,47 @@ constexpr uint8_t peakHold(uint8_t peak, uint8_t value, uint8_t decay) {
 
 // --- Position-addressable randomness -----------------------------------------------------------
 
+/// The scramble every random draw ends in, each input bit reaching every output bit: an xorshift-multiply round, whose upper half is the draw.
+constexpr uint16_t avalanche(uint32_t h) {
+    h ^= h >> 15; h *= 0x2545F491u; h ^= h >> 13;
+    return static_cast<uint16_t>(h >> 16);
+}
+
 /// A hash of up to four integers: random-looking, but a pure function of its inputs.
 constexpr uint16_t hashInt(uint32_t a, uint32_t b = 0, uint32_t c = 0, uint32_t seed = 0) {
     uint32_t h = a * 0x9E3779B1u;                      // the golden-ratio constant, standard mixer
     h ^= (b + 0x85EBCA6Bu + (h << 6) + (h >> 2));
     h ^= (c + 0xC2B2AE35u + (h << 6) + (h >> 2));
     h ^= (seed + 0x27D4EB2Fu + (h << 6) + (h >> 2));
-    h ^= h >> 15; h *= 0x2545F491u; h ^= h >> 13;      // avalanche
-    return static_cast<uint16_t>(h >> 16);
+    return avalanche(h);
 }
+
+/// The random generator, counter-based (Salmon et al., "Parallel Random Numbers: As Easy as 1, 2, 3", 2011): a draw is the scramble `hashInt` ends in, of a seed and a counter stepped by the golden ratio (a Weyl sequence), so it holds a count where a stream generator holds a state.
+///
+/// A draw that belongs to a light, an object or a moment asks `hashInt` with that as its key, and gets the same answer on every device. A draw that belongs to a run, a simulation spawning as it goes, asks this for the next one, and each device counts its own.
+class Random {
+public:
+    constexpr explicit Random(uint32_t seed = 0x1234ABCDu) : seed_(seed) {}
+    /// Start the sequence again under `s`, so a run is reproducible.
+    constexpr void seed(uint32_t s) { seed_ = s; count_ = 0; }
+    /// Draw `n` of the sequence under `seed`, whatever came before it. A sequence has one key, its count, so it skips the rounds `hashInt` folds three more keys in with: 8 operations a draw against 23.
+    static constexpr uint16_t at(uint32_t seed, uint32_t n) { return avalanche(seed + n * 0x9E3779B1u); }
+    /// The next two bytes in the sequence.
+    constexpr uint16_t next16() { return at(seed_, count_++); }
+    /// The next byte.
+    constexpr uint8_t next8() { return static_cast<uint8_t>(next16() >> 8); }
+    /// The next value in 0..bound-1, scaling the 16-bit draw so a small bound carries no modulo bias.
+    constexpr uint8_t below(uint8_t bound) {
+        return bound ? static_cast<uint8_t>((static_cast<uint32_t>(next16()) * bound) >> 16) : 0;
+    }
+    /// The next value in min..max-1, an offset draw over the half-open range.
+    constexpr uint8_t below(uint8_t min, uint8_t max) {
+        return max > min ? static_cast<uint8_t>(min + below(static_cast<uint8_t>(max - min))) : min;
+    }
+private:
+    uint32_t seed_;
+    uint32_t count_ = 0;   ///< how many draws this sequence has given
+};
 
 /// Fold an angle into mirrored wedges, which gives any field sampled through it that symmetry.
 inline angle16 kaleido(angle16 a, uint8_t segments) {
@@ -324,17 +356,18 @@ constexpr uint16_t beat16(uint8_t bpm, uint32_t ms, uint32_t timebase = 0) {
     return static_cast<uint16_t>((pos * 65536u) / period);
 }
 
+/// What `halfLifeKeep` reads: the drop below full of 2 to the power -i/32, a table on the fraction of a halving. At namespace scope, since the render-path check reads a table local to a function as a guarded static.
+inline constexpr uint16_t kPow2Drop[33] = {
+        0,  1404,  2779,  4123,  5439,  6727,  7987,  9220,
+    10427, 11608, 12763, 13894, 15001, 16084, 17143, 18180,
+    19195, 20188, 21160, 22111, 23041, 23952, 24843, 25715,
+    26568, 27403, 28220, 29020, 29802, 30568, 31317, 32050,
+    32768,
+};
+
 /// Half-life decay: the fraction of a value that SURVIVES after `dtMs`, as a 0..65536 weight, annotated because `draw::decay` calls it every frame.
 inline uint32_t halfLifeKeep(uint32_t dtMs, uint32_t halfLifeMs) MM_NONBLOCKING {
     if (dtMs == 0 || halfLifeMs == 0) return 65536;
-    // A table on the fraction and a shift for the whole halvings, held as the drop below full.
-    static constexpr uint16_t kPow2Drop[33] = {
-            0,  1404,  2779,  4123,  5439,  6727,  7987,  9220,
-        10427, 11608, 12763, 13894, 15001, 16084, 17143, 18180,
-        19195, 20188, 21160, 22111, 23041, 23952, 24843, 25715,
-        26568, 27403, 28220, 29020, 29802, 30568, 31317, 32050,
-        32768,
-    };
     // A long stall shifts the result to zero rather than wrapping.
     const uint64_t units = (static_cast<uint64_t>(dtMs) * 32u) / halfLifeMs;
     const uint32_t whole = static_cast<uint32_t>(units >> 5);

@@ -130,9 +130,9 @@ public:
                 ? static_cast<uint8_t>(i * 255 / numLines + (aux0Hue & 0xFF))
                 : static_cast<uint8_t>(map(static_cast<int>(i), 0, lineHi, 0, 255));
             const RGB color = colorFromPalette(*Palettes::active(), index, 255);
-            // The whole picture's endpoints in this device's grid, the rest of the stroke clipped.
-            if (antiAlias && depth <= 1) draw::lineAA(cv, cv.local(x1, y1), cv.local(x2, y2), color, length);
-            else draw::line(cv, cv.local({x1, y1, z1}), cv.local({x2, y2, z2}), color, length);
+            // The whole picture's endpoints, the canvas clipping the stroke to this device's part.
+            if (antiAlias && depth <= 1) draw::lineAA(cv, {x1, y1, 0}, {x2, y2, 0}, color, length);
+            else draw::line(cv, {x1, y1, z1}, {x2, y2, z2}, color, length);
         }
     }
 

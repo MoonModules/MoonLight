@@ -430,6 +430,23 @@ uv run moondeck/check/bench_kernels.py --no-build # run the binary already built
 
 A report, not a check: the Markdown table it prints is pasted into performance.md, and a kernel swap is accepted against the previous rows (the gradient-noise swap's bound is 1.3x per sample). Host timings; the S3 is 20-40x slower per core, so the ratio between rows is what transfers, and `collect_kpi.py` on a board gives the absolute cost. Builds only the `mm_bench` target, so it does not drag the test suite through the compiler.
 
+### bench_effects
+
+Effect sweep: every effect and every shipped script through six sizes, against the hard checks of a reference effect, on this host.
+
+```bash
+uv run moondeck/check/bench_effects.py                 # build (Release) and sweep everything
+uv run moondeck/check/bench_effects.py --no-build      # sweep with the binary already built
+uv run moondeck/check/bench_effects.py --only Twinkle  # the effects and scripts whose name holds the text
+uv run moondeck/check/bench_effects.py --host <ip>     # the cost per light of each effect and script, on a board
+```
+
+A report, not a check: a flag is a look to judge, since a still Solid and a Twinkle whose lights are unrelated to their neighbors are both as designed. Each effect runs on a strip along each axis, a 16 x 16 and a 64 x 64 panel, a 7 x 7 x 7 cube and a 128 x 128 wall, on a test clock with the simulated song, and the table gives the share of lights lit per size with its flags: dark, still, one color, jumps, detail under 2 lights, and out of the 5 to 20% band on the cube. Two more columns name the sizes where two halves placed as a wall, or the same box with only its outer lights, differ from the whole picture. How each is measured is in the binary's header ([bench_effects.cpp](../test/bench/bench_effects.cpp)).
+
+One process per effect, several at once, so a sweep of all of them takes under a minute; the measurements go to `build/effects/run.tsv` and the table to `build/effects/view.md`. A run of a few with `--only` prints its table and leaves those files. Builds only the `mm_effects` target, as `bench_kernels` builds `mm_bench`.
+
+With `--host` it measures on a device what the host cannot: each compiled effect the device has, and each shipped script, runs alone on its lights for a few seconds, its tick time read from `/api/system`, and the table of µs per 1,000 lights goes to `build/effects/cost-<device>.md`. A script the device holds no copy of is lent to it and removed once the device has its own effects back, and one this firmware does not compile gets its error as its row. About 6 seconds each, so 12 minutes for all of them. The device shows each effect in turn meanwhile and gets its own effects back at the end, also when the run is interrupted.
+
 ### repo_health
 
 Measure the repo's current state into `repo-health.json`: flash per firmware variant, tick/FPS per target, lines of code by area, comment density, test counts, docs inventory.
