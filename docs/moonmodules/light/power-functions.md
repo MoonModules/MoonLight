@@ -29,9 +29,9 @@ Not a category so much as the floor: three things almost every effect touches wh
 
 | Power function | What it does | Effects | Modifiers |
 |---|---|---|---|
-| `colorFromPalette` | Reads a color out of the shared palette by index, so every effect follows the user's palette choice | **39 of 47** | — |
-| `draw::pixel` | Writes one pixel, clipped to the grid | **24 of 47**, the rest reach it through a higher-level primitive | — |
-| `BeatPhase` | A BPM phase accumulator that keeps its numerator in 64 bits and divides late, so animation never freezes on sub-millisecond frames | **13**, Dissolve, DistortionWaves, Echo, LavaLamp, Metaballs, Noise, Plasma, PolarNoise, SdfShapes, Sine, Spiral, Tunnel, Wave | — |
+| `colorFromPalette` | Reads a color out of the shared palette by index, so every effect follows the user's palette choice | **39 of 47** | |
+| `draw::pixel` | Writes one pixel, clipped to the grid | **24 of 47**, the rest reach it through a higher-level primitive | |
+| `BeatPhase` | A BPM phase accumulator that keeps its numerator in 64 bits and divides late, so animation never freezes on sub-millisecond frames | **12**, Dissolve, DistortionWaves, Echo, Metaballs, Noise, Plasma, PolarNoise, SdfShapes, Sine, Spiral, Tunnel, Wave | |
 
 </div>
 
@@ -45,14 +45,14 @@ These act on the grid as a surface rather than on a shape. Between them they cov
 
 | Power function | What it does | Effects | Modifiers |
 |---|---|---|---|
-| `draw::fill` | Fills every light with one color, leaving channels beyond RGB untouched | AudioSpectrum, Blurz, RubiksCube, Solid, Spectrum, Text | — |
-| `draw::fade` | Fades every channel toward black, the trail primitive | **11, through `Layer::fadeToBlackBy`**, Blurz, BouncingBalls, Fireworks, FixedPoint, FixedRectangle, FreqSaws, GEQ, GEQ3D, NoiseMeter, PaintBrush, StarField | — |
-| `draw::blur` | Separable box blur across every axis with extent > 1; one call covers 1D, 2D and 3D | Blurz | — |
-| `draw::get` | Reads one pixel back, black outside the grid | Echo, GameOfLife | — |
-| `draw::blendPixel` | Lerps a pixel toward a color by an amount, rather than replacing it | GameOfLife, Tetrix | — |
-| `draw::addPixel` | Adds light to a pixel, saturating instead of wrapping to black | Blurz | — |
-| `draw::scroll` | Shifts the whole grid along an axis, optionally wrapping, the shift register | FreqMatrix | — |
-| `draw::splat` | Draws a point at a fractional position, splitting its light across neighboring pixels so motion is smooth on a coarse grid | Fireworks | — |
+| `draw::fill` | Fills every light with one color, leaving channels beyond RGB untouched | AudioSpectrum, Blurz, RubiksCube, Solid, Spectrum, Text | |
+| `draw::fade` | Fades every channel toward black, the trail primitive | **11, through `Layer::fadeToBlackBy`**, Blurz, BouncingBalls, Fireworks, FixedPoint, FixedRectangle, FreqSaws, GEQ, GEQ3D, NoiseMeter, PaintBrush, StarField | |
+| `draw::blur` | Separable box blur across every axis with extent > 1; one call covers 1D, 2D and 3D | Blurz | |
+| `draw::get` | Reads one pixel back, black outside the grid | Echo, GameOfLife | |
+| `draw::blendPixel` | Lerps a pixel toward a color by an amount, rather than replacing it | GameOfLife, Tetrix | |
+| `draw::addPixel` | Adds light to a pixel, saturating instead of wrapping to black | Blurz | |
+| `draw::scroll` | Shifts the whole grid along an axis, optionally wrapping, the shift register | FreqMatrix | |
+| `draw::splat` | Draws a point at a fractional position, splitting its light across neighboring pixels so motion is smooth on a coarse grid | Fireworks | |
 
 </div>
 
@@ -92,15 +92,15 @@ Contrast with signed distance fields below: same shapes, opposite approach, diff
 
 | Power function | What it does | Effects | Modifiers |
 |---|---|---|---|
-| `draw::line` | A straight line between two points (3D Bresenham) | GEQ3D, PaintBrush | — |
-| `draw::bar` | A run of cells growing from an origin along one axis, colored per cell, the audio-meter staple | AudioSpectrum, GEQ, Spectrum | — |
-| `draw::fillCircle` | A filled disc (midpoint algorithm), colored per row | Echo | — |
-| `draw::fillBox` | A filled box between two corners, a plane or a slab where one axis is thin, clipped once to the device's part of the picture | Lines | — |
-| `draw::text` | Draws a string, returning its pixel width (`glyph` is reached through it, not called directly) | DemoReel, Text | — |
-| `draw::sprite` | Blits one frame of a small palette-indexed bitmap (index 0 = transparent key), clipped at every edge, the multi-color sibling of `glyph`; movement belongs to the particle pool, never to the sprite | FlyingToasters | — |
-| `draw::circle` | A circle outline on integer coordinates, exact and symmetric | *(no caller yet)* | — |
-| `draw::rect`, `fillRect` | An axis-aligned rectangle, outlined or filled | *(no caller yet)* | — |
-| `draw::lineAA` | An anti-aliased line (Wu 1991) that splits its light between the two cells straddling the true path, shortened as `draw::line` is | PaintBrush | — |
+| `draw::line` | A straight line between two points (3D Bresenham) | GEQ3D, PaintBrush | |
+| `draw::bar` | A run of cells growing from an origin along one axis, colored per cell, the audio-meter staple | AudioSpectrum, GEQ, Spectrum | |
+| `draw::fillCircle` | A filled disc (midpoint algorithm), colored per row | Echo | |
+| `draw::fillBox` | A filled box between two corners, a plane or a slab where one axis is thin, clipped once to the device's part of the picture | Lines | |
+| `draw::text` | Draws a string, returning its pixel width (`glyph` is reached through it, not called directly) | DemoReel, Text | |
+| `draw::sprite` | Blits one frame of a small palette-indexed bitmap (index 0 = transparent key), clipped at every edge, the multi-color sibling of `glyph`; movement belongs to the particle pool, never to the sprite | FlyingToasters | |
+| `draw::circle` | A circle outline on integer coordinates, exact and symmetric | *(no caller yet)* | |
+| `draw::rect`, `fillRect` | An axis-aligned rectangle, outlined or filled | *(no caller yet)* | |
+| `draw::lineAA` | An anti-aliased line (Wu 1991) that splits its light between the two cells straddling the true path, shortened as `draw::line` is | PaintBrush | |
 
 </div>
 
@@ -116,12 +116,12 @@ This is what makes shapes composable and smooth-moving. It costs a distance per 
 
 | Power function | What it does | Effects | Modifiers |
 |---|---|---|---|
-| `sdCircle` | True signed distance to a circle's edge: negative inside, zero on the rim, positive outside | SdfShapes | — |
-| `sdBox` | Signed distance to an axis-aligned box | SdfShapes | — |
-| `smin` | Smooth minimum of two distances, the operator that makes shapes flow together instead of merely overlapping | SdfShapes | — |
-| `coverage` | Turns a distance into 0..255 coverage, which is anti-aliasing for free | SdfShapes | — |
-| `sdCircleSq` | The squared form: same sign contract without the square root, for a plain fill | *(no caller yet)* | — |
-| `sdSegment` | Signed distance to a thick line segment (a capsule) | *(no caller yet)* | — |
+| `sdCircle` | True signed distance to a circle's edge: negative inside, zero on the rim, positive outside | SdfShapes | |
+| `sdBox` | Signed distance to an axis-aligned box | SdfShapes | |
+| `smin` | Smooth minimum of two distances, the operator that makes shapes flow together instead of merely overlapping | SdfShapes | |
+| `coverage` | Turns a distance into 0..255 coverage, which is anti-aliasing for free | SdfShapes | |
+| `sdCircleSq` | The squared form: same sign contract without the square root, for a plain fill | *(no caller yet)* | |
+| `sdSegment` | Signed distance to a thick line segment (a capsule) | *(no caller yet)* | |
 
 </div>
 
@@ -140,10 +140,10 @@ One sample is a soft blur; the character comes from composing them. Summing octa
 | `inoise8` | Perlin gradient noise in 1D, 2D or 3D: a smooth, deterministic pseudo-random field | Noise, NoiseMeter, Wave | `noise` |
 | `fbm8` | Sums noise octaves at doubling frequency and halving amplitude, turning a blur into cloud and terrain structure. Re-widened per octave count, so the field keeps its full range however many are summed | PolarNoise, Tunnel, Aurora, Nebula | `fbm` |
 | `warp8` | Samples noise at a coordinate that noise itself displaced, the flowing, marbled look | PolarNoise, Aurora | `warp` |
-| `turbulence8` | Sums the folded absolute value of noise, whose creases read as billowing smoke and flame | *(no caller yet)* | — |
-| `blobCentres` + `blobField` | Orbits N sources on sine paths and sums their inverse-square falloff, the metaball field behind anything fluid or molten | LavaLamp, Metaballs | — |
-| `curl16` | The perpendicular gradient of a noise potential: a flow field that is divergence-free by construction, so what it carries neither piles up nor drains away | Nebula, Trails | — |
-| `Fluid` | A stable-fluid solver (Stam 1999) in Q16.16: the medium works out its own motion rather than reading it from a function, one independent medium per depth slice | Fluid | — |
+| `turbulence8` | Sums the folded absolute value of noise, whose creases read as billowing smoke and flame | *(no caller yet)* | |
+| `blobCentres` + `blobField` | Orbits N sources on sine paths and sums their inverse-square falloff, the metaball field behind anything fluid or molten | Metaballs | |
+| `curl16` | The perpendicular gradient of a noise potential: a flow field that is divergence-free by construction, so what it carries neither piles up nor drains away | Nebula, Trails | |
+| `Fluid` | A stable-fluid solver (Stam 1999) in Q16.16: the medium works out its own motion rather than reading it from a function, one independent medium per depth slice | Fluid | |
 
 </div>
 
@@ -176,12 +176,12 @@ Each takes a depth, so a cube is the same call as a panel and a panel pays nothi
 
 | Power function | What it does | Effects | Modifiers |
 |---|---|---|---|
-| `draw::advect`, `advect16` | Moves a whole plane along a velocity rule by sampling BACKWARD, so every destination is written exactly once and nothing tears or duplicates | Trails, Nebula, Fluid | — |
-| `draw::decay`, `decay16` | Fades a plane by a HALF-LIFE in milliseconds, so a tail's length is stated in seconds and holds at any framerate | Trails, Nebula, Fluid | — |
-| `draw::quantize` | Narrows 16 bits to 8, carrying the error into the next frame (temporal) or offsetting by a Bayer cell (ordered), so a slow fade stays smooth rather than stepping | through `blit16` | — |
-| `draw::blit16` | A 16-bit plane onto the canvas, dithered: the one narrowing step every wide-plane effect shares | Trails, Nebula, Fluid, MoonLive scripts | — |
-| `draw::upscale16` | Bilinearly stretches a small plane over a large one, so a smooth field can be computed at a fraction of the resolution (measured 3.0x at half, 6.6x at quarter) | Nebula | — |
-| `halfLifeKeep` | What fraction of a value survives a given elapsed time at a given half-life: the framerate-independent decay both `decay` forms are built on | through `decay` | — |
+| `draw::advect`, `advect16` | Moves a whole plane along a velocity rule by sampling BACKWARD, so every destination is written exactly once and nothing tears or duplicates | Trails, Nebula, Fluid | |
+| `draw::decay`, `decay16` | Fades a plane by a HALF-LIFE in milliseconds, so a tail's length is stated in seconds and holds at any framerate | Trails, Nebula, Fluid | |
+| `draw::quantize` | Narrows 16 bits to 8, carrying the error into the next frame (temporal) or offsetting by a Bayer cell (ordered), so a slow fade stays smooth rather than stepping | through `blit16` | |
+| `draw::blit16` | A 16-bit plane onto the canvas, dithered: the one narrowing step every wide-plane effect shares | Trails, Nebula, Fluid, MoonLive scripts | |
+| `draw::upscale16` | Bilinearly stretches a small plane over a large one, so a smooth field can be computed at a fraction of the resolution (measured 3.0x at half, 6.6x at quarter) | Nebula | |
+| `halfLifeKeep` | What fraction of a value survives a given elapsed time at a given half-life: the framerate-independent decay both `decay` forms are built on | through `decay` | |
 
 ## Polar and geometry math
 
@@ -195,12 +195,12 @@ The 16-bit forms matter here: the 8-bit versions step visibly on a large fixture
 
 | Power function | What it does | Effects | Modifiers |
 |---|---|---|---|
-| `PolarLut` | Every pixel's angle and radius, built once per geometry and read as a table. 34% of a PolarNoise frame on an ESP32-S3, at 2 bytes per pixel (4 at full precision); declines the table when free heap minus the reserve cannot hold it, and the caller computes the address instead | PolarNoise, Spiral, Tunnel, Aurora | — |
-| `atan16` | The angle of a point as a 16-bit turn, smooth enough that a sweep shows no steps on a large fixture | Rings, and the fallback path of every `PolarLut` caller | — |
-| `dist16` | True Euclidean radius, not the octagon `dist8` approximates, and it does not saturate at 255 | Rings, and the fallback path of every `PolarLut` caller | — |
-| `kaleido` | Folds an angle into n mirrored wedges, giving any field n-fold symmetry for one modulo | PolarNoise, Tunnel, Aurora | — |
-| `isqrt` | Integer square root with no divide and no float | Fireworks, PaintBrush, WaterRipple | — |
-| `log2Q8` | log2 in 8.8 fixed point, within 0.09 of an octave: a pitch's place on a log scale | FreqMatrix | — |
+| `PolarLut` | Every pixel's angle and radius, built once per geometry and read as a table. 34% of a PolarNoise frame on an ESP32-S3, at 2 bytes per pixel (4 at full precision); declines the table when free heap minus the reserve cannot hold it, and the caller computes the address instead | PolarNoise, Spiral, Tunnel, Aurora | |
+| `atan16` | The angle of a point as a 16-bit turn, smooth enough that a sweep shows no steps on a large fixture | Rings, and the fallback path of every `PolarLut` caller | |
+| `dist16` | True Euclidean radius, not the octagon `dist8` approximates, and it does not saturate at 255 | Rings, and the fallback path of every `PolarLut` caller | |
+| `kaleido` | Folds an angle into n mirrored wedges, giving any field n-fold symmetry for one modulo | PolarNoise, Tunnel, Aurora | |
+| `isqrt` | Integer square root with no divide and no float | Fireworks, PaintBrush, WaterRipple | |
+| `log2Q8` | log2 in 8.8 fixed point, within 0.09 of an octave: a pitch's place on a log scale | FreqMatrix | |
 | `sin8` / `cos8` | The 8-bit oscillators, the internal fast path where a mod-256 result is exactly right | *(the 16-bit forms are the contract)* | **Rotate** |
 
 </div>
@@ -217,15 +217,15 @@ The framerate rule lives here too: everything in this group is driven by elapsed
 
 | Power function | What it does | Effects | Modifiers |
 |---|---|---|---|
-| `sin16` / `cos16` | 16-bit oscillators, smooth where the 8-bit forms visibly step on a large fixture | Echo, SdfShapes | — |
-| `OscillatorBank` | N independent low-frequency oscillators advanced once per frame and read per pixel, each with its own rate, shape, range and phase offset. Their phases are held together, so oscillators sharing a rate keep their relationship for as long as the device runs | Aurora, PolarNoise, Trails, Nebula, Fluid | — |
-| `map32` | Maps a value between ranges, clamped, with the fencepost handled once so the last column is never lost | FreqMatrix, FreqSaws, GEQ, GEQ3D, Spectrum, StarField | — |
-| `hashInt` | Hashes position and time to a random-looking but reproducible value, so devices agree without exchanging anything | Dissolve, WaterRipple | — |
-| `Random` | The random generator in sequence: the scramble `hashInt` ends in, of a seed and a count, so a run's next draw and a light's keyed draw come from one generator | Fire, Rings, GameOfLife | — |
-| `peakHold` | Rises instantly to a new high then decays slowly, the falling peak dot every VU meter has | Spectrum | — |
-| `smoothFollow` | Moves a value a fraction of the way toward its target each frame, so it stops jittering | Spectrum | — |
-| `easeInOutQuad` | Accelerates from rest and decelerates to rest, so motion reads as deliberate rather than mechanical | Dissolve | — |
-| `easeInOutCubic`, `easeOutQuad` | The same family with a longer settle, and a fast-start curve that arrives and rests | *(no caller yet)* | — |
+| `sin16` / `cos16` | 16-bit oscillators, smooth where the 8-bit forms visibly step on a large fixture | Echo, SdfShapes | |
+| `OscillatorBank` | N independent low-frequency oscillators advanced once per frame and read per pixel, each with its own rate, shape, range and phase offset. Their phases are held together, so oscillators sharing a rate keep their relationship for as long as the device runs | Aurora, PolarNoise, Trails, Nebula, Fluid | |
+| `map32` | Maps a value between ranges, clamped, with the fencepost handled once so the last column is never lost | FreqMatrix, FreqSaws, GEQ, GEQ3D, Spectrum, StarField | |
+| `hashInt` | Hashes position and time to a random-looking but reproducible value, so devices agree without exchanging anything | Dissolve, WaterRipple | |
+| `Random` | The random generator in sequence: the scramble `hashInt` ends in, of a seed and a count, so a run's next draw and a light's keyed draw come from one generator | Fire, Rings, GameOfLife | |
+| `peakHold` | Rises instantly to a new high then decays slowly, the falling peak dot every VU meter has | Spectrum | |
+| `smoothFollow` | Moves a value a fraction of the way toward its target each frame, so it stops jittering | Spectrum | |
+| `easeInOutQuad` | Accelerates from rest and decelerates to rest, so motion reads as deliberate rather than mechanical | Dissolve | |
+| `easeInOutCubic`, `easeOutQuad` | The same family with a longer settle, and a fast-start curve that arrives and rests | *(no caller yet)* | |
 
 </div>
 
@@ -251,15 +251,15 @@ A script reaches the same kernel through [the script vocabulary](moonlive.md#the
 
 | Power function | What it does | Effects | Modifiers |
 |---|---|---|---|
-| `Pool` | The state: SoA positions, velocities, life, hue and optional size over caller-owned buffers. Owns nothing, allocates nothing. With the optional `z` and `vz` lanes it is deep: `spawn3`, `force3`, `bounce3` and `killOutside3` are the cube's forms, and `step`, `drag` and `render` follow the depth | Fireworks, Ballpit, Particles | — |
-| `gravity`, `force`, `drag`, `attract` | The forces. Each is one pass over one array, so an effect pays only for the ones it uses | Fireworks, Ballpit | — |
-| `forceSmall` | A force too weak to move an integer velocity, accumulated until it does, what makes a light breeze read as inertia rather than as nothing | *(no caller yet)* | — |
-| `step` | Semi-implicit Euler: position integrates the already-updated velocity, which is what stays stable under a constant force | Fireworks, Ballpit, Particles | — |
-| `bounce`, `wrap`, `killOutside` | What happens at the walls: reflect with restitution, re-enter the opposite edge (snow, rain, marquee), or simply stop existing | Fireworks, Ballpit, Particles | — |
-| `collide` | Particles notice each other. The one non-linear part of the kernel, so it is opt-in | Ballpit | — |
-| `spawn`, `angleEmit`, `spray` | Emitters: one particle, a directed cone, or an undirected scatter | Fireworks, Ballpit | — |
-| `age`, `render` | Life counts down and brightness rides it, so a particle fades as it dies | Fireworks, Ballpit | — |
-| `FrameTime` | Converts elapsed time into a per-frame scale, so the same settings behave identically at 60 fps and at 5000 | Fireworks, Ballpit, Particles, Echo, BouncingBalls, Tetrix, Flock, MoonFlock | — |
+| `Pool` | The state: SoA positions, velocities, life, hue and optional size over caller-owned buffers. Owns nothing, allocates nothing. With the optional `z` and `vz` lanes it is deep: `spawn3`, `force3`, `bounce3` and `killOutside3` are the cube's forms, and `step`, `drag` and `render` follow the depth | Fireworks, Ballpit, Particles | |
+| `gravity`, `force`, `drag`, `attract` | The forces. Each is one pass over one array, so an effect pays only for the ones it uses | Fireworks, Ballpit | |
+| `forceSmall` | A force too weak to move an integer velocity, accumulated until it does, what makes a light breeze read as inertia rather than as nothing | *(no caller yet)* | |
+| `step` | Semi-implicit Euler: position integrates the already-updated velocity, which is what stays stable under a constant force | Fireworks, Ballpit, Particles | |
+| `bounce`, `wrap`, `killOutside` | What happens at the walls: reflect with restitution, re-enter the opposite edge (snow, rain, marquee), or simply stop existing | Fireworks, Ballpit, Particles | |
+| `collide` | Particles notice each other, by their x and y at any depth. The one non-linear part of the kernel, so it is opt-in | Ballpit | |
+| `spawn`, `angleEmit`, `spray` | Emitters: one particle, a directed cone, or an undirected scatter | Fireworks, Ballpit | |
+| `age`, `render` | Life counts down and brightness rides it, so a particle fades as it dies | Fireworks, Ballpit | |
+| `FrameTime` | Converts elapsed time into a per-frame scale, so the same settings behave identically at 60 fps and at 5000 | Fireworks, Ballpit, Particles, Echo, BouncingBalls, Tetrix, Flock, MoonFlock | |
 
 </div>
 
@@ -294,11 +294,11 @@ The live particles sit packed at the front of the pool, a death moving the last 
 
 | Power function | What it does | Effects | Modifiers |
 |---|---|---|---|
-| `Particle`, `Engine` | A 24-byte particle (position, velocity, age, life, hue), and the packed pool, the depth, the trail and the step over them | Swirl | — |
-| `Engine::spawn`, `Engine::kill`, `Engine::trim` | The next slot, or none when the pool is full; a death by swap-and-pop; the particles past a count let go | Swirl | — |
-| `Engine::step`, `Engine::settle`, `Engine::advance`, `Engine::border` | One step (emit, drive, integrate, draw); the same with the drawing left out, for the prepare; the integration under the rescue rule; and the border free, die, wrap or bounce | Swirl | — |
-| `Engine::present`, `Engine::hue` | The trail copied to the layer with the heads over it, or the last step drawn fresh; the palette entry by birth, age, speed or place | Swirl | — |
-| `Motion`, `Emitter`, `Field` | The emitter and the field with their resolved numbers, and the frame: origin, turn and noise clocks | Swirl | — |
+| `Particle`, `Engine` | A 24-byte particle (position, velocity, age, life, hue), and the packed pool, the depth, the trail and the step over them | Swirl | |
+| `Engine::spawn`, `Engine::kill`, `Engine::trim` | The next slot, or none when the pool is full; a death by swap-and-pop; the particles past a count let go | Swirl | |
+| `Engine::step`, `Engine::settle`, `Engine::advance`, `Engine::border` | One step (emit, drive, integrate, draw); the same with the drawing left out, for the prepare; the integration under the rescue rule; and the border free, die, wrap or bounce | Swirl | |
+| `Engine::present`, `Engine::hue` | The trail copied to the layer with the heads over it, or the last step drawn fresh; the palette entry by birth, age, speed or place | Swirl | |
+| `Motion`, `Emitter`, `Field` | The emitter and the field with their resolved numbers, and the frame: origin, turn and noise clocks | Swirl | |
 
 </div>
 
@@ -338,10 +338,10 @@ The parts and their knobs, as the Swirl effect offers them:
 
 | Power function | What it does | Effects | Modifiers |
 |---|---|---|---|
-| `Source`, `kSourceOptions` | None and the 30 sources a slot can listen to, and the select list naming them | Swirl | — |
-| `Lfo`, `Inputs` | A sine LFO run by elapsed time at r/32 cycles a second; one tick's frame and LFO values | Swirl | — |
-| `read`, `apply` | A source's reading, 0 to 255, or 0 outside the list; the one routing rule, base plus source times depth, within the range | Swirl | — |
-| `readsAnalysis`, `readsNotes` | Whether a source reads the audio analysis, every frame signal from the bass on, or the notes, the chord: the demands an effect raises while a slot routes it | Swirl | — |
+| `Source`, `kSourceOptions` | None and the 30 sources a slot can listen to, and the select list naming them | Swirl | |
+| `Lfo`, `Inputs` | A sine LFO run by elapsed time at r/32 cycles a second; one tick's frame and LFO values | Swirl | |
+| `read`, `apply` | A source's reading, 0 to 255, or 0 outside the list; the one routing rule, base plus source times depth, within the range | Swirl | |
+| `readsAnalysis`, `readsNotes` | Whether a source reads the audio analysis, every frame signal from the bass on, or the notes, the chord: the demands an effect raises while a slot routes it | Swirl | |
 
 </div>
 
@@ -359,14 +359,14 @@ That inversion is why shaders compose so freely. There is no state to keep in st
 
 | Power function | What it does | Effects | Modifiers |
 |---|---|---|---|
-| `each` | The runner: supply one function of position and time, and it handles the loop, the coordinate mapping and the write | Truchet, Raymarch | — |
-| `uv` | Pixel to shader space, centred and scaled by the SHORT side, which is what keeps a circle circular on a non-square panel | Truchet, Raymarch | — |
-| `clamp`, `mix`, `fract`, `step`, `smoothstep` | The five built-ins in essentially every shader. `fract` is the one that tiles a pattern; `smoothstep` is the one that anti-aliases an edge | Truchet | — |
-| `length`, `rotate` | Vector basics. Rotating the coordinate spins the entire design for one operation | Truchet | — |
-| `repeat`, `mirror` | Domain operators: fold space so one shape becomes a lattice. The objects do not multiply, the coordinate does the work | Truchet | — |
-| `opUnion`, `opIntersect`, `opSubtract`, `opShell`, `opRound` | Combine two shapes into a third, which is how an SDF scene is composed rather than drawn | Truchet | — |
-| `sdRoundBox`, `sdPolygon` | Shapes beyond the circle/box/segment trio in [Signed distance fields](#signed-distance-fields) | *(no caller yet)* | — |
-| `cosPalette`, `mixColor` | A whole color ramp as twelve numbers instead of a table | *(no caller yet)* | — |
+| `each` | The runner: supply one function of position and time, and it handles the loop, the coordinate mapping and the write | Truchet, Raymarch | |
+| `uv` | Pixel to shader space, centred and scaled by the SHORT side, which is what keeps a circle circular on a non-square panel | Truchet, Raymarch | |
+| `clamp`, `mix`, `fract`, `step`, `smoothstep` | The five built-ins in essentially every shader. `fract` is the one that tiles a pattern; `smoothstep` is the one that anti-aliases an edge | Truchet | |
+| `length`, `rotate` | Vector basics. Rotating the coordinate spins the entire design for one operation | Truchet | |
+| `repeat`, `mirror` | Domain operators: fold space so one shape becomes a lattice. The objects do not multiply, the coordinate does the work | Truchet | |
+| `opUnion`, `opIntersect`, `opSubtract`, `opShell`, `opRound` | Combine two shapes into a third, which is how an SDF scene is composed rather than drawn | Truchet | |
+| `sdRoundBox`, `sdPolygon` | Shapes beyond the circle/box/segment trio in [Signed distance fields](#signed-distance-fields) | *(no caller yet)* | |
+| `cosPalette`, `mixColor` | A whole color ramp as twelve numbers instead of a table | *(no caller yet)* | |
 
 </div>
 
@@ -380,11 +380,11 @@ Raymarching is one technique a shader can use, for rendering 3D. A scene is desc
 
 | Power function | What it does | Effects | Modifiers |
 |---|---|---|---|
-| `march` | Sphere tracing: walk a ray until it hits. Takes the scene as a callable, so that function *is* the world | Raymarch | — |
-| `normalAt` | The surface normal as the gradient of the distance field, which is why lighting works on a shape that was never modelled | Raymarch | — |
-| `sdSphere`, `sdBox`, `sdPlane`, `sdTorus` | 3D distance primitives, same sign contract as the 2D family | Raymarch | — |
-| `smin`, `opUnion`, `opIntersect`, `opSubtract`, `opRepeat` | The 3D operators. `smin` melts surfaces together; `opRepeat` tiles space into an endless lattice | Raymarch | — |
-| `Camera`, `diffuse` | Where the viewer stands and how a surface is lit, the parts every raymarch effect would otherwise re-derive | Raymarch | — |
+| `march` | Sphere tracing: walk a ray until it hits. Takes the scene as a callable, so that function *is* the world | Raymarch | |
+| `normalAt` | The surface normal as the gradient of the distance field, which is why lighting works on a shape that was never modelled | Raymarch | |
+| `sdSphere`, `sdBox`, `sdPlane`, `sdTorus` | 3D distance primitives, same sign contract as the 2D family | Raymarch | |
+| `smin`, `opUnion`, `opIntersect`, `opSubtract`, `opRepeat` | The 3D operators. `smin` melts surfaces together; `opRepeat` tiles space into an endless lattice | Raymarch | |
+| `Camera`, `diffuse` | Where the viewer stands and how a surface is lit, the parts every raymarch effect would otherwise re-derive | Raymarch | |
 
 </div>
 
@@ -398,8 +398,8 @@ Everything else writes; this reads. Once a frame can be sampled at an arbitrary 
 
 | Power function | What it does | Effects | Modifiers |
 |---|---|---|---|
-| `sampleWrap` | Reads the grid as a texture at a sub-pixel coordinate, bilinear and wrapping, the primitive behind feedback, tunnels and zoom | Echo | — |
-| `combineMax` | Combines two colors by the brighter channel, so a trail brightens instead of averaging away | *(no caller yet)* | — |
+| `sampleWrap` | Reads the grid as a texture at a sub-pixel coordinate, bilinear and wrapping, the primitive behind feedback, tunnels and zoom | Echo | |
+| `combineMax` | Combines two colors by the brighter channel, so a trail brightens instead of averaging away | *(no caller yet)* | |
 
 </div>
 

@@ -1,12 +1,12 @@
 /// @module SpiralEffect
-/// @also RingsEffect, RipplesEffect, LavaLampEffect
+/// @also RingsEffect, RipplesEffect
 
 #include "doctest.h"
 #include "light/layouts/Layouts.h"
 #include "light/effects/SpiralEffect.h"
+#include "light/effects/MetaballsEffect.h"
 #include "light/effects/RingsEffect.h"
 #include "light/effects/RipplesEffect.h"
-#include "light/effects/LavaLampEffect.h"
 #include "light/layouts/GridLayout.h"
 #include "platform/platform_clock.h"   // setTestNowMs
 #include "golden_frame.h"   // cornersDiffer, the suite's one corner check
@@ -78,21 +78,33 @@ struct Ctx {
 // SpiralEffect renders non-zero pixels and shows spatial variation (corners differ).
 STATELESS_EFFECT_TEST(SpiralEffect)
 
-// LavaLampEffect has localized blob features that can land on identical corner palette indices at some t values (corner-pair check is too strict). Scan the whole buffer for any two distinct pixels instead, same approach as RingsEffect below. LavaLamp paints at least one non-zero byte (the effect renders).
-TEST_CASE("LavaLampEffect writes non-zero RGB") {
-    Ctx ctx(16, 16);
-    mm::LavaLampEffect effect;
-    ctx.layer.addChild(&effect);
-    ctx.layer.applyState();
-    ctx.layer.tick();
-    CHECK(ctx.hasNonZero());
+// Metaballs' `intensity` is the field's gain: at its lowest the same frame of balls holds a fraction of the light.
+TEST_CASE("MetaballsEffect at its lowest intensity lights the same frame far less") {
+    auto light = [](uint8_t intensity) {
+        Ctx ctx(16, 16);
+        mm::MetaballsEffect effect;
+        effect.intensity = intensity;
+        ctx.layer.addChild(&effect);
+        ctx.layer.applyState();
+        mm::platform::setTestNowMs(1000);
+        ctx.layer.tick();
+        uint32_t sum = 0;
+        auto& buf = ctx.layer.buffer();
+        for (size_t i = 0; i < buf.bytes(); i++) sum += buf.data()[i];
+        return sum;
+    };
+    const uint32_t full = light(255);
+    const uint32_t least = light(1);
+    mm::platform::setTestNowMs(0);
+    CHECK(full > 0);
+    CHECK(least < full / 4);   // the gain scales the field before it colors a light, so merged balls stay below full
 }
 
-// Across 10 frames at bpm=60, at least one frame shows two distinct colors somewhere in the buffer (blobs move and the field varies).
-TEST_CASE("LavaLampEffect spatial variation") {
-    // LavaLamp's blobs cluster at some t values and produce a near-uniform saturated frame at the default slow bpm (=8). Sample several frames across a wider t range, at bpm=60 the blob positions sweep through the grid quickly enough that at least one frame in the window must have spatial variety. (If none do, the effect is genuinely broken.) Time advances through the platform test-clock seam so the loop is instant and deterministic, no real sleeps, no CI flakiness.
+// The lava lamp's blobs cluster at some moments into a near-uniform saturated frame, so the corner-pair check is too strict: at bpm 60 one of 10 frames holds two distinct colors, on the test clock.
+TEST_CASE("MetaballsEffect in lava mode lights the buffer and its blobs move apart") {
     Ctx ctx(32, 32);
-    mm::LavaLampEffect effect;
+    mm::MetaballsEffect effect;
+    effect.mode = mm::MetaballsEffect::kLava;
     effect.bpm = 60;
     ctx.layer.addChild(&effect);
     ctx.layer.applyState();
@@ -101,6 +113,7 @@ TEST_CASE("LavaLampEffect spatial variation") {
     for (int i = 0; i < 10 && !varied; i++) {
         mm::platform::setTestNowMs(virtualNow);
         ctx.layer.tick();
+        CHECK(ctx.hasNonZero());
         if (ctx.hasTwoDistinctColors()) varied = true;
         virtualNow += 50;
     }

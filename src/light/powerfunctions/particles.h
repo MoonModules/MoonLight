@@ -116,7 +116,7 @@ struct Pool {
     draw::pos_t* y = nullptr;    ///< position along the second axis, in sub-pixels
     draw::pos_t* vx = nullptr;   ///< velocity along the first axis
     draw::pos_t* vy = nullptr;   ///< velocity along the second axis
-    /// Position along the third axis, in sub-pixels. OPTIONAL, with `vz`: with both the pool is deep, its particles moving through a cube; with neither it is flat, every particle in the front plane.
+    /// Position along the third axis, in sub-pixels. OPTIONAL, with `vz`: set together they make the pool deep, its particles moving through a cube; left null together they make it flat, every particle in the front plane.
     draw::pos_t* z = nullptr;
     /// Velocity along the third axis, the other half of a deep pool.
     draw::pos_t* vz = nullptr;
@@ -403,7 +403,7 @@ struct Pool {
 
     // --- Collisions -------------------------------------------------------------------------------
 
-    /// Make live particles bounce off each other. `radius` is the contact distance in sub-pixel units.
+    /// Make live particles bounce off each other. `radius` is the contact distance in sub-pixel units, measured along x and y: in a deep pool two particles at one x and y collide at any depth between them.
     void collide(draw::pos_t radius, uint16_t e = 200, uint32_t seed = 0) {
         if (radius <= 0) return;
         const int64_t r2 = static_cast<int64_t>(radius) * radius;

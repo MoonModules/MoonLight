@@ -1,5 +1,5 @@
 /// @module Layer
-/// @also RainbowEffect, NoiseEffect, PlasmaEffect, SpiralEffect, MetaballsEffect, RingsEffect, RipplesEffect, LavaLampEffect, FireEffect, ParticlesEffect, GameOfLifeEffect, GEQ3DEffect, PaintBrushEffect
+/// @also RainbowEffect, NoiseEffect, PlasmaEffect, SpiralEffect, MetaballsEffect, RingsEffect, RipplesEffect, FireEffect, ParticlesEffect, GameOfLifeEffect, GEQ3DEffect, PaintBrushEffect
 
 #include "doctest.h"
 #include "light/layers/Layer.h"
@@ -12,7 +12,6 @@
 #include "light/effects/MetaballsEffect.h"
 #include "light/effects/RingsEffect.h"
 #include "light/effects/RipplesEffect.h"
-#include "light/effects/LavaLampEffect.h"
 #include "light/effects/FireEffect.h"
 #include "light/effects/ParticlesEffect.h"
 #include "light/effects/GameOfLifeEffect.h"
@@ -76,8 +75,6 @@ TEST_CASE("MetaballsEffect on 0,0,0 grid")   { run_with_empty_layout<mm::Metabal
 TEST_CASE("RingsEffect on 0,0,0 grid")       { run_with_empty_layout<mm::RingsEffect>(); }
 // Ripples on 0,0,0 grid: no crash.
 TEST_CASE("RipplesEffect on 0,0,0 grid")     { run_with_empty_layout<mm::RipplesEffect>(); }
-// LavaLamp on 0,0,0 grid: no crash.
-TEST_CASE("LavaLampEffect on 0,0,0 grid")    { run_with_empty_layout<mm::LavaLampEffect>(); }
 // Fire on 0,0,0 grid: no heat buffer allocated, no crash.
 TEST_CASE("FireEffect on 0,0,0 grid")        { run_with_empty_layout<mm::FireEffect>(); }
 // Particles on 0,0,0 grid: no trail buffer allocated, no crash.

@@ -129,7 +129,7 @@ class RainEffect {
 
 `tags()` returns the emoji shown beside the script, so a row in the picker reads like a compiled effect's. The vocabulary is shared with the compiled modules: 🎶 reacts to frequency, ✨ particles, 🎯 aims moving heads. A script that declares none shows 📝, the mark of a scripted effect.
 
-One tag changes what a script does: 🧩, the SuperSync tag. On a wall of several devices a script carrying it draws its part of the wall's one picture: `width`, `height` and `depth` are the wall's, and a position handed to `setPaletteColor`, `line`, `circle`, `emit` or `emitTrail` is a position in the wall, which each device maps to its own lights. A script without it shows its whole picture on every device. Tag a script whose picture depends on position and `t` alone; one that writes lights by index, or draws from `random16` in `tick()`, shows a different picture on each device.
+One tag changes what a script does: 🧩, the SuperSync tag. On a wall of several devices a script carrying it draws its part of the wall's one picture: `width`, `height` and `depth` are the wall's along the axes the script draws, and a position handed to `setPaletteColor`, `line`, `circle`, `emit` or `emitTrail` is a position in the wall, which each device maps to its own lights. Along an axis the layer repeats the picture, `depth` for a 2D script and `width` as well for a 1D one, the size stays this device's own. A script without it shows its whole picture on every device. Tag a script whose picture depends on position and `t` alone; one that writes lights by index, or draws from `random16` in `tick()`, shows a different picture on each device.
 
 Both reach the picker before a factory script is downloaded, because the build extracts them from the source into the catalog. That copy is for display only: once a script is on the device, the compiled script is what decides.
 
@@ -229,7 +229,7 @@ One vocabulary serves every role, so a name means the same thing in a layout, an
 | name | what it is |
 |---|---|
 | `t` | elapsed milliseconds, the clock an animation is written against |
-| `width`, `height`, `depth` | the size of the script's picture: this device's grid, or the wall's for a script carrying 🧩 |
+| `width`, `height`, `depth` | the size of the script's picture: this device's grid, or, for a script carrying 🧩, the wall's along the axes it draws |
 | `xPos`, `yPos`, `zPos` | the light in hand: the one `light()` colors, or the one a modifier transforms |
 
 Each is a full 32-bit value, so a 768-wide wall reports 768.

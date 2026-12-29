@@ -80,7 +80,7 @@ size_t lowerWith(IrProgram& ir, uint8_t* out, size_t cap, const RegBudget* squee
     LabelId fnLabel[kMaxIrEntries];
     for (uint8_t f = 0; f < ir.fnCount; f++) fnLabel[f] = a.newLabel();
 
-    // Only for a script whose functions call each other, which no shipped script does.
+    // Only for a script whose functions call each other, as balls calls its drawBall.
     const bool guardDepth = ir.hasScriptCall();
     // Its own epilogue, so a refusal unwinds through the same decrement as a normal exit.
     LabelId tooDeep[kMaxIrEntries];

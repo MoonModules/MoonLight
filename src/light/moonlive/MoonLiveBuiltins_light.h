@@ -564,10 +564,11 @@ extern "C" inline uint32_t mm_light_render(const uintptr_t* args, uint32_t, cons
 }
 
 namespace detail {
-/// A script's point as a place in the picture, each axis clamped into it, since an unsigned negative would march the line walker for billions of steps.
+/// A script's point as a place in the picture, each axis clamped into it: a negative to the near edge and one past the far edge to that edge, so the line walker stays inside the picture.
 inline Coord3D pointInPicture(const draw::Canvas& cv, uintptr_t x, uintptr_t y, uintptr_t z) {
-    const auto clampAxis = [](uintptr_t v, lengthType n) -> lengthType {
-        return v >= uintptr_t(n) ? lengthType(n > 0 ? n - 1 : 0) : lengthType(v);
+    const auto clampAxis = [](uintptr_t word, lengthType n) -> lengthType {
+        const int32_t v = signedArg(word);
+        return v < 0 || n <= 0 ? lengthType(0) : (v >= n ? lengthType(n - 1) : lengthType(v));
     };
     const Coord3D picture = cv.extent();
     return {clampAxis(x, picture.x), clampAxis(y, picture.y), clampAxis(z, picture.z)};

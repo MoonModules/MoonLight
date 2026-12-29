@@ -274,6 +274,8 @@ void HostAssembler::prologue(uint8_t slots) {
 }
 
 void HostAssembler::epilogue() {
+    // The value retValue parked, into the return register after the last scratch load; a void function hands back what kArg0's register held, which its caller leaves unread.
+    emitMovRegReg(this, x64::RAX, xr(R0));
     // Restore rsp to point AT the last-pushed nonvol. lea rsp, [rbp - kNonvolSaveBytes] , one instruction, drops any adjustment call() made.
     emitLeaRegMemDisp(this, x64::RSP, x64::RBP, -int32_t(kNonvolSaveBytes));
     // Pops in reverse push order.
@@ -342,11 +344,8 @@ void HostAssembler::movReg(Reg d, Reg a) {
     emitMovRegReg(this, xr(d), xr(a));
 }
 
-// The System V return register is rax. emitMovRegReg emits a 64-bit move (REX.W), so a returned pointer survives whole: tags() hands back a string address, not a number.
-void HostAssembler::retValue(Reg a) {
-    if (xr(a) == x64::RAX) return;                       // already there
-    emitMovRegReg(this, x64::RAX, xr(a));
-}
+// The value waits in kArg0's register, free once the arguments are parked, and the epilogue hands it to rax: rax is the pool's last register, where the exit's scratch loads land. A 64-bit move, so the string address tags() returns survives whole.
+void HostAssembler::retValue(Reg a) { movReg(R0, a); }
 
 // --- arithmetic ---------------------------------------------------------------------------------
 

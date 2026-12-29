@@ -288,9 +288,9 @@ constexpr uint8_t peakHold(uint8_t peak, uint8_t value, uint8_t decay) {
 
 // --- Position-addressable randomness -----------------------------------------------------------
 
-/// The scramble every random draw ends in, each input bit reaching every output bit: an xorshift-multiply round, whose upper half is the draw.
+/// The scramble every random draw ends in: MurmurHash3's 32-bit finalizer (Appleby, `fmix32`), whose upper half is the draw. Its two multiply rounds keep the draws of keys one apart independent, which one round leaves dependent.
 constexpr uint16_t avalanche(uint32_t h) {
-    h ^= h >> 15; h *= 0x2545F491u; h ^= h >> 13;
+    h ^= h >> 16; h *= 0x85EBCA6Bu; h ^= h >> 13; h *= 0xC2B2AE35u; h ^= h >> 16;
     return static_cast<uint16_t>(h >> 16);
 }
 
@@ -311,7 +311,7 @@ public:
     constexpr explicit Random(uint32_t seed = 0x1234ABCDu) : seed_(seed) {}
     /// Start the sequence again under `s`, so a run is reproducible.
     constexpr void seed(uint32_t s) { seed_ = s; count_ = 0; }
-    /// Draw `n` of the sequence under `seed`, whatever came before it. A sequence has one key, its count, so it skips the rounds `hashInt` folds three more keys in with: 8 operations a draw against 23.
+    /// Draw `n` of the sequence under `seed`, whatever came before it. A sequence has one key, its count, so it skips the rounds `hashInt` folds three more keys in with: 11 operations a draw against 26.
     static constexpr uint16_t at(uint32_t seed, uint32_t n) { return avalanche(seed + n * 0x9E3779B1u); }
     /// The next two bytes in the sequence.
     constexpr uint16_t next16() { return at(seed_, count_++); }

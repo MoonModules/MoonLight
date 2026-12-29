@@ -530,6 +530,14 @@ test("a saved document's renamed type takes the settings and the review note its
     assert.ok(report.some(r => r.kind === "review" && r.where.endsWith(".N")));   // the old speed has no equivalent: the user hears so
 });
 
+test("a saved LavaLamp restores as Metaballs in its lava mode, its settings carried", () => {
+    const doc = { Effects: { "$patch": "replace", L: { type: "Layer",
+        A: { type: "LavaLampEffect", bpm: 8, radius: 36, intensity: 200 } } } };
+    const { files } = applyMigrations({ "/.config/Effects.json": JSON.stringify(doc) }, []);
+    const L = JSON.parse(files["/.config/Effects.json"]).Effects.L;
+    assert.deepEqual(L.A, { type: "MetaballsEffect", mode: "lava", count: 3, bpm: 8, radius: 36, intensity: 200 });
+});
+
 test("a saved Random or StarSky restores as a Twinkle in its mode, its own controls retired", () => {
     const doc = { Effects: { "$patch": "replace", L: { type: "Layer",
         R: { type: "RandomEffect", fade: 70 },

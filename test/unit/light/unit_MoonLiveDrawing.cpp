@@ -160,6 +160,21 @@ TEST_CASE("a scripted line3 on a panel draws in its one plane, a depth past it c
     CHECK(s.lit() == 12);
 }
 
+TEST_CASE("a scripted line starting before the near edge starts at that edge, on a panel and in a cube") {
+    ScriptScene panel;
+    panel.run("class T { void tick() { fill(0, 0, 0); line(0 - 3, 4, 2, 4, 0, 255, 0); } }");
+    panel.layer.tick();
+    CHECK(panel.lit() == 3);   // x 0 to 2 of row 4
+
+    ScriptScene cube(8, 8, 8);
+    cube.run("class T { int dimensions() { return 3; } void tick() { fill(0, 0, 0); line3(0 - 1, 0, 0, 1, 0, 0, 0, 0, 255); } }");
+    cube.layer.tick();
+    const auto* px = cube.layer.buffer().data();
+    CHECK(px[2] > 0);       // the light at the near corner
+    CHECK(px[3 + 2] > 0);   // and its neighbor along x
+    CHECK(cube.lit() == 2);
+}
+
 // The read-modify-write calls act on what is already in the light, which is what lets a script placed after another effect mask, glow or tint it.
 TEST_CASE("a script dims, adds to and mixes a light that is already lit") {
     ScriptScene s;

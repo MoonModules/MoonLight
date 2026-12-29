@@ -28,7 +28,6 @@ One row per effect in the tree on 2026-09-03 (58), recording what each uses and 
 | GEQ3D | M | beat fade geom pal audio | `bar`, `peakHold` | 16-bit bars | |
 | GEQ | M | fade geom scratch pal audio | `bar`, `peakHold` | 16-bit bars | |
 | GameOfLife | **A** | scratch rnd pal | `draw::pixel` only | | **kept as is**: the cautionary case; its logic is the effect |
-| LavaLamp | N | beat pal | `blobField`, `smin` | 16-bit falloff, `decay`, `Oscillators` for blob paths | |
 | Lines | U | | | | test effect; writes raw bytes |
 | Lissajous | N | beat pal | `sin16`, `atan16` | | a reference effect: each row solves the curve once a frame and each light tests its row's chords, its trail the length behind the head |
 | Metaballs | N | beat pal | `blobField`, `smin` | 16-bit field, `Oscillators` | |

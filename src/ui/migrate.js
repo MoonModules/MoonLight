@@ -29,6 +29,8 @@ export const FILE_RENAMES = {
 // Old module type value (any "type" / "N.type" key) → new type. `set` writes a control the
 // merge made explicit when its value is deterministic; `review` flags what a map cannot decide.
 export const TYPE_RENAMES = {
+    // LavaLamp is Metaballs' lava mode on its three blobs; its bpm, radius and intensity carry over by name, the gain one step of 256 higher than the lamp's.
+    "LavaLampEffect": { type: "MetaballsEffect", date: "2026-12-29", set: { "mode": "lava", "count": 3 } },
     // Random and StarSky folded into Twinkle, whose modes are the curves over a light's cycle and whose density and floor replace their own controls.
     "RandomEffect": { type: "TwinkleEffect", date: "2026-12-23", set: { "mode": "random" },
                       review: "set density and bpm: Random's fade has no equivalent" },

@@ -193,7 +193,6 @@ MODULES = [
     ("CheckerboardEffect",  "Layer",    {}, True),
     ("RingsEffect",         "Layer",    {}, True),
     ("RipplesEffect",       "Layer",    {}, True),
-    ("LavaLampEffect",      "Layer",    {}, True),
     ("SpiralEffect",        "Layer",    {}, True),
     ("GameOfLifeEffect",    "Layer",    {}, True),
     # Modifiers — added as children of Layer

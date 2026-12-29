@@ -113,15 +113,15 @@ v9's main aim (the product owner, 2026-12-16). MoonDeck is a script wrapper in v
 
 ### MoonLight, stage by stage
 
-13. ⏳ **v9 Layouts**: the walk of the layout sections of [moonlight.md](../explanation/architecture/moonlight.md); hollow layouts that hold their lights rather than their box ([Layers that hold only their lights](Plan-20261223%20-%20Layers%20that%20hold%20only%20their%20lights.md), the 15 x 7 x 2.5 m club of 2026-12-07); a path through the field (effect-set step 32); a network receiver's light count from its layout, so `lightsPerReceiver` covers every receiver `receivers` takes (#291's follow-up).
-14. ⏳ **v9 Layers, SuperSync by default**: effect-set steps 8 to 11, 13 to 16 and 33.
-15. ⏳ **v9 Effects, the review acted on**: effect-set steps 5 to 7, 17, 18 and 20 to 29, the v8 cube effects 36 to 39, and their bench run 45, and the cards "The catalog sweep: every natural-motion effect onto the power functions", "BouncingBalls onto the particle kernel" and "FixedPoint fades outside the Layer's aggregation".
-16. ⏳ **v9 Modifiers**: effect-set steps 42 to 44.
+13. ⏳ **v9 Layouts**: the walk of the layout sections of [moonlight.md](../explanation/architecture/moonlight.md); hollow layouts that hold their lights rather than their box ([Layers that hold only their lights](Plan-20261229%20-%20Core%20light,%20one%20picture%20on%20every%20light.md#layers-that-hold-only-their-lights), the 15 x 7 x 2.5 m club of 2026-12-07); a path through the field ([New effects and modifiers](Plan-20261229%20-%20New%20effects%20and%20modifiers.md), step 3); a network receiver's light count from its layout, so `lightsPerReceiver` covers every receiver `receivers` takes (#291's follow-up).
+14. ⏳ **v9 Layers, SuperSync by default**: steps 1 to 4 and 6 to 9 of [Core light](Plan-20261229%20-%20Core%20light,%20one%20picture%20on%20every%20light.md) and step 4 of [New effects and modifiers](Plan-20261229%20-%20New%20effects%20and%20modifiers.md).
+15. ⏳ **v9 Effects, the review acted on**: effect-set steps 5 to 9 and 11 to 20, the v8 cube effects and their bench run (steps 7 to 10 and 13 of [New effects and modifiers](Plan-20261229%20-%20New%20effects%20and%20modifiers.md)), and the cards "The catalog sweep: every natural-motion effect onto the power functions", "BouncingBalls onto the particle kernel" and "FixedPoint fades outside the Layer's aggregation".
+16. ⏳ **v9 Modifiers**: steps 16 and 17 of [Core light](Plan-20261229%20-%20Core%20light,%20one%20picture%20on%20every%20light.md) and step 14 of [New effects and modifiers](Plan-20261229%20-%20New%20effects%20and%20modifiers.md).
 17. ⏳ **v9 Drivers**: the DriverBase cards ("An identity correction is one copy", the palette and profile lists sent once, ParallelLed's reinit split, the self-describing preview header, Hue on ScratchBuffer).
 
 ### MoonLive
 
-18. ⏳ **v9 One syntax**: effect-set steps 12 and 19, and the one place [moonlive.md](../explanation/architecture/moonlive.md) says the lifecycle does not fit yet.
+18. ⏳ **v9 One syntax**: step 5 of [Core light](Plan-20261229%20-%20Core%20light,%20one%20picture%20on%20every%20light.md) and effect-set step 10, and the one place [moonlive.md](../explanation/architecture/moonlive.md) says the lifecycle does not fit yet.
 
 ### What users and developers see
 
@@ -143,7 +143,7 @@ v9's main aim (the product owner, 2026-12-16). MoonDeck is a script wrapper in v
 31. ⏳ **v9 Fewer strings**: MoonLight's own log lines behind a compile-time level, so a small firmware keeps warnings and errors; status texts and names judged for length; a string written twice shared once.
 32. ⏳ **v9 A lighter UI image**: what the page rarely needs loads when it is needed, the MoonLive editor's syntax highlighting (14 KB) and the Backup migration (6.6 KB) first; and the question whether a small board serves its UI from the published site, with an embedded fallback for setup without internet.
 33. ⏳ **v9 Code as data**: module registration as a table rather than 161 template instantiations (14 KB of code), and the template thunks of the card "`ListSource` methods compile twice" (8.6 KB).
-34. ⏳ **v9 The -lite effect set**: the effect-set plan's merges, moves to script and -lite tier (steps 17, 18 and 20 there, about 45 KB from the merges and moves and up to 116 KB from the tier), weighed against the MoonLive compiler they lean on.
+34. ⏳ **v9 The -lite effect set**: the effect-set plan's merges, moves to script and -lite tier (steps 8, 9 and 11 there, about 45 KB from the merges and moves and up to 116 KB from the tier), weighed against the MoonLive compiler they lean on.
 35. ⏳ **v9 Partition sizes per chip**: the app slot against the filesystem's share on the 4 MB boards, the last lever, since presets and scripts live in the filesystem.
 
 ## Riding v9, outside the walk

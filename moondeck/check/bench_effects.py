@@ -3,8 +3,8 @@
 
 Builds and runs the ``mm_effects`` target (``test/bench/bench_effects.cpp``), one process per effect, several at once, and writes the
 measurements to ``build/effects/run.tsv`` and the table to ``build/effects/view.md``; a run of a few with ``--only`` prints its table
-and leaves the files of the last full run. A report, not a check: nothing passes or fails,
-and a flag is a look to judge, since a still Solid and a Twinkle whose lights are unrelated to their neighbors are both as designed.
+and leaves the files of the last full run. A report, read per effect:
+a flag is a look to judge, since a still Solid and a Twinkle whose lights are unrelated to their neighbors are both as designed.
 
 The sizes are a strip along each axis, a 16 x 16 and a 64 x 64 panel, a 7 x 7 x 7 cube and a 128 x 128 wall. What is measured, and how,
 is in the binary's header.
@@ -146,9 +146,11 @@ def script_tick(client: Client, script: Path, lent: list[str]) -> tuple[int, int
     path = f"{SCRIPT_DIR}/{script.name}"
     try:
         client.get_text(f"/api/file?path={path}")
-    except urllib.error.HTTPError:
+    except urllib.error.HTTPError as e:
+        if e.code != 404:   # any other answer leaves open whether the device holds its own copy, which stays as it is
+            raise
+        lent.append(path)   # before the upload, which the device can finish while its answer is lost
         client.post_text(f"/api/file?path={path}", script.read_text(encoding="utf-8"))
-        lent.append(path)
     return effect_tick(client, {"type": "MoonLiveEffect", "script": script.name})
 
 
@@ -199,6 +201,9 @@ def cost_on_device(host: str, only: str) -> None:
             print("the device has its own effects back")
         except Exception as e:
             print(f"the device's own effects are not back: {e}\n  its document: {json.dumps(own)}")
+            if lent:
+                print(f"  the scripts it was lent stay, since an effect may still run one: {', '.join(lent)}")
+            lent = []
         # After the effects are back: a script removed under an effect that runs it is one the device reports missing,
         # and an open page of the device downloads what it reports.
         for path in lent:

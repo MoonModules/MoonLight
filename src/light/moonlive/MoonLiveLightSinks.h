@@ -105,7 +105,7 @@ inline void releaseIfEmpty(SinkSlot* s) MM_NONBLOCKING {
 }
 }  // namespace detail
 
-/// The addLight sink for this thread, or an empty one; a read leaves the table alone, since claiming here would pin a slot that nothing releases.
+/// The addLight sink for this thread, or an empty one; a read leaves the table alone, since a slot claimed here would stay claimed for the thread's life.
 inline const AddLightSink& addLightSink() {
     detail::SinkSlot* s = detail::ownedSlot(false);
     return s ? s->sink : detail::sinkOverflow();

@@ -14,7 +14,7 @@
 /// - **fine** is the energy the second difference holds, the largest of the axes: 1 for lights alternating on and off, 0.375 for lights unrelated to their neighbors, near 0 for a wide shape.
 /// - **split** and **hollow** are the share of lights that differ from the whole picture's, at the worst frame.
 ///
-/// ## Why it is not a doctest
+/// ## A report, read per effect
 ///
 /// Its verdicts are judgments about looks, read and weighed per effect; the behaviors a test can hold are pinned by the effect sweeps in test/unit/light.
 

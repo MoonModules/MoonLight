@@ -1472,6 +1472,26 @@ TEST_CASE("a script returns a string the host can read") {
     REQUIRE(p != 0);
     CHECK(std::strncmp(reinterpret_cast<const char*>(p), "AB", 2) == 0);
 }
+
+// Eight values live at once fill the pool, which puts the backend's scratch registers at its top, where x86-64 keeps its return register: there balls answered tags() with the arena's address and drew a device-sized picture on each board of a wall.
+TEST_CASE("a script that fills the register pool still answers the host and its own callers") {
+    const char* src = "class S {"
+                      "  int dimensions() { return 3; }"
+                      "  string tags() { return \"AB\"; }"
+                      "  int sum(int a, int b, int c, int d) { return a + (b + (c + (d + (a + (b + (c + d)))))); }"
+                      "  void tick() { fill(sum(1, 2, 3, 4), 0, 0); }"
+                      "}";
+    moonlive::MoonLive eng;
+    REQUIRE(eng.compile(src, kTable, kSys));
+    REQUIRE(eng.ok());
+    CHECK(eng.runValue("dimensions", moonlive::RetType::Int, 99) == 3);
+    const auto p = eng.runValue("tags", moonlive::RetType::Str, 0);
+    REQUIRE(p != 0);
+    CHECK(std::strncmp(reinterpret_cast<const char*>(p), "AB", 2) == 0);
+    uint8_t light[3] = {};
+    eng.run(light, 1, 3, 0, "tick");
+    CHECK(light[0] == 20);   // the caller reads what sum() returned: twice 1 + 2 + 3 + 4
+}
 #endif  // MM_MOONLIVE_HAS_HOST_JIT
 
 // A function DECLARES what it hands back (`void tick()` beside `void tick() override`), so the host can tell a function that answers from one that acts. The declaration is required: a bare name as implicit void leaves two spellings for one meaning.

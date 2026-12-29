@@ -47,16 +47,20 @@ static void checkBytes(const HostAssembler& A, const uint8_t* want, size_t n) {
 
 // ================================================================================================= movImm, mov r64, imm32 (sign-extended) =================================================================================================
 
-// retValue parks a script's `return` value where the ABI hands it back. STRUCTURAL, not exact bytes: which vreg holds rax differs between Win64 and SysV, and what must hold on both is that the destination IS rax. A wrong register here is silent: the host reads a plausible number.
-TEST_CASE("x86_64: retValue moves the value into rax, the return register") {
-    // R1 is never rax (rax is the LAST vreg by design, see the static_assert in the backend), so this always emits a real move rather than the elided self-copy.
-    HostAssembler a; a.retValue(R1); a.finalize();
+// retValue parks a script's `return` value in kArg0's register and the epilogue hands it to rax, so the exit's scratch loads between the two cannot reach it. STRUCTURAL, not exact bytes: which register holds kArg0 differs between Win64 and SysV, and what must hold on both is that the value leaves through rax from the register retValue wrote. A wrong register here is silent: the host reads a plausible number.
+TEST_CASE("x86_64: retValue parks the value in kArg0's register, and the epilogue hands it to rax") {
+    HostAssembler a; a.retValue(R1); a.epilogue(); a.finalize();
     REQUIRE_FALSE(a.overflowed());
-    REQUIRE(a.size() == 3);                  // REX.W + 0x89 + ModRM
-    CHECK((a.bytes()[0] & 0xFBu) == 0x48u);  // REX.W set; the R bit varies with the source register
+    REQUIRE(a.size() > 6);
+    CHECK(a.bytes()[0] == 0x48u);            // REX.W alone: rcx, rdx, rsi and rdi need no extension bit
     CHECK(a.bytes()[1] == 0x89u);            // MOV r/m64, r64
-    // mod=11 (register direct) and rm=000 (rax): the destination is the return register.
-    CHECK((a.bytes()[2] & 0xC7u) == 0xC0u);
+    CHECK((a.bytes()[2] & 0xC0u) == 0xC0u);  // mod=11, register direct
+    const unsigned parked = a.bytes()[2] & 0x07u;   // rm: where the value waits
+    CHECK(parked != 0u);                     // outside rax, the pool's last register
+    // The epilogue's first instruction: mov rax, <that register>.
+    CHECK(a.bytes()[3] == 0x48u);
+    CHECK(a.bytes()[4] == 0x89u);
+    CHECK(unsigned(a.bytes()[5]) == (0xC0u | (parked << 3)));   // reg = the parked register, rm=000 (rax)
 }
 
 TEST_CASE("x86_64: movImm(R0, 42) is mov r64, 42 (sign-extended imm32)") {

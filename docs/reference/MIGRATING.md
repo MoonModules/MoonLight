@@ -34,6 +34,12 @@ v9.0.0 drops the network settings move, the config file conversion and the migra
 
 ## v8.1.0
 
+### LavaLamp is Metaballs' lava mode
+
+**Action: *re-add a module*: add a Metaballs with `mode` lava where a LavaLamp ran, or restore a backup through the File Manager, which brings it back that way.**
+
+Metaballs draws the lamp: `mode` lava runs up to three blobs on the lamp's slow rising orbits and reads the field as the palette index. `bpm`, `radius` and `intensity` carry over; the lamp's own values are `bpm` 8, `radius` 36 and `intensity` 200. Metaballs' gain is `intensity` + 1 of 256 where the lamp's was `intensity` of 256, one step, below what the eye sees.
+
 ### Random and StarSky are Twinkle
 
 **Action: *re-add a module*: add a Twinkle where a Random or a StarSky ran, or restore a backup through the File Manager, which brings each back as a Twinkle in its mode.**
@@ -89,6 +95,12 @@ A preset file holds the document alone; which pad holds which preset, by name, a
 **Action: *update a file* on a Docker volume made before this release: give it to the new user once, `docker run --rm -v moonlight-data:/data busybox chown -R 65534:65534 /data` (the volume's name as `docker volume ls` shows it). A new volume is ready as it is.**
 
 The image runs MoonLight as `nobody`, uid 65534, rather than root, so the machine's D-Bus, mounted for mDNS, sees an unprivileged caller with an account on the machine, which the system bus requires. A volume made by an older image belongs to root, and the program then keeps its config in memory alone: the log reads `FilesystemModule: cannot use /data/MoonLight/.config, persistence disabled`.
+
+### A custom C++ effect draws at positions in its picture
+
+**Action: *update a file*, for out-of-tree C++ effects that call `Canvas::local()`.**
+
+A `draw::` call that takes a position takes one in the effect's picture, and the canvas maps it to this device's lights, so `Canvas::local()` retires: pass the position itself where `cv.local(p)` went. On a device alone the picture is its own grid, and a position means what it did. A call that takes a light's index, such as `draw::get(cv, i)`, counts this device's lights as before.
 
 ## v8.0.0
 

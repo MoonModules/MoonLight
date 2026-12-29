@@ -87,8 +87,8 @@ extern "C" inline uint32_t mm_ml_random16(const uintptr_t* args, uint32_t, const
         RandomKey& k = s->key;
         uint32_t at[3];
         std::memcpy(at, k.place, sizeof(at));
-        // The moment and the draw's number share the seed, each spread by an odd multiplier of its own: a seed one above another gives a dependent draw, and one multiplier for both would make a moment's second draw the next moment's first.
-        return hashInt(at[0], at[1], at[2], k.tick * 0x9E3779B1u + k.draws++ * 0x85EBCA6Bu) % n;
+        // The moment and the draw's number share the seed, the golden-ratio multiplier keeping one moment's draws apart from the next moment's.
+        return hashInt(at[0], at[1], at[2], k.tick * 0x9E3779B1u + k.draws++) % n;
     }
     // Atomic: two threads run scripts at once, and a lost update repeats a "random" value.
     static std::atomic<uint32_t> count{0};

@@ -411,16 +411,24 @@ TEST_CASE("a script that draws with nothing installed does not consume a per-thr
     for (int i = 0; i < 5; i++) CHECK(canvasBuf[i*3] == 255);   // the install took effect
 }
 
-// Script arithmetic is unsigned, so a coordinate that went "negative" arrives as a huge value. The builtin clamps endpoints to the canvas, which keeps the draw instant and on-grid instead of sending the line walker on a billions-of-steps march (robustness: any input, degrade visibly, never stall the render thread).
-TEST_CASE("MoonLive line() clamps out-of-range endpoints to the canvas edge") {
-    moonlive::MoonLive eng;
-    // x2 = 0 - 1 wraps to the full unsigned word; the clamp pins it to the last column.
-    REQUIRE(eng.compile(mmScript("line(0, 0, 0 - 1, 0, 7, 8, 9);"), kCtrlTable, kSys));
-    std::vector<uint8_t> buf(4 * 3, 0xAB);
-    moonlive::setDrawCanvas(draw::Canvas{buf.data(), buf.size(), Coord3D{4, 1, 1}, 3});
-    eng.run(buf.data(), 4, 3, 0);
-    moonlive::setDrawCanvas({});
-    for (int i = 0; i < 4; i++) CHECK(buf[i*3 + 0] == 7);   // the whole row drawn, promptly
+// A script's numbers are signed and arrive as unsigned words, so an endpoint before the near edge arrives as a huge value. The builtin reads it back signed and clamps each endpoint into the canvas, which keeps the draw instant and on-grid, where the raw word would send the line walker on a march of billions of steps.
+TEST_CASE("MoonLive line() clamps an endpoint outside the canvas to the edge on its own side") {
+    const auto row = [](const char* call) {
+        moonlive::MoonLive eng;
+        REQUIRE(eng.compile(mmScript(call), kCtrlTable, kSys));
+        std::vector<uint8_t> buf(4 * 3, 0xAB);
+        moonlive::setDrawCanvas(draw::Canvas{buf.data(), buf.size(), Coord3D{4, 1, 1}, 3});
+        eng.run(buf.data(), 4, 3, 0);
+        moonlive::setDrawCanvas({});
+        return buf;
+    };
+    // x2 = 0 - 1 lies before the near edge, so the line ends where it starts, at the first column.
+    const auto before = row("line(0, 0, 0 - 1, 0, 7, 8, 9);");
+    CHECK(before[0] == 7);
+    for (int i = 1; i < 4; i++) CHECK(before[i*3] == 0xAB);
+    // x2 = 99 lies past the far edge, so the line runs the whole row.
+    const auto past = row("line(0, 0, 99, 0, 7, 8, 9);");
+    for (int i = 0; i < 4; i++) CHECK(past[i*3] == 7);
 }
 
 // ENTRY POINTS DISPATCH: a script with two functions runs the one that was ASKED for.
