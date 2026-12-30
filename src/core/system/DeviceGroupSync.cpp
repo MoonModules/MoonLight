@@ -32,9 +32,9 @@ void forEachGroup(MoonModule& devices, Fn&& fn) {
         if (MoonModule* m = devices.child(c); m->role() == ModuleRole::DeviceGroup) fn(*static_cast<DeviceGroup*>(m));
 }
 
-/// A group's look landed on the tree. Through Discovery's seat rather than a pointer to the sync, since the frame boundary may come after the sync is gone.
-void lookLanded(uintptr_t group, const StateDocumentResult&) {
-    if (DevicesModule* discovery = DevicesModule::active()) discovery->groupSync().afterLook(static_cast<uint32_t>(group));
+/// The frame boundary's call for the looks whose time has come. Through Discovery's seat rather than a pointer to the sync, since the boundary may come after the sync is gone.
+void applyLooksAtBoundary(MoonModule&) {
+    if (DevicesModule* discovery = DevicesModule::active()) discovery->groupSync().applyLooks();
 }
 }  // namespace
 
@@ -83,7 +83,9 @@ void DeviceGroupSync::receive(MoonModule& devices) {
         std::memcpy(pending_.data(), buf_.data(), static_cast<size_t>(len));
         pendingLen_ = static_cast<size_t>(len);
     }
-    shared_.tickLooks(FleetTime::nowUs(), FleetTime::synced(), kMaxHoldUs, lookLanded);
+    // A look whose time has come applies at the frame boundary, where its transition may move layers and the tree may be rebuilt.
+    if (shared_.lookDue(FleetTime::nowUs(), FleetTime::synced(), kMaxHoldUs))
+        if (Scheduler* s = Scheduler::instance()) s->callAtFrameBoundary(owner_, &applyLooksAtBoundary);
     sendLookChunks(devices);
     shareChanges();   // after what arrived applied, so a value a group set is seen as the group's
     repeatShared(devices);
@@ -304,8 +306,7 @@ void DeviceGroupSync::shareChanges() {
     Scheduler* sched = Scheduler::instance();
     if (!sched || !devices_ || !grouped()) return;
     Scan scan;
-    for (uint8_t i = 0; i < sched->moduleCount(); i++) scanModule(*sched, *sched->module(i), scan);
-    stateCount_ = scan.at;
+    scanAll(*sched, scan);
     if (!scan.changed) return;
     // One change goes timed, so the members apply it together; several at once, a preset's or a script's, go as the group's values in as few datagrams as hold them.
     timedAtUs_ = scan.changed == 1 && FleetTime::synced() ? FleetTime::nowUs() + kApplyLeadUs : 0;
@@ -323,13 +324,26 @@ bool DeviceGroupSync::grouped() {
     bool any = false;
     forEachGroupId(*devices_, [&](const char*) { any = true; });
     if (any) return true;
-    if (stateCount_) state_.resize(0);   // a device in no group reads nothing and holds no readings
+    if (stateCount_) state_.resize(0);   // a device in no group stops reading and frees its readings
     stateCount_ = 0;
     return false;
 }
 
+void DeviceGroupSync::scanAll(Scheduler& sched, Scan& scan) {
+    // The cards' own controls first, so a look, which replaces the tree under Effects, leaves their readings standing.
+    for (uint8_t i = 0; i < sched.moduleCount(); i++)
+        if (SharedControls::card(*sched.module(i))) scanOwn(sched, *sched.module(i), scan);
+    cardCount_ = scan.at;
+    for (uint8_t i = 0; i < sched.moduleCount(); i++) scanModule(sched, *sched.module(i), scan);
+    stateCount_ = scan.at;
+}
+
 void DeviceGroupSync::scanModule(Scheduler& sched, MoonModule& m, Scan& scan) {
     for (uint8_t i = 0; i < m.childCount(); i++) scanModule(sched, *m.child(i), scan);
+    if (!SharedControls::card(m)) scanOwn(sched, m, scan);
+}
+
+void DeviceGroupSync::scanOwn(Scheduler& sched, MoonModule& m, Scan& scan) {
     // A value travels as "Module.control", so only the module that name reaches shares its own.
     if (!m.name() || !SharedControls::shares(m) || sched.firstByName(m.name()) != &m) return;
     const uint32_t moduleKey = fnv1a(m.name(), std::strlen(m.name()));
@@ -363,21 +377,23 @@ void DeviceGroupSync::noteChange(const char* module, const char* control, int32_
     scan.changed++;
 }
 
-void DeviceGroupSync::presetApplied(const char* name, bool look) {
-    readAfresh();   // a preset brings its values, so none goes out on its own: a live step and a preset past the effects stay on this device
+void DeviceGroupSync::presetApplied(const char* name, const AppliedLook* look) {
+    readAfresh(look != nullptr);   // a preset brings its values, so none goes out on its own; a preset past the effects stays on this device
     if (!devices_ || !look) return;
     timedAtUs_ = 0;
     const int64_t atUs = FleetTime::synced() ? FleetTime::nowUs() + kApplyLeadUs : 0;   // the members switch together, as a shared value does
-    char* doc = ControlModule::readPreset(name);   // read once, each group holding its own copy
-    const size_t size = doc ? std::strlen(doc) + 1 : 0;
+    const size_t size = std::strlen(look->doc) + 1;
     forEachGroupId(*devices_, [&](const char* id) {
-        char* copy = size ? static_cast<char*>(platform::alloc(size)) : nullptr;
-        if (copy) std::memcpy(copy, doc, size);
-        shared_.lookLocal(SharedControls::keyOf(id), name, copy, stampNow(*devices_), atUs);
+        char* copy = static_cast<char*>(platform::alloc(size));   // each group holds its own
+        if (copy) std::memcpy(copy, look->doc, size);
+        shared_.lookLocal(SharedControls::keyOf(id), name, copy, stampNow(*devices_), atUs, look->transition, look->live);
         if (DeviceGroup* g = groupById(*devices_, id)) g->sharedChanged();   // its advertisement likewise
     });
-    platform::free(doc);
     sendLookChunks(*devices_);   // the first chunks now, the rest on the next reads
+}
+
+void DeviceGroupSync::applyLooks() {
+    if (shared_.applyDue(FleetTime::nowUs(), FleetTime::synced(), kMaxHoldUs)) readAfresh(true);   // what a look set is the group's, no change made here
 }
 
 void DeviceGroupSync::sendLookChunks(MoonModule& devices) {

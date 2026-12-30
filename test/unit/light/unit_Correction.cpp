@@ -528,7 +528,7 @@ TEST_CASE("Brightness scales before the curve, so black stays black and the top 
 }
 
 // The white emitters derive in linear light and curve on the way out, so min() and the Accurate subtraction remove exactly the light the white LED adds back.
-TEST_CASE("RGBW white is derived in linear light, then curved once") {
+TEST_CASE("RGBW white is taken out of the emitted light, so a curve leaves the color as a plain strip emits it") {
     Correction c;
     mm::rebuildFromPreset(c, 255, mm::PresetOrder::RGBW);
     c.curve = Correction::Curve::Cie;
@@ -539,16 +539,18 @@ TEST_CASE("RGBW white is derived in linear light, then curved once") {
     uint8_t out[4] = {};
     c.apply(src, out, 3);
 
-    // white = min(200,150,100) = 100 in LINEAR light, then curved.
+    // What a plain RGB strip emits for this color, each channel curved once.
     Correction ref;
     mm::rebuildFromPreset(ref, 255, mm::PresetOrder::RGB);
     ref.curve = Correction::Curve::Cie;
     ref.rebuildBrightness(255);
+    // The white LED carries the smallest of the three emitted values, and red, green and blue what is left of theirs.
     CHECK(out[3] == ref.briLut[100]);
-    // and RGB carry the remainder (200-100, 150-100, 0), each curved.
-    CHECK(out[0] == ref.briLut[100]);
-    CHECK(out[1] == ref.briLut[50]);
-    CHECK(out[2] == ref.briLut[0]);
+    CHECK(out[0] == ref.briLut[200] - ref.briLut[100]);
+    CHECK(out[1] == ref.briLut[150] - ref.briLut[100]);
+    CHECK(out[2] == 0);
+    // Split before the curve, red would be curve(100): far less light than the color holds.
+    CHECK(out[0] > ref.briLut[100]);
 }
 
 namespace {
@@ -593,7 +595,7 @@ TEST_CASE("At low brightness a 16-bit channel keeps every level the 8-bit table 
     CHECK(wide.size() == 256);
 }
 
-// White is derived in linear light as on an 8-bit strip, then written to 16 bits like the colors.
+// White is taken out of the emitted light as on an 8-bit strip, at 16 bits like the colors.
 TEST_CASE("A 16-bit RGBW strip derives its white and writes it to 16 bits") {
     Correction c;
     std::vector<uint16_t> table(256);
@@ -648,24 +650,9 @@ TEST_CASE("Dimmer fine is driven wide open with its coarse byte") {
     CHECK((out[0] == 255 && out[1] == 255));
 }
 
-// The gain lives on the fixture profile, since a cast is a property of the LED type; a driver allocates these tables only for a profile that carries one.
-namespace {
-struct Gained {
-    uint8_t lut[mm::Correction::kGainRows * 256] = {};
-    uint16_t lut16[mm::Correction::kGainRows * 256] = {};
-    /// Wire the tables a driver would own, then fill them through the production rebuild.
-    void wire(Correction& c) {
-        c.gainLut = lut;
-        c.gainLut16 = lut16;
-    }
-};
-}  // namespace
-
 // An LED's three emitters are not equally efficient, so a neutral triple can render with a cast. The profile's gain pulls one die down to meet the others, at the output rather than in every effect.
 TEST_CASE("Correction gain: one channel's gain leaves the others untouched") {
     Correction c;
-    Gained g;
-    g.wire(c);
     c.gainGreen = 128;
     mm::rebuildFromPreset(c, 255, mm::PresetOrder::RGB);
     const uint8_t src[3] = {200, 200, 200};   // the triple a green-cast strip renders wrong
@@ -680,8 +667,6 @@ TEST_CASE("Correction gain: one channel's gain leaves the others untouched") {
 TEST_CASE("Correction gain: an RGB gain does not reach the white die") {
     Correction c;
     c.whiteMode = mm::WhiteMode::Min;   // the white on top of the color, the mode this pins
-    Gained g;
-    g.wire(c);
     c.gainBlue = 128;
     mm::rebuildFromPreset(c, 255, mm::PresetOrder::RGBW);
     const uint8_t src[3] = {200, 200, 200};
@@ -696,12 +681,10 @@ TEST_CASE("Correction gain: an RGB gain does not reach the white die") {
 // The gain lands on emitted light, after the curve, so its value means what it says at any curve.
 TEST_CASE("Correction gain: the curve and the gain compose to the gain's own ratio") {
     Correction c;
-    Gained g;
-    g.wire(c);
     c.gainBlue = 128;
     mm::rebuildFromPreset(c, 255, mm::PresetOrder::RGB);
     c.curve = Correction::Curve::Gamma22;
-    c.rebuildBrightness(255);   // the same offsets, the tables refilled through the curve
+    c.rebuildBrightness(255);   // the same offsets, the table refilled through the curve
     const uint8_t src[3] = {200, 200, 200};
     uint8_t out[3] = {};
     c.apply(src, out, 3);
@@ -709,8 +692,8 @@ TEST_CASE("Correction gain: the curve and the gain compose to the gain's own rat
     CHECK(out[2] == 75);    // blue: that light at 128/255 of it, not an index pulled down before the curve
 }
 
-// Every built-in profile carries no gain, so it allocates nothing and every channel reads the one curve.
-TEST_CASE("Correction gain: a profile with no gain wants no tables") {
+// Every built-in profile carries no gain, so every channel is the curve's value as it stands.
+TEST_CASE("Correction gain: a profile with no gain writes the curve alone") {
     Correction c;
     c.whiteMode = mm::WhiteMode::Min;   // the white on top of the color, the mode this pins
     mm::rebuildFromPreset(c, 255, mm::PresetOrder::RGBW);
@@ -734,8 +717,6 @@ TEST_CASE("Correction gainWhite: gains the white die without touching RGB") {
     full.apply(src, a, 3);
 
     Correction half;
-    Gained g;
-    g.wire(half);
     half.gainWhite = 128;
     mm::rebuildFromPreset(half, 255, mm::PresetOrder::RGBW);
     uint8_t b[4] = {};
@@ -750,8 +731,6 @@ TEST_CASE("Correction gainWhite: gains the white die without touching RGB") {
 TEST_CASE("Correction gainWhite: zero puts the white die out") {
     Correction c;
     c.whiteMode = mm::WhiteMode::Min;   // the white on top of the color, the mode this pins
-    Gained g;
-    g.wire(c);
     c.gainWhite = 0;
     mm::rebuildFromPreset(c, 255, mm::PresetOrder::RGBW);
     const uint8_t src[3] = {200, 160, 120};
@@ -761,11 +740,9 @@ TEST_CASE("Correction gainWhite: zero puts the white die out") {
     CHECK(out[0] == 200);   // and the trio is untouched
 }
 
-// A driver resolving a profile assigns a Correction whole, and a test does the same, so a gained one must carry no pointer into the object it came from.
-TEST_CASE("Correction gain: a copied correction reads its own tables") {
+// A driver resolving a profile assigns a Correction whole, and a test does the same, so the gain travels with the copy.
+TEST_CASE("Correction gain: a copied correction keeps its gain") {
     Correction built;
-    Gained g;
-    g.wire(built);
     built.gainGreen = 128;
     mm::rebuildFromPreset(built, 255, mm::PresetOrder::RGB);
 
@@ -774,8 +751,79 @@ TEST_CASE("Correction gain: a copied correction reads its own tables") {
     uint8_t out[3] = {};
     copy.apply(src, out, 3);
     CHECK(out[0] == 200);
-    CHECK(out[1] == 100);   // the gain survives the copy, read through the copy's own curve
+    CHECK(out[1] == 100);   // the gain survives the copy
     CHECK(out[2] == 200);
+}
+
+// A gain is one multiply per channel, so a gained strip leaves the plain path, and a lit channel under a gain stays lit: a fade-out keeps its color to the last step.
+TEST_CASE("Correction gain: a gained strip leaves the plain path and a dim channel stays lit") {
+    Correction c;
+    c.curve = Correction::Curve::Linear;
+    c.gainGreen = 100;
+    mm::rebuildFromPreset(c, 255, mm::PresetOrder::RGB);
+    CHECK_FALSE(c.plainRgb);
+    const uint8_t src[3] = {1, 1, 0};
+    uint8_t out[3] = {};
+    c.apply(src, out, 3);
+    CHECK(out[0] == 1);
+    CHECK(out[1] == 1);   // 100/255 of 1 rounds to 0, and stays 1
+    CHECK(out[2] == 0);   // dark stays dark
+}
+
+// A driver gives a gained profile a lookup of the multiply, so a gain costs a read per channel; with or without it a light gets the same bytes.
+TEST_CASE("Correction gain: the lookup gives every light the bytes the multiply gives") {
+    for (const mm::PresetOrder order : {mm::PresetOrder::GRB, mm::PresetOrder::RGBW}) {
+        Correction multiplied, looked;
+        uint8_t lut[Correction::kGainRows * 256] = {};
+        looked.gainLut = lut;
+        for (Correction* c : {&multiplied, &looked}) {
+            c->gainRed = 201;
+            c->gainGreen = 64;
+            c->gainBlue = 1;
+            c->gainWhite = 130;
+            mm::rebuildFromPreset(*c, 180, order);   // the default CIE curve and Accurate
+        }
+        CHECK_FALSE(looked.plainRgb);
+        for (int v = 0; v < 256; v++) {
+            const uint8_t src[3] = {static_cast<uint8_t>(v), static_cast<uint8_t>(255 - v), static_cast<uint8_t>(v / 2 + 60)};
+            uint8_t a[4] = {}, b[4] = {};
+            multiplied.apply(src, a, 3);
+            looked.apply(src, b, 3);
+            CAPTURE(v);
+            CHECK((a[0] == b[0] && a[1] == b[1] && a[2] == b[2] && a[3] == b[3]));
+        }
+    }
+}
+
+// A 16-bit channel is gained at its own width, so it keeps the levels 16 bits are for.
+TEST_CASE("Correction gain: a 16-bit channel is gained at 16 bits") {
+    Correction c;
+    std::vector<uint16_t> table(256);
+    c.lut16 = table.data();
+    c.curve = Correction::Curve::Linear;
+    c.gainRed = 128;
+    c.rebuild(255, kRGB16, 6);
+    const uint8_t src[3] = {201, 201, 0};
+    uint8_t out[6] = {};
+    c.apply(src, out, 3);
+    CHECK(out[0] * 256 + out[1] == (201 * 257 * 128 + 127) / 255);   // 25,930: between two 8-bit levels
+    CHECK(out[2] * 256 + out[3] == 201 * 257);
+}
+
+// The gain lands after the white is taken out, on what each LED emits: a white strip whose blue is gained down keeps its white LED and its red and green as they were.
+TEST_CASE("Correction gain: under Accurate the gain lands on what is left for each LED") {
+    Correction c;
+    c.curve = Correction::Curve::Linear;
+    c.whiteMode = mm::WhiteMode::Accurate;
+    c.gainBlue = 128;
+    mm::rebuildFromPreset(c, 255, mm::PresetOrder::RGBW);
+    const uint8_t src[3] = {100, 150, 250};
+    uint8_t out[4] = {};
+    c.apply(src, out, 3);
+    CHECK(out[3] == 100);   // the white LED, ungained
+    CHECK(out[0] == 0);
+    CHECK(out[1] == 50);
+    CHECK(out[2] == 75);    // 150 left for blue, at 128/255
 }
 
 TEST_CASE("Correction flags a rebuild that moves, drops or adds a role, and no other") {
@@ -801,145 +849,3 @@ TEST_CASE("Correction flags a rebuild that moves, drops or adds a role, and no o
     c.rebuild(255, rgbw, 4);
     CHECK_FALSE(c.layoutChanged);   // the same layout again
 }
-
-// What a white fixture emits for one color, as the red, green and blue its dies add up to: what the eye gets, whichever dies carry it.
-namespace {
-struct Emitted { int r, g, b, cold, warm; };
-Emitted emittedBy(Correction& c, uint8_t r, uint8_t g, uint8_t b) {
-    const uint8_t src[3] = {r, g, b};
-    uint8_t out[8] = {};
-    c.apply(src, out, 3);
-    const int cold = c.offWhite != Correction::kAbsent ? out[c.offWhite] : 0;
-    const int warm = c.offWarmWhite != Correction::kAbsent ? out[c.offWarmWhite] : 0;
-    const int rgb[3] = {out[c.offRed], out[c.offGreen], out[c.offBlue]};
-    Emitted e{0, 0, 0, cold, warm};
-    int* sum[3] = {&e.r, &e.g, &e.b};
-    for (int k = 0; k < 3; k++) *sum[k] = rgb[k] + ((cold * c.coldDie.share[k] + warm * c.warmDie.share[k]) >> 8);
-    return e;
-}
-void rebuildWhites(Correction& c, bool cold, bool warm, uint16_t coldK, uint16_t warmK, mm::WhiteMode mode) {
-    using Role = mm::ChannelRole;
-    c.curve = Correction::Curve::Linear;
-    c.whiteMode = mode;
-    c.whiteKelvin = coldK;
-    c.warmWhiteKelvin = warmK;
-    Role roles[5] = {Role::Red, Role::Green, Role::Blue, Role::None, Role::None};
-    uint8_t n = 3;
-    if (cold) roles[n++] = Role::White;
-    if (warm) roles[n++] = Role::WarmWhite;
-    c.rebuild(255, roles, n);
-}
-}   // namespace
-
-// A white die at 6,500 K counts as red, green and blue in equal parts, so an RGBW strip left at its default gives the white it always gave.
-TEST_CASE("A white LED at 6,500 K carries the smallest of red, green and blue") {
-    Correction c;
-    rebuildWhites(c, true, false, 6500, 2700, mm::WhiteMode::Accurate);
-    CHECK(c.plainWhite);
-    const Emitted e = emittedBy(c, 40, 100, 200);
-    CHECK(e.cold == 40);
-    CHECK(e.r == 40); CHECK(e.g == 100); CHECK(e.b == 200);
-}
-
-// A warm white strip told its temperature shows a warm white from the white LED alone, and a neutral white as that LED plus the green and blue it lacks.
-TEST_CASE("A warm white LED carries a warm color whole and leaves a cold one its blue") {
-    Correction c;
-    rebuildWhites(c, true, false, 2700, 2700, mm::WhiteMode::Accurate);
-    CHECK_FALSE(c.plainWhite);
-    const uint8_t src[3] = {255, 255, 255};
-    uint8_t out[4] = {};
-    c.apply(src, out, 3);
-    CHECK(out[3] == 255);          // the warm LED full
-    CHECK(out[0] == 0);            // its red covers the color's
-    CHECK(out[1] > 60);            // green and blue make up what a warm LED lacks
-    CHECK(out[2] > out[1]);
-    // The die's own color goes to the die: red, green and blue stay nearly dark.
-    const uint8_t warmColor[3] = {255, static_cast<uint8_t>(c.coldDie.share[1] - 1), static_cast<uint8_t>(c.coldDie.share[2] - 1)};
-    c.apply(warmColor, out, 3);
-    CHECK(out[3] >= 250);
-    CHECK(out[0] + out[1] + out[2] <= 9);
-}
-
-// A die under 1,900 K has no blue of its own, so blue is no limit on what it carries: an amber color lights an amber LED.
-TEST_CASE("A white LED with no blue of its own carries a color with no blue") {
-    const mm::RGB amber = mm::kelvinToRgb(1000);
-    REQUIRE(amber.b == 0);
-    CHECK(mm::WhiteDie::of(1000).fit(amber.r, amber.g, amber.b) >= 240);
-    CHECK(mm::WhiteDie::of(1000).fit(0, 0, 255) == 0);   // and a color with none of its red is none of it
-}
-
-namespace {
-/// Check `c` emits one color as drawn: no channel brighter, and none more than a die's rounding darker.
-void checkColorKept(Correction& c, uint8_t r, uint8_t g, uint8_t b) {
-    const Emitted e = emittedBy(c, r, g, b);
-    CAPTURE(+r);
-    CAPTURE(+g);
-    CAPTURE(+b);
-    CAPTURE(e.r);
-    CAPTURE(e.g);
-    CAPTURE(e.b);
-    CHECK((e.r <= r && e.g <= g && e.b <= b && r - e.r <= 3 && g - e.g <= 3 && b - e.b <= 3));
-}
-}   // namespace
-
-// Accurate moves light between LEDs and adds none: whatever the dies and their temperatures, the fixture emits the color the effect drew, to within the rounding of each die.
-TEST_CASE("Accurate keeps every color the same, for one or two white LEDs at any temperature") {
-    const uint16_t kelvins[] = {1000, 2000, 2700, 4000, 6500, 10000};
-    const uint8_t levels[] = {0, 1, 40, 128, 200, 255};
-    for (int dies = 1; dies <= 3; dies++) {
-        for (uint16_t coldK : kelvins) for (uint16_t warmK : kelvins) {
-            CAPTURE(dies);
-            CAPTURE(coldK);
-            CAPTURE(warmK);
-            Correction c;
-            rebuildWhites(c, dies & 1, dies & 2, coldK, warmK, mm::WhiteMode::Accurate);
-            for (uint8_t r : levels) for (uint8_t g : levels) for (uint8_t b : levels) checkColorKept(c, r, g, b);
-        }
-    }
-}
-
-// A fixture with a cold and a warm white LED shares a color between them by its warmth: a cold white on the cold LED, a warm white on the warm one, between them both, and a saturated color on neither.
-TEST_CASE("Two white LEDs share a color by its warmth") {
-    Correction c;
-    rebuildWhites(c, true, true, 6500, 2700, mm::WhiteMode::Accurate);
-    const Emitted cold = emittedBy(c, 255, 255, 255);
-    CHECK(cold.cold == 255); CHECK(cold.warm == 0);
-    const mm::RGB w = mm::kelvinToRgb(2700);
-    const Emitted warm = emittedBy(c, w.r, w.g, w.b);
-    CHECK(warm.warm >= 250); CHECK(warm.cold <= 3);
-    const mm::RGB m = mm::kelvinToRgb(4000);
-    const Emitted mid = emittedBy(c, m.r, m.g, m.b);
-    CHECK(mid.warm > 60); CHECK(mid.cold > 60);
-    const Emitted red = emittedBy(c, 255, 0, 0);
-    CHECK(red.warm == 0); CHECK(red.cold == 0);
-    // Colder than the cold LED is the cold LED's alone, warmer than the warm one the warm LED's alone.
-    const mm::RGB ice = mm::kelvinToRgb(10000);
-    CHECK(emittedBy(c, ice.r, ice.g, ice.b).warm == 0);
-    const mm::RGB candle = mm::kelvinToRgb(2000);
-    CHECK(emittedBy(c, candle.r, candle.g, candle.b).cold == 0);
-}
-
-// Two white LEDs set to one temperature are one color, which they share evenly.
-TEST_CASE("Two white LEDs of one temperature share the light evenly") {
-    Correction c;
-    rebuildWhites(c, true, true, 4000, 4000, mm::WhiteMode::Accurate);
-    const Emitted e = emittedBy(c, 200, 200, 200);
-    CHECK(e.cold == e.warm);
-    CHECK(e.cold > 0);
-}
-
-// Min adds the white LEDs on top of the color and None keeps them dark, at any temperature.
-TEST_CASE("Min leaves red, green and blue as drawn and None keeps both white LEDs dark") {
-    Correction c;
-    rebuildWhites(c, true, true, 6500, 2700, mm::WhiteMode::Min);
-    const uint8_t src[3] = {200, 180, 120};
-    uint8_t out[5] = {};
-    c.apply(src, out, 3);
-    CHECK(out[0] == 200); CHECK(out[1] == 180); CHECK(out[2] == 120);
-    CHECK(out[3] + out[4] > 0);
-    rebuildWhites(c, true, true, 6500, 2700, mm::WhiteMode::None);
-    uint8_t stale[5] = {0, 0, 0, 77, 88};
-    c.apply(src, stale, 3);
-    CHECK(stale[3] == 0); CHECK(stale[4] == 0);
-}
-

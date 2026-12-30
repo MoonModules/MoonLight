@@ -29,4 +29,4 @@ The plans being built, each counted from its own step markers by `moondeck/repor
 | [Core light, one picture on every light](Plan-20261229%20-%20Core%20light%2C%20one%20picture%20on%20every%20light.md) | 20261229 | 13 | 1 | 2 | 9 | 25 |
 | [New effects and modifiers](Plan-20261229%20-%20New%20effects%20and%20modifiers.md) | 20261229 | 15 | 0 | 0 | 0 | 15 |
 | [One home for every fact](Plan-20261230%20-%20One%20home%20for%20every%20fact.md) | 20261230 | 17 | 0 | 0 | 0 | 17 |
-| [Repo-wide sweeps](Plan-20261230%20-%20Repo-wide%20sweeps.md) | 20261230 | 7 | 0 | 0 | 0 | 7 |
+| [Repo-wide sweeps](Plan-20261230%20-%20Repo-wide%20sweeps.md) | 20261230 | 8 | 0 | 0 | 0 | 8 |

@@ -328,7 +328,7 @@ TEST_CASE("MoonLive controls: free() releases the arena (no stale slot after rel
     CHECK(*eng.controlSlot(0) == 5);                     // re-seeded from default
 }
 
-// line(x1, y1, x2, y2, r, g, b) is the seven-argument builtin, the widest call a script makes: the behavioral pin for the args-array call ABI past the register file. All seven values arrive intact and in order through the staging every backend uses.
+// line(x1, y1, x2, y2, r, g, b) is a seven-argument builtin: the behavioral pin for the args-array call ABI past the register file. All seven values arrive intact and in order through the staging every backend uses.
 TEST_CASE("MoonLive line() draws a horizontal segment through the installed canvas") {
     moonlive::MoonLive eng;
     REQUIRE(eng.compile("class L { void tick() { line(1, 0, 3, 0, 10, 20, 200); } }", kCtrlTable, kSys));

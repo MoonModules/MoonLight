@@ -34,11 +34,25 @@ v9.0.0 drops the network settings move, the config file conversion and the migra
 
 ## v8.1.0
 
+### A playlist steps its whole group, and an item may play a tag
+
+**Action: *none*. Update the members of a group in one go, and play a playlist on one of them.**
+
+A playlist's step reaches the device's groups as the look it is, with the transition drawn on the device playing it, and stays unsaved on every member. One member plays a playlist for its group, where each member ran its own before. A saved effects preset applied on one member comes in on the others by the same transition. The look message carries that transition, so a member on an older build and a newer one refuse each other's looks until both are updated; their shared controls keep working.
+
+A playlist item names a preset or a `tag`. With a tag it steps through every effect carrying it, each alone on one layer at its defaults for the item's seconds; `all effects` plays every effect. A playlist holds up to 255 items, where it held 64, and its memory follows the items it holds.
+
 ### A device group shares every effect control
 
 **Action: *none*.**
 
-The members of a device group follow a change to any value an effects preset may set: an effect's, a modifier's or a layer's control, and the Effects and Drivers cards' own, such as the tempo, the density, the brightness and the palette. An expert control tunes one board and stays on it. A change counts wherever it is made, on a card, a desk, the API or a script, and at its full width, so a color or a temperature travels whole. Before, only a value a Control slot drove was shared, and only as far as its byte reached. A change that WiFi drops is sent again within 60 ms.
+The members of a device group follow a change to any number, switch or choice an effects preset may set: an effect's, a modifier's or a layer's control, and the Effects and Drivers cards' own, such as the tempo, the density, the brightness and the palette. A text stays on its device, and an expert control tunes one board and stays on it. A change counts wherever it is made, on a card, a desk, the API or a script, and at its full width, so a color or a temperature travels whole. Before, only a value a Control slot drove was shared, and only as far as its byte reached. A change that WiFi drops is sent again within 60 ms.
+
+### Noise follows the tempo and the density, and counts its scale across the picture
+
+**Action: *re-set a control*: set Noise's `scale`, and the `tempo` and `density` on the Effects card.**
+
+Noise is a reference effect: a wall of devices shows one field, and it runs alike on a single light, a strip, a panel and a cube. `scale` counts the blobs across the picture's longest side, where it counted the lights a blob spans, so one setting looks alike on every size and a saved value reads differently: 4, the default, shows four blobs. `bpm` retires: the Effects card's `tempo` moves the field, one blob a beat, and 0 holds it still. The card's `density` is the share of the lights lit: 100% lights every light, as before, and lower leaves islands with soft edges, 10% a tenth of the lights. The lights lit run through the whole palette, from its first color at an island's edge to its last at the core, where the middle of the palette showed most.
 
 ### One tempo and one density for every effect
 
@@ -54,13 +68,13 @@ Encoders 2 and 3 drive the two wherever those slots are unassigned, on a device 
 
 One `color` control replaces `red`, `green` and `blue`, so a saved Solid starts on the default color. `white` and `brightness` retire: a driver's `whiteMode` sets the white LED from the color, and the layer's `opacity` dims it. The mode list reads Color, White, Palette avg: White fills with a color temperature, and `minRGB` filters the average.
 
-The former Palette, Palette rows and Palette cols modes are the Gradient effect, with `randomColors` and `minRGB` on its card. `xRepeat`, `yRepeat` and `zRepeat` say how often the palette repeats across each axis: `yRepeat` 1, where it starts, is the former Palette rows, `xRepeat` 1 Palette cols, and `zRepeat` runs through the depth. The Effects card's `tempo` turns the palette through the lights, 0 holding it still, and on a wall of devices the palette spreads across the whole wall.
+The former Palette, Palette rows and Palette cols modes are the Gradient effect, with `randomColors` and `minRGB` on its card. `xRepeat`, `yRepeat` and `zRepeat` say how often the palette repeats across each axis: all three start at 1, the palette on the diagonal, `yRepeat` 1 with the other two at 0 is the former Palette rows, `xRepeat` 1 with `yRepeat` at 0 Palette cols, and `zRepeat` runs through the depth. The Effects card's `tempo` turns the palette through the lights, 0 holding it still, and on a wall of devices the palette spreads across the whole wall.
 
 ### Two white LEDs share a color by its warmth
 
 **Action: *re-set a control*: set `whiteMode` to Min on a driver that should keep the brighter, paler look; set `whiteTemperature` and `warmWhiteTemperature` where the LEDs differ from 6,500 K and 2,700 K.**
 
-`whiteMode` starts on Accurate, where it started on Min: the white LED takes its part off red, green and blue, so a color stays as the effect drew it. A driver still on the default changes with it. A driver holds the color temperature of each white LED its fixture profile carries. A profile with a cold and a warm white, RGBCCT among them, lit both alike; now a cold white goes to the cold LED, a warm white to the warm one and a color between them to both. A profile with only a warm white takes its part out of red, green and blue under Accurate, as a cold white does. An RGBW strip at 6,500 K shows what it showed.
+`whiteMode` starts on Accurate, where it started on Min: the white LED takes its part off red, green and blue, so a color stays as the effect drew it. That part is taken from the light each LED emits, after brightness and the curve, so on the CIE and gamma curves a light with a white LED shows a color as a light with red, green and blue alone shows it. A driver still on the default changes with it. A driver holds the color temperature of each white LED its fixture profile carries. A profile with a cold and a warm white, RGBCCT among them, lit both alike; now a cold white goes to the cold LED, a warm white to the warm one and a color between them to both. A profile with only a warm white takes its part out of red, green and blue under Accurate, as a cold white does. An RGBW strip at 6,500 K splits a color as it did, so one already on Accurate shows what it showed.
 
 ### LavaLamp is Metaballs' lava mode
 
@@ -82,7 +96,7 @@ With `randomTurning` off, a 3 x 3 x 3 cube scrambles and then solves itself by t
 
 ### Lissajous runs a comet along its curve
 
-**Action: *re-set a control*: set the Effects card's `density` and `xFrequency`.**
+**Action: *re-set a control*: set the Effects card's `density` and Lissajous's `xFrequency`.**
 
 The Effects card's `density` replaces `fadeRate`: it sets how much of the curve is lit behind the head, from a dot to the whole figure, and the Effects card's `tempo` replaces `speed`. `xFrequency` runs 1 to 8 beside the new `yFrequency` and `zFrequency`, so a saved value above 8 clamps to 8, the old default of 64 among them: every saved Lissajous holds its `xFrequency`.
 

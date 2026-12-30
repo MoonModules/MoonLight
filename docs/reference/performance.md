@@ -80,7 +80,7 @@ The 8-bit tier gains most (2D is 4× faster on the host): value noise quantizes 
 | Tunnel (fbm8) | 16,385 | 21,304 | 16,649 | 1.02 |
 | PolarNoise (warp8) | 20,356 | 29,199 | 20,490 | 1.01 |
 
-The `Noise` and `Noise2D` rows are the 2D and 3D paths of the one `Noise` effect (`Dim::D3`).
+The `Noise` and `Noise2D` rows are the 2D and 3D paths of the one `Noise` effect.
 
 The first cut is 2.8× faster on the host and 1.5× slower on the S3. The cause is a runtime arity argument, selects that compile to branches, and eight corners in flight. An out-of-order core hides all three; an in-order core without a branch predictor pays for each. The shipped core is arity-templated, branch-free (a gradient table), 32-bit on the 8-bit tier, and hashes each corner to four bits with one multiply.
 

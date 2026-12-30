@@ -46,11 +46,11 @@ export const TYPE_RENAMES = {
     "PacmanEffect": { type: "MoonManEffect", date: "2026-11-17" },
     "SpaceInvadersEffect": { type: "MoonInvadersEffect", date: "2026-11-17" },
     "Layers": { type: "Effects", date: "2026-08-08" },
-    // Noise2D folded into Noise, which is Dim::D3 and renders the same field on a panel. `scale`
-    // carries; Noise2D's `speed` (a 0..15 divisor) has no equivalent, because Noise takes its rate
-    // from `bpm` on the shared beat clock rather than a per-effect divisor.
+    // Noise2D folded into Noise, which renders the same field on a panel. Noise2D's `speed` (a 0..15
+    // divisor) and its `scale` in lights have no equivalent: Noise takes its rate from the Effects
+    // card's `tempo` and counts its `scale` in blobs across the picture.
     "Noise2DEffect": { type: "NoiseEffect", date: "2026-09-05",
-                       review: "set bpm: Noise2D's speed (0..15) has no equivalent on the beat clock" },
+                       review: "set the Effects card's tempo and Noise's scale: Noise2D's speed and scale have no equivalent" },
     // Infrared was rebuilt around learned-code ROWS, so the single-target controls it used to
     // carry (`code on/off`, `code brightness up`, ...) have no equivalent: the codes themselves
     // are gone and the remote has to be re-learned. The module carries over, which is what stops

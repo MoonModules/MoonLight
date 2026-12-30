@@ -22,11 +22,13 @@ class Layer; // forward declaration, defined in light/layers/Layer.h and include
 ///
 /// ## Writing an effect
 ///
-/// Derive from EffectBase and include this one file, the whole surface an effect may use. A scripted MoonLive effect gets the same one, and an effect needing more adds one include. EffectBase holds no state of its own: its accessors forward to the parent Layer, so an effect never caches a `Layer*` or the extents. `DriverBase` does the same for drivers.
+/// Derive from EffectBase and include this one file, the whole surface an effect may use. A scripted MoonLive effect gets the same one, and an effect needing more adds one include. EffectBase holds no picture state of its own: its accessors forward to the parent Layer, the one holder of the extents. `DriverBase` does the same for drivers.
 ///
 /// ## Animation
 ///
 /// An effect that moves follows the Effects card's `tempo()` and says what a beat moves; one that lights a share of its lights follows the card's `density()`. Both are shown on that card alone, as the palette is on the Drivers card, so an effect's own card holds what only that effect has, and both are read where the card seats them, one value with no copy.
+///
+/// A reference effect's card says which of the two it follows, on its status line.
 ///
 /// Speed controls use BPM, so 60 BPM is one beat a second, and animation follows `elapsed()` rather than a frame count, so speed holds at any frame rate. Multiply a time offset by the panel dimension, or a large display looks sluggish.
 ///
@@ -72,10 +74,10 @@ public:
     /// This frame's length in local milliseconds, 0 on the first: the step for anything integrated frame by frame, which a fleet-clock step leaves alone.
     uint32_t frameMs() const MM_NONBLOCKING;
 
-    /// The Effects card's tempo in beats a minute, which an effect that moves follows; 0 holds it still.
-    static uint8_t tempo() MM_NONBLOCKING { return common().tempo; }
-    /// The Effects card's density in percent, the share of its lights an effect lights.
-    static uint8_t density() MM_NONBLOCKING { return common().density; }
+    /// The Effects card's tempo in beats a minute, which an effect that moves follows; 0 holds it still. The read is noted, so the card says it follows.
+    uint8_t tempo() MM_NONBLOCKING { follows_ |= kFollowsTempo; return common().tempo; }
+    /// The Effects card's density in percent, the share of its lights an effect lights; noted as `tempo()` is.
+    uint8_t density() MM_NONBLOCKING { follows_ |= kFollowsDensity; return common().density; }
     /// What the seated Effects card holds for every effect, and the starting values where no card is seated.
     static EffectsCommon common() MM_NONBLOCKING {
         const EffectsCommon* c = ActiveInstance<EffectsCommon>::active();
@@ -110,6 +112,23 @@ public:
 
     /// True when the lights carry a gobo or rotate channel, which plenty of moving heads lack.
     bool hasBeam() const;
+
+protected:
+    /// Start a frame's note of what it follows.
+    void followsNone() MM_NONBLOCKING { follows_ = 0; }
+    /// Say on the card which of the Effects card's two this frame read, when that changed and the status line is free or this note's: an effect's own status stays.
+    void showFollows() MM_NONBLOCKING {
+        if (follows_ == shownFollows_ || status() != kFollowLines[shownFollows_]) return;
+        shownFollows_ = follows_;
+        if (follows_) setStatus(kFollowLines[follows_]);
+        else clearStatus();
+    }
+
+private:
+    static constexpr uint8_t kFollowsTempo = 1, kFollowsDensity = 2;
+    static constexpr const char* kFollowLines[] = {nullptr, "follows tempo", "follows density", "follows tempo and density"};   ///< by the two bits above
+    uint8_t follows_ = 0;        ///< which of the Effects card's two this frame read
+    uint8_t shownFollows_ = 0;   ///< what the card's status line says of it
 };
 
 } // namespace mm

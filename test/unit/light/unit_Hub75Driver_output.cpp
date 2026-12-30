@@ -83,13 +83,6 @@ std::unique_ptr<WiredDriver> runningWiredDriver() {
     return w;
 }
 
-// Give `d` a gain, which asks for tables, under a heap that refuses them, which the status says.
-void gainsShort(mm::Hub75Driver& d) {
-    d.correctionForTest().gainGreen = 128;
-    mm::RefuseAbove refuse(512);   // the gained tables, four rows of 256 bytes, are refused
-    d.rebuildCorrection(255);
-}
-
 const char* const kPinNames[] = {"r1", "g1", "b1", "r2", "g2", "b2", "a", "b", "c", "d", "e", "clk", "lat", "oe"};
 
 }  // namespace
@@ -507,48 +500,6 @@ TEST_CASE("Hub75Driver releases the panel's peripheral when it stops, and when t
     CHECK(d.hwBlock() == mm::LedHwBlock::None);
 }
 
-TEST_CASE("Hub75Driver keeps the gain-memory warning on its status through a prepare and the one-second tick, and shows the panel's status once the gains fit") {
-    mm::PortGuard guard;
-    auto w = runningWiredDriver();
-    mm::Hub75Driver& d = w->driver;
-    gainsShort(d);
-    CHECK(d.severity() == mm::MoonModule::Severity::Warning);
-    CHECK(std::string(d.status()).find("color balance") != std::string::npos);
-    d.prepare();   // the order production runs: the rebuild first, then the prepare
-    CHECK(d.severity() == mm::MoonModule::Severity::Warning);
-    CHECK(std::string(d.status()).find("color balance") != std::string::npos);
-    d.tick1s();
-    CHECK(d.severity() == mm::MoonModule::Severity::Warning);
-    CHECK(std::string(d.status()).find("color balance") != std::string::npos);
-
-    d.rebuildCorrection(255);   // the memory is back, so the gains apply and the warning leaves
-    d.tick1s();
-    CHECK(d.severity() == mm::MoonModule::Severity::Status);
-    CHECK(std::string(d.status()) == mm::kHub75HealthyStatus);
-}
-
-TEST_CASE("Hub75Driver shows the output's warning over the gain warning, and the gain warning again once the output's ends, the same each second") {
-    auto w = std::make_unique<CountedDriver>();
-    mm::Hub75Driver& d = w->driver;
-    d.prepare();
-    gainsShort(d);
-    const std::string gains = d.status();
-    REQUIRE(d.severity() == mm::MoonModule::Severity::Warning);
-    w->out.warn = "the output is stalled";
-    for (int second = 0; second < 2; second++) {
-        d.tick1s();
-        CHECK(std::string(d.status()) == "the output is stalled");
-    }
-    w->out.warn = nullptr;
-    for (int second = 0; second < 2; second++) {
-        d.tick1s();
-        CHECK(std::string(d.status()) == gains);
-    }
-    d.rebuildCorrection(255);   // the gains fit, so only the output's own status remains
-    d.tick1s();
-    CHECK(std::string(d.status()) == "counting");
-}
-
 TEST_CASE("Hub75Driver's memory readout is its frame of three bytes a light while it runs, for a wiring of 32 channels too, and 0 after a release") {
     mm::PortGuard guard;
     auto w = runningWiredDriver();
@@ -564,18 +515,18 @@ TEST_CASE("Hub75Driver's memory readout is its frame of three bytes a light whil
     CHECK(d.dynamicBytes() == 0);
 }
 
-TEST_CASE("Hub75Driver's memory readout counts the gained tables and the 16-bit tables beside the frame, and returns to 0 after a release") {
+TEST_CASE("Hub75Driver's memory readout counts a gain's lookup and the 16-bit table beside the frame, and returns to 0 after a release") {
     mm::PortGuard guard;
     auto w = runningWiredDriver();
     mm::Hub75Driver& d = w->driver;
     d.correctionForTest().gainGreen = 128;
     d.rebuildCorrection(255);
     d.prepare();
-    CHECK(d.dynamicBytes() == 16u * 32u * 3u + 4u * 256u);   // the frame and four gained rows of 256 bytes
+    CHECK(d.dynamicBytes() == 16u * 32u * 3u + 4u * 256u);   // the frame and the gain's lookup, four rows of 256 bytes
     d.correctionForTest().wide = true;
     d.rebuildCorrection(255);
     d.prepare();
-    CHECK(d.dynamicBytes() == 16u * 32u * 3u + 4u * 256u + 2u * (256u + 4u * 256u));   // and the 16-bit curve and its gained rows
+    CHECK(d.dynamicBytes() == 16u * 32u * 3u + 4u * 256u + 2u * 256u);   // and the 16-bit curve
     d.release();
     CHECK(d.dynamicBytes() == 0);
 }

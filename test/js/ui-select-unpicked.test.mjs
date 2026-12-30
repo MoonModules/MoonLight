@@ -6,14 +6,21 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { fnSource } from "./app-source.mjs";
 
-// The least of a document buildChoice needs: a select starts on its first option, as a browser's does.
+// The least of a document buildChoice needs. A select's index is its selected option's, the first while none is marked, and setting it moves the mark, as a browser's does.
 const make = () => {
-    const node = (tag) => ({
-        tagName: tag.toUpperCase(), children: [], dataset: {}, selectedIndex: tag === "select" ? 0 : undefined,
-        classList: { add() {}, contains: () => false },
-        appendChild(c) { this.children.push(c); }, append(...cs) { this.children.push(...cs); },
-        addEventListener() {}, setAttribute() {},
-    });
+    const node = (tag) => {
+        const n = {
+            tagName: tag.toUpperCase(), children: [], dataset: {},
+            classList: { add() {}, contains: () => false },
+            appendChild(c) { this.children.push(c); }, append(...cs) { this.children.push(...cs); },
+            addEventListener() {}, setAttribute() {},
+        };
+        if (tag === "select") Object.defineProperty(n, "selectedIndex", {
+            get() { const i = this.children.findIndex(o => o.selected); return i >= 0 ? i : (this.unpicked ? -1 : 0); },
+            set(i) { this.unpicked = i < 0; this.children.forEach((o, k) => { o.selected = k === i; }); },
+        });
+        return n;
+    };
     return new Function("document", "dragTs", `
         const SEGMENTED_MAX = 3, SEGMENTED_CHARS = 36;
         ${fnSource("choiceIsSegmented")}
@@ -34,6 +41,6 @@ test("a dropdown with no pick yet shows empty, so its first option reads as a ch
 
 test("a dropdown with a pick shows that option", () => {
     const el = make()("row", { name: "device", type: "select", options: devices, value: 2 }, "k", () => {});
-    assert.equal(el.selectedIndex, 0);   // left to the option marked selected, as a browser reads it
+    assert.equal(el.selectedIndex, 2);
     assert.deepEqual(el.children.map(o => !!o.selected), [false, false, true, false]);
 });

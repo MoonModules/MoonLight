@@ -1,20 +1,20 @@
 {
-  "commit": "05fb4a513",
+  "commit": "bf3141417",
   "flash": {
     "esp32": 2592032,
     "esp32s31": 2887824,
     "qemu": 1383648,
-    "host-macos": 3273776,
+    "host-macos": 3292464,
     "host-windows": 1925120,
     "esp32c3": 2501376,
     "host-linux": 2548000,
     "teensy41": 1490916,
     "esp32-ethonly": 2171680,
-    "esp32-lite": 2481456,
+    "esp32-lite": 2493168,
     "esp32-rev1-lite": 2441664,
     "esp32p4rev1": 3066928,
-    "esp32s3-opi": 2695744,
-    "esp32s3-opi-oflash": 2696128,
+    "esp32s3-opi": 2707520,
+    "esp32s3-opi-oflash": 2707904,
     "esp32s3-qspi": 2650496,
     "esp32s3-qspi-lite": 2471344,
     "esp32p4rev3": 3003648
@@ -758,8 +758,8 @@
       }
     },
     "host-macos": {
-      "tick_us": 9,
-      "fps": 111111,
+      "tick_us": 5,
+      "fps": 200000,
       "scenario_p50": {
         "Effects_pipeline_builds_and_renders": {
           "p50": 7,
@@ -799,20 +799,20 @@
     }
   },
   "loc": {
-    "core": 47877,
-    "light": 44258,
+    "core": 48156,
+    "light": 44331,
     "platform": 38203,
-    "ui": 16598,
-    "test": 122457,
-    "moondeck": 38160
+    "ui": 16599,
+    "test": 122991,
+    "moondeck": 38163
   },
   "comments": {
     "core": {
-      "lines": 8670,
+      "lines": 8721,
       "ratio": 0.202
     },
     "light": {
-      "lines": 9224,
+      "lines": 9250,
       "ratio": 0.234
     },
     "platform": {
@@ -820,25 +820,25 @@
       "ratio": 0.198
     },
     "ui": {
-      "lines": 3875,
+      "lines": 3876,
       "ratio": 0.248
     },
     "test": {
-      "lines": 9434,
+      "lines": 9489,
       "ratio": 0.088
     },
     "moondeck": {
-      "lines": 4236,
+      "lines": 4237,
       "ratio": 0.129
     }
   },
   "tests": {
-    "cases": 4715,
+    "cases": 4741,
     "scenarios": 37
   },
   "docs": {
     "md_files": 145,
-    "md_lines": 22884,
+    "md_lines": 22909,
     "plans_files": 26,
     "backlog_lines": 3357,
     "lessons_lines": 452,
@@ -846,7 +846,7 @@
     "moonwalk_kb": 51
   },
   "complexity": {
-    "functions": 8860,
+    "functions": 8872,
     "over_threshold": 294,
     "worst_ccn": 130
   }

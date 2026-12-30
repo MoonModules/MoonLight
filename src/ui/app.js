@@ -5369,7 +5369,8 @@ function buildColorControl(row, key, moduleName, ctrl, def, write, resetButton) 
         follow();
         debounceSend(key, 500, () => write(ctrl.name, n));
     });
-    hex.addEventListener("change", () => { hex.value = numberFieldText(hex, shown); });   // blur or Enter: a half-typed color goes back to the one shown
+    // Blur or Enter: a half-typed color goes back to the one shown, sent now, so the device holds the color the field shows though more typing canceled its write.
+    hex.addEventListener("change", () => { hex.value = numberFieldText(hex, shown); cancelSend(key); write(ctrl.name, shown); });
 
     // Focus stays on a field of the panel while it is open, which holds the card's rebuild (userIsEditing) the way an open select does: a press on the wheel or the panel's edge keeps it there.
     const keepFocus = (e) => { if (!e.target.matches("input")) e.preventDefault(); };

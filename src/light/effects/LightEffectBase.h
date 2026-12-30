@@ -32,7 +32,9 @@ public:
     void tick() MM_NONBLOCKING override {
         const draw::Canvas cv = canvas();
         whole_ = cv.extent();
+        followsNone();
         const typename Derived::Frame f = static_cast<Derived&>(*this).frame();
+        showFollows();   // the tempo and the density `frame()` read, on the card
         draw::eachLight(cv, [&f](Coord3D p) { return Derived::light(p, f); });
     }
 

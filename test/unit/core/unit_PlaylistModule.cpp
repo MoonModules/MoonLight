@@ -804,3 +804,28 @@ TEST_CASE("Scheduler runs a call asked for at the frame boundary, and skips one 
     gone->release();
     mm::Scheduler::deleteTree(gone);
 }
+
+// The play order is allocated with the items, so a long playlist plays whole and a short one holds a short block.
+TEST_CASE("Playlist of 200 items plays every one in a pass, and its memory follows its length") {
+    Show s;
+    s.load(kTwoLooks);
+    const size_t shortBytes = s.playlist->dynamicBytes();
+    std::string items = "[";
+    for (int i = 0; i < 200; i++) items += std::string(i ? "," : "") + "{\"preset\":\"" + (i % 2 ? "rainbow" : "noise") + "\",\"duration\":1}";
+    s.load((items + "]").c_str());
+    CHECK(s.playlist->dynamicBytes() > shortBytes * 20);
+    for (int i = 0; i < 200; i++) {
+        REQUIRE(s.playlist->playingItem() == i);
+        s.advance(1000);
+    }
+    CHECK(s.playlist->playingItem() == 0);   // the next pass
+}
+
+// A byte indexes an item, so 255 is the most a playlist holds; one more is refused and the playlist stays whole.
+TEST_CASE("Playlist takes 255 items and refuses one more") {
+    Show s;
+    uint32_t id = 0;
+    while (s.playlist->listRowCount() < mm::PlaylistModule::kMaxItems) REQUIRE(s.playlist->addListRow(id));
+    CHECK_FALSE(s.playlist->addListRow(id));
+    CHECK(s.playlist->listRowCount() == 255);
+}

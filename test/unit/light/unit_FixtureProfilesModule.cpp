@@ -678,12 +678,14 @@ static void selectHalfGreenProfile(FixtureProfilesModule& lib, mm::NetworkSendDr
     drv.rebuildControls();
 }
 
-// The gained tables are allocated after the rebuild that fills them, so a first gain on an 8-bit wiring must be filled then too, not wait for the next brightness change.
-TEST_CASE("A driver applies its profile's first gain at once on an 8-bit wiring") {
+// A gain is a multiply on the light a channel emits and takes no memory of its own, so a picked profile gains from its first rebuild, on a board with a full heap too.
+TEST_CASE("A driver applies its profile's first gain at once, on a full heap too, with no warning") {
     FixtureProfilesModule lib;
     lib.defineControls();
     mm::NetworkSendDriver drv;
     selectHalfGreenProfile(lib, drv);
+    struct Refuse { ~Refuse() { mm::platform::setTestAllocRefusedFrom(0); } } refuse;   // restored however the test ends
+    mm::platform::setTestAllocRefusedFrom(256);
     drv.onControlChanged("fixture");   // one rebuild, as a pick on the card makes
 
     const uint8_t white[3] = {255, 255, 255};
@@ -692,30 +694,5 @@ TEST_CASE("A driver applies its profile's first gain at once on an 8-bit wiring"
     CHECK(out[0] == 255);
     CHECK(out[1] == 128);   // half the green, from this rebuild on
     CHECK(out[2] == 255);
-}
-
-// A board without PSRAM can run out of heap; the gains then go off with a warning, and come back on the next rebuild that finds the memory.
-TEST_CASE("A driver warns when its profile's gains find no memory, and applies them once they do") {
-    FixtureProfilesModule lib;
-    lib.defineControls();
-    mm::NetworkSendDriver drv;
-    selectHalfGreenProfile(lib, drv);
-
-    struct Refuse { ~Refuse() { mm::platform::setTestAllocRefusedFrom(0); } } refuse;   // restored however the test ends
-    mm::platform::setTestAllocRefusedFrom(1024);   // the gained table, 4 rows of 256
-    drv.onControlChanged("fixture");
-
-    const uint8_t white[3] = {255, 255, 255};
-    uint8_t out[3] = {};
-    drv.correction().apply(white, out, 3);
-    CHECK(out[1] == 255);   // ungained, not garbage
-    REQUIRE(drv.status() != nullptr);
-    CHECK(std::strstr(drv.status(), "color balance") != nullptr);
-    CHECK(drv.severity() == mm::MoonModule::Severity::Warning);
-
-    mm::platform::setTestAllocRefusedFrom(0);
-    drv.onControlChanged("fixture");
-    drv.correction().apply(white, out, 3);
-    CHECK(out[1] == 128);
-    CHECK((drv.status() == nullptr || std::strstr(drv.status(), "color balance") == nullptr));
+    CHECK(drv.severity() != mm::MoonModule::Severity::Warning);
 }

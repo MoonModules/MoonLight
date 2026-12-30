@@ -701,7 +701,17 @@ struct LookListener : mm::ControlSurface {
     std::vector<std::string> looks;
     int applies = 0;   ///< every preset applied, a look or not
     void sendValue(mm::SurfaceControl, uint8_t, uint8_t) override {}
-    void presetApplied(const char* name, bool look) override { applies++; if (look) looks.emplace_back(name); }
+    void presetApplied(const char* name, const mm::AppliedLook* look) override {
+        applies++;
+        if (!look) return;
+        looks.emplace_back(name);
+        live = look->live;
+        style = look->transition.style;
+        doc = look->doc;
+    }
+    bool live = false;                              ///< whether the last look was a live step
+    mm::Transition style = mm::Transition::Cut;     ///< how the last look came in
+    std::string doc;                                ///< the last look's document
 };
 }  // namespace
 
@@ -725,19 +735,43 @@ TEST_CASE("an applied effects preset is told to the surfaces as a look, and a dr
     d.control->removeSurface(&listener);
 }
 
-// A live apply, a playlist's step, is not saved here, so it is not handed to the group either: each peer would save it.
-TEST_CASE("a live look stays on this device and is not told to the surfaces") {
+// A playlist on one member plays for its group: a live step is handed to the surfaces as the look it is, marked live so no member saves it, with the transition drawn here so every member fades alike.
+TEST_CASE("a live look is told to the surfaces as live, with its document and its transition drawn") {
+    look_test::LookRecorder rec;   // before the Device, so it takes the look player's seat first
     Device d;
     d.add(d.layers, "Layer");
-    d.setSource("Effects");
-    d.setText("name", "look");
-    d.press("save");
+    d.writePreset("look", R"({"Effects":{"$patch":"replace","enabled":true}})");
+    d.rescan();
     LookListener listener;
     d.control->addSurface(&listener, mm::ControlModule::Seed::None);
-    CHECK(d.control->applyLookByName("look", mm::StateSource::Live));
+    CHECK(d.control->applyLookByName("look", mm::StateSource::Live, {mm::Transition::Random, 2000}));
     CHECK(std::string(d.control->currentLook()) == "look");
-    CHECK(listener.looks.empty());
-    CHECK(listener.applies == 1);   // an apply all the same: its values are the step's, and a group sends none of them on
+    CHECK(listener.looks == std::vector<std::string>{"look"});
+    CHECK(listener.live);
+    CHECK(listener.doc == R"({"Effects":{"$patch":"replace","enabled":true}})");
+    REQUIRE(rec.asked.size() == 1);
+    CHECK(listener.style == rec.asked[0].style);       // the style drawn once, here
+    CHECK(listener.style != mm::Transition::Random);
+    d.apply("look");
+    CHECK_FALSE(listener.live);                        // a saved apply is saved on the members too
+    d.control->removeSurface(&listener);
+}
+
+// A tag item of a playlist plays effects with no preset behind them: an effect at its defaults is a look like any other, alone on one layer, live, and handed to the group.
+TEST_CASE("an effect applied at its defaults replaces the look with that effect alone and is told to the surfaces as a live look") {
+    Device d;
+    d.add(d.layers, "Layer");
+    LookListener listener;
+    d.control->addSurface(&listener, mm::ControlModule::Seed::None);
+    REQUIRE(d.control->applyEffectLook("RainbowEffect"));
+    CHECK(listener.looks.size() == 1);
+    CHECK(listener.live);
+    CHECK(listener.doc == R"({"Effects":{"$patch":"replace","enabled":true,"Layer":{"type":"Layer","$patch":"replace","enabled":true,"Rainbow":{"type":"RainbowEffect"}}}})");
+    REQUIRE(d.layers->childCount() == 1);
+    REQUIRE(d.layers->child(0)->childCount() == 1);
+    CHECK(std::string(d.layers->child(0)->child(0)->typeName()) == "RainbowEffect");
+    CHECK_FALSE(d.control->applyEffectLook("NoSuchEffect"));
+    CHECK(listener.looks.size() == 1);
     d.control->removeSurface(&listener);
 }
 

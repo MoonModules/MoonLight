@@ -152,11 +152,8 @@ public:
         return static_cast<uint32_t>((num_ * scale) / 60000u);
     }
 
-    /// The undivided numerator, for a caller that scales differently (NoiseEffect multiplies the
+    /// The undivided numerator: the phase before any scale divides it.
     uint64_t numerator() const { return num_; }
-
-    /// The same for a caller whose rate already carries a factor.
-    void advanceScaled(uint32_t elapsedMs, uint64_t scaledRate) { num_ = static_cast<uint64_t>(elapsedMs) * scaledRate; }
 
     /// Zero the phase until the next advance.
     void reset() { num_ = 0; }

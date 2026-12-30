@@ -48,6 +48,8 @@ public:
     virtual bool holdOutgoing(const LookTransition& t) = 0;
     /// Put the look held aside back, as when the look that was to replace it did not apply.
     virtual void restoreOutgoing() = 0;
+    /// Write into `out` the player's own part of a look document that plays effect type `typeName` alone at its defaults, named `name`; false when it does not fit.
+    virtual bool writeEffectLook(char* out, size_t cap, const char* name, const char* typeName) const = 0;
     /// How many times the look playing reached its own end, as a recorded show its last frame, a count so a caller sees each end once.
     virtual uint32_t lookEnds() const MM_NONBLOCKING = 0;
 

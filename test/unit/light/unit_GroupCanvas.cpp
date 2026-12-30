@@ -1,5 +1,5 @@
 /// @module Layouts
-/// @also Layer, RainEffect, PlanesEffect, LinesEffect, TruchetEffect, RaymarchEffect, PlasmaEffect, SphereMoveEffect, LissajousEffect, GradientEffect, RipplesEffect, BouncingBallsEffect, PaintBrushEffect, TwinkleEffect, MoonLiveEffect
+/// @also Layer, RainEffect, PlanesEffect, LinesEffect, TruchetEffect, RaymarchEffect, PlasmaEffect, SphereMoveEffect, LissajousEffect, GradientEffect, NoiseEffect, RipplesEffect, BouncingBallsEffect, PaintBrushEffect, TwinkleEffect, MoonLiveEffect
 
 /// A device placed in a wall of several, its position and the wall's size on its Layouts: a region effect's tiles rendered apart, each only its own lights, equal the whole wall rendered at once, and a mirrored effect draws as it always has.
 
@@ -12,6 +12,7 @@
 #include "light/effects/PlanesEffect.h"
 #include "light/effects/PlasmaEffect.h"
 #include "light/effects/GradientEffect.h"
+#include "light/effects/NoiseEffect.h"
 #include "light/effects/RainEffect.h"
 #include "light/effects/RainbowEffect.h"
 #include "light/effects/RaymarchEffect.h"
@@ -225,6 +226,15 @@ TEST_CASE("Gradient on each of nine boards shows its part of one palette spread 
     const int16_t repeats[][2] = {{1, 0}, {0, 1}, {2, 1}, {-1, -3}};
     for (const auto& r : repeats)
         checkSplitEqualsWhole<GradientEffect>([&r](GradientEffect& e) { e.xRepeat = r[0]; e.yRepeat = r[1]; }, 40);
+}
+
+TEST_CASE("Noise on each of nine boards shows its part of one field, drifting or morphing") {
+    for (uint8_t motion : {NoiseEffect::kMotionDrift, NoiseEffect::kMotionMorph})
+        checkSplitEqualsWhole<NoiseEffect>([motion](NoiseEffect& e) { e.motion = motion; }, 40);
+}
+
+TEST_CASE("Two cubes stacked in depth show their parts of one noise field") {
+    checkStackEqualsWhole<NoiseEffect>([](NoiseEffect&) {}, 40);
 }
 
 TEST_CASE("Two cubes stacked in depth show their parts of one palette spread through the depth") {

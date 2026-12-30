@@ -268,8 +268,7 @@ protected:
     /// Say the kept frame is another block now, so the next tick zeroes it.
     void frameReplaced() { correction_.layoutChanged = true; }
     ScratchBuffer<uint16_t> lut16_{*this};   // the correction's 16-bit table, allocated the first time it is wanted
-    ScratchBuffer<uint8_t> gainLut_{*this};    // the gained tables, only for a profile whose LED type carries a gain
-    ScratchBuffer<uint16_t> gainLut16_{*this};   // the same to 16 bits, only where a channel is read wide
+    ScratchBuffer<uint8_t> gainLut_{*this};   // the gain lookup of a gained profile, the first time one is picked
     uint32_t profileId_ = 0;          // stable id into the FixtureProfiles library (0 → resolve to default)
     /// The fixture profile applied per light, for channel order and white.
     /// @guide A reorder or a reboot keeps it. After renaming the profile, re-pick it: the next reboot falls back to the default.
@@ -304,20 +303,8 @@ protected:
     /// Set this driver's default curve, from its constructor.
     void setDefaultCurve(Correction::Curve c) { curveSel_ = static_cast<uint8_t>(c); }
 
-    /// Give the correction the gained tables its profile asks for, and take them back when it asks for none; true when one is new, which the rebuild before could not fill.
-    bool resolveGainTables();
-
-    /// Warn while a gain the profile asks for has no table to live in, so the strip shows ungained light visibly rather than silently; the next rebuild retries the allocation.
-    void showGainShortage();
-
-    /// Size one gained table to whether it is wanted, true when this call allocated it.
-    template <typename T>
-    static bool fitGainTable(ScratchBuffer<T>& table, bool wanted) {
-        const bool fresh = wanted && !table;
-        if (fresh) table.resize(Correction::kGainRows * 256);
-        if (!wanted) table.resize(0);
-        return fresh;
-    }
+    /// Give a gained profile its lookup, kept until release as the 16-bit table is; with no memory for it the gain stays a multiply, the same light slower.
+    void resolveGainLookup();
 
     /// Whether `name` is one of the correction controls, for a driver's own prepare test.
     static bool isCorrectionControl(const char* name) {
@@ -416,9 +403,6 @@ protected:
     /// The status verdicts this driver set; each is cleared only when the status still shows the one this driver set.
     const char* configErr_ = nullptr;
     const char* configWarn_ = nullptr;
-    /// The warning while a profile's gains have no table, which the driving line yields to.
-    static constexpr const char* kNoGainMemory = "out of memory for the color balance, gains off";
-    bool gainsDropped_ = false;
     /// The two status lines a driver formats, its own and the current limit's, kFailBufLen bytes each in one block taken on first use; the module's release frees it.
     ScratchBuffer<char> lines_{*this};
     /// The status buffer size: the widest verdict is the current limit's floor line, 111 bytes at its widest numbers.

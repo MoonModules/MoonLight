@@ -11,6 +11,7 @@
 #include "core/system/FilesystemModule.h"   // readWholeFile: a preset read through one open
 #include "core/system/PresetPrefetch.h"   // the next look read ahead, off the render loop
 #include "core/util/JsonUtil.h"
+#include "core/util/ModuleFactory.h"   // defaultNameOf: the name an effect applied at its defaults takes
 #include "core/util/InputMapping.h"   // kTargetTypeMaxNumber: the bank sizes an input row may name
 #include "platform/platform_clock.h"   // millis, micros
 #include "platform/platform_heap.h"   // free, alloc
@@ -555,6 +556,36 @@ public:
             return applyPreset(presets_[i].name, source, transition);
         }
         return false;
+    }
+
+    /// Apply effect type `typeName` at its defaults as a live look, alone on one layer, coming in by `transition` and going to this device's groups: what a playlist's tag item steps through.
+    bool applyEffectLook(const char* typeName, const LookTransition& transition = {}) {
+        const char* shown = ModuleFactory::defaultNameOf(typeName);
+        if (!shown) return false;
+        Applying a;
+        std::snprintf(a.name, sizeof(a.name), "%s", shown);   // copied at once: the display name sits in a shared buffer
+        a.roles = 1u << kEffectsRole;
+        a.look = a.replacesLook = true;
+        a.source = StateSource::Live;
+        a.readAtUs = platform::micros();
+        // The look player writes its own part, since the tree an effect plays in is the light domain's to know.
+        char body[192];
+        const int at = mm::formatTo(body, sizeof(body), "{\"%s\":", kCapturable[kEffectsRole]);
+        const LookPlayer* player = LookPlayer::active();
+        if (!player || !player->writeEffectLook(body + at, sizeof(body) - static_cast<size_t>(at) - 1, a.name, typeName)) return false;
+        std::strcat(body, "}");
+        return applyDocument(a, body, transition);
+    }
+
+    /// Apply a look's document, the look playing going out by `t`: stepped aside first, a change by hand saved before a live step replaces it, and put back when the apply fails. The one apply a preset here and a group's look share.
+    static StateDocumentResult applyLook(Scheduler& sched, const char* text, StateSource source, const LookTransition& t) {
+        const bool fades = t.style != Transition::Cut && t.fadeMs > 0;
+        if (fades && source == StateSource::Live) MoonModule::saveWaiting();
+        LookPlayer* player = fades ? LookPlayer::active() : nullptr;
+        const bool held = player && player->holdOutgoing(t);   // the look playing steps aside, to fade out while this one comes in
+        const StateDocumentResult r = applyStateDocument(sched, text, source);
+        if (!r.ok && held) player->restoreOutgoing();
+        return r;
     }
 
     /// Read the look `name` ahead, off the render loop, so applying it next takes it from memory: @xref{reading-a-look-ahead}. Any other preset, or none, is left out.
@@ -1376,6 +1407,51 @@ private:
         return true;
     }
 
+    /// What is being applied: its name, the roles it sets, whether it is a look and replaces the one playing, where it comes from and when its read began.
+    struct Applying {
+        char name[kMaxNameLen] = {};
+        uint8_t roles = 0;
+        bool look = false;
+        bool replacesLook = false;
+        StateSource source = StateSource::Request;
+        uint32_t readAtUs = 0;
+    };
+
+    /// Apply the document `body` as `a` says: by `transition` when it replaces the look playing, then the status, the pads and the surfaces, a look's document and transition handed to them for the group.
+    bool applyDocument(const Applying& a, const char* body, const LookTransition& transition) {
+        auto* sched = Scheduler::instance();
+        if (!sched) return false;
+        transitionRng_.seed(transitionRng_.next16() ^ static_cast<uint32_t>(platform::micros()));   // a fresh draw each apply
+        // Drawn here, once, so the group's members come in by the same style; a look that leaves the one playing in place is a cut.
+        const LookTransition way = a.replacesLook ? drawn(transition, transitionRng_) : LookTransition{};
+        const uint32_t applyAt = platform::micros();
+        const StateDocumentResult r = applyLook(*sched, body, a.source, way);
+        if (!r.ok) {
+            setStatusf(Severity::Error, "%s: %s%s%s", a.name, r.error, r.where[0] ? " at " : "", r.where);
+            return false;
+        }
+        const uint32_t prepareAt = platform::micros();
+        sched->prepareRequested();   // the subtrees the look changed, as the document asked
+        const uint32_t doneAt = platform::micros();
+        reportApplied(a.name, {doneAt - a.readAtUs, applyAt - a.readAtUs, prepareAt - applyAt, doneAt - prepareAt});
+        const bool live = a.source == StateSource::Live;
+        // A live look lights its pad and stays out of the file; a saved apply holds each role it sets, the others keeping their holders.
+        if (live) {
+            if (a.roles & (1u << kEffectsRole)) std::snprintf(liveLook_, sizeof(liveLook_), "%s", a.name);
+        } else {
+            if (a.roles & (1u << kEffectsRole)) liveLook_[0] = '\0';
+            for (uint8_t i = 0; i < kCaptureCount; i++)
+                if (a.roles & (1u << i)) std::snprintf(current_[i], sizeof(current_[i]), "%s", a.name);
+            markDirty();   // the active presets are this module's file, so the pads light the same after a reboot
+        }
+        padsRevision_++;
+        // Only a look leaves the board, the rule Home Assistant follows, a playlist's live step among them. @xref{a-device-group}
+        const AppliedLook sent{body, way, live};
+        for (uint8_t s = 0; s < surfaceCount_; s++) surfaces_[s]->presetApplied(a.name, a.look ? &sent : nullptr);
+        writeStrip("applied %s", a.name);
+        return true;
+    }
+
     /// The status after an apply: its total and its read, apply and prepare parts, in milliseconds to a tenth so a computer's sub-millisecond parts read too.
     void reportApplied(const char* presetName, const uint32_t (&partUs)[4]) {
         char partMs[4][12];
@@ -1384,59 +1460,31 @@ private:
         setStatusf(Severity::Status, "applied %s in %s ms: read %s, apply %s, prepare %s", presetName, partMs[0], partMs[1], partMs[2], partMs[3]);
     }
 
-    /// Apply a preset's document; a look goes to this device's groups too and comes in by `transition`, a live one unsaved and here alone: @xref{a-transition-between-looks}.
+    /// Apply a preset's document; a look goes to this device's groups too and comes in by `transition`, a live one unsaved: @xref{a-transition-between-looks}.
     bool applyPreset(const char* requested, StateSource source = StateSource::Request, const LookTransition& transition = {}) {
-        auto* sched = Scheduler::instance();
-        if (!sched) return false;
         const Preset* p = presetNamed(requested);
         if (p && p->older) {
             setStatusf(Severity::Warning, "%s predates presets as documents: Restore a backup to convert it", requested);
             return false;
         }
+        Applying a;
         // Copied before the apply: a document that writes this module's presets list re-sorts presets_, which `requested` and `p` may point into.
-        char presetName[kMaxNameLen];
-        std::snprintf(presetName, sizeof(presetName), "%s", requested);
-        const uint8_t roles = p ? p->roles : 0;
-        const bool lookOnly = p && isLookOnly(static_cast<uint8_t>(p - presets_));
-        const bool fades = lookOnly && p->replacesLook && transition.style != Transition::Cut && transition.fadeMs > 0;
+        std::snprintf(a.name, sizeof(a.name), "%s", requested);
+        a.roles = p ? p->roles : 0;
+        a.look = p && isLookOnly(static_cast<uint8_t>(p - presets_));
+        a.replacesLook = a.look && p->replacesLook;
+        a.source = source;
         char path[128];
-        pathFor(presetName, path, sizeof(path));
+        pathFor(a.name, path, sizeof(path));
         // Each part timed, so the status names where an apply spends its time: reading the file, changing the tree, rebuilding it.
-        const uint32_t readAt = platform::micros();
+        a.readAtUs = platform::micros();
         char* body = prefetch_.take(path);   // read ahead while the look before played
         if (body && prefetchRevision_ != presetsRevision_) { platform::free(body); body = nullptr; }   // a preset saved, renamed or deleted since
         if (!body) body = readFile(path);
-        if (!body) { setStatusf(Severity::Error, "could not read %s", presetName); return false; }
-        if (fades && source == StateSource::Live) MoonModule::saveWaiting();   // a change by hand to the look playing saves before it steps aside, as the apply saves it otherwise
-        transitionRng_.seed(transitionRng_.next16() ^ static_cast<uint32_t>(platform::micros()));   // a fresh draw each apply
-        LookPlayer* player = fades ? LookPlayer::active() : nullptr;
-        const bool held = player && player->holdOutgoing(drawn(transition, transitionRng_));   // the look playing steps aside, to fade out while this one comes in
-        const uint32_t applyAt = platform::micros();
-        const StateDocumentResult r = applyStateDocument(*sched, body, source);
+        if (!body) { setStatusf(Severity::Error, "could not read %s", a.name); return false; }
+        const bool ok = applyDocument(a, body, transition);
         platform::free(body);
-        if (!r.ok) {
-            if (held) player->restoreOutgoing();
-            setStatusf(Severity::Error, "%s: %s%s%s", presetName, r.error, r.where[0] ? " at " : "", r.where);
-            return false;
-        }
-        const uint32_t prepareAt = platform::micros();
-        sched->prepareRequested();   // the subtrees the look changed, as the document asked
-        const uint32_t doneAt = platform::micros();
-        reportApplied(presetName, {doneAt - readAt, applyAt - readAt, prepareAt - applyAt, doneAt - prepareAt});
-        // A live look lights its pad and stays out of the file; a saved apply holds each role it sets, the others keeping their holders.
-        if (source == StateSource::Live) {
-            if (roles & (1u << kEffectsRole)) std::snprintf(liveLook_, sizeof(liveLook_), "%s", presetName);
-        } else {
-            if (roles & (1u << kEffectsRole)) liveLook_[0] = '\0';
-            for (uint8_t i = 0; i < kCaptureCount; i++)
-                if (roles & (1u << i)) std::snprintf(current_[i], sizeof(current_[i]), "%s", presetName);
-            markDirty();   // the active presets are this module's file, so the pads light the same after a reboot
-        }
-        padsRevision_++;
-        // Only a look leaves the board, the rule Home Assistant follows, and only a saved one: a live step stays on this device. @xref{a-device-group}
-        for (uint8_t s = 0; s < surfaceCount_; s++) surfaces_[s]->presetApplied(presetName, lookOnly && source != StateSource::Live);
-        writeStrip("applied %s", presetName);
-        return true;
+        return ok;
     }
 
     bool renamePreset(const char* from, const char* to) {

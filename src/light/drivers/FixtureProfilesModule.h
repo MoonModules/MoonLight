@@ -29,7 +29,7 @@ namespace mm {
 ///
 /// ## Color balance
 ///
-/// A batch whose white looks tinted gets a profile of its own with the strong die pulled down: green at 220 takes a green cast out. The gain applies after the curve, so 128 is half the light, and every driver on that profile follows.
+/// A batch whose white looks tinted gets a profile of its own with the strong die pulled down: green at 220 takes a green cast out. The gain applies last, to the light each LED emits, so 128 is half the light, and every driver on that profile follows.
 ///
 /// ## Which profile a chip takes
 ///
@@ -375,7 +375,7 @@ private:
         return field[0] == 'c' && field[1] == 'h' && field[2] >= '0' && field[2] <= '9';
     }
 
-    /// Whether this profile carries a gain, which is what decides whether a driver allocates the gained tables.
+    /// Whether this profile carries a gain, which its row then lists.
     static bool hasGain(const Profile& p) {
         return p.gainRed != 255 || p.gainGreen != 255 || p.gainBlue != 255 || p.gainWhite != 255;
     }

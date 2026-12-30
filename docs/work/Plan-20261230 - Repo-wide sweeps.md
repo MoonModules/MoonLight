@@ -31,6 +31,16 @@ Sized on 2026-12-30: about 50 files.
 - `screenshot_modules.py` uses it as the bed under every modifier.
 - Its pace differs: Rainbow turns once a beat at its own `speed` of 20, Gradient once in 8 beats of the Effects card's `tempo`, so a tempo of 160 matches it.
 
+**DemoReel goes, the playlist's tag item takes its place** (product owner, 2026-12-30). A playlist item given a tag steps through the effects that carry it, each at its defaults, with the playlist's transitions and across a device group, which is what DemoReel did inside one effect.
+
+Sized on 2026-12-30: 19 files, 37 hits.
+
+- Its own footprint: the header, its line in `module_types.cpp`, its unit test with the CMake line, its golden frame line.
+- Eight unit tests name it, the sweeps and the framerate test among them, each as a special case of an effect that holds other effects.
+- `app.js` and its picker test place it in the effect picker.
+- The power-functions pages and the attributions name it.
+- The effect set's absorbed card, DemoReel's 3D extrude test, goes with it.
+
 **A second pass for facts with two homes** is step 17 of [One home for every fact](Plan-20261230%20-%20One%20home%20for%20every%20fact.md), where it stays.
 
 ## Proposal: removing an effect as a small change
@@ -46,7 +56,7 @@ Sized on 2026-12-30: about 50 files.
 
 The stand-in uses are the sweep. They grow with every test written, since any effect at hand gets picked.
 
-**The rule that keeps it small: outside its own footprint, only a reference effect is named.** The reference effects (⭐ Solid, Gradient, Twinkle, Lissajous) are the ones the effect set keeps, so a name that points at one of them stays valid through every removal.
+**The rule that keeps it small: outside its own footprint, only a reference effect is named.** The reference effects (⭐ Solid, Gradient, Twinkle, Lissajous, Noise) are the ones the effect set keeps, so a name that points at one of them stays valid through every removal.
 
 1. **Tests take their stand-in by what they need, from one header.** `test/unit/light/stand_in.h` names a reference effect per need (`StillEffect` for one that lights every light, `MovingEffect` for one that changes each frame, `DeepEffect` for one that draws in 3D), with its type name beside it for the tests that build a state document. Replacing a stand-in is then one line.
 2. **Tests that cover every effect walk the registry.** The grid sweep, the framerate and the channel-count tests already do; a test that names five effects to mean "several" walks it too.
@@ -76,7 +86,8 @@ Each step is one pull request under 100 files, so the reviewer bot reads all of 
 4. ⏳ **The stand-in header, the ratchet check and `effect_footprint.py`**, with the count of stand-in uses recorded as it stands.
 5. ⏳ **Rainbow out of the product**: the header, its registration, its card, the migration and its MIGRATING entry, the tutorial on another small effect, the MoonWalk and API examples, the screenshot bed.
 6. ⏳ **Rainbow out of the tests**: the unit tests on the header's stand-ins and the scenarios on a reference effect, each recorded number that moves named with its reason.
-7. ⏳ **Each later removal** is a change of its own in [the effect set](Plan-20261129%20-%20The%20effect%20set.md): `effect_footprint.py` first, its stand-in uses moved, then its footprint.
+7. ⏳ **DemoReel out**: its footprint, the special cases in the eight tests, the picker's place, the doc mentions, one retirement line in `migrate.js` and its MIGRATING entry, after the product owner compared a tag item's pass with it.
+8. ⏳ **Each later removal** is a change of its own in [the effect set](Plan-20261129%20-%20The%20effect%20set.md): `effect_footprint.py` first, its stand-in uses moved, then its footprint.
 
 ## Verification
 

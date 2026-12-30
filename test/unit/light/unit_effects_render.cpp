@@ -100,15 +100,14 @@ TEST_CASE("MetaballsEffect at its lowest intensity lights the same frame far les
     CHECK(least < full / 4);   // the gain scales the field before it colors a light, so merged balls stay below full
 }
 
-// Eight balls merged on one light at the largest radius give a field whose product with the gain passes 32 bits; the light stays saturated, where the wrapped product turned it nearly dark.
-TEST_CASE("MetaballsEffect keeps a light saturated when many large balls merge on it, at every gain") {
+// Eight balls merged on one light at the largest radius give a field whose product with the gain passes 32 bits: it stays whole, so the light stays saturated and the palette index reads the field it had.
+TEST_CASE("MetaballsEffect keeps a light saturated and its field whole when many large balls merge on it, at every gain") {
     CHECK(mm::MetaballsEffect::gained(19884114u, 216u) > 255u);   // the reported light: 8 balls, radius 247, intensity 215
     const uint32_t most = 8u * 255u * 255u * 64u;                 // every ball centered on the light at the largest radius
     for (uint32_t field : {1000u, 65536u, 0xFFFFFFu, 0x1000000u, 19884114u, most}) {
         for (uint32_t gain = 2; gain <= 256; gain++) {
             const uint64_t exact = (static_cast<uint64_t>(field) * gain) >> 8;
-            const uint32_t level = mm::MetaballsEffect::gained(field, gain);
-            CHECK((level > 255u ? 255u : level) == (exact > 255u ? 255u : static_cast<uint32_t>(exact)));
+            CHECK(mm::MetaballsEffect::gained(field, gain) == exact);
         }
     }
 }

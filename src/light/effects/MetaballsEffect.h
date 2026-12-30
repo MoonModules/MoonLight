@@ -64,9 +64,9 @@ public:
         {1, 160, 100},
     };
 
-    /// The field under the gain, as 256ths. The field is held to 24 bits first, where every gain already saturates a light, so the product fits 32 bits.
+    /// The field under the gain, as 256ths, multiplied in 64 bits: the result is at most the field, and keeps every bit the palette index reads.
     static constexpr uint32_t gained(uint32_t field, uint32_t gain) {
-        return ((field < 0xFFFFFFu ? field : 0xFFFFFFu) * gain) >> 8;
+        return static_cast<uint32_t>((static_cast<uint64_t>(field) * gain) >> 8);
     }
 
     /// Place each ball on its orbit, then color every pixel by the summed field.

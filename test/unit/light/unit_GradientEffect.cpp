@@ -92,16 +92,25 @@ TEST_CASE("GradientEffect spreads the palette along the axis that repeats, one c
     }
 }
 
-// A strip runs along y, so a fresh Gradient repeats once along y and shows the whole palette along a strip's length.
-TEST_CASE("GradientEffect starts with one repeat along y, so a strip shows the palette along its length") {
+// A fresh Gradient repeats once along every axis, so the colors move across whatever the layout has: along a strip, which an axis one light wide leaves as it is, and on the diagonal of a panel.
+TEST_CASE("GradientEffect starts with one repeat along every axis: along a strip's length, on a panel's diagonal") {
     const mm::GradientEffect fresh;
-    CHECK(fresh.xRepeat == 0);
+    CHECK(fresh.xRepeat == 1);
     CHECK(fresh.yRepeat == 1);
-    CHECK(fresh.zRepeat == 0);
+    CHECK(fresh.zRepeat == 1);
     GradientGrid strip(1, 8);
     strip.repeats(fresh.xRepeat, fresh.yRepeat, fresh.zRepeat);
     strip.frameAt(1000);
     for (int y = 1; y < 8; y++) CHECK_FALSE(same(strip.at(0, y), strip.at(0, y - 1)));
+    GradientGrid alongY(1, 8);
+    alongY.repeats(0, 1, 0);
+    alongY.frameAt(1000);
+    for (int y = 0; y < 8; y++) CHECK(same(strip.at(0, y), alongY.at(0, y)));   // a strip is one light wide and deep, so only its y repeat shows
+    GradientGrid panel(8, 8);
+    panel.repeats(fresh.xRepeat, fresh.yRepeat, fresh.zRepeat);
+    panel.frameAt(1000);
+    CHECK(same(panel.at(1, 2), panel.at(2, 1)));
+    CHECK_FALSE(same(panel.at(1, 2), panel.at(2, 2)));
 }
 
 // A repeat on two axes runs the spread on a diagonal: on a square, lights whose x and y add up the same share a color, the diagonal bands of a rainbow.

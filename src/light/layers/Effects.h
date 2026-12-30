@@ -3,7 +3,9 @@
 #include "core/module/MoonModule.h"
 #include "core/system/LookTransition.h"   // how the incoming look comes in
 #include "core/module/Scheduler.h"   // topOfType: the Layouts it finds by type, when unset
+#include "core/services/AudioService.h"   // the beat and the level the tempo and the density follow
 #include "core/util/ActiveInstance.h"   // the LookPlayer seat core reaches the look through
+#include "core/util/format.h"   // formatTo: the following line, nonblocking
 #include "core/util/WorkerPool.h"    // the layers rendered side by side
 #include "light/moonlive/MoonLivePalette.h"   // the scripted palette, run before the layers
 #include "light/layers/Layer.h"
@@ -31,6 +33,14 @@ namespace mm {
 /// A walk over the tree still reaches the held layers, so a feature they read, such as the audio analysis, keeps running. They render beside the incoming layers, and `Drivers` mixes the two composites by the level this container keeps, `(1−t)·A + t·B`. At the end of the fade they are deleted at the frame boundary.
 ///
 /// Both looks render during a fade, so render time and layer memory double, plus one output-sized frame. A fade starts only when the free heap holds about the look once more and that frame; otherwise the step is a cut, said on this card.
+///
+/// ## Following the audio
+///
+/// The card's `tempo` and `density` are what the user set, and the effects read the two in force, a copy this container seats. With `followAudio` off the copy is the card's, taken each frame.
+///
+/// With it on, a running beat sets the tempo and a sounding block sets the density to its setting scaled by the smoothed level; with no beat, or in silence, each holds its last value (a sample and hold).
+///
+/// The controls are left as set: a group shares the switch and each member follows its own audio, and no value is written or sent at the audio's rate.
 class Effects : public MoonModule, public LookPlayer, public EffectsCommon {
 public:
     /// The outgoing layers go with the container.
@@ -38,7 +48,10 @@ public:
     /// A change of its layers rebuilds this container alone: Drivers, which composites them, re-prepares itself in onTreePrepared.
     PrepareScope prepareScope() const MM_NONBLOCKING override { return PrepareScope::Self; }
 
-    /// Publish the tempo and the density every effect follows, `EffectsCommon`'s two, as the device's own state.
+    /// The audio sets the tempo and scales the density, on this device from its own audio.
+    bool followAudio = false;
+
+    /// Publish the tempo and the density every effect follows, `EffectsCommon`'s two, as the device's own state, and whether the audio drives them.
     void defineControls() override {
         /// The effects' tempo in beats a minute, one value for every effect.
         /// @guide Each effect that follows it says what a beat moves: a twinkle, a lap of a curve, a turn of the palette. 0 holds them still. It is the device's own, so a preset leaves it as it is.
@@ -50,7 +63,27 @@ public:
         controls_.addControl("density", density, 0, 100);
         controls_.setUnit(controls_.count() - 1, "%");
         controls_.setDeviceState(controls_.count() - 1);
+        /// The audio sets the tempo and scales the density.
+        /// @guide The tempo becomes the beat's while a beat runs, and the density its setting scaled by the level while sound is heard; each keeps its last value in between. `following` shows both.
+        controls_.addControl("followAudio", followAudio);
+        controls_.setDeviceState(controls_.count() - 1);
+        /// The tempo and the density the effects follow now.
+        controls_.addReadOnly("following", following_, sizeof(following_));
+        controls_.setHidden(controls_.count() - 1, !followAudio);
         MoonModule::defineControls();   // the layers' own controls
+    }
+
+    /// A tempo or density set by hand is in force at once, until the audio speaks again.
+    void onControlChanged(const char* name) override {
+        if (std::strcmp(name, "tempo") == 0) inForce_.tempo = tempo;
+        else if (std::strcmp(name, "density") == 0) inForce_.density = density;
+        MoonModule::onControlChanged(name);
+    }
+
+    /// Show the tempo and the density in force, while they follow the audio.
+    void tick1s() MM_NONBLOCKING override {
+        if (followAudio) formatTo(following_, sizeof(following_), "%u BPM, %u%%", unsigned{inForce_.tempo}, unsigned{inForce_.density});
+        MoonModule::tick1s();
     }
 
     /// The child role this container accepts, which is layers alone.
@@ -91,6 +124,11 @@ public:
     bool holdOutgoing(const LookTransition& t) override;
     /// Put the layers stepped aside back, when the look that was to replace them did not apply.
     void restoreOutgoing() override;
+    /// One effect alone on one layer, at its defaults: the shape of the tree is this container's to know.
+    bool writeEffectLook(char* out, size_t cap, const char* name, const char* typeName) const override {
+        const int n = formatTo(out, cap, "{\"$patch\":\"replace\",\"enabled\":true,\"Layer\":{\"type\":\"Layer\",\"$patch\":\"replace\",\"enabled\":true,\"%s\":{\"type\":\"%s\"}}}", name, typeName);
+        return n > 0 && static_cast<size_t>(n) < cap;
+    }
     /// Delete the outgoing layers, which ends the fade.
     void endFade();
     /// Whether a crossfade is under way.
@@ -162,6 +200,7 @@ public:
 
     /// Tick every enabled layer child, side by side on the render workers; role-filtered, since a stray child ticked here would run at the wrong depth.
     void tick() MM_NONBLOCKING override {
+        follow();
         // First, so every layer this frame samples the same entries: Drivers ticks too late for it.
         Palettes::applyRequest();
         MoonLivePalette::tickActive(platform::millis());
@@ -215,6 +254,16 @@ public:
 private:
     /// A layer child that is on, under an Effects that is on: a switched-off Effects frees its layers' pixels, so none of them is a source.
     bool isOnLayer(const MoonModule* c) const { return enabled() && c && c->role() == ModuleRole::Layer && c->enabled(); }
+
+    /// Settle the tempo and the density in force this frame: @xref{following-the-audio}.
+    void follow() MM_NONBLOCKING {
+        if (!followAudio || !followed_) inForce_ = static_cast<const EffectsCommon&>(*this);   // the card's, which following starts from, after a boot too
+        followed_ = followAudio;
+        if (!followAudio) return;
+        if (const BeatNow& b = AudioService::beatNow(); b.live()) inForce_.tempo = static_cast<uint8_t>(std::min<uint16_t>(b.bpm(), 255));
+        const AudioFrame* f = AudioService::latestFrame();
+        if (f->level) inForce_.density = static_cast<uint8_t>(density * std::min<uint32_t>(f->levelSmoothed, 255) / 255u);
+    }
 
     /// Name the transition under way on the card, its angle and side where the style has them.
     void showTransition();
@@ -274,7 +323,10 @@ private:
     bool heldEnabled_ = true;    ///< Effects' own switch as the held look had it, which a failed apply may have flipped
     WorkerPool pool_;           ///< the render workers beside the render loop
     ActiveInstance<LookPlayer> seat_{*this};   ///< the look player core reaches
-    ActiveInstance<EffectsCommon> common_{*this};   ///< the tempo and density every effect reads
+    EffectsCommon inForce_;     ///< the tempo and density in force: the card's, or the audio's while it follows
+    bool followed_ = false;     ///< whether the last frame followed the audio, so the first one that does starts from the card
+    char following_[24] = {};   ///< "128 BPM, 34%", shown while it follows
+    ActiveInstance<EffectsCommon> common_{inForce_};   ///< the tempo and density every effect reads
     LayerLoad load_;            ///< the layer load of the last second
     bool composited_ = false;   ///< whether this frame blends several layers, set before they render
 };

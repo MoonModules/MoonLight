@@ -12,6 +12,8 @@ namespace {
 class EffectStub : public mm::MoonModule {
 public:
     mm::ModuleRole role() const MM_NONBLOCKING override { return mm::ModuleRole::Effect; }
+    // A layer draws an Effect-role child as an EffectBase, which this stub is not: kept out of every picker and tag pass, in this process-wide registry.
+    bool userEditable() const override { return false; }
 };
 class ModifierStub : public mm::MoonModule {
 public:

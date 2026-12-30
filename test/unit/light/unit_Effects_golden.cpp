@@ -87,7 +87,7 @@ TEST_CASE("time-driven effects render byte-identical frames (migration guard)") 
     SUBCASE("arc tiles join into endless winding paths")         { TruchetEffect e;         golden::checkGolden("TruchetEffect", golden::renderHash(e, 16, 16, 1), 0x7562ae06228e762eull); }
     SUBCASE("SineEffect")            { SineEffect e;            golden::checkGolden("SineEffect",            golden::renderHash(e, 16, 16, 1), 0x22463ad81c1eb4d3ull); }
     SUBCASE("PlasmaEffect")          { PlasmaEffect e;          golden::checkGolden("PlasmaEffect",          golden::renderHash(e, 16, 16, 1), 0x4770f59a1fb09993ull); }
-    SUBCASE("NoiseEffect")           { NoiseEffect e;           golden::checkGolden("NoiseEffect",           golden::renderHash(e, 16, 16, 1), 0x5f73da8d9b5769efull); }
+    SUBCASE("NoiseEffect")           { NoiseEffect e;           golden::checkGolden("NoiseEffect",           golden::renderHash(e, 16, 16, 1), 0x3bdb7ebddbae2ac5ull); }   // the field drifting, half of it showing at the default density
     SUBCASE("DistortionWavesEffect") { DistortionWavesEffect e; golden::checkGolden("DistortionWavesEffect", golden::renderHash(e, 16, 16, 1), 0x5e1d9348525db90eull); }
     // The lava lamp as it rendered before Metaballs took it in: its mode and the lamp's own pace, size and gain.
     SUBCASE("MetaballsEffect lava")  { MetaballsEffect e; e.mode = MetaballsEffect::kLava; e.bpm = 8; e.radius = 36; e.count = 3; e.intensity = 199; golden::checkGolden("MetaballsEffect lava", golden::renderHash(e, 16, 16, 1), 0x3c312e8a75b9ac83ull); }
@@ -99,7 +99,7 @@ TEST_CASE("time-driven effects render byte-identical frames (migration guard)") 
     SUBCASE("RainbowEffect")         { RainbowEffect e;         golden::checkGolden("RainbowEffect",         golden::renderHash(e, 16, 16, 1), 0x75a2b1be1db07979ull); }
     SUBCASE("BouncingBallsEffect")    { BouncingBallsEffect e;       golden::checkGolden("BouncingBallsEffect", golden::renderHash(e, 16, 16, 1), 0x7ccdb8b944eec0fcull); }   // its balls in closed form, phases hashed by column
     SUBCASE("FixedRectangleEffect")   { FixedRectangleEffect e;      golden::checkGolden("FixedRectangleEffect", golden::renderHash(e, 16, 16, 1), 0x22b828f908e9ce1cull); }
-    SUBCASE("GradientEffect")         { GradientEffect e;            golden::checkGolden("GradientEffect", golden::renderHash(e, 16, 16, 1), 0x88beea86576c8933ull); }   // the palette once along y, turning at the default tempo
+    SUBCASE("GradientEffect")         { GradientEffect e;            golden::checkGolden("GradientEffect", golden::renderHash(e, 16, 16, 1), 0x752a427969a4a4dfull); }   // the palette once along each axis, turning at the default tempo
     SUBCASE("LissajousEffect")        { LissajousEffect e;           golden::checkGolden("LissajousEffect", golden::renderHash(e, 16, 16, 1), 0xc06a3fddc98c9cfdull); }   // a comet on the curve, each row solving it and each light testing its row's chords
     SUBCASE("PraxisEffect")           { PraxisEffect e;              golden::checkGolden("PraxisEffect", golden::renderHash(e, 16, 16, 1), 0x0420f0404b3f12c5ull); }
     SUBCASE("SolidEffect")            { SolidEffect e;               golden::checkGolden("SolidEffect", golden::renderHash(e, 16, 16, 1), 0x56711c1cf0c8ae83ull); }

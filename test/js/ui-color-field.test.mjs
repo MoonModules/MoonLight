@@ -24,7 +24,7 @@ test("a color field reads the picker's #rrggbb back as the same number", () => {
     for (const n of [0, 255, 0xB60F62, 0xFFFFFF]) assert.equal(f.numberFieldValue(colorInput(f.numberFieldText(colorInput(), n))), n);
 });
 
-test("a color field reads a typed color with or without its #, and holds no value until all six digits are there", () => {
+test("a color field reads a typed color, its # typed or left out, and holds no value until all six digits are there", () => {
     for (const typed of ["#b60f62", "b60f62", " B60F62 "]) assert.equal(f.numberFieldValue(colorInput(typed)), 0xB60F62, typed);
     for (const typed of ["", "#", "#b60", "b60f6", "#b60f62a", "zzzzzz"]) assert.ok(Number.isNaN(f.numberFieldValue(colorInput(typed))), typed);
 });
@@ -51,6 +51,8 @@ test("a color control is drawn in the card: the palette trigger over a wheel, a 
     assert.match(control, /make\("button", "palette-trigger"\)/);
     assert.match(control, /hex\.dataset\.color = "1"; hex\.dataset\.mid = moduleName; hex\.dataset\.key = ctrl\.name;/);
     assert.match(control, /hex\._redraw = follow;/);
+    // Leaving the field sends the color it shows: a digit typed past a whole color cancels that color's write, and the swatch already shows it.
+    assert.match(control, /hex\.addEventListener\("change", \(\) => \{ hex\.value = numberFieldText\(hex, shown\); cancelSend\(key\); write\(ctrl\.name, shown\); \}\);/);
     // The pipette uses the browser's EyeDropper where it has one, and the system's color picker elsewhere.
     assert.match(control, /if \(window\.EyeDropper\)/);
     assert.match(control, /if \(system\.showPicker\) system\.showPicker\(\); else system\.click\(\);/);

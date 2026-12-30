@@ -5,6 +5,7 @@
 
 #include "doctest.h"
 #include "dirty_hook.h"   // DirtyHookGuard
+#include "look_recorder.h"   // LookRecorder: the transition an applied look asks for
 #include "core/module/Scheduler.h"
 #include "core/services/OscPacket.h"
 #include "core/system/ControlModule.h"
@@ -63,6 +64,20 @@ struct Radio : MoonModule {
     }
 };
 
+/// The Effects card as a group meets it: the tempo every effect follows, its own and no preset's.
+struct Card : MoonModule {
+    uint8_t tempo = 60;
+    void defineControls() override { controls_.addControl("tempo", tempo); }
+    /// One on `m`'s device, named Effects.
+    template <typename M> static Card* on(M& m) {
+        auto* card = new Card;
+        card->setName("Effects");
+        m.scheduler.addModule(card);
+        card->rebuildControls();
+        return card;
+    }
+};
+
 /// The sync with its datagrams recorded instead of sent.
 struct RecordingSync : DeviceGroupSync {
     using DeviceGroupSync::DeviceGroupSync;
@@ -94,28 +109,35 @@ std::vector<uint8_t> valuesMessage(const char* id, const char* param, int32_t va
 /// A look's advertisement for group `id`: its name, stamp, size, digest and the chunks the sender holds.
 std::vector<uint8_t> lookAdvert(const char* id, const char* name, uint64_t hlc, uint32_t size, uint32_t digest, uint32_t have) {
     std::vector<uint8_t> p(256);
-    osc::Writer w(p.data(), p.size(), SharedControls::kLookAddress, ",sshiiii");
+    osc::Writer w(p.data(), p.size(), SharedControls::kLookAddress, ",sshiiiiii");
     w.str(id);
     w.str(name);
     w.i64(hlc);
     w.i32(7);
     w.i32(size);
     w.i32(digest);
+    w.i32(0);   // a cut
+    w.i32(0);
     w.i32(have);
     p.resize(w.size());
     return p;
 }
 
-/// Chunk `index` of document `doc`, look `name` for group `id`, stamped `hlc`; `digest` as given, the document's own by default.
-std::vector<uint8_t> lookChunk(const char* id, const char* name, uint64_t hlc, const std::string& doc, uint32_t index, uint32_t digest = 0) {
+/// How a look came in, as its header carries it: the fade in milliseconds, and the style, side, live flag and angle packed.
+struct Way { uint32_t fadeMs = 0, how = 0; };
+
+/// Chunk `index` of document `doc`, look `name` for group `id`, stamped `hlc`; `digest` as given, the document's own by default, coming in by `way`, a cut by default.
+std::vector<uint8_t> lookChunk(const char* id, const char* name, uint64_t hlc, const std::string& doc, uint32_t index, uint32_t digest = 0, Way way = {}) {
     std::vector<uint8_t> p(2048);
-    osc::Writer w(p.data(), p.size(), SharedControls::kChunkAddress, ",sshiiihib");
+    osc::Writer w(p.data(), p.size(), SharedControls::kChunkAddress, ",sshiiiiihib");
     w.str(id);
     w.str(name);
     w.i64(hlc);
     w.i32(7);
     w.i32(static_cast<uint32_t>(doc.size()));
     w.i32(digest ? digest : fnv1a(doc.data(), doc.size()));
+    w.i32(way.fadeMs);
+    w.i32(way.how);
     w.i64(0);
     w.i32(index);
     const size_t offset = size_t{index} * SharedControls::kChunkBytes;
@@ -278,15 +300,8 @@ TEST_CASE("a member applies a parameter by name though no slot of its own drives
 
 // The Effects card holds what every effect follows, the tempo and the density, so a group sets them as it sets the Drivers card's brightness and palette.
 TEST_CASE("a member applies a value of the Effects card's own, as it does one of the Drivers card's") {
-    struct Card : MoonModule {
-        uint8_t tempo = 60;
-        void defineControls() override { controls_.addControl("tempo", tempo); }
-    };
     Member m;
-    auto* effects = new Card;
-    effects->setName("Effects");
-    m.scheduler.addModule(effects);
-    effects->rebuildControls();
+    Card* effects = Card::on(m);
     {
         RecordingSync sync(*m.devices);
         const auto p = valuesMessage(m.id(), "Effects.tempo", 96, uint64_t{5000} << 16);
@@ -369,14 +384,11 @@ TEST_CASE("a member back from a restart takes the group's newer value, and a cha
 }
 
 namespace {
-/// A preset file for a case, removed when it ends, so no later case's Control module loads it as a pad.
-struct PresetFile {
-    std::string path;
-    PresetFile(const char* name, const std::string& doc) : path(std::string(ControlModule::kPresetDir) + "/" + name + ".json") {
-        REQUIRE(platform::fsWriteAtomic(path.c_str(), doc.data(), doc.size()));
-    }
-    ~PresetFile() { platform::fsRemove(path.c_str()); }
-};
+/// Tell `sync` a look was applied here, as the Control card tells its surfaces: document `doc`, coming in by `way`, live when a playlist stepped to it.
+void applied(DeviceGroupSync& sync, const char* name, const std::string& doc, const LookTransition& way = {}, bool live = false) {
+    const AppliedLook look{doc.c_str(), way, live};
+    sync.presetApplied(name, &look);
+}
 
 /// A member and its group's sync for a look case, the markers loaded; chunks heard by index.
 struct LookCase {
@@ -390,10 +402,11 @@ struct LookCase {
     }
 };
 
-/// Read and apply what a member has: the 20 ms read, then the frame boundary where a live document applies.
+/// Read and apply what a member has: the 20 ms read, then the frame boundary, where a look whose time has come applies.
 void settleLook(RecordingSync& sync, Member& m) {
     for (int i = 0; i < 3; i++) {
         sync.receive(*m.devices);
+        sync.applyLooks();   // as Discovery's seat hands the boundary's call to its sync
         m.scheduler.preparePending();
     }
 }
@@ -401,12 +414,11 @@ void settleLook(RecordingSync& sync, Member& m) {
 
 TEST_CASE("a look applied here goes out as its document in chunks, to every group held") {
     Member m;
-    const PresetFile preset("sunset", speedDoc());
     {
         RecordingSync sync(*m.devices);
         sync.tick(*m.devices, m.saved, sizeof(m.saved));
         sync.sent.clear();
-        sync.presetApplied("sunset", true);
+        applied(sync, "sunset", speedDoc());
         const auto chunks = sync.to(SharedControls::kChunkAddress);
         REQUIRE(chunks.size() == 1);   // a small preset is one chunk
         osc::Reader r(chunks[0].data(), chunks[0].size(), SharedControls::kChunkAddress);
@@ -480,7 +492,7 @@ TEST_CASE("a member holding a look answers a request for its chunks at its offse
         const auto chunks = sync.to(SharedControls::kChunkAddress);
         REQUIRE(chunks.size() == 1);
         osc::Reader r(chunks[0].data(), chunks[0].size(), SharedControls::kChunkAddress);
-        r.str(); r.str(); r.i64(); r.i32(); r.i32(); r.i32(); r.i64();
+        r.str(); r.str(); r.i64(); r.i32(); r.i32(); r.i32(); r.i32(); r.i32(); r.i64();   // past the header, its way in included, and the time
         CHECK(r.i32() == 1u);   // only the chunk nobody sent
         sync.close();
     }
@@ -671,8 +683,7 @@ TEST_CASE("a group that leaves this device takes its values and look with it, so
             sync.tick(*m.devices, m.saved, sizeof(m.saved));
         }
         sync.sent.clear();
-        const PresetFile preset("look", speedDoc());
-        sync.presetApplied("look", true);
+        applied(sync, "look", speedDoc());
         const auto looks = sync.to(SharedControls::kChunkAddress);
         REQUIRE(looks.size() == 1);   // the Stage group's look still has its place
         osc::Reader r(looks[0].data(), looks[0].size(), SharedControls::kChunkAddress);
@@ -754,7 +765,11 @@ TEST_CASE("a change's first repeat is timed for the same moment as the change, s
         REQUIRE(c.m.scheduler.setControl("Control", "fader1", "{\"value\":77}") == Scheduler::SetControlResult::Ok);
         c.sync.receive(*c.m.devices);
         REQUIRE(c.sync.sent.size() == 1);
-        for (int s = 0; s < 3 && c.sync.sent.size() < 2; s++) { c.m.group->tick20ms(); c.sync.receive(*c.m.devices); }
+        for (int s = 0; s < 3 && c.sync.sent.size() < 2; s++) {
+            platform::setTestNowMs(1000 + 20u * (s + 1));   // time passes, so a repeat timed from its own moment would carry a later tag
+            c.m.group->tick20ms();
+            c.sync.receive(*c.m.devices);
+        }
         REQUIRE(c.sync.sent.size() == 2);   // again within 60 ms
         uint64_t tag[2] = {};
         for (int i = 0; i < 2; i++) {
@@ -767,14 +782,14 @@ TEST_CASE("a change's first repeat is timed for the same moment as the change, s
     }
 }
 
-// A preset brings its values as a whole, so none of them is a change made by hand: a live step, a playlist's, stays on this device, and so does a preset past the effects.
-TEST_CASE("a preset applied here sends none of the values it brings, a live step included, and the next change by hand is shared") {
+// A preset brings its values as a whole, so none of them is a change made by hand: a preset past the effects stays on this device, and a look goes out as its document.
+TEST_CASE("a preset applied here sends none of the values it brings, and the next change by hand is shared") {
     LookCase c;
     {
         c.sync.receive(*c.m.devices);
         c.sync.sent.clear();
-        c.m.lamp->speed = 44;                   // what the step set
-        c.sync.presetApplied("step", false);    // as the Control card tells its surfaces
+        c.m.lamp->speed = 44;                   // what the preset set
+        c.sync.presetApplied("drivers", nullptr);   // as the Control card tells its surfaces of a preset that is no look
         c.sync.receive(*c.m.devices);
         CHECK(c.sync.sent.empty());
         REQUIRE(c.m.scheduler.setControl("Lamp", "speed", "{\"value\":9}") == Scheduler::SetControlResult::Ok);
@@ -829,14 +844,13 @@ TEST_CASE("a module removed between two passes sends none of the controls that m
 // A look carries every value of its moment. The group's older values go with it, or a change back to one of them would read as the group's own and stay on this device.
 TEST_CASE("a look drops the values written before it, so a change back to one of them is shared again") {
     LookCase c;
-    const PresetFile preset("sunset", speedDoc());
     {
         const auto on = valuesMessage(c.m.id(), "Lamp.on", 1, uint64_t{2000} << 16);
         c.sync.handle(*c.m.devices, on.data(), on.size());
         c.sync.receive(*c.m.devices);
         REQUIRE(c.m.lamp->on);
         c.m.lamp->on = false;                    // the look turns it off, here and on every member
-        c.sync.presetApplied("sunset", true);
+        applied(c.sync, "sunset", speedDoc());
         c.sync.receive(*c.m.devices);
         c.sync.sent.clear();
         REQUIRE(c.m.scheduler.setControl("Lamp", "on", "{\"value\":true}") == Scheduler::SetControlResult::Ok);
@@ -861,9 +875,7 @@ TEST_CASE("a value written after the group's look goes on top once the look land
         const auto chunk = lookChunk(c.m.id(), "warm", lookAt, speedDoc(), 0);   // sets the speed to 33
         c.sync.handle(*c.m.devices, chunk.data(), chunk.size());
         c.sync.receive(*c.m.devices);
-        c.m.scheduler.preparePending();                    // the frame boundary, where the look lands
-        REQUIRE(c.m.lamp->speed == 33);
-        c.sync.afterLook(SharedControls::keyOf(c.m.id()));   // as the boundary tells Discovery
+        c.sync.applyLooks();                               // the frame boundary, where the look lands and the newer value goes on top again
         CHECK(c.m.lamp->speed == 200);
         c.sync.sent.clear();
         c.sync.receive(*c.m.devices);
@@ -889,7 +901,97 @@ TEST_CASE("Discovery hears of a group's look landing at the frame boundary, so a
     REQUIRE(m.lamp->speed == 200);
     const auto chunk = lookChunk(m.id(), "warm", lookAt, speedDoc(), 0);   // sets the speed to 33
     discovery->groupSync().handle(*m.devices, chunk.data(), chunk.size());
-    discovery->tick20ms();           // the look is whole: handed to the frame boundary
-    m.scheduler.preparePending();    // where it lands, and Discovery hears of it
+    discovery->tick20ms();           // the look is whole: the frame boundary is asked for it
+    m.scheduler.preparePending();    // where Discovery's sync applies it
     CHECK(m.lamp->speed == 200);
+}
+
+// A playlist on one member steps the whole group: the step's look goes out with the transition drawn here and marked live, so every member fades the same way and none wears its flash.
+TEST_CASE("a live step applied here goes out as a look carrying its transition and that it is live") {
+    LookCase c;
+    c.sync.sent.clear();
+    applied(c.sync, "step", speedDoc(), LookTransition{Transition::Wipe, 3000, 90, true}, true);
+    const auto chunks = c.sync.to(SharedControls::kChunkAddress);
+    REQUIRE(chunks.size() == 1);
+    osc::Reader r(chunks[0].data(), chunks[0].size(), SharedControls::kChunkAddress);
+    r.str(); r.str(); r.i64(); r.i32(); r.i32(); r.i32();   // the group, the name, the stamp, the size and the digest
+    CHECK(r.i32() == 3000);
+    const uint32_t how = r.i32();
+    CHECK((how & 0xFF) == static_cast<uint32_t>(Transition::Wipe));
+    CHECK((how >> 16) == 90);
+    CHECK((how & (1u << 8)) != 0);   // the side: in
+    CHECK((how & (1u << 9)) != 0);   // live
+}
+
+// The receiving side of that step: the member's look player is asked for the same fade, the look applies, and since it is live nothing is marked for saving. A style no maker sends is a cut.
+TEST_CASE("a member applies a group's live look by the transition it carries and leaves it unsaved") {
+    static int saves = 0;
+    saves = 0;
+    look_test::LookRecorder rec;
+    LookCase c;
+    const uint32_t wipeIn90Live = static_cast<uint32_t>(Transition::Wipe) | (1u << 8) | (1u << 9) | (90u << 16);
+    {
+        c.m.lamp->clearDirty();
+        mm::DirtyHookGuard hook([]() MM_NONBLOCKING { saves++; });
+        const auto chunk = lookChunk(c.m.id(), "step", uint64_t{5000} << 16, speedDoc(), 0, 0, Way{3000, wipeIn90Live});
+        c.sync.handle(*c.m.devices, chunk.data(), chunk.size());
+        settleLook(c.sync, c.m);
+        CHECK(c.m.lamp->speed == 33);
+        REQUIRE(rec.asked.size() == 1);
+        CHECK(rec.asked[0].style == Transition::Wipe);
+        CHECK(rec.asked[0].fadeMs == 3000);
+        CHECK(rec.asked[0].angle == 90);
+        CHECK(rec.asked[0].in);
+        CHECK(saves == 0);
+        CHECK_FALSE(c.m.lamp->dirty());
+    }
+    const uint32_t random = static_cast<uint32_t>(Transition::Random);
+    const auto undrawn = lookChunk(c.m.id(), "next", uint64_t{6000} << 16, speedDoc(), 0, 0, Way{3000, random});
+    c.sync.handle(*c.m.devices, undrawn.data(), undrawn.size());
+    settleLook(c.sync, c.m);
+    CHECK(rec.asked.size() == 1);   // an undrawn style comes in by a cut, which asks for no fade
+}
+
+// A preset leaves the tempo out, so a look says no word on it: the group's tempo stays the group's through a look, on a member that held it and on one that missed it.
+TEST_CASE("a look leaves the group's tempo standing, so a member that missed it takes it after the look") {
+    const uint64_t lookAt = uint64_t{5000} << 16;
+    const auto tempoOf = [](const char* id) { return valuesMessage(id, "Effects.tempo", 96, (uint64_t{5000} << 16) - 65536); };
+    {
+        LookCase held;                                   // heard the tempo, then the look
+        Card* effects = Card::on(held.m);
+        const auto tempo = tempoOf(held.m.id());
+        held.sync.handle(*held.m.devices, tempo.data(), tempo.size());
+        REQUIRE(effects->tempo == 96);
+        held.hear("warm", lookAt, speedDoc(), {0});
+        effects->tempo = 10;                             // whatever moved it meanwhile
+        held.sync.receive(*held.m.devices);
+        held.sync.applyLooks();                          // the look lands, and the group's values go on top
+        CHECK(effects->tempo == 96);
+    }
+    {
+        LookCase missed;                                 // the look first, the tempo's repeat after it
+        Card* effects = Card::on(missed.m);
+        missed.hear("warm", lookAt, speedDoc(), {0});
+        settleLook(missed.sync, missed.m);
+        REQUIRE(missed.m.lamp->speed == 33);
+        const auto tempo = tempoOf(missed.m.id());
+        missed.sync.handle(*missed.m.devices, tempo.data(), tempo.size());
+        CHECK(effects->tempo == 96);
+    }
+}
+
+// A look replaces the tree under Effects and leaves the cards as they are, so a card's control changed a moment before the look is still a change to share.
+TEST_CASE("a card's control changed a moment before a look is applied here still goes out, and what the look brought stays unsent") {
+    LookCase c;
+    Card* effects = Card::on(c.m);
+    c.sync.receive(*c.m.devices);                        // every control read as it stands
+    c.sync.sent.clear();
+    effects->tempo = 96;                                 // by hand, inside the 20 ms before the next read
+    c.m.lamp->speed = 33;                                // what the look set
+    applied(c.sync, "sunset", speedDoc());
+    c.sync.receive(*c.m.devices);
+    const auto values = c.sync.to(SharedControls::kValuesAddress);
+    REQUIRE(values.size() == 1);
+    CHECK(readValues(values[0]).param == "Effects.tempo");
+    CHECK(readValues(values[0]).value == 96);
 }

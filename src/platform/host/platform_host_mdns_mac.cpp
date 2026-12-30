@@ -8,7 +8,7 @@
 #include "host_mdns_registry.h"
 
 #include <arpa/inet.h>   // htons: dns_sd takes the port in network order
-#include <SystemConfiguration/SystemConfiguration.h>   // SCDynamicStoreCopyLocalHostName: the name Bonjour answers to
+#include <SystemConfiguration/SCDynamicStoreCopySpecific.h>   // SCDynamicStoreCopyLocalHostName: the name Bonjour answers to
 #include <dispatch/dispatch.h>
 #include <dns_sd.h>
 

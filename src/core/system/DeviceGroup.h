@@ -33,7 +33,9 @@ class DevicesModule;
 ///
 /// ## Shared controls
 ///
-/// Membership makes a device follow the group's controls. A value of the show changed on one member, an effect's, a modifier's or a layer's control, the tempo, the brightness or the palette, changes on every member; an effects preset applied on one is applied, and saved, on all. A restarted member takes the group's values.
+/// A value of the show changed on one member changes on all: an effect's, a modifier's or a layer's control, the tempo, the brightness, the palette. An effects preset applied on one is applied, and saved, on all, with its transition.
+///
+/// A playlist on one member steps every member. A restarted member takes the group's values.
 ///
 /// ## Updating the members
 ///

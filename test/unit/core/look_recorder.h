@@ -27,6 +27,8 @@ struct LookRecorder : mm::LookPlayer {
     bool holdOutgoing(const mm::LookTransition& t) override { asked.push_back(t); return false; }
     /// The look stays in place, so the restore is a no-op.
     void restoreOutgoing() override {}
+    /// A recorder knows no effects, so it writes no look of one.
+    bool writeEffectLook(char*, size_t, const char*, const char*) const override { return false; }
     /// A recorder plays no look, so its ends stay 0.
     uint32_t lookEnds() const MM_NONBLOCKING override { return 0; }
 };

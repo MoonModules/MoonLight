@@ -28,12 +28,12 @@ public:
     const char* tags() const override { return "💫🖌️🧩⭐"; }
 
     /// How often the palette repeats across x; negative reverses it.
-    int16_t xRepeat = 0;
+    /// @guide All three start at 1: a strip shows the palette along its length, a panel on the diagonal, a cube through its depth too.
+    int16_t xRepeat = 1;
     /// How often the palette repeats across y.
-    /// @guide It starts at 1 with the other two at 0, so a strip, which runs along y, shows the whole palette along its length.
     int16_t yRepeat = 1;
     /// How often the palette repeats through the depth.
-    int16_t zRepeat = 0;
+    int16_t zRepeat = 1;
     /// Palette entries darker than this on every channel are left out.
     uint8_t minRGB = 10;
     /// Shuffle the palette's entries, reproducibly.

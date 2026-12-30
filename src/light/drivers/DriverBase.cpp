@@ -48,9 +48,8 @@ void DriverBase::rebuildCorrection(uint8_t globalBrightness) {
     const bool firstTable = correction_.wantsTable() && !lut16_;
     if (firstTable) lut16_.resize(256);
     correction_.lut16 = lut16_.data();
-    const bool firstGain = resolveGainTables();
-    if (firstTable || firstGain) correction_.rebuildBrightness(tableBrightness);   // a table that existed was filled by the rebuild above
-    showGainShortage();
+    if (firstTable) correction_.rebuildBrightness(tableBrightness);   // a table that existed was filled by the rebuild above
+    resolveGainLookup();
     if (budgetsCurrent() != budgeted_) applyCurrentLimit(limitLights_);   // a DMX head picked or left: the driver's prepare may not rerun
     recomposeDrivingLine();   // a curve change moves the ceiling the status names
     onCorrectionChanged();      // let a driver resize its correction-applied buffer
@@ -164,8 +163,6 @@ void DriverBase::retractLimitLine() {
 void DriverBase::release() {
     correction_.lut16 = nullptr;   // the table goes with the module's scratch buffers below
     correction_.gainLut = nullptr;
-    correction_.gainLut16 = nullptr;
-    correction_.resolveTables();   // back onto the curve, so no row points into a freed table
     clearFailBuf();
     retractLimitLine();
     claimRefused_ = false;
@@ -232,21 +229,11 @@ void DriverBase::defineCorrectionControls() {
     controls_.setHidden(controls_.count() - 1, !(lib && lib->profileHasWarmWhite(profileId_)));
 }
 
-bool DriverBase::resolveGainTables() {
-    const bool wants = correction_.wantsGains();
-    const bool wide = wants && correction_.wantsTable();
-    const bool freshGain = fitGainTable(gainLut_, wants);
-    const bool freshWide = fitGainTable(gainLut16_, wide);
-    correction_.gainLut = wants ? gainLut_.data() : nullptr;
-    correction_.gainLut16 = gainLut16_ ? gainLut16_.data() : nullptr;
-    return freshGain || freshWide;
-}
-
-void DriverBase::showGainShortage() {
-    const bool dropped = correction_.wantsGains() && (!gainLut_ || (correction_.wantsTable() && !gainLut16_));
-    if (dropped) setStatus(kNoGainMemory, Severity::Warning);
-    else if (gainsDropped_ && status() == kNoGainMemory) clearStatus();
-    gainsDropped_ = dropped;
+void DriverBase::resolveGainLookup() {
+    if (correction_.wantsGains() && !gainLut_) gainLut_.resize(Correction::kGainRows * 256);
+    if (correction_.gainLut || !gainLut_) return;   // one that existed was filled by the rebuild before this
+    correction_.gainLut = gainLut_.data();
+    correction_.fillGains();
 }
 
 void DriverBase::addWindowControls() {
@@ -307,7 +294,6 @@ void DriverBase::clearFailBuf() {
 }
 
 void DriverBase::setDrivingInfo(unsigned driven, unsigned total, unsigned channels, const char* mode) {
-    if (gainsDropped_) { setStatus(kNoGainMemory, Severity::Warning); return; }
     if (char* buf = failBufEnsure()) {
         int n;
         if (channels > 1)

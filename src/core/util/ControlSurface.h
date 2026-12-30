@@ -18,11 +18,20 @@
 ///
 /// The surface sends what a control holds, and the transport turns it into what its hardware shows: a fader's value a motor position, an encoder's a ring, a switch's a button light, a pad's state a color the APC40 picks from its palette.
 ///
-/// So one verb covers every desk, and no hardware detail such as a color or a ring style crosses into ControlModule; `sendDisplay` is the Control card's display line, and `lookApplied` names a look applied here.
+/// So one verb covers every desk, and no hardware detail such as a color or a ring style crosses into ControlModule; `sendDisplay` is the Control card's display line, and `presetApplied` hands on a look applied here.
 
 #include <cstdint>
 
 namespace mm {
+
+struct LookTransition;   // core/system/LookTransition.h: how a look comes in
+
+/// A look as it was applied here, for a transport that passes it on: its document, the way it came in, and whether it was a live step, left unsaved.
+struct AppliedLook {
+    const char* doc;                    ///< the state document, the caller's for the call
+    const LookTransition& transition;   ///< the way it came in, a random style already drawn
+    bool live;                          ///< a live step, such as a playlist's, which no member saves
+};
 
 /// Which bank a surface control belongs to, so a kind plus an index names exactly one control.
 enum class SurfaceControl : uint8_t { Switch, Encoder, Fader, Pad };
@@ -39,8 +48,8 @@ public:
     /// The Control card's display changed to `text`, for a transport whose desk has a display. Does nothing by default.
     virtual void sendDisplay(const char* text) { (void)text; }
 
-    /// A preset was applied here by name; `look` says it is a saved preset of effects alone, which a transport passes on. Ignored by default.
-    virtual void presetApplied(const char* name, bool look) { (void)name; (void)look; }
+    /// A preset was applied here by name; `look` is set for one of effects alone, which a transport passes on. Ignored by default.
+    virtual void presetApplied(const char* name, const AppliedLook* look) { (void)name; (void)look; }
 };
 
 }  // namespace mm

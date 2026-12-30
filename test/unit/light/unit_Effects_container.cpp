@@ -675,45 +675,123 @@ TEST_CASE("render workers leave a demo reel's effect swap to the render loop") {
     CHECK(HostedProbe::createdElsewhere.load() == 0);  // on the render loop, as the swap runs there
 }
 
+// An Effects card in a scheduler with one layer holding Solid and Twinkle, the card seated: what a device's effects read their tempo and density from.
+struct CardRig {
+    mm::Scheduler scheduler;
+    mm::Effects* effects = new mm::Effects();
+    mm::Layer* layer = new mm::Layer();
+    mm::SolidEffect* solid = new mm::SolidEffect();
+    mm::TwinkleEffect* twinkle = new mm::TwinkleEffect();
+
+    CardRig() {
+        effects->setName("Effects");
+        layer->setName("Layer");
+        solid->setName("Solid");
+        twinkle->setName("Twinkle");
+        layer->addChild(solid);
+        layer->addChild(twinkle);
+        effects->addChild(layer);
+        scheduler.addModule(effects);
+        effects->rebuildControls();
+        effects->prepare();   // takes the seat
+    }
+    // A text control of the card as it reads now.
+    std::string text(const char* control) const {
+        for (uint8_t i = 0; i < effects->controls().count(); i++)
+            if (std::strcmp(effects->controls()[i].name, control) == 0) return static_cast<const char*>(effects->controls()[i].ptr);
+        return "(no such control)";
+    }
+    // Set one of the card's controls as a click does.
+    void set(const char* control, const char* valueJson) {
+        CHECK(scheduler.setControl("Effects", control, valueJson) == mm::Scheduler::SetControlResult::Ok);
+    }
+};
+
 // The effects have one tempo and one density, on the Effects card alone, as the palette is on the Drivers card: the card seats them and an effect reads them there, one value with no copy, and a preset leaves them as the device has them.
 TEST_CASE("the tempo and density set on the Effects card are what every effect reads, kept as the device's own") {
     // With no Effects card seated an effect runs at the values a device starts them.
-    CHECK(mm::EffectBase::tempo() == mm::EffectsCommon{}.tempo);
-    CHECK(mm::EffectBase::density() == mm::EffectsCommon{}.density);
+    CHECK(mm::EffectBase::common().tempo == mm::EffectsCommon{}.tempo);
+    CHECK(mm::EffectBase::common().density == mm::EffectsCommon{}.density);
 
-    mm::Scheduler scheduler;
-    auto* effects = new mm::Effects();
-    auto* layer = new mm::Layer();
-    auto* solid = new mm::SolidEffect();
-    auto* twinkle = new mm::TwinkleEffect();
-    effects->setName("Effects");
-    layer->setName("Layer");
-    solid->setName("Solid");
-    twinkle->setName("Twinkle");
-    layer->addChild(solid);
-    layer->addChild(twinkle);
-    effects->addChild(layer);
-    scheduler.addModule(effects);
-    effects->rebuildControls();
-    effects->prepare();   // takes the seat
-
-    CHECK(scheduler.setControl("Effects", "tempo", "{\"value\":96}") == mm::Scheduler::SetControlResult::Ok);
-    CHECK(scheduler.setControl("Effects", "density", "{\"value\":20}") == mm::Scheduler::SetControlResult::Ok);
-    CHECK(solid->tempo() == 96);
-    CHECK(twinkle->tempo() == 96);
-    CHECK(twinkle->density() == 20);
+    CardRig r;
+    r.set("tempo", "{\"value\":96}");
+    r.set("density", "{\"value\":20}");
+    CHECK(r.solid->tempo() == 96);
+    CHECK(r.twinkle->tempo() == 96);
+    CHECK(r.twinkle->density() == 20);
 
     // An effect's card holds what only that effect has: the tempo and the density show on the Effects card alone.
-    for (mm::MoonModule* fx : {static_cast<mm::MoonModule*>(solid), static_cast<mm::MoonModule*>(twinkle)})
+    for (mm::MoonModule* fx : {static_cast<mm::MoonModule*>(r.solid), static_cast<mm::MoonModule*>(r.twinkle)})
         for (uint8_t i = 0; i < fx->controls().count(); i++) {
             CHECK(std::string(fx->controls()[i].name) != "tempo");
             CHECK(std::string(fx->controls()[i].name) != "density");
         }
 
-    // Both are the device's own state: saved in the Effects file, left out of a preset.
+    // Both, and whether the audio drives them, are the device's own state: saved in the Effects file, left out of a preset.
     uint8_t own = 0;
-    for (uint8_t i = 0; i < effects->controls().count(); i++) own += effects->controls()[i].deviceState;
-    CHECK(own == 2);
-    scheduler.release();
-    CHECK(mm::EffectBase::tempo() == mm::EffectsCommon{}.tempo);   // the card gone, its seat is empty
+    for (uint8_t i = 0; i < r.effects->controls().count(); i++) own += r.effects->controls()[i].deviceState;
+    CHECK(own == 3);
+    r.scheduler.release();
+    CHECK(mm::EffectBase::common().tempo == mm::EffectsCommon{}.tempo);   // the card gone, its seat is empty
+}
+
+// A show that breathes with the music from one switch: the beat paces every effect and the level thins or fills them, while the card keeps what the user set, so switching it off returns to that and a group's members each follow their own audio.
+TEST_CASE("with followAudio the beat sets the tempo and the level scales the density, each held through silence, the card's values left as set") {
+    ClockGuard clockGuard;
+    mm::platform::setTestNowMs(1000);
+    mm::AudioService audio;
+    audio.mode = mm::AudioService::kSimMode;   // the simulated song states a beat at 100 BPM
+    audio.applyState();
+    CardRig r;
+    r.set("tempo", "{\"value\":96}");
+    r.set("density", "{\"value\":80}");
+    r.set("followAudio", "{\"value\":true}");
+
+    // No beat yet and silence: the card's values stay in force.
+    r.effects->tick();
+    CHECK(r.twinkle->tempo() == 96);
+    CHECK(r.twinkle->density() == 80);
+
+    // A beat runs and a block sounds: the beat's tempo, and the density's setting scaled by the smoothed level.
+    audio.tick();
+    REQUIRE(audio.audioBeat().live());
+    audio.frameForTest().level = 200;
+    audio.frameForTest().levelSmoothed = 128;
+    r.effects->tick();
+    CHECK(r.twinkle->tempo() == 100);
+    CHECK(r.twinkle->density() == 80 * 128 / 255);
+
+    // Silence holds the density where the last sounding block left it.
+    audio.frameForTest().level = 0;
+    audio.frameForTest().levelSmoothed = 0;
+    r.effects->tick();
+    CHECK(r.twinkle->density() == 80 * 128 / 255);
+
+    // A value set by hand is in force until the audio speaks again, here the next sounding block.
+    r.set("density", "{\"value\":60}");
+    CHECK(r.twinkle->density() == 60);
+
+    // The card's own values were left as set, so switching the audio off returns to them, and the card shows what was in force.
+    CHECK(r.effects->tempo == 96);
+    CHECK(r.effects->density == 60);
+    r.effects->tick1s();
+    CHECK(r.text("following") == "100 BPM, 60%");
+    r.set("followAudio", "{\"value\":false}");
+    r.effects->tick();
+    CHECK(r.twinkle->tempo() == 96);
+    CHECK(r.twinkle->density() == 60);
+    r.scheduler.release();
+    audio.release();
+}
+
+// A device that restarts with followAudio saved on loads its controls with no reaction run, and may hear no audio at all: the effects then follow the card's own tempo and density.
+TEST_CASE("with followAudio loaded on at boot and no audio heard, the card's tempo and density are in force") {
+    CardRig r;
+    r.effects->tempo = 120;   // as a boot load writes them: the members, with no reaction
+    r.effects->density = 100;
+    r.effects->followAudio = true;
+    r.effects->tick();
+    CHECK(r.twinkle->tempo() == 120);
+    CHECK(r.twinkle->density() == 100);
+    r.scheduler.release();
 }

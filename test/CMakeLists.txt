@@ -81,6 +81,7 @@ add_executable(mm_tests
     unit/core/unit_ControlModule_rename.cpp
     unit/core/unit_PlaylistModule.cpp
     unit/core/unit_PlaylistModule_transitions.cpp
+    unit/core/unit_PlaylistModule_tags.cpp
     unit/core/unit_PresetPrefetch.cpp
     unit/core/unit_FilesystemModule_subtree.cpp
     unit/core/unit_FirmwareUpdateModule.cpp
@@ -268,6 +269,7 @@ add_executable(mm_tests
     unit/light/unit_SineEffect.cpp
     unit/light/unit_DistortionWavesEffect.cpp
     unit/light/unit_Correction.cpp
+    unit/light/unit_Correction_whites.cpp
     unit/light/unit_MovingHeadEffect.cpp
     unit/light/unit_FixedPointEffect.cpp
     unit/light/unit_Drivers_container.cpp

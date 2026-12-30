@@ -46,10 +46,7 @@ bool valueType(ControlType t) {
 /// Whether a group may set `m`'s controls: an effect, a modifier or a layer, which an effects preset carries, or the Effects or the Drivers card itself, which hold what every effect follows: the tempo and the density, the brightness and the palette.
 bool lookModule(const MoonModule& m) {
     const ModuleRole r = m.role();
-    if (r == ModuleRole::Effect || r == ModuleRole::Modifier || r == ModuleRole::Layer) return true;
-    if (m.parent() || !m.name()) return false;
-    return std::strcmp(m.name(), ControlModule::kCapturable[ControlModule::kEffectsRole]) == 0
-        || std::strcmp(m.name(), ControlModule::kCapturable[ControlModule::kDriversRole]) == 0;
+    return r == ModuleRole::Effect || r == ModuleRole::Modifier || r == ModuleRole::Layer || SharedControls::card(m);
 }
 
 /// The top-level module named `name`, or null.
@@ -87,7 +84,22 @@ bool effectsOnly(const char* text) {
     return true;
 }
 
+/// Whether a look's whole document `doc`, null while it is not whole, sets the value named `param`: every value of the tree under Effects, which it replaces, and a card's own only where it names it, since a preset leaves a card's device state out.
+bool lookSets(const json::JsonDoc* doc, const char* param) {
+    char module[24];
+    const char* control = ControlModule::splitTarget(param, module);
+    const MoonModule* top = control ? topModule(module) : nullptr;
+    if (!top || !SharedControls::card(*top)) return true;
+    return doc && json::member(*doc, json::member(*doc, doc->rootNode(), module), control);
+}
+
 }  // namespace
+
+bool SharedControls::card(const MoonModule& m) {
+    if (m.parent() || !m.name()) return false;
+    return std::strcmp(m.name(), ControlModule::kCapturable[ControlModule::kEffectsRole]) == 0
+        || std::strcmp(m.name(), ControlModule::kCapturable[ControlModule::kDriversRole]) == 0;
+}
 
 const ControlDescriptor* SharedControls::shareable(const char* param, char (&module)[24], const char*& control) {
     control = ControlModule::splitTarget(param, module);
@@ -225,11 +237,11 @@ bool SharedControls::mergeValues(osc::Reader& r, uint32_t group, Hlc* clock) {
 }
 
 void SharedControls::mergeOne(uint32_t group, const char* param, int32_t value, const Stamp& s) {
-    // A look carries every value of its moment, so one written before the group's look is already in it, and a late copy leaves the look as it is.
-    const Look* l = lookOf(group, false);
-    if (l && l->name[0] && !s.newerThan(l->stamp)) return;
     Value* v = find(group, param);
     if (v && !s.newerThan(v->stamp)) return;   // ours is as new or newer: last writer wins
+    // A look carries the values it sets as of its moment, so one of them written before the group's look is already in it, and a late copy leaves the look as it is.
+    const Look* l = lookOf(group, false);
+    if (l && l->name[0] && !s.newerThan(l->stamp) && replaces(*l, param)) return;
     if (!v) v = add(group, param, s);
     if (!v) return;   // older than every value a full table holds: stale
     v->value = value;
@@ -261,10 +273,17 @@ void SharedControls::landed(uint32_t group) {
 // ---- The look -------------------------------------------------------------------------------
 
 void SharedControls::supersede(const Look& l) {
+    json::JsonDoc holder;
+    const json::JsonDoc* doc = l.have == allOf(l.size) && json::parse(l.text, holder) ? &holder : nullptr;   // read once for every value the look is asked about
     uint16_t kept = 0;
     for (uint16_t i = 0; i < valueCount_; i++)
-        if (values_[i].group != l.group || values_[i].stamp.newerThan(l.stamp)) values_[kept++] = values_[i];
+        if (values_[i].group != l.group || values_[i].stamp.newerThan(l.stamp) || !lookSets(doc, values_[i].param)) values_[kept++] = values_[i];
     valueCount_ = kept;
+}
+
+bool SharedControls::replaces(const Look& l, const char* param) {
+    json::JsonDoc holder;
+    return lookSets(l.have == allOf(l.size) && json::parse(l.text, holder) ? &holder : nullptr, param);   // a card's value stays until the document is whole and names it
 }
 
 SharedControls::Look* SharedControls::lookOf(uint32_t group, bool make) {
@@ -295,6 +314,8 @@ bool SharedControls::restart(Look& l, const LookHead& h) {
     mm::formatTo(l.name, sizeof(l.name), "%s", h.name);
     l.size = h.size;
     l.digest = h.digest;
+    l.way = h.way;
+    l.live = h.live;
     l.needDueMs = platform::millis() + spreadMs();
     return true;
 }
@@ -315,6 +336,8 @@ void SharedControls::writeHead(osc::Writer& w, const char* groupId, const Look& 
     w.i32(l.stamp.writer);
     w.i32(l.size);
     w.i32(l.digest);
+    w.i32(l.way.fadeMs);
+    w.i32(static_cast<uint32_t>(l.way.style) | (l.way.in ? kWayIn : 0u) | (l.live ? kWayLive : 0u) | (uint32_t{l.way.angle} << 16));
 }
 
 bool SharedControls::readHead(osc::Reader& r, LookHead& h) {
@@ -322,10 +345,18 @@ bool SharedControls::readHead(osc::Reader& r, LookHead& h) {
     h.stamp = Stamp{r.i64(), r.i32()};
     h.size = r.i32();
     h.digest = r.i32();
+    h.way.fadeMs = std::min<uint32_t>(r.i32(), kMaxFadeMs);
+    const uint32_t how = r.i32();
+    // A drawn style and an angle within a turn; anything else comes in by a cut.
+    const uint8_t style = static_cast<uint8_t>(how);
+    h.way.style = style < static_cast<uint8_t>(Transition::Random) ? static_cast<Transition>(style) : Transition::Cut;
+    h.way.angle = static_cast<uint16_t>((how >> 16) % 360u);
+    h.way.in = how & kWayIn;
+    h.live = how & kWayLive;
     return r.ok() && h.stamp.valid() && validName(h.name) && h.size && h.size <= uint32_t{kChunkBytes} * kMaxChunks;
 }
 
-void SharedControls::lookLocal(uint32_t group, const char* name, char* doc, const Stamp& s, int64_t atUs) {
+void SharedControls::lookLocal(uint32_t group, const char* name, char* doc, const Stamp& s, int64_t atUs, const LookTransition& way, bool live) {
     const size_t size = doc ? std::strlen(doc) : 0;
     Look* l = validName(name) && size && size <= size_t{kChunkBytes} * kMaxChunks ? lookOf(group, true) : nullptr;
     if (!l) {
@@ -345,6 +376,8 @@ void SharedControls::lookLocal(uint32_t group, const char* name, char* doc, cons
     l->send = l->have;   // every chunk, from the next read on
     l->sendDueMs = platform::millis();
     l->atUs = atUs;
+    l->way = way;
+    l->live = live;
     l->applied = true;   // applied here already
     lookNote_[0] = 0;
     supersede(*l);
@@ -364,7 +397,7 @@ size_t SharedControls::writeLook(uint8_t* out, size_t cap, const char* groupId) 
     for (uint8_t i = 0; i < lookCount_ && !l; i++)
         if (looks_[i].group == keyOf(groupId)) l = &looks_[i];
     if (!l || !l->name[0]) return 0;
-    osc::Writer w(out, cap, kLookAddress, ",sshiiii");
+    osc::Writer w(out, cap, kLookAddress, ",sshiiiiii");
     writeHead(w, groupId, *l);
     w.i32(l->have);
     return w.size();
@@ -416,7 +449,7 @@ void SharedControls::fill(Look& l, uint32_t index, const uint8_t* data, size_t n
     l.have |= bit;
     if (l.have != allOf(l.size)) return;
     l.needDueMs = 0;
-    if (fnv1a(l.text, l.size) == l.digest) {   // whole: tickLooks applies it at its time, unless it reaches past the effects
+    if (fnv1a(l.text, l.size) == l.digest) {   // whole: applyDue applies it at its time, unless it reaches past the effects
         if (effectsOnly(l.text)) return;
         mm::formatTo(lookNote_, sizeof(lookNote_), "look %s sets more than effects", l.name);
         l.applied = true;   // held unapplied, so the members' digests agree
@@ -447,7 +480,7 @@ size_t SharedControls::writeDue(uint8_t* out, size_t cap, const char* groupId, u
         while (!(l->send & (1u << index))) index++;
         l->send &= ~(1u << index);
         const uint32_t offset = uint32_t{index} * kChunkBytes;
-        osc::Writer w(out, cap, kChunkAddress, ",sshiiihib");
+        osc::Writer w(out, cap, kChunkAddress, ",sshiiiiihib");
         writeHead(w, groupId, *l);
         w.i64(static_cast<uint64_t>(l->atUs));
         w.i32(index);
@@ -471,19 +504,28 @@ bool SharedControls::due(const Look& l, int64_t fleetNowUs, bool synced, int64_t
     return !(synced && l.atUs > fleetNowUs && l.atUs - fleetNowUs <= maxHoldUs);   // whole, and its time come or not to be waited for
 }
 
-void SharedControls::tickLooks(int64_t fleetNowUs, bool synced, int64_t maxHoldUs, Scheduler::BoundaryDone landed) {
+bool SharedControls::lookDue(int64_t fleetNowUs, bool synced, int64_t maxHoldUs) const {
+    for (uint8_t i = 0; i < lookCount_; i++)
+        if (due(looks_[i], fleetNowUs, synced, maxHoldUs)) return true;
+    return false;
+}
+
+bool SharedControls::applyDue(int64_t fleetNowUs, bool synced, int64_t maxHoldUs) {
     Scheduler* sched = Scheduler::instance();
+    bool any = false;
     for (uint8_t i = 0; sched && i < lookCount_; i++) {
         Look& l = looks_[i];
         if (!due(l, fleetNowUs, synced, maxHoldUs)) continue;
-        char* copy = static_cast<char*>(platform::alloc(l.size + 1));   // the live apply frees what it takes
-        if (!copy) continue;
-        std::memcpy(copy, l.text, l.size + 1);
-        // Applied as the maker applied it, so it saves here too and the group comes back from a power cycle on it.
-        if (!sched->applyAtFrameBoundary(copy, landed, l.group, StateSource::Request)) { platform::free(copy); continue; }   // the next read tries again
-        l.applied = true;
+        l.applied = true;   // tried once: a document the tree refuses is refused the same the next time
         lookNote_[0] = 0;
+        // As its maker applied it: a saved look saves here too, so the group comes back from a power cycle on it, and a live step leaves flash alone.
+        const StateDocumentResult r = ControlModule::applyLook(*sched, l.text, l.live ? StateSource::Live : StateSource::Request, l.way);
+        if (!r.ok) mm::formatTo(lookNote_, sizeof(lookNote_), "look %s: %s", l.name, r.error);
+        landed(l.group);   // a refused look too, so the members' values agree
+        any = true;
     }
+    if (any) sched->prepareRequested();   // the subtrees the looks changed
+    return any;
 }
 
 void SharedControls::clear() {

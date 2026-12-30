@@ -158,6 +158,21 @@ public:
     static const char* typeDocPath(uint8_t i) { return (types_ && i < count_) ? types_[i].docPath : ""; }
     /// The tags a type declares, which the interface renders as its emoji.
     static const char* typeTags(uint8_t i) { return (types_ && i < count_) ? types_[i].tags : ""; }
+    /// Room for one tag and its terminator: an emoji and the variation selector after it.
+    static constexpr size_t kTagLen = 12;
+    /// The tag of `tags` at byte `at`, an emoji with the variation selector after it, copied to `out`, `at` moved past it; false at the end.
+    static bool nextTag(const char* tags, size_t& at, char (&out)[kTagLen]) {
+        if (!tags || !tags[at]) return false;
+        size_t n = 0;
+        do {
+            const uint8_t lead = static_cast<uint8_t>(tags[at]);
+            const size_t len = lead >= 0xF0 ? 4 : lead >= 0xE0 ? 3 : lead >= 0xC0 ? 2 : 1;   // a UTF-8 code point by its lead byte
+            for (size_t i = 0; i < len && tags[at]; i++, at++)
+                if (n + 1 < kTagLen) out[n++] = tags[at];
+        } while (std::strncmp(tags + at, "\xEF\xB8\x8F", 3) == 0);   // U+FE0F, which belongs to the code point before it
+        out[n] = 0;
+        return true;
+    }
     /// How many dimensions the type declares, or none when it declares no such method.
     static uint8_t typeDim(uint8_t i) { return (types_ && i < count_) ? types_[i].dim : 0; }
     /// Which child roles this type accepts, empty for none, which is how the interface knows what may be added under it.

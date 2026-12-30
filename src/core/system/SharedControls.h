@@ -19,13 +19,13 @@ namespace osc { class Reader; class Writer; }
 ///
 /// **A value is a last-writer-wins register** (Shapiro et al., 2011), keyed by the group and the parameter's name (`Drivers.brightness`): a received value applies when its stamp is newer than the one held, so two changes at once end on one value on every member and a late repeat cannot undo a newer change.
 ///
-/// **A look carries every value of its moment.** The values written before it are dropped once it is on the tree and a late copy of one is refused; the ones written after it go on top again.
+/// **A look carries the values it sets.** It replaces the tree under Effects, so that tree's values written before it are dropped once it is on the tree and a late copy of one is refused; the ones written after it go on top again. A card's own value, the tempo or the brightness, which a preset leaves out, stays the group's through a look, so a member that missed it still takes it.
 ///
-/// **A look is pushed whole** (Deluge, Hui and Culler 2004; NACK repair as NORM's, RFC 5740). The maker multicasts the preset's document in numbered chunks with its name, stamp, size, digest and the fleet time it applies at.
+/// **A look is pushed whole** (Deluge, Hui and Culler 2004; NACK repair as NORM's, RFC 5740). The maker multicasts the preset's document in numbered chunks with its name, stamp, size, digest, the fleet time it applies at and the transition it came in by.
 ///
-/// The Trickle repeats advertise each member's stamp and the chunks it holds; a member short of chunks asks for them, and any member holding them answers at its own offset, quiet when it hears them sent first. Complete and its digest matching, the look applies at its time and saves, as the maker's apply does, so the group comes back from a power cycle on it.
+/// The Trickle repeats advertise each member's stamp and the chunks it holds; a member short of chunks asks for them, and any member holding them answers at its own offset, quiet when it hears them sent first. Complete and its digest matching, the look applies at its time by that transition and saves, as the maker's apply does, so the group comes back from a power cycle on it.
 ///
-/// One mechanism for any size up to kMaxChunks chunks, no request to the maker, and every member that is up ends with the whole look.
+/// One mechanism for any size up to kMaxChunks chunks, no request to the maker, and every member that is up ends with the whole look. A live step, such as a playlist's, travels the same way and stays unsaved on every member.
 ///
 /// **The trust boundary.** Membership lets a datagram set controls, so a member applies only what an effects preset may set, the Home Assistant rule: a control of an effect, a modifier or a layer, or the Effects or the Drivers card's own, of a value type and of the show: an expert control tunes one board and stays there.
 ///
@@ -92,7 +92,9 @@ public:
     uint16_t valueCount() const { return valueCount_; }
 
     /// Record look `name` applied here, its document `doc` (heap, taken over), stamped `s`, applying on the members at fleet time `atUs` (0: on arrival); its chunks go out on the next reads.
-    void lookLocal(uint32_t group, const char* name, char* doc, const Stamp& s, int64_t atUs);
+    void lookLocal(uint32_t group, const char* name, char* doc, const Stamp& s, int64_t atUs) { lookLocal(group, name, doc, s, atUs, LookTransition{}, false); }
+    /// The same for a look that came in by `way`, which the members follow, and with `live` a step no member saves.
+    void lookLocal(uint32_t group, const char* name, char* doc, const Stamp& s, int64_t atUs, const LookTransition& way, bool live);
     /// Write group `groupId`'s look advertisement into one message; 0 when it has none.
     size_t writeLook(uint8_t* out, size_t cap, const char* groupId) const;
     /// Merge an advertisement, its group id read: a newer look is taken and its chunks asked for. False when this device holds a newer one, which Trickle answers.
@@ -105,13 +107,17 @@ public:
     size_t writeDue(uint8_t* out, size_t cap, const char* groupId, uint32_t nowMs);
     /// Group `group`'s look is on the tree: drop the values written before it, and set the ones written after it again, which the look set back.
     void landed(uint32_t group);
-    /// Every 20 ms: apply each complete look whose time has come, at fleet time `fleetNowUs`, holding one at most `maxHoldUs` ahead while `synced`; `landed` is called with the group's key once it is on the tree.
-    void tickLooks(int64_t fleetNowUs, bool synced, int64_t maxHoldUs, Scheduler::BoundaryDone landed = nullptr);
+    /// Whether a complete look's time has come at fleet time `fleetNowUs`, one held at most `maxHoldUs` ahead while `synced`: the 20 ms read's question, which asks the frame boundary for `applyDue`.
+    bool lookDue(int64_t fleetNowUs, bool synced, int64_t maxHoldUs) const;
+    /// At the frame boundary, where a tree may be rebuilt: apply each such look by the way it came in, as its maker applied it, then `landed`. True when one landed.
+    bool applyDue(int64_t fleetNowUs, bool synced, int64_t maxHoldUs);
 
     /// The control `param` names when a group may set it (the trust boundary above), its module written to `module` and its name to `control`; null otherwise.
     static const ControlDescriptor* shareable(const char* param, char (&module)[24], const char*& control);
     /// Whether a group shares module `m`'s controls, the trust boundary above: the one rule a member sends by and applies by.
     static bool shares(const MoonModule& m);
+    /// Whether `m` is a card whose own controls a group shares, Effects or Drivers: what every effect follows, which a look leaves as it is.
+    static bool card(const MoonModule& m);
     /// Whether a group shares control `c` of such a module: a value of the show somebody can set, where an expert control tunes its own board.
     static bool shares(const ControlDescriptor& c);
 
@@ -157,6 +163,8 @@ private:
         uint32_t needDueMs = 0;  ///< platform::millis() at which a member short of chunks asks; 0 while it has them all
         int64_t  atUs = 0;       ///< the fleet time it applies at; 0 on completion
         char*    text = nullptr; ///< the document, size bytes and a terminator, on the heap
+        LookTransition way{};    ///< how it came in on its maker, which every member follows
+        bool     live = false;   ///< a live step, such as a playlist's, which no member saves
         bool     applied = false;
     };
 
@@ -169,9 +177,13 @@ private:
     Value* add(uint32_t group, const char* param, const Stamp& s);
     /// Group `group`'s look, a new place for it when `make` and room allows; null otherwise.
     Look* lookOf(uint32_t group, bool make);
+    /// The side and the live flag in a header's packed integer, above the style's byte; the angle takes the high half.
+    static constexpr uint32_t kWayIn = 1u << 8, kWayLive = 1u << 9;
+    /// The longest fade a header may ask for.
+    static constexpr uint32_t kMaxFadeMs = 255u * 1000u;
     /// A look's header as a message carries it.
-    struct LookHead { const char* name = ""; Stamp stamp{}; uint32_t size = 0, digest = 0; };
-    /// Write a look's header: the group's id, its name, stamp, size and digest.
+    struct LookHead { const char* name = ""; Stamp stamp{}; uint32_t size = 0, digest = 0; LookTransition way{}; bool live = false; };
+    /// Write a look's header: the group's id, its name, stamp, size and digest, then how it came in: the fade in milliseconds, and the style, side, live flag and angle packed in one integer.
     static void writeHead(osc::Writer& w, const char* groupId, const Look& l);
     /// Read a look's header; false when malformed or past kMaxChunks chunks.
     static bool readHead(osc::Reader& r, LookHead& h);
@@ -181,8 +193,10 @@ private:
     static bool readChunk(osc::Reader& r, LookHead& h, Chunk& c);
     /// Start `l` afresh as the look `h` names, its chunks to come; false, the slot left empty, when memory refuses its document.
     bool restart(Look& l, const LookHead& h);
-    /// Drop the values of `l`'s group written up to its stamp: the look carries them, on every member it lands on, so their digests agree.
+    /// Drop the values of `l`'s group that it sets, written up to its stamp: the look carries them, on every member it lands on, so their digests agree.
     void supersede(const Look& l);
+    /// Whether look `l` sets the value named `param`, so a copy of it written before the look is the look's to decide.
+    static bool replaces(const Look& l, const char* param);
     /// Whether a chunk of the look `h` names belongs in `l`: the held look's, or a newer one's, which `l` restarts as.
     bool accepts(Look& l, const LookHead& h);
     /// Take chunk `index` of `l`, `n` bytes; once whole, check its digest.
