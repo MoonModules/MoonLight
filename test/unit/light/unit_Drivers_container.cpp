@@ -122,7 +122,7 @@ TEST_CASE("Drivers is the light output core reads, from prepare until release") 
     CHECK(mm::LightOutput::active() != &drivers);   // a probe that never prepares never publishes
     drivers.prepare();
     CHECK(mm::LightOutput::active() == &drivers);
-    CHECK(&mm::lightSummary() == &drivers.summary());
+    CHECK(mm::lightSummary().lightCount == drivers.summary().lightCount);   // answered from the shape the card prepared for
     // A palette's own color finds a palette of the same color.
     const mm::LightOutput& out = drivers;
     const mm::RGB c = out.paletteRgb(out.nearestPalette(mm::RGB{255, 0, 0}));
@@ -159,6 +159,31 @@ TEST_CASE("Drivers::on gates the correction LUT without clobbering brightness") 
     drivers.on = true;
     drivers.onControlChanged("on");
     CHECK(drv.correctionForTest().briLut[255] == 200);
+}
+
+// The hold and the level have one home, the record the Drivers card seats, which every driver reads: the card writes it once and pushes it to none of them.
+TEST_CASE("Drivers seats the level and the aim hold every driver reads, the hold starting once the power is off for motionHold seconds") {
+    mm::Drivers drivers;
+    drivers.setup();
+    drivers.brightness = 120;
+    drivers.onControlChanged("brightness");
+    CHECK(mm::OutputCommon::current().level == 120);
+    CHECK_FALSE(mm::OutputCommon::current().motionHeld);
+
+    drivers.motionHold = 2;
+    drivers.on = false;
+    drivers.onControlChanged("on");
+    CHECK(mm::OutputCommon::current().level == 0);
+    drivers.tick1s();
+    CHECK_FALSE(mm::OutputCommon::current().motionHeld);   // one second off: the heads still track
+    drivers.tick1s();
+    CHECK(mm::OutputCommon::current().motionHeld);         // two: they stay where they stand
+
+    drivers.on = true;
+    drivers.onControlChanged("on");
+    drivers.tick1s();
+    CHECK_FALSE(mm::OutputCommon::current().motionHeld);
+    CHECK(mm::OutputCommon::current().level == 120);
 }
 
 // A per-driver localBrightness change re-scales that driver's correction LUT (global × local), as a global brightness change does.
@@ -346,6 +371,24 @@ TEST_CASE("clearing the palette script leaves the Drivers card without an error"
                                 mm::ApplyPolicy::Clamp) == mm::ApplyResult::Ok);
     drivers.onControlChanged("paletteScript");
     CHECK(drivers.status() == nullptr);
+}
+
+// The script a scripted palette runs is named once, by the engine that runs it: the picker's list gives the name, and the card's `paletteScript` shows the engine's own.
+TEST_CASE("picking a scripted palette names its script from the list, and a built-in clears it") {
+    mm::Drivers drivers;
+    drivers.defineControls();
+    REQUIRE(mm::LivePalettes::count() > 0);
+    drivers.palette = static_cast<uint8_t>(mm::palettes::kCount);   // the first scripted palette
+    drivers.onControlChanged("palette");
+    int i = mm::controlIndex(drivers, "paletteScript");
+    REQUIRE(i >= 0);
+    CHECK(std::strcmp(static_cast<const char*>(drivers.controls()[static_cast<uint8_t>(i)].ptr), mm::LivePalettes::nameAt(0)) == 0);
+
+    drivers.palette = 0;
+    drivers.onControlChanged("palette");
+    i = mm::controlIndex(drivers, "paletteScript");
+    REQUIRE(i >= 0);
+    CHECK(static_cast<const char*>(drivers.controls()[static_cast<uint8_t>(i)].ptr)[0] == '\0');
 }
 
 // A built-in palette drops the script palette's message and keeps any other, since the script, the relay and the encode worker share the card's one status.

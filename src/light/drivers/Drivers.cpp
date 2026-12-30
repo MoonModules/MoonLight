@@ -26,6 +26,7 @@ void Drivers::release() {
     fadeFrame_.free();
     seat_.vacate();
     outputSeat_.vacate();
+    common_.vacate();
     // Effects::tick runs this every frame, so a dead Drivers would keep executing its script.
     MoonLivePalette::clearActiveInstance(&paletteScriptModule_);
     paletteScriptModule_.release();
@@ -65,14 +66,7 @@ void Drivers::writeEffects(JsonSink& sink) const {
 }
 
 void Drivers::publishFixtureChannels() {
-    const FixtureChannels fc = fixtureChannels();
-    if (effects_) {
-        for (uint8_t i = 0; i < effects_->childCount(); i++)
-            if (effects_->child(i)->role() == ModuleRole::Layer)
-                static_cast<Layer*>(effects_->child(i))->setFixtureChannels(fc);
-    } else if (layer_) {
-        layer_->setFixtureChannels(fc);
-    }
+    seated().fixture = fixtureChannels();
 }
 
 FixtureChannels Drivers::fixtureChannels() {
@@ -80,7 +74,7 @@ FixtureChannels Drivers::fixtureChannels() {
     for (uint8_t i = 0; i < childCount(); i++) {
         if (child(i)->role() != ModuleRole::Driver || !child(i)->enabled()) continue;
         auto* d = static_cast<DriverBase*>(child(i));
-        d->rebuildCorrection(brightness);        // resolve the profile if it has not been yet
+        d->rebuildCorrection();        // resolve the profile if it has not been yet
         const Correction& c = d->correction();
         if (!c.hasMotion) continue;
         // Layer slots, not channel numbers: packed after RGBW so a pan write cannot collide.
@@ -99,13 +93,12 @@ FixtureChannels Drivers::fixtureChannels() {
 
 void Drivers::attachPaletteScript() {
     MoonLivePalette::setActiveInstance(&paletteScriptModule_);
-    paletteScriptModule_.setScript(paletteScript_);
     paletteScriptModule_.prepare(*this);
     demandPaletteAudio();
 }
 
 void Drivers::demandPaletteAudio() {
-    const uint8_t d = paletteScript_[0] ? paletteScriptModule_.demands() : 0;
+    const uint8_t d = paletteScriptModule_.scriptName()[0] ? paletteScriptModule_.demands() : 0;
     paletteNotes_.set(d & AudioDemand::bitOf(AudioFeature::Notes));
     paletteAnalysis_.set(d & AudioDemand::bitOf(AudioFeature::Bands));
 }
@@ -113,74 +106,35 @@ void Drivers::demandPaletteAudio() {
 void Drivers::detachPaletteScript() {
     MoonLivePalette::setActiveInstance(nullptr);
     paletteScriptModule_.release();
-    paletteScript_[0] = 0;
+    paletteScriptModule_.setScript("");
     demandPaletteAudio();
     // Only the script's own message: the card shares one status with the relay and encode warnings.
     if (status() == paletteScriptModule_.statusText()) clearStatus();
 }
 
 void Drivers::refreshLivePalettes() {
-    live_.scanned = true;   // every scan counts, whichever caller ran it
-    live_.count = 0;
-    listCatalogPalettes();
-    const uint8_t own = live_.count;
-    // Then the user's own, from BOTH directories, user first, so an edited one appears once.
-    const auto scan = [](const char* dir, void* ctx) {
-        platform::fsList(dir, [](const char* name, bool isDir, uint32_t, void* c) {
-            if (!isDir) static_cast<Drivers*>(c)->addUserPalette(name);
-        }, ctx);
-    };
-    scan(moonlive::kScriptDir, this);
-    scan(moonlive::kFactoryScriptDir, this);
-    sortUserPalettes(own);
-}
-
-void Drivers::listCatalogPalettes() {
+    LivePalettes::restart();
     // The catalog first, in its own order, so a palette's number is the same on every device of one firmware and a slot or a desk can pick it.
-    for (size_t c = 0; c < moonlive::kPaletteCatalogCount && live_.count < LivePalettes::kMax; c++) {
+    for (size_t c = 0; c < moonlive::kPaletteCatalogCount; c++) {
         char path[96];
-        live_.ptrs[live_.count] = moonlive::kPaletteCatalog[c];
-        live_.tags[live_.count] = moonlive::kPaletteCatalogTags[c];
-        live_.present[live_.count] = moonlive::resolveScript(moonlive::kPaletteCatalog[c], path, sizeof(path));
-        live_.count++;
+        LivePalettes::add(moonlive::kPaletteCatalog[c], moonlive::kPaletteCatalogTags[c],
+                          moonlive::resolveScript(moonlive::kPaletteCatalog[c], path, sizeof(path)));
     }
-}
-
-void Drivers::addUserPalette(const char* name) {
-    if (live_.count >= LivePalettes::kMax) return;
-    const size_t n = std::strlen(name);
-    if (n < 5 || std::strcmp(name + n - 4, moonlive::kPaletteExt) != 0) return;
-    // A catalog palette, or one already listed, is not added twice.
-    for (uint8_t i = 0; i < live_.count; i++)
-        if (std::strcmp(live_.ptrs[i], name) == 0) return;
-    // A bounded copy: a name longer than the slot truncates, which a picker wants.
-    char* slot = live_.names[live_.count];
-    const size_t cap = sizeof(live_.names[0]) - 1;
-    const size_t copy = n < cap ? n : cap;
-    std::memcpy(slot, name, copy);
-    slot[copy] = '\0';
-    live_.ptrs[live_.count] = slot;
-    live_.tags[live_.count] = "";   // a script the catalog does not know is the user's own: no chips
-    live_.present[live_.count] = true;
-    live_.count++;
-}
-
-void Drivers::sortUserPalettes(uint8_t own) {
-    // The user's own alphabetical among themselves, after the catalog.
-    for (uint8_t i = static_cast<uint8_t>(own + 1); i < live_.count; i++)
-        for (uint8_t j = i; j > own && LivePalettes::cmpName(live_.ptrs[j], live_.ptrs[j - 1]) < 0; j--) {
-            std::swap(live_.ptrs[j], live_.ptrs[j - 1]);
-            std::swap(live_.tags[j], live_.tags[j - 1]);
-            std::swap(live_.present[j], live_.present[j - 1]);
-        }
+    const uint8_t own = LivePalettes::count();
+    // Then the user's own, from BOTH directories, user first, so an edited one appears once.
+    for (const char* dir : {moonlive::kScriptDir, moonlive::kFactoryScriptDir})
+        platform::fsList(dir, [](const char* name, bool isDir, uint32_t, void*) {
+            const size_t n = std::strlen(name);
+            if (!isDir && n >= 5 && std::strcmp(name + n - 4, moonlive::kPaletteExt) == 0) LivePalettes::add(name);
+        }, nullptr);
+    LivePalettes::sortFrom(own);
 }
 
 void Drivers::onFileChanged(const char* path) {
     if (!moonlive::touchesScripts(path)) return;
     paletteScriptModule_.fileChanged(path);
-    if (paletteScript_[0]) { paletteScriptModule_.prepare(*this); demandPaletteAudio(); }
+    if (paletteScriptModule_.scriptName()[0]) { paletteScriptModule_.prepare(*this); demandPaletteAudio(); }
     refreshLivePalettes();
-    LivePalettes::set(live_.ptrs, live_.tags, live_.count, live_.present);
     rebuildControls();
 }
 
@@ -193,16 +147,12 @@ void Drivers::defineControls() {
     /// Blink the lights for five seconds, so this device is found by looking.
     /// @guide Dark and lit twice a second, at their own brightness at most. A peer's map presses it from a device's details.
     controls_.addButton("identify");
-    // ONE picker for both kinds, so a `.mlp` is chosen exactly like a built-in; setup scans the folders and a file change rescans, and a brightness change leaves the list as it is.
-    if (!live_.scanned) refreshLivePalettes();
-    // Published here too, so a saved palette name resolves when the file is applied, before setup.
-    LivePalettes::set(live_.ptrs, live_.tags, live_.count, live_.present);
-    // Sized from THIS instance's scan: defineControls also runs before prepare has published.
-    controls_.addPalette("palette", palette, mm::paletteOptions,
-                         static_cast<uint8_t>(live_.count + mm::palettes::kCount));
+    // ONE picker for both kinds, so a `.mlp` is chosen exactly like a built-in. Listed here at the latest, so a saved palette name resolves when the file is applied, before setup; a file change rescans.
+    if (!LivePalettes::scanned()) refreshLivePalettes();
+    controls_.addPalette("palette", palette, mm::paletteOptions, mm::paletteCount());
     controls_.setPersistLabel(controls_.count() - 1);   // saved by name, which survives a script added before it
     // An EDITOR, not a second selector: `palette` owns the choice, so the two cannot disagree.
-    controls_.addFilePath("paletteScript", paletteScript_, sizeof(paletteScript_),
+    controls_.addFilePath("paletteScript", paletteScriptModule_.scriptBuffer(), paletteScriptModule_.scriptBufferSize(),
                           moonlive::kPalettePick);
     controls_.setHidden(controls_.count() - 1, !LivePalettes::isLive(palette));
     controls_.setReadOnly(controls_.count() - 1, true);   // the selector is `palette`, above
@@ -244,8 +194,7 @@ void Drivers::onControlChanged(const char* controlName) {
 void Drivers::onPaletteChanged() {
     if (LivePalettes::isLive(palette)) {
         // The script fills the entries every frame, so no expansion is needed here.
-        mm::formatTo(paletteScript_, sizeof(paletteScript_), "%s",
-                      LivePalettes::nameAt(LivePalettes::sourceIndex(palette)));
+        paletteScriptModule_.setScript(LivePalettes::nameAt(LivePalettes::sourceIndex(palette)));
         attachPaletteScript();
     } else {
         detachPaletteScript();
@@ -255,7 +204,7 @@ void Drivers::onPaletteChanged() {
 }
 
 void Drivers::onPaletteScriptChanged() {
-    if (paletteScript_[0]) {
+    if (paletteScriptModule_.scriptName()[0]) {
         attachPaletteScript();
     } else {
         // Clearing the name hands the palette back to the built-in select.
@@ -324,11 +273,7 @@ void Drivers::updateMotionHold() MM_NONBLOCKING {
         offSeconds_++;
     }
     // 0 keeps tracking: the rig stays aimed however long the power is off, as a desk does.
-    const bool held = !on && motionHold != kMotionHoldNever && offSeconds_ >= motionHold;
-    for (uint8_t i = 0; i < childCount(); i++) {
-        if (child(i)->role() != ModuleRole::Driver) continue;
-        static_cast<DriverBase*>(child(i))->setMotionHeld(held);
-    }
+    seated().motionHeld = !on && motionHold != kMotionHoldNever && offSeconds_ >= motionHold;
 }
 
 bool Drivers::anyMovableDriver() const MM_NONBLOCKING {
@@ -342,9 +287,10 @@ bool Drivers::anyMovableDriver() const MM_NONBLOCKING {
 }
 
 void Drivers::rebuildAllCorrections() {
+    seatLevel();
     for (uint8_t i = 0; i < childCount(); i++) {
         if (child(i)->role() != ModuleRole::Driver) continue;
-        static_cast<DriverBase*>(child(i))->rebuildCorrection(effectiveBrightness());
+        static_cast<DriverBase*>(child(i))->rebuildCorrection();
     }
 }
 
@@ -383,9 +329,6 @@ void Drivers::prepare() {
     // Decided from the alloc OUTCOME, so a board that cannot claim the buffer runs inline.
     settleSplit(splitWanted && outputBuffer_.data(), needOutput);
     sizeFadeFrame(shape);
-    // One POD, overwritten in place, pulled by the domain-neutral consumers.
-    summary_.lightCount = static_cast<uint32_t>(shape.lights);
-    summary_.channelsPerLight = shape.out ? shape.channels : 3;
     seat_.claim();         // first live Drivers wins (claim-if-empty; one exists in practice)
     outputSeat_.claim();   // and is the light output core reads
     passBufferToDrivers();
@@ -399,11 +342,10 @@ void Drivers::listPalettesOnce() {
 }
 
 void Drivers::rescanLivePalettes() {
-    const uint8_t hadLive = live_.count;
+    const uint8_t hadLive = LivePalettes::count();
     refreshLivePalettes();
-    LivePalettes::set(live_.ptrs, live_.tags, live_.count, live_.present);
     // A CHANGED count needs the control rebuilt: `palette`'s maximum is baked at define time.
-    if (live_.count != hadLive) rebuildControls();
+    if (LivePalettes::count() != hadLive) rebuildControls();
 }
 
 void Drivers::bindSource() {
@@ -603,6 +545,7 @@ void Drivers::passBufferToDrivers() {
     Layer* const out = effects_ ? effects_->firstEnabledLayer() : layer_;
     Buffer* buf = outputBuffer_.data() ? &outputBuffer_ : out ? &out->buffer() : nullptr;   // the output, whenever it exists, is what goes out
     source_ = buf;
+    seatLevel();
     for (uint8_t i = 0; i < childCount(); i++) {
         // The non-driver child has no source buffer or correction to wire.
         if (child(i)->role() != ModuleRole::Driver) continue;
@@ -610,8 +553,8 @@ void Drivers::passBufferToDrivers() {
         drv->setSourceBuffer(buf);
         // The fallback layer keeps every driver bound while all layers are off; its empty box gives the preview no table.
         drv->setLayer(layer_);
-        // Each driver bakes global × its own brightness into its own LUT.
-        drv->rebuildCorrection(effectiveBrightness());
+        // Each driver bakes the level in force times its own brightness into its own LUT.
+        drv->rebuildCorrection();
     }
 }
 

@@ -3,7 +3,6 @@
 #include "core/util/format.h"   // formatTo: nonblocking formatting into a fixed buffer
 #include "core/module/MoonModule.h"
 #include "core/module/Scheduler.h"
-#include "core/module/StateDocument.h"   // isFlatConfig: a 6.0 config is a flat file
 #include "core/system/SystemModule.h"
 #include "core/system/FilesystemModule.h"
 #include "core/system/EthernetModule.h"
@@ -109,18 +108,16 @@ public:
 
     /// Set the hostname, push the interface config, then start the cascade.
     void setup() override {
-        // Before anything reads the interface settings.
-        adoptLegacySettings();
         // Before any bring-up, so a router's client list shows the device's name.
         platform::setHostname(readDeviceName());
-        // Before the interface reads it.
+        // The settings bring-up takes below, baselined as the ones in force.
         if (ethernet_) ethernet_->syncConfig();
         // The system module's own buffer, so a rename shows in the links at once.
         if (wifi_) wifi_->setDeviceName(readDeviceName());
         // Radio off: a WiFi co-processor shuts down here, before any driver claims its pins (the P4's call held back, platform_esp32.cpp).
         if (!radioWanted()) platform::coprocessorShutdown();
         // Ethernet first, without blocking.
-        if (platform::ethInit()) {
+        if (platform::ethInit(ethernet_ ? ethernet_->pinConfig() : platform::ethConfigDefault)) {
             state_ = State::WaitingEth;
             std::printf("NetworkModule: Ethernet init started\n");
         } else if constexpr (platform::hasWiFi) {
@@ -641,22 +638,6 @@ private:
         // The status needs no rebuild, but the radio readouts' visibility does.
         rebuildControls();
         if (scheduler_) scheduler_->requestPrepareTree();   // at the frame boundary, as every other rebuild
-    }
-
-    /// Move the Ethernet and WiFi settings a 6.0 config keeps at Network's top level onto their cards, once; temporary, see MIGRATING.
-    void adoptLegacySettings() {
-        char path[FilesystemModule::MAX_PATH];
-        if (!FilesystemModule::pathFor(this, path, sizeof(path))) return;
-        char* json = FilesystemModule::readWholeFile(path);
-        if (!json) return;
-        // Only a flat file is a 6.0 config; a state document holds the same names inside its children.
-        const bool flat = isFlatConfig(json);
-        const bool eth = flat && ethernet_ && ethernet_->adoptLegacy(json);
-        const bool sta = flat && wifi_ && wifi_->adoptLegacy(json);
-        platform::free(json);
-        if (!eth && !sta) return;
-        std::printf("NetworkModule: moved 6.0's network settings onto their cards\n");
-        markDirty();
     }
 
     /// Whether anything but the access point could reach the device, which is what lets it stay closed.

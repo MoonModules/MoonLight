@@ -110,8 +110,6 @@ struct Correction {
     uint8_t offRotate = kAbsent, offGobo = kAbsent;
     /// Whether this fixture carries any motion channel, resolved once at rebuild so the hot path never scans five offsets.
     bool hasMotion = false;
-    /// Hold the rig's aim, so motion stops reaching the wire and a fixture keeps its position; a plain byte, since one frame late costs nothing.
-    bool motionHeld = false;
     /// Output byte position of the amber role.
     uint8_t offYellow = kAbsent;
     /// Output byte position of the UV emitter.
@@ -248,17 +246,17 @@ struct Correction {
         outChannels = nChannels;
         resolveWhites();
         if (layoutOf(*this, kOffsetOf, kChannelRoleCount) != was) layoutChanged = true;
-        fillGains();
+        fillGains(gainLut);
         // After the offsets: whether the 16-bit table is filled depends on hasFine.
         rebuildBrightness(brightness);
     }
 
-    /// Fill the gain lookup, where a driver gave one, with `gained` of every 8-bit value under each row's gain (cold path): the multiply, worked out once.
-    void fillGains() {
-        if (!gainLut) return;
+    /// Fill gain lookup `into` with `gained` of every 8-bit value under each row's gain (cold path). A new table is filled before `gainLut` names it, since the other core's encoder reads it from then.
+    void fillGains(uint8_t* into) const {
+        if (!into) return;
         const uint8_t gain[kGainRows] = {gainRed, gainGreen, gainBlue, gainWhite};
         for (int row = 0; row < kGainRows; row++)
-            for (int v = 0; v < 256; v++) gainLut[row * 256 + v] = gained(static_cast<uint8_t>(v), gain[row]);
+            for (int v = 0; v < 256; v++) into[row * 256 + v] = gained(static_cast<uint8_t>(v), gain[row]);
     }
 
     /// Turn the two temperatures into the dies' colors and note which dies the fixture carries (cold path), after the offsets it reads.
@@ -290,7 +288,8 @@ struct Correction {
         if (colorsOnly) { lit[0] = table[src[0]]; lit[1] = table[src[1]]; lit[2] = table[src[2]]; writeLit(lit, out, 3); return; }
         // Wide open, and written every frame, so a profile declaring one cannot be silently unlit.
         if (offDimmer != kAbsent) out[offDimmer] = static_cast<T>(~T{0});
-        if (hasMotion && srcChannels != 0 && !motionHeld) writeMotion(src, out, srcChannels);
+        // A held rig's aim stays off the wire, so a fixture keeps its position: the Drivers card's flag, read here.
+        if (hasMotion && srcChannels != 0 && !OutputCommon::current().motionHeld) writeMotion(src, out, srcChannels);
         // The steps from here inline, so they are RAM-resident with this function; a two-die split and the fine bytes, which few lights take, stay calls.
         writeAccents(table, src, out);
         emitted(table, src, lit);

@@ -1,6 +1,8 @@
 #pragma once
 
+#include "core/util/ActiveInstance.h"   // the seat the Drivers card claims for its record
 #include "light/util/light_types.h"
+#include "platform/nonblocking.h"   // MM_NONBLOCKING: a driver reads the record per light
 
 #include <cstdint>
 
@@ -48,5 +50,20 @@ struct FixtureChannels {
             if (present[role]) f(role, slot++);
     }
 };
+
+/// What the Drivers card holds for every driver and layer under it, seated once and read in place, one value with no copy, as the Effects card's tempo and density are.
+struct OutputCommon {
+    uint8_t level = 255;        ///< the brightness in force: the card's, 0 while off, rising through the soft start
+    bool motionHeld = false;    ///< a rig powered off past its hold, whose aims stop going out
+    FixtureChannels fixture;    ///< the layer slots the fixtures' aims take, each absent on a rig with no motion
+    /// The record in force; with no Drivers card, full level, no hold and no motion.
+    static const OutputCommon& current() MM_NONBLOCKING;
+};
+/// What a driver or a layer reads with no Drivers card.
+inline constexpr OutputCommon kNoOutput{};
+inline const OutputCommon& OutputCommon::current() MM_NONBLOCKING {
+    const OutputCommon* c = ActiveInstance<OutputCommon>::active();
+    return c ? *c : kNoOutput;
+}
 
 } // namespace mm

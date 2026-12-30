@@ -167,7 +167,7 @@ TEST_CASE("Drivers composites two enabled Layers into one output buffer") {
     // Top layer: rainbow, additive at full opacity → bottom + top, clamped.
     mm::Layer top; top.setChannelsPerLight(3);
     mm::RainbowEffect over; top.addChild(&over);
-    top.blendMode = mm::Layer::kBlendAdditive;
+    top.blendMode = mm::blendChoice(mm::BlendOp::Additive);
     top.opacity = 255;
 
     effectsContainer.addChild(&bottom);

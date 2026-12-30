@@ -1,6 +1,7 @@
 /// @module Correction
 
 #include "doctest.h"
+#include "scoped_output.h"   // the Drivers card's record, for a test with no Drivers container
 #include "light/effects/MovingHeadEffect.h"
 #include "light/layers/Layer.h"
 #include "light/layouts/GridLayout.h"
@@ -382,6 +383,50 @@ TEST_CASE("Motion channels pass through to the fixture, unscaled by brightness")
     CHECK(out[c.offRed] > 0);
 }
 
+// A rig powered off past its hold keeps its heads where they stand: the Drivers card's hold, read per light, keeps the aim off the wire while the color still goes out.
+TEST_CASE("A held rig's aim stays off the wire while its color goes out") {
+    using R = mm::ChannelRole;
+    const R roles[] = {R::Pan, R::None, R::Tilt, R::None, R::None, R::Dimmer, R::None, R::Red, R::Green, R::Blue, R::White};
+    mm::Correction c;
+    c.rebuild(255, roles, 11);
+    uint8_t light[11] = {};
+    light[0] = 255;
+    light[mm::FixtureChannels::kMotionBase + 0] = 200;   // pan
+    light[mm::FixtureChannels::kMotionBase + 1] = 30;    // tilt
+    uint8_t out[11] = {};
+    out[c.offPan] = 77;   // where the heads stand
+    out[c.offTilt] = 88;
+
+    mm::ScopedOutput output;
+    output.values.motionHeld = true;
+    c.apply(light, out, 11);
+    CHECK(out[c.offPan] == 77);
+    CHECK(out[c.offTilt] == 88);
+    CHECK(out[c.offRed] == 255);
+
+    output.values.motionHeld = false;
+    c.apply(light, out, 11);
+    CHECK(out[c.offPan] == 200);
+    CHECK(out[c.offTilt] == 30);
+}
+
+// The fixture slots have one home, the Drivers card's record, so every layer reads the same ones: a layer fading out of a crossfade as well as the one fading in.
+TEST_CASE("Every layer reads the fixture slots the Drivers card seats") {
+    mm::Layer incoming, outgoing;
+    CHECK_FALSE(incoming.fixtureChannels().movable());   // no Drivers card: a rig with no motion
+    {
+        mm::FixtureChannels fc;
+        fc.pan = mm::FixtureChannels::kMotionBase;
+        fc.tilt = mm::FixtureChannels::kMotionBase + 1;
+        mm::ScopedOutput output(255, fc);
+        for (const mm::Layer* layer : {&incoming, &outgoing}) {
+            CHECK(layer->fixtureChannels().pan == mm::FixtureChannels::kMotionBase);
+            CHECK(layer->fixtureChannels().tilt == mm::FixtureChannels::kMotionBase + 1);
+        }
+    }
+    CHECK_FALSE(outgoing.fixtureChannels().movable());   // the record gone, the slots with it
+}
+
 // A fixture with no motion channels must not pay for motion support: the flag is what keeps the hot path a single branch instead of a five-slot scan for every light of every frame.
 TEST_CASE("A plain RGB fixture reports no motion channels") {
     using R = mm::ChannelRole;
@@ -431,7 +476,7 @@ TEST_CASE("Each moving-head formation aims the rig differently") {
     mm::FixtureChannels fc;
     fc.pan = mm::FixtureChannels::kMotionBase;
     fc.tilt = mm::FixtureChannels::kMotionBase + 1;
-    layer.setFixtureChannels(fc);
+    mm::ScopedOutput output(255, fc);
 
     mm::MovingHeadEffect fx;
     layer.addChild(&fx);
@@ -848,4 +893,16 @@ TEST_CASE("Correction flags a rebuild that moves, drops or adds a role, and no o
     c.layoutChanged = false;
     c.rebuild(255, rgbw, 4);
     CHECK_FALSE(c.layoutChanged);   // the same layout again
+}
+
+// The encoder may run on another core, so a driver fills a new lookup before the correction names it: a table is never read half filled.
+TEST_CASE("Correction gain: a lookup is filled before it is published") {
+    Correction c;
+    c.gainRed = 128;
+    mm::rebuildFromPreset(c, 255, mm::PresetOrder::RGB);
+    uint8_t lut[Correction::kGainRows * 256] = {};
+    c.fillGains(lut);
+    CHECK(c.gainLut == nullptr);   // filling publishes none
+    CHECK(lut[255] == 128);        // red's row: full scale under half gain
+    CHECK(lut[256 + 255] == 255);  // green's row, at unity
 }

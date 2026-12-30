@@ -25,7 +25,7 @@ struct Rig {
         d.defineControls();
         d.setSourceBuffer(&src);
         d.correctionForTest().rebuild(255, roles, nRoles);
-        d.rebuildCorrection(255);   // the brightness rebuild every driver gets, which fills the 16-bit table
+        d.rebuildCorrection();   // the brightness rebuild every driver gets, which fills the 16-bit table
         d.applyState();
     }
     ~Rig() { d.release(); }

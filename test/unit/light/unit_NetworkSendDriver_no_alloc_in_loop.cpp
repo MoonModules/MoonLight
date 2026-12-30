@@ -36,7 +36,7 @@ TEST_CASE("NetworkSendDriver sizes corrected_ in prepare, not in tick") {
 
     // tick() keeps the backing pointer and shape on every protocol path, all sharing the pre-sized buffer and the member packet; virtual time passes the fps limiter between protocols so each path sends.
     const uint8_t* dataBefore = driver.correctedBuffer().data();
-    for (uint8_t p = 0; p < mm::NetworkSendDriver::kProtocolCount; p++) {
+    for (uint8_t p = 0; p < mm::kProtocolCount; p++) {
         mm::platform::setTestNowMs(1000u + 100u * p);
         driver.protocol = p;
         driver.tick();

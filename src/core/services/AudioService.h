@@ -301,7 +301,7 @@ public:
             controls_.addSelect("syncFormat", syncFormat, kFormatNames, kFormatCount);
             controls_.setHidden(controls_.count() - 1, !localMode || !send);
             // Multicast first, the WLED-compatible default; unicast reaches a few MoonLight boards faster on WiFi.
-            static constexpr const char* kSyncModeNames[] = {"multicast", "unicast"};
+            static constexpr const char* kSyncModeNames[] = {addressingName(Addressing::Multicast), addressingName(Addressing::Unicast)};
             controls_.addSelect("addressing", addressing, kSyncModeNames, kAddressCount);
             controls_.setHidden(controls_.count() - 1, !localMode || !send);
             controls_.addText("receivers", receivers, sizeof(receivers));

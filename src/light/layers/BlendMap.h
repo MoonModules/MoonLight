@@ -67,6 +67,16 @@ enum class BlendOp : uint8_t {
     Exclusion,   ///< `src + dst - 2*src*dst/255`: difference with less contrast
 };
 
+/// The ops a layer can pick, every op after Overwrite, under the name its select shows. A choice is an op's place in this list, so a saved choice keeps its meaning.
+inline constexpr const char* kBlendNames[] = {"alpha", "additive", "multiply", "screen", "darken", "lighten", "difference", "exclusion"};
+/// How many ops a layer can pick.
+inline constexpr uint8_t kBlendChoices = sizeof(kBlendNames) / sizeof(kBlendNames[0]);
+static_assert(kBlendChoices == static_cast<uint8_t>(BlendOp::Exclusion), "one name per op after Overwrite");
+/// The choice that picks `op`.
+constexpr uint8_t blendChoice(BlendOp op) { return static_cast<uint8_t>(static_cast<uint8_t>(op) - 1); }
+/// The op a choice picks, alpha for one past the list.
+constexpr BlendOp blendOpOf(uint8_t choice) { return choice < kBlendChoices ? static_cast<BlendOp>(choice + 1) : BlendOp::Alpha; }
+
 /// Fast 8-bit divide by 255, exact over the full 16-bit range, avoiding a real divide on the hot path.
 inline uint8_t div255(uint16_t x) { return static_cast<uint8_t>((x + (x >> 8) + 1) >> 8); }
 

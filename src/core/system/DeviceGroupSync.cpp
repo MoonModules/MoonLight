@@ -187,7 +187,7 @@ void DeviceGroupSync::storePlace(const uint8_t mac[6], const WallPlace& p) {
 
 void DeviceGroupSync::sendPlace(MoonModule& devices) {
     if (!devices.acceptsRole(ModuleRole::DeviceGroup)) return;
-    const WallPlace& mine = static_cast<Devices&>(devices).place();
+    const WallPlace mine = static_cast<Devices&>(devices).place();
     placeTicks_++;
     const bool changed = !(mine == sentPlace_);
     if (!changed && (!mine.placed() || placeTicks_ < kPlaceEverySec)) return;
@@ -360,21 +360,23 @@ bool DeviceGroupSync::readControl(const char* module, const ControlDescriptor& c
     const uint32_t key = moduleKey * 16777619u ^ fnv1a(c.name, std::strlen(c.name));
     // A control met where another was, or for the first time, is read as it stands: only a change to one already seen is shared, so what a device holds at boot and what a preset brings stay unsent.
     const bool moved = scan.at < stateCount_ && seen.key == key && seen.value != value;
+    const int32_t was = seen.value;
     seen = Seen{key, value};
     scan.at++;
-    if (moved) noteChange(module, c.name, value, scan);
+    if (moved && !noteChange(module, c.name, value, scan)) seen.value = was;   // no group could hold it: the next pass reads the change again
     return true;
 }
 
-void DeviceGroupSync::noteChange(const char* module, const char* control, int32_t value, Scan& scan) {
+bool DeviceGroupSync::noteChange(const char* module, const char* control, int32_t value, Scan& scan) {
     char param[SharedControls::kParamLen];
     const int len = mm::formatTo(param, sizeof(param), "%s.%s", module, control);
-    if (len < 0 || len >= static_cast<int>(sizeof(param)) || shared_.holds(param, value)) return;   // a value a group set is not sent on
+    if (len < 0 || len >= static_cast<int>(sizeof(param)) || shared_.holds(param, value)) return true;   // a name too long to travel, or a value a group set: none to send
     bool held = false;
     forEachGroupId(*devices_, [&](const char* id) { held |= shared_.setLocal(SharedControls::keyOf(id), param, value, stampNow(*devices_)); });
-    if (!held) return;
+    if (!held) return false;
     std::memcpy(scan.param, param, sizeof(param));
     scan.changed++;
+    return true;
 }
 
 void DeviceGroupSync::presetApplied(const char* name, const AppliedLook* look) {

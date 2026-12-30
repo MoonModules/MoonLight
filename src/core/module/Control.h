@@ -261,8 +261,8 @@ public:
     /// Bind a buffer holding a secret, which the API shows as a fixed mask rather than sending in clear, with an optional check on every write.
     void addPassword(const char* name, char* var, uint8_t bufSize = 32, bool (*validate)(const char*) = nullptr);
 
-    /// Bind a buffer the UI shows but never edits.
-    void addReadOnly(const char* name, char* var, uint8_t bufSize = 32);
+    /// Bind text the UI shows read-only: a buffer its module rewrites, or a constant read where it lies in flash.
+    void addReadOnly(const char* name, const char* var, uint8_t bufSize = 32);
 
     /// Bind a small signed telemetry value, shown with the unit suffix the caller owns.
     void addReadOnlyInt(const char* name, int8_t& var, const char* unit);

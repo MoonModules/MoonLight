@@ -36,6 +36,13 @@ struct AppliedLook {
 /// Which bank a surface control belongs to, so a kind plus an index names exactly one control.
 enum class SurfaceControl : uint8_t { Switch, Encoder, Fader, Pad };
 
+/// The preset pads' grid: a pad has a position in it.
+inline constexpr uint8_t kSurfaceGridCols = 8, kSurfaceGridRows = 8;
+/// How many controls each bank holds, indexed by SurfaceControl: the surface's size, read by the Control card and by an input row alike.
+inline constexpr uint8_t kSurfaceBankSize[] = {8, 8, 8, kSurfaceGridCols * kSurfaceGridRows};
+/// One bank's size.
+constexpr uint8_t surfaceBankSize(SurfaceControl bank) { return kSurfaceBankSize[static_cast<uint8_t>(bank)]; }
+
 /// One attached surface, implemented by a transport and called when the state it mirrors changes (@xref{why-a-surface-mirrors-rather-than-syncs}), which is how a desk's motors and lights are driven (@xref{feedback-is-not-an-echo}).
 class ControlSurface {
 public:

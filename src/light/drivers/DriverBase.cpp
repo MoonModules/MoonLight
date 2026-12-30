@@ -25,9 +25,9 @@ bool DriverBase::placeWindowed(LayoutPicture& picture, const Layer& layer, const
     return picture.place(layer, w, h, narrowed ? from : 0, narrowed ? len : 0);
 }
 
-void DriverBase::rebuildCorrection(uint8_t globalBrightness) {
+void DriverBase::rebuildCorrection() {
     // Applied unconditionally, so brightness works even before the fixture-profile library is up.
-    const uint8_t tableBrightness = adoptBrightness(globalBrightness);
+    const uint8_t tableBrightness = adoptBrightness();
     correction_.whiteMode = static_cast<WhiteMode>(whiteMode_);
     correction_.whiteKelvin = whiteTemperature_;
     correction_.warmWhiteKelvin = warmWhiteTemperature_;
@@ -60,13 +60,13 @@ void DriverBase::onControlChanged(const char* name) {
     if (std::strcmp(name, "fixture") == 0) {
         if (auto* lib = FixtureProfilesModule::active()) profileId_ = lib->idAt(fixtureSel_);
     }
-    if (isCorrectionControl(name)) rebuildCorrection(lastGlobalBrightness_);
+    if (isCorrectionControl(name)) rebuildCorrection();
     MoonModule::onControlChanged(name);
 }
 
 void DriverBase::onListChanged(const MoonModule& owner) {
     if (&owner == static_cast<const MoonModule*>(FixtureProfilesModule::active()))
-        rebuildCorrection(lastGlobalBrightness_);
+        rebuildCorrection();
 }
 
 DriverBase::CurrentLimit DriverBase::currentLimitFor(nrOfLightsType lights) const {
@@ -103,13 +103,13 @@ void DriverBase::applyCurrentLimit(nrOfLightsType lights) {
     litLights_ = c.lit;
     // Rebaked only when the held level moves or a table top clipped or would clip full white: a ceiling change above the brightness in use changes no light, so the table stays.
     if (c.limit != limit_ || c.ceiling != timeCeiling_) {
-        const uint8_t level = levelFor(lastGlobalBrightness_);
+        const uint8_t level = this->level();
         const uint8_t before = std::min(level, brightnessCeiling());
         const int top8 = correction_.limitedTop(255), top16 = correction_.limitedTop(65535);
         timeCeiling_ = c.ceiling;
         limit_ = c.limit;
         correction_.limit = dimsByTime() ? 1.0f : c.limit;
-        if (std::min(level, brightnessCeiling()) != before || !correction_.tablesHold(top8, top16)) rampBrightness(lastGlobalBrightness_);
+        if (std::min(level, brightnessCeiling()) != before || !correction_.tablesHold(top8, top16)) rampBrightness();
     }
     writeLimitLine(lights);
 }
@@ -201,8 +201,11 @@ void DriverBase::defineCorrectionControls() {
     controls_.addControl("localBrightness", localBrightness_, 0, 255);
     // Per driver, not global: a fixture that corrects its own pixels needs Linear here.
     controls_.addSelect("curve", curveSel_, kCurveOptions, kCurveCount);
-    buildFixtureOptions();                        // fill fixtureOptions_ from the library, sync id and row
-    controls_.addSelect("fixture", fixtureSel_, fixtureOptions_, fixtureOptionCount_);
+    // The options are the library's own list, which outlives the control list; the row shown follows the profile referenced.
+    auto* lib = FixtureProfilesModule::active();
+    if (lib) reconcileProfile(*lib, lib->profileCount());
+    fixtureSel_ = lib ? lib->indexOfId(profileId_) : 0;
+    controls_.addSelect("fixture", fixtureSel_, lib ? lib->names() : kNoLibrary, lib ? lib->profileCount() : 1);
     controls_.setPersistLabel(controls_.count() - 1);   // saved by name, so a longer or reordered library leaves it in place
     const bool budgeted = budgetsCurrent();   // a DMX head hides the budget its own supply makes moot
     const bool limiting = budgeted && maxCurrent_ > 0;   // no budget hides what only a budget uses: off shows the one 0
@@ -218,7 +221,6 @@ void DriverBase::defineCorrectionControls() {
     }
     controls_.addSelect("whiteMode", whiteMode_, kWhiteModeOptions, kWhiteModeCount);
     // Hidden unless the referenced profile carries a channel there is something to synthesize for.
-    auto* lib = FixtureProfilesModule::active();
     controls_.setHidden(controls_.count() - 1, !(lib && lib->profileHasSynthChannel(profileId_)));
     // Each die's temperature shows where the profile carries that die.
     controls_.addControl("whiteTemperature", whiteTemperature_, kKelvinMin, kKelvinMax);
@@ -232,8 +234,8 @@ void DriverBase::defineCorrectionControls() {
 void DriverBase::resolveGainLookup() {
     if (correction_.wantsGains() && !gainLut_) gainLut_.resize(Correction::kGainRows * 256);
     if (correction_.gainLut || !gainLut_) return;   // one that existed was filled by the rebuild before this
+    correction_.fillGains(gainLut_.data());   // filled first: an encoder on the other core reads the table once it is published
     correction_.gainLut = gainLut_.data();
-    correction_.fillGains();
 }
 
 void DriverBase::addWindowControls() {
@@ -241,17 +243,6 @@ void DriverBase::addWindowControls() {
     controls_.setNumberField(controls_.count() - 1);   // typed: a light index is a number to read, not a position on a 2-billion slider
     controls_.addControl("count", count_, 0);
     controls_.setNumberField(controls_.count() - 1);
-}
-
-void DriverBase::buildFixtureOptions() {
-    fixtureOptionCount_ = 0;
-    auto* lib = FixtureProfilesModule::active();
-    if (!lib) { fixtureOptions_[0] = "(none)"; fixtureOptionCount_ = 1; fixtureSel_ = 0; return; }
-    const uint8_t n = lib->profileCount();
-    for (uint8_t i = 0; i < n; i++) fixtureOptions_[i] = lib->nameAt(i);
-    fixtureOptionCount_ = n;
-    reconcileProfile(*lib, n);
-    fixtureSel_ = lib->indexOfId(profileId_);
 }
 
 void DriverBase::reconcileProfile(const FixtureProfilesModule& lib, uint8_t n) {

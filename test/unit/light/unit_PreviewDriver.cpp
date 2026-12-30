@@ -1,6 +1,7 @@
 /// @module PreviewDriver
 
 #include "doctest.h"
+#include "scoped_output.h"   // the Drivers card's record, for a test with no Drivers container
 #include "core/module/Scheduler.h"
 #include "light/layers/Effects.h"
 #include "light/layouts/GridLayout.h"
@@ -607,14 +608,14 @@ TEST_CASE("a wedged link never blocks a tick, never closes a client, and resumes
 
 // A moving head's AIM reaches the preview, so the browser can draw where the beam points. The wire carries pan/tilt, never a rendered look, so a richer visual later is a client change alone.
 TEST_CASE("PreviewDriver streams aim for a rig whose fixtures move") {
-    mm::GridLayout grid;
-    grid.width = 1; grid.height = 4; grid.depth = 1;      // a 1D chain of 4 heads
-    PreviewRig rig(&grid, /*cpl=*/6);                      // RGBW + pan + tilt
-
     mm::FixtureChannels fc;
     fc.pan  = mm::FixtureChannels::kMotionBase;
     fc.tilt = mm::FixtureChannels::kMotionBase + 1;
-    rig.layer.setFixtureChannels(fc);
+    mm::ScopedOutput output(255, fc);                      // seated ahead of the rig's Drivers card, the first record winning
+
+    mm::GridLayout grid;
+    grid.width = 1; grid.height = 4; grid.depth = 1;      // a 1D chain of 4 heads
+    PreviewRig rig(&grid, /*cpl=*/6);                      // RGBW + pan + tilt
 
     // Aim each head differently, so a message that collapsed them would be visible.
     auto& buf = rig.layer.buffer();

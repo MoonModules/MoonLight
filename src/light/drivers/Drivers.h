@@ -12,6 +12,7 @@
 #include "light/layers/BlendMap.h"
 #include "light/powerfunctions/transition.h"   // the positional styles: a key per light and its mix
 #include "light/drivers/Correction.h"
+#include "light/util/LivePalettes.h"   // the scripted palettes the picker lists, and the picker's options
 #include "light/util/Palette.h"   // the global active palette + its select control
 #include "light/moonlive/MoonLivePalette.h"   // a palette computed per frame by a script
 #include "core/services/AudioDemand.h"         // what the palette script reads of the audio, as Demand.h describes
@@ -57,7 +58,7 @@ public:
     const char* acceptsChildRoles() const override { return "driver"; }
 
     /// The live light-pipeline summary.
-    const LightSummary& summary() const override { return summary_; }
+    LightSummary summary() const override { return {static_cast<uint32_t>(preparedShape_.lights), static_cast<uint8_t>(preparedShape_.out ? preparedShape_.channels : 3)}; }
     /// The built-in palette nearest a color wheel's hue and saturation.
     uint8_t nearestPalette(uint16_t hue, uint8_t sat) const override { return Palettes::nearestForHue(hue, sat); }
     /// A palette's representative hue and saturation, built-in or scripted; a scripted index reads the active palette, which is the one a caller asks about.
@@ -93,7 +94,7 @@ public:
     /// Reach the live Drivers (the one that owns the encode worker) to quiesce it around a mutation.
     static Drivers* active() { return ActiveInstance<Drivers>::active(); }
 
-    /// Where this rig's fixtures keep their motion channels, as LAYER slots, callable before prepare so Effects sizes its buffer first.
+    /// Seat where this rig's fixtures keep their motion channels, as LAYER slots, callable before prepare so Effects sizes its buffer first.
     void publishFixtureChannels();
 
     /// Resolve every enabled driver's fixture profile and fold their motion channels into one map.
@@ -115,7 +116,7 @@ public:
     /// What effects sample from: a built-in palette or a scripted `.mlp` one.
     uint8_t palette = 0;
 
-    /// Run the script `paletteScript_` names, compiling it, whose size or error the card shows.
+    /// Run the palette script the engine names, compiling it, whose size or error the card shows.
     void attachPaletteScript();
 
     /// Need what the palette script reads of the audio, the notes or the analysis, while it runs, as an effect script does.
@@ -124,29 +125,12 @@ public:
     /// Stop and release the palette script, so neither the program nor its status outlives the choice. Otherwise it keeps overwriting the gradient every frame.
     void detachPaletteScript();
 
-    /// List every factory palette at its place in the catalog, held or not, then the user's own `.mlp` files, and publish them to the picker. The names live in member arrays, as the seam holds pointers.
-    void refreshLivePalettes();
-    /// Fill the picker's first entries with the factory catalog, in its own order.
-    void listCatalogPalettes();
-    /// Append one user `.mlp` file to the picker, unless the list is full, the name is not a palette or it is listed already; the caller skips directories.
-    void addUserPalette(const char* name);
-    /// Order the user's own palettes alphabetically, after the first `own` catalog entries.
-    void sortUserPalettes(uint8_t own);
+    /// List every factory palette at its place in the catalog, held or not, then the user's own `.mlp` files by name, in the picker's one list.
+    static void refreshLivePalettes();
 
     /// A palette script added, removed or restored joins the picker: any path in or above a script folder rescans them. The running one compiles again at once, an edit or a download landing with no control change.
     void onFileChanged(const char* path) override;
 
-    /// The device's scripted palettes, as the last scan found them; static storage starts them zeroed.
-    struct LiveScan {
-        char        names[LivePalettes::kMax][moonlive::kMaxScriptName + 1];   ///< the user's own scripts' names, which `ptrs` points at
-        const char* ptrs[LivePalettes::kMax];   ///< each palette's name
-        const char* tags[LivePalettes::kMax];   ///< each palette's catalog chips, empty for the user's own
-        bool        present[LivePalettes::kMax];   ///< whether the device holds the file, which the UI downloads on a pick when it does not
-        uint8_t     count;     ///< how many the scan found
-        bool        scanned;   ///< so a probe reads the list rather than rescanning it
-    };
-    /// Static, so the one published list outlives any instance, a probe's included.
-    static inline LiveScan live_{};
     bool        softStarting_ = false;          ///< the lights are still rising after this boot
     bool        dark_ = false;                  ///< safe mode: every driver sends black, so no LED holds a bright frame
     bool        softStartBegun_ = false;        ///< the first lit frame has started the rise
@@ -156,9 +140,7 @@ public:
     const Buffer* source_ = nullptr;            ///< the frame the drivers read, which the rise waits to see lit
     uint32_t    softStartAt_ = 0;               ///< when they started rising
 
-    /// The scripted palette's file, which `palette` picks.
-    char paletteScript_[moonlive::kMaxScriptName + 1] = {};
-    /// The engine that runs the selected scripted palette, one per Drivers.
+    /// The scripted palette's engine, one per Drivers, with the script `palette` picked.
     MoonLivePalette paletteScriptModule_;
     AudioDemand paletteNotes_{*this, AudioFeature::Notes};      ///< the notes, while the palette script calls a note builtin
     AudioDemand paletteAnalysis_{*this, AudioFeature::Bands};   ///< the analysis, while it calls a band, onset or peak builtin
@@ -254,7 +236,7 @@ public:
             const bool dark = identifying_ && ((t / kIdentifyHalfMs) & 1u);
             if (dark != identifyDark_) {
                 identifyDark_ = dark;
-                rampDrivers(effectiveBrightness());
+                rampDrivers();
             }
         }
         if (softStarting_) {
@@ -264,17 +246,21 @@ public:
                 softStartBegun_ = true;
                 softStartAt_ = platform::millis();
             }
-            const uint8_t level = effectiveBrightness();
+            rampDrivers();   // before the flag falls, so the last step is the set level
             if (platform::millis() - softStartAt_ >= kSoftStartMs) softStarting_ = false;
-            rampDrivers(level);
         }
         MoonModule::tick20ms();
     }
 
-    /// Rebake every driver's brightness table at `level`, the one step the soft start and the identify blink share.
-    void rampDrivers(uint8_t level) MM_NONBLOCKING {
+    /// The record every driver and layer reads, this container's while it holds the seat: claimed at each write, the first live Drivers winning.
+    OutputCommon& seated() MM_NONBLOCKING { common_.claim(); return inForce_; }
+    /// Put the brightness in force where every driver reads it.
+    void seatLevel() MM_NONBLOCKING { seated().level = effectiveBrightness(); }
+    /// Rebake every driver's brightness table at the level in force, the one step the soft start and the identify blink share.
+    void rampDrivers() MM_NONBLOCKING {
+        seatLevel();
         for (uint8_t i = 0; i < childCount(); i++)
-            if (child(i)->role() == ModuleRole::Driver) static_cast<DriverBase*>(child(i))->rampBrightness(level);
+            if (child(i)->role() == ModuleRole::Driver) static_cast<DriverBase*>(child(i))->rampBrightness();
     }
 
     /// Whether the frame the drivers read has any light on: its color slots, since an aim alone emits nothing.
@@ -442,9 +428,10 @@ private:
     }
 
     /// The live summary and the seats that publish this container. The RAII vacate is the same dangling-static guard the mic and registry seats use.
-    LightSummary summary_;
     ActiveInstance<Drivers> seat_{*this};
     ActiveInstance<LightOutput> outputSeat_{*this};
+    OutputCommon inForce_;   ///< the level, the motion hold and the fixture slots in force
+    ActiveInstance<OutputCommon> common_{inForce_};   ///< where every driver and layer reads them
 
     /// The core-1 encode worker; the boundary is one shared buffer, and core 0 waits on encodeDone_ before overwriting it.
     platform::WorkerTask encodeTask_{};

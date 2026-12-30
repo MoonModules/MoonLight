@@ -256,12 +256,3 @@ TEST_CASE("a password written as the mask with none stored is reported as a skip
     CHECK(std::string(d.vault->key).empty());
 }
 
-// A file in the flat format of older builds is converted before it applies, as the boot load converts it, so the save after the apply keeps its values.
-TEST_CASE("a config file written in the flat format applies its values and is saved as a state document") {
-    PasswordServer d;
-    REQUIRE(d.post("/.config/Vault.json", "{\"enabled\":true,\"key\":\"flat-key\"}").find("200") != std::string::npos);
-    CHECK(std::string(d.vault->key) == "flat-key");
-    d.fs->flush();
-    CHECK(PasswordServer::stored("/.config/Vault.json").find("\"Vault\"") != std::string::npos);
-    CHECK(PasswordServer::stored("/.config/Vault.json").find("flat-key") != std::string::npos);
-}

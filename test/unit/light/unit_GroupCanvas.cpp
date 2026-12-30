@@ -63,7 +63,6 @@ std::vector<uint8_t> renderAt(MoonModule& effect, Spot at, uint16_t frames) {
     fx.layouts.positionZ = at.z;
     fx.add(effect);
     fx.layouts.prepare();   // its own size, which the place carries
-    fx.layouts.tick1s();    // the place out and the wall in, as each second does
     for (uint16_t f = 0; f < frames; f++) fx.tickAt(1000 + static_cast<uint32_t>(f) * 20);
     std::vector<uint8_t> bytes = fx.frame();
     fx.layer.removeChild(&effect);
@@ -180,11 +179,26 @@ TEST_CASE("A device with SuperSync on publishes its place, its own size from its
     fx.layouts.positionY = 16;
     fx.layouts.positionZ = 8;
     fx.layouts.prepare();
-    fx.layouts.tick1s();
     CHECK(devices.place() == WallPlace{32, 16, 8, kTile, kTile, 1});
     fx.layouts.superSync = false;
-    fx.layouts.tick1s();
     CHECK_FALSE(devices.place().placed());   // off: no part of a wall, whatever its position
+}
+
+// The wall has one home, the Devices card the group sync derives it on, so a layer draws against a new wall on its next frame.
+TEST_CASE("A device reads its groups' wall where the group sync derives it, at once, and none with SuperSync off") {
+    LayerFixture fx(kTile, kTile);
+    Devices devices;
+    fx.layouts.useDevices(&devices);
+    fx.layouts.superSync = true;
+    fx.layouts.positionX = kTile;
+    fx.layouts.prepare();
+    devices.setWall(WallPlace{0, 0, 0, kWall, kTile, 1});
+    CHECK(fx.layouts.whole() == Coord3D{kWall, kTile, 1});
+    CHECK(fx.layouts.origin() == Coord3D{kTile, 0, 0});
+    devices.setWall(WallPlace{0, 0, 0, kWall, kWall, 1});   // a member joined: no tick between
+    CHECK(fx.layouts.whole() == Coord3D{kWall, kWall, 1});
+    fx.layouts.superSync = false;
+    CHECK(fx.layouts.whole() == Coord3D{0, 0, 0});
 }
 
 TEST_CASE("A device alone in no wall draws Lines over its own lights, as it always has") {
@@ -293,7 +307,6 @@ TEST_CASE("A mirrored effect's surface carries no place in the wall, a region ef
     fx.add(mirrored);
     fx.add(region);
     fx.layouts.prepare();
-    fx.layouts.tick1s();
     const draw::Canvas own = mirrored.canvas();
     CHECK(own.origin == Coord3D{0, 0, 0});
     CHECK(own.extent() == own.dims);

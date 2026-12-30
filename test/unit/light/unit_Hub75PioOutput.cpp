@@ -136,7 +136,8 @@ TEST_CASE("Hub75PioOutput keeps the gray warning through transient submit failur
     r->driver.blankAfter = 8;
     r->driver.prepare();
     CHECK(r->driver.severity() == mm::MoonModule::Severity::Status);
-    r->driver.rampBrightness(1);
+    r->output.values.level = 1;
+    r->driver.rampBrightness();
     r->driver.tick();
     r->driver.tick1s();
     CHECK(r->driver.severity() == mm::MoonModule::Severity::Status);

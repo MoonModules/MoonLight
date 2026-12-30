@@ -109,10 +109,7 @@ constexpr uint8_t renderThreads = 1;
 /// True: the firmware finds the interface at boot, the board's own PHY or else a W5500, so the wiring is not a setting.
 constexpr bool ethPhyIsFixed = true;
 
-/// A 600 MHz core with a double-precision FPU has room for a per-pixel float algorithm.
-constexpr bool hasHeavyCompute = true;
-
-// A whole effect can be compiled out only by `#if`, which a constexpr cannot drive; keep the two in step.
+// A 600 MHz core with a double-precision FPU has room for a per-pixel float algorithm. A macro, since only `#if` can compile out a whole effect.
 #define MM_HEAVY_COMPUTE 1
 /// True: the W5500 driver is compiled in beside the on-board PHY's, and used on a board that has no PHY of its own.
 constexpr bool hasEthW5500 = true;

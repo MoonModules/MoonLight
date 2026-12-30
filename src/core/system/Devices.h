@@ -27,10 +27,8 @@ public:
     /// The same, read-only, for a status.
     const FleetClock& fleetClock() const { return fleetClock_; }
 
-    /// This device's place in a wall, which its light domain sets, unplaced where the device is no part of one.
-    void setPlace(const WallPlace& p) MM_NONBLOCKING { place_ = p; }
-    /// The same, which the group sync sends to the members.
-    const WallPlace& place() const MM_NONBLOCKING { return place_; }
+    /// This device's place in a wall, read where its light domain holds it and sent to the members by the group sync; unplaced where the device is no part of one.
+    WallPlace place() const MM_NONBLOCKING { return WallMember::current(); }
     /// The wall this device's groups make, the bounding box of its own place and its members' heard ones, unplaced while its own is.
     const WallPlace& wall() const MM_NONBLOCKING { return wall_; }
     /// Set the wall, which the group sync derives each second.
@@ -51,7 +49,6 @@ public:
 private:
     Hlc clock_;
     FleetClock fleetClock_;
-    WallPlace place_;   ///< this device's place in a wall
     WallPlace wall_;    ///< the wall its groups make
 };
 

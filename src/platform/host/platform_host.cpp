@@ -1697,7 +1697,6 @@ void setTestSdFormatHeld(bool held) {
 
 // Network stubs (host has no WiFi/Ethernet hardware)
 
-void setEthConfig(const EthPinConfig&) {}   // no eth on host; ethInit stubs false
 void ethStop() {}                           // no eth on host
 // Test seam: a faked cable and address, all zero meaning none, so a host test can drive the Ethernet cascade.
 static uint8_t testEthIp_[4] = {};
@@ -1714,7 +1713,7 @@ static bool hostLinkUp() MM_NONBLOCKING {
     ethGetIPv4(ip);
     return (ip[0] | ip[1] | ip[2] | ip[3]) != 0;
 }
-bool ethInit() { return testEthFaked() || hostLinkUp(); }
+bool ethInit(const EthPinConfig&) { return testEthFaked() || hostLinkUp(); }   // no pins on a host: its own link, or a test's
 
 // Raw-frame capture, the host half of the send seam: the host records what the driver emitted, with fixed capacity and counted overflow. @xref{the-raw-frame-capture-ring|why}.
 namespace {

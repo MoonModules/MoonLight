@@ -208,9 +208,8 @@ inline void buildMoonStatsReport(JsonSink& sink,
 /// A unit test asserts that the report leaks no device name, address, credential or typed text.
 class MoonStatsModule : public MoonModule {
 public:
-    /// Read the running version, then publish the consent explanation.
+    /// Publish the consent explanation.
     void setup() override {
-        std::snprintf(runningVersion_, sizeof(runningVersion_), "%s", kVersion);
         refreshStatus();
         MoonModule::setup();
     }
@@ -273,8 +272,8 @@ public:
         controls_.addText("reportedVersion", reportedVersion_, sizeof(reportedVersion_));
         controls_.setReadOnly(controls_.count() - 1, true);
 
-        // Derived at setup from a constant, so it has nothing to persist.
-        controls_.addReadOnly("version", runningVersion_, sizeof(runningVersion_));
+        // The build's constant, so it has no value to persist.
+        controls_.addReadOnly("version", runningVersion_);
 
         // For a setup that changed without a version change, replacing the row rather than adding.
         /// Report again now.
@@ -310,10 +309,8 @@ public:
     /// Whether the user has agreed to report.
     bool consent() const { return consent_; }
 
-    /// Fake the running version, which setup reads from a constant a test cannot change.
-    void setRunningVersionForTest(const char* v) {
-        std::snprintf(runningVersion_, sizeof(runningVersion_), "%s", v ? v : "");
-    }
+    /// Fake the running version, a constant a test cannot change, with a string that outlives the module.
+    void setRunningVersionForTest(const char* v) { runningVersion_ = v ? v : ""; }
 
     /// This installation's id, or empty without consent, so no caller can obtain one to log.
     void installationId(char* out) const {
@@ -439,8 +436,8 @@ private:
     /// The version that last reported.
     /// @guide It differs from the running version exactly when a report is due.
     char reportedVersion_[32] = {};
-    /// The version running now.
-    char runningVersion_[32] = {};
+    /// The version running now, read where the build holds it.
+    const char* runningVersion_ = kVersion;
 };
 
 }  // namespace mm

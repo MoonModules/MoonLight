@@ -502,9 +502,18 @@ size_t placeMessage(uint8_t* buf, size_t cap, const char* hex, const WallPlace& 
     return msg.size();
 }
 
+/// This device's place as a test sets it, standing where the light domain's Layouts card stands on a device.
+struct PlaceStub final : WallMember {
+    WallPlace at;
+    ActiveInstance<WallMember> seat{*this};
+    PlaceStub() { seat.claim(); }
+    WallPlace place() const MM_NONBLOCKING override { return at; }
+};
+
 /// Devices under a scheduler at 1 s, released last, so a test's sync, declared after it, ends first as the module's own member does.
 struct WallBench {
     ClockGuard clock;
+    PlaceStub place;
     Scheduler s;
     Devices* devices = nullptr;
     char saved[256] = "";
@@ -541,7 +550,7 @@ TEST_CASE("DeviceGroupSync: the wall is the box around this device and its membe
     DeviceGroupSync sync(*b.devices);
     b.join(sync);
     REQUIRE(b.devices->childCount() == 1);
-    b.devices->setPlace(WallPlace{0, 0, 0, 16, 16, 1});
+    b.place.at = WallPlace{0, 0, 0, 16, 16, 1};
     b.hear(sync, "102030405060", WallPlace{32, 16, 0, 16, 16, 1});
     b.hear(sync, "aabbccddeeff", WallPlace{200, 200, 0, 16, 16, 1});   // no member of this group
     b.tick(sync);
@@ -551,7 +560,7 @@ TEST_CASE("DeviceGroupSync: the wall is the box around this device and its membe
     b.tick(sync);
     CHECK(b.devices->wall() == WallPlace{0, 0, 0, 16, 16, 1});
 
-    b.devices->setPlace(WallPlace{});   // SuperSync off here: no wall, whatever the members hold
+    b.place.at = WallPlace{};   // SuperSync off here: no wall, whatever the members hold
     b.hear(sync, "102030405060", WallPlace{32, 16, 0, 16, 16, 1});
     b.tick(sync);
     CHECK_FALSE(b.devices->wall().placed());
@@ -561,7 +570,7 @@ TEST_CASE("DeviceGroupSync: the 20 ms read takes a place at once, so a shared ch
     WallBench b;
     DeviceGroupSync sync(*b.devices);
     b.join(sync);
-    b.devices->setPlace(WallPlace{0, 0, 0, 16, 16, 1});
+    b.place.at = WallPlace{0, 0, 0, 16, 16, 1};
     CHECK(sync.takeNow(*b.devices, b.buf, placeMessage(b.buf, sizeof(b.buf), "102030405060", WallPlace{16, 0, 0, 16, 16, 1})));
     b.tick(sync);
     CHECK(b.devices->wall() == WallPlace{0, 0, 0, 32, 16, 1});
@@ -574,7 +583,7 @@ TEST_CASE("DeviceGroupSync: this device's own place echoed back takes no slot") 
     WallBench b;
     DeviceGroupSync sync(*b.devices);
     b.join(sync);
-    b.devices->setPlace(WallPlace{0, 0, 0, 16, 16, 1});
+    b.place.at = WallPlace{0, 0, 0, 16, 16, 1};
     b.hear(sync, selfMac().c_str(), WallPlace{200, 200, 0, 16, 16, 1});   // a stale echo of itself, far away
     b.tick(sync);
     CHECK(b.devices->wall() == WallPlace{0, 0, 0, 16, 16, 1});
@@ -584,7 +593,7 @@ TEST_CASE("DeviceGroupSync: a member stacked behind this device deepens the wall
     WallBench b;
     DeviceGroupSync sync(*b.devices);
     b.join(sync);
-    b.devices->setPlace(WallPlace{0, 0, 0, 16, 16, 16});
+    b.place.at = WallPlace{0, 0, 0, 16, 16, 16};
     b.hear(sync, "102030405060", WallPlace{0, 0, 16, 16, 16, 16});
     b.tick(sync);
     CHECK(b.devices->wall() == WallPlace{0, 0, 0, 16, 16, 32});
@@ -594,7 +603,7 @@ TEST_CASE("DeviceGroupSync: a member's place is kept a minute unheard, so a boar
     WallBench b;
     DeviceGroupSync sync(*b.devices);
     b.join(sync);
-    b.devices->setPlace(WallPlace{16, 16, 0, 16, 16, 1});   // positions need not start at the corner: the wall's box starts where its devices do
+    b.place.at = WallPlace{16, 16, 0, 16, 16, 1};   // positions need not start at the corner: the wall's box starts where its devices do
     b.hear(sync, "102030405060", WallPlace{32, 16, 0, 16, 16, 1});
     b.tick(sync);
     CHECK(b.devices->wall() == WallPlace{16, 16, 0, 32, 16, 1});
@@ -621,7 +630,7 @@ TEST_CASE("DeviceGroupSync: a placed device sends its place at once on a change,
     } sync(*b.devices);
     b.tick(sync);
     CHECK(sync.places == 0);   // unplaced from the start: no place to send
-    b.devices->setPlace(WallPlace{-16, 32, 4, 16, 8, 2});
+    b.place.at = WallPlace{-16, 32, 4, 16, 8, 2};
     b.tick(sync);
     CHECK(sync.places == 1);   // the change, at once
     osc::Reader r(sync.last.data(), sync.last.size(), DeviceGroupSync::kPlaceAddress);   // as a member reads it
@@ -640,7 +649,7 @@ TEST_CASE("DeviceGroupSync: a placed device sends its place at once on a change,
     CHECK(r.ok());
     b.tick(sync);
     CHECK(sync.places == 1);   // unchanged: the repeat waits its interval
-    b.devices->setPlace(WallPlace{});
+    b.place.at = WallPlace{};
     b.tick(sync);
     CHECK(sync.places == 2);   // the leaving, once
     for (int i = 0; i < 2 * DeviceGroupSync::kPlaceEverySec; i++) b.tick(sync);

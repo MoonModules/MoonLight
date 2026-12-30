@@ -66,12 +66,12 @@ const std::vector<Known> kTooBig = {
     {"NetworkSendDriver", "two 32-entry destination tables (dest and dest_) sit inline"},
     {"RtspDriver", "the request, SDP and reply buffers (512 and 1024 bytes) sit inline", false, mm::platform::hasRtsp},
     {"PanelCardDriver", "the packet_ frame buffer sits inline, sized to the largest card frame", false, mm::platform::hasRawEthernet},
-    {"HdmiDriver", "the screen names a computer lists sit inline, since the screen select binds them; a board keeps one", false, mm::platform::hasHdmi},
     {"ParallelLedDriver", "the pin and strand text fields and the in-flight state sit inline"},
     {"HttpServerModule", "the eight WebSocket client connections sit inline"},
     {"Hub75Driver", "the Pi 5's PIO output and the Pi 3/4's GPIO output sit inline beside the bus output, each with its 512-byte status text", true},
     {"ControlModule", "the surface, touch and resend tables sit inline"},
     {"PinsModule", "the 64-claim snapshot table sits inline"},
+    {"FixtureProfilesModule", "the 48 name pointers every fixture select binds sit inline beside the rows, 8 bytes each on a 64-bit host; a board's 4-byte ones fit", true},
 };
 
 // Two inline kilobytes, since nine in ten modules fit, so a larger table or buffer inside the object stands out as the exception.

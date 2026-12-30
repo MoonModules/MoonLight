@@ -317,7 +317,7 @@ TEST_CASE("NetworkSendDriver: each Art-Net universe carries exactly channels_per
         mm::Correction correction;
         mm::rebuildFromPreset(correction, 255, mm::PresetOrder::RGB);
         driver.correctionForTest() = correction;
-        driver.protocol = mm::NetworkSendDriver::kProtoArtNet;
+        driver.protocol = mm::kProtoArtNet;
         std::snprintf(driver.receivers, sizeof(driver.receivers), "%s", "127.0.0.1");
         driver.packetGap = 0;   // the burst from the tick, no task to wait for
         driver.channelsPerUniverse = perUniverse;
@@ -348,7 +348,7 @@ TEST_CASE("NetworkSendDriver: E1.31 multicast sends the whole window as one stre
     mm::NetworkSendDriver d;
     d.defineControls();
     d.setSourceBuffer(&src);
-    d.protocol = mm::NetworkSendDriver::kProtoE131;
+    d.protocol = mm::kProtoE131;
     d.addressing = 1;
     CHECK(d.mode() == mm::Addressing::Multicast);
     d.prepare();
@@ -359,9 +359,9 @@ TEST_CASE("NetworkSendDriver: E1.31 multicast sends the whole window as one stre
 TEST_CASE("NetworkSendDriver: a protocol without the chosen mode falls back to unicast") {
     mm::NetworkSendDriver d;
     d.defineControls();
-    d.protocol = mm::NetworkSendDriver::kProtoE131;
+    d.protocol = mm::kProtoE131;
     d.addressing = 1;                         // multicast
-    d.protocol = mm::NetworkSendDriver::kProtoDdp;                           // DDP has unicast only
+    d.protocol = mm::kProtoDdp;                           // DDP has unicast only
     d.rebuildControls();                      // what every control write does
     CHECK(d.addressing == 0);
     CHECK(d.mode() == mm::Addressing::Unicast);
@@ -403,7 +403,7 @@ TEST_CASE("NetworkSendDriver: E1.31 multicast on a network that drops it says to
     mm::NetworkSendDriver d;
     d.defineControls();
     d.setSourceBuffer(&src);
-    d.protocol = mm::NetworkSendDriver::kProtoE131;
+    d.protocol = mm::kProtoE131;
     d.addressing = 1;
     mm::NetworkPath::current().multicastDropped = true;
     d.prepare();
@@ -426,7 +426,7 @@ struct PaceRig {
         mm::Correction correction;
         mm::rebuildFromPreset(correction, 255, mm::PresetOrder::RGB);
         driver.correctionForTest() = correction;
-        driver.protocol = mm::NetworkSendDriver::kProtoDdp;
+        driver.protocol = mm::kProtoDdp;
         std::snprintf(driver.receivers, sizeof(driver.receivers), "%s", "127.0.0.1");
         driver.packetGap = gapUs;
         driver.fps = fps;
@@ -489,7 +489,7 @@ TEST_CASE("NetworkSendDriver: DDP sends to its ddp_port, shown only while the pr
     mm::NetworkSendDriver d;
     d.defineControls();
     CHECK(mm::isHidden(d, "ddp_port"));    // Art-Net, the default, has its registered port
-    d.protocol = mm::NetworkSendDriver::kProtoDdp;
+    d.protocol = mm::kProtoDdp;
     d.rebuildControls();
     CHECK(mm::isVisible(d, "ddp_port"));
 
@@ -610,11 +610,11 @@ TEST_CASE("NetworkSendDriver: a packet waits only for what remains until its slo
 // A receiver counts a gap in a universe's sequence as lost packets, so E1.31 wraps through 0 and Art-Net skips it, as each standard numbers them.
 TEST_CASE("NetworkSendDriver: the universe sequence wraps to 0 in E1.31 and to 1 in Art-Net") {
     using D = mm::NetworkSendDriver;
-    CHECK(D::nextSequence(1, D::kProtoE131) == 2);
-    CHECK(D::nextSequence(255, D::kProtoE131) == 0);
-    CHECK(D::nextSequence(0, D::kProtoE131) == 1);
-    CHECK(D::nextSequence(254, D::kProtoArtNet) == 255);
-    CHECK(D::nextSequence(255, D::kProtoArtNet) == 1);
+    CHECK(D::nextSequence(1, mm::kProtoE131) == 2);
+    CHECK(D::nextSequence(255, mm::kProtoE131) == 0);
+    CHECK(D::nextSequence(0, mm::kProtoE131) == 1);
+    CHECK(D::nextSequence(254, mm::kProtoArtNet) == 255);
+    CHECK(D::nextSequence(255, mm::kProtoArtNet) == 1);
 }
 
 // The send task reads the corrected buffer while it paces a frame, so a correction that grows the buffer waits the task out and restarts it; the next frame goes out whole, four channels a light.
@@ -643,7 +643,7 @@ TEST_CASE("NetworkSendDriver: a correction that grows the buffer under a paced s
 // E1.31 has no universe 0, so with universe_start 0 the sender numbers E1.31 from 1, as standard receivers expect, and Art-Net from 0.
 TEST_CASE("NetworkSendDriver: E1.31 starts at universe 1 when universe_start is 0, Art-Net at 0") {
     struct Case { uint8_t protocol; uint16_t port; uint16_t first; };
-    for (const Case c : {Case{mm::NetworkSendDriver::kProtoE131, mm::E131_PORT, 1}, Case{mm::NetworkSendDriver::kProtoArtNet, mm::ARTNET_PORT, 0}}) {
+    for (const Case c : {Case{mm::kProtoE131, mm::E131_PORT, 1}, Case{mm::kProtoArtNet, mm::ARTNET_PORT, 0}}) {
         CAPTURE(c.protocol);
         mm::Buffer source;
         REQUIRE(source.allocate(300, 3));   // 900 bytes: two universes
@@ -664,7 +664,7 @@ TEST_CASE("NetworkSendDriver: E1.31 starts at universe 1 when universe_start is 
             const int n = rx.recvFrom(buf, sizeof(buf));
             uint16_t universe = 0, dataLen = 0;
             const uint8_t* data = nullptr;
-            const bool parsed = n > 0 && (c.protocol == mm::NetworkSendDriver::kProtoE131
+            const bool parsed = n > 0 && (c.protocol == mm::kProtoE131
                                               ? mm::parseE131Packet(buf, static_cast<size_t>(n), universe, data, dataLen)
                                               : mm::parseArtDmxPacket(buf, static_cast<size_t>(n), universe, data, dataLen));
             if (parsed) universes.push_back(universe);
@@ -704,7 +704,7 @@ TEST_CASE("NetworkSendDriver sends the lights its current budget carries and sen
     PaceRig rig(10, 0, 10, 4067);
     rig.driver.setMaxCurrentForTest(16);   // 10 lights idle at 10 mA, which leaves 6: one light at a tenth of 42 mA
     rig.driver.applyState();
-    rig.driver.rampBrightness(255);   // the level the container pushes, which the limit caps
+    rig.driver.rampBrightness();   // the level the container pushes, which the limit caps
     REQUIRE(rig.driver.litLights() == 1);
     REQUIRE(rig.driver.status() != nullptr);
     CHECK(std::strstr(rig.driver.status(), "1 of 10 lights lit") != nullptr);

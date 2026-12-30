@@ -10,7 +10,7 @@ namespace mm {
 /// A light output with twelve palettes thirty degrees of hue apart, so a core test's color mapping is exact; a fake Drivers derives from it and claims the seat.
 struct FakeLightOutput : public LightOutput {
     /// The summary a test sets directly.
-    const LightSummary& summary() const override { return summary_; }
+    LightSummary summary() const override { return summary_; }
     /// The palette whose hue is nearest, ignoring saturation.
     uint8_t nearestPalette(uint16_t hue, uint8_t) const override { return static_cast<uint8_t>(((hue + 15) / 30) % 12); }
     /// Palette `index` sits at `index` times thirty degrees, fully saturated.

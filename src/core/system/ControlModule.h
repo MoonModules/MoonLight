@@ -12,7 +12,6 @@
 #include "core/system/PresetPrefetch.h"   // the next look read ahead, off the render loop
 #include "core/util/JsonUtil.h"
 #include "core/util/ModuleFactory.h"   // defaultNameOf: the name an effect applied at its defaults takes
-#include "core/util/InputMapping.h"   // kTargetTypeMaxNumber: the bank sizes an input row may name
 #include "platform/platform_clock.h"   // millis, micros
 #include "platform/platform_heap.h"   // free, alloc
 #include "platform/platform_fs.h"   // fsMkdir, fsRemove, fsList
@@ -93,11 +92,11 @@ public:
     /// Temporary until v10.0.0 (see MIGRATING): the pad an older preset file names at its root, read once at scan, moved into this module's file and dropped from the preset's.
     static constexpr const char* kSlotKey = "$slot";
     /// The surface is a fixed grid, so a pad has a POSITION rather than a place in a list:
-    static constexpr uint8_t kGridCols = 8;
+    static constexpr uint8_t kGridCols = kSurfaceGridCols;
     /// How many rows the pad grid has.
-    static constexpr uint8_t kGridRows = 8;
+    static constexpr uint8_t kGridRows = kSurfaceGridRows;
     /// How many presets the grid holds, which is every cell.
-    static constexpr uint8_t kMaxPresets = kGridCols * kGridRows;
+    static constexpr uint8_t kMaxPresets = surfaceBankSize(SurfaceControl::Pad);
     /// The longest preset name, which becomes a file name.
     static constexpr uint8_t kMaxNameLen = 32;
     /// What each surface control drives, as "Module.control", empty when unassigned.
@@ -129,14 +128,12 @@ public:
     static_assert(sizeof(kActiveNames) / sizeof(kActiveNames[0]) == kCaptureCount, "kActiveNames and kCapturable are index-aligned");
 
     /// How many faders the bank shows.
-    static constexpr uint8_t kFaderCount = 8;
+    static constexpr uint8_t kFaderCount = surfaceBankSize(SurfaceControl::Fader);
     /// A row of rotary encoders above the pads, mirroring where both the X-Touch and the QCon put.
-    static constexpr uint8_t kEncoderCount = 8;
+    static constexpr uint8_t kEncoderCount = surfaceBankSize(SurfaceControl::Encoder);
 
     /// The switch row.
-    static constexpr uint8_t kSwitchCount = 8;
-    static_assert(kTargetTypeMaxNumber[1] == kSwitchCount && kTargetTypeMaxNumber[2] == kEncoderCount
-                  && kTargetTypeMaxNumber[3] == kFaderCount, "an input row names exactly the surface's banks");
+    static constexpr uint8_t kSwitchCount = surfaceBankSize(SurfaceControl::Switch);
     /// The slots a surface moves, switches first, then faders, then encoders.
     static constexpr uint8_t kSlotCount = kSwitchCount + kFaderCount + kEncoderCount;
     /// Every value one surface can be sent: the slots, then the preset pads.

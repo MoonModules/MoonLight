@@ -128,25 +128,6 @@ public:
         return i < count_ ? rows_[i].ip : kNone;
     }
 
-    /// A 6.0 config's top-level network as the first known row, with Network's shared IP settings and its power cap; false once the list holds one.
-    bool adoptLegacy(const char* json) {
-        if (count_ > 0) return false;
-        char ssid[sizeof(Row::ssid)] = {}, password[sizeof(Row::password)] = {};
-        mm::json::parseString(json, "ssid", ssid, sizeof(ssid));
-        mm::json::parseString(json, "password", password, sizeof(password));
-        if (!ssid[0] || !remember(ssid, password)) return false;
-        IpSettings& ip = rows_[0].ip;
-        ip.mode = mm::json::parseInt(json, "addressing") == ipsettings::kStatic ? ipsettings::kStatic : ipsettings::kDhcp;
-        for (uint8_t k = 0; k < 4; k++) {
-            char text[16] = {};
-            mm::json::parseString(json, ipsettings::kFields[k], text, sizeof(text));
-            if (text[0]) parseDottedQuad(text, ip.address(k));
-        }
-        for (uint8_t i = 0; i < controls_.count(); i++)
-            if (std::strcmp(controls_[i].name, "txPowerSetting") == 0) applyControlValue(controls_[i], json, "txPowerSetting", ApplyPolicy::Clamp);
-        return true;
-    }
-
     /// Remember a network at the top of the list, or update the row that already has its name, and save.
     bool remember(const char* ssid, const char* password) {
         if (!ssid || !ssid[0]) return false;

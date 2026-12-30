@@ -2,7 +2,7 @@
 
 The log of **breaking changes**, what changed between versions, and the action to take.
 
-The firmware ships **no migration code**, with three temporary exceptions: it moves 6.0's network settings onto the Ethernet and WiFi cards at the first boot (see the WiFi entry) and converts config files from before they were state documents (see that entry), since a device that loses its config cannot be reached to fix anything else, and it moves each preset's pad out of the preset's file (see the pads entry), since a pad lost is a show rearranged by hand.
+The firmware ships **no migration code**, with one temporary exception: it moves each preset's pad out of the preset's file (see the pads entry), since a pad lost is a show rearranged by hand.
 Its persistence layer is robust by default: an absent key keeps the control's default, a stale value clamps to the new bounds, and an unknown key is ignored.
 That absorbs almost all schema drift, and the rare change a robust reader *cannot* absorb is **documented here instead of migrated**.
 
@@ -34,6 +34,20 @@ v9.0.0 drops the network settings move, the config file conversion and the migra
 
 ## v8.1.0
 
+### A v6.0.0 device updates through v8.0.0
+
+**Action: *none* on a device on v7.0.0 or later. A device on v6.0.0 installs v8.0.0 first, then this release, or is backed up before the update and restored after it.**
+
+Every conversion of an older config has one home, the browser: a backup restored through the File Manager is converted to this release, whatever release saved it.
+The firmware reads each config file as the state document it is, so the two steps v7.0.0 and v8.0.0 ran at their first boot are gone: reading v6.0.0's flat files, and moving its network settings onto the Ethernet and WiFi cards.
+A device updated straight from v6.0.0 to this release starts from its defaults and opens its access point.
+
+### A pin's warning and Art-Net read by their one name
+
+**Action: *update a file*: a script that matches a pin row's `severity` on `warn`, or the stream protocol on the name `ArtNet`, uses `warning` and `Art-Net`.**
+
+A row of the Pins card names its severity as a module's status does, `warning` or `error`. Network Send and Network Receive list their protocols as Art-Net, E1.31 and DDP, the names a status line and a network flow show. A saved protocol is stored by its place in the list and stays as it was.
+
 ### A playlist steps its whole group, and an item may play a tag
 
 **Action: *none*. Update the members of a group in one go, and play a playlist on one of them.**
@@ -52,7 +66,7 @@ The members of a device group follow a change to any number, switch or choice an
 
 **Action: *re-set a control*: set Noise's `scale`, and the `tempo` and `density` on the Effects card.**
 
-Noise is a reference effect: a wall of devices shows one field, and it runs alike on a single light, a strip, a panel and a cube. `scale` counts the blobs across the picture's longest side, where it counted the lights a blob spans, so one setting looks alike on every size and a saved value reads differently: 4, the default, shows four blobs. `bpm` retires: the Effects card's `tempo` moves the field, one blob a beat, and 0 holds it still. The card's `density` is the share of the lights lit: 100% lights every light, as before, and lower leaves islands with soft edges, 10% a tenth of the lights. The lights lit run through the whole palette, from its first color at an island's edge to its last at the core, where the middle of the palette showed most.
+Noise is a reference effect: a wall of devices shows one field, and it runs alike on a single light, a strip, a panel and a cube. `scale` counts the blobs across the picture's longest side, where it counted the lights a blob spans, so one setting looks alike on every size and a saved value reads differently: 4, the default, shows four blobs, and fewer on a strip too short to give each blob two lights. `bpm` retires: the Effects card's `tempo` moves the field, one blob a beat, and 0 holds it still. The card's `density` is the share of the lights lit: 100% lights every light, as before, and lower leaves islands with soft edges, 10% a tenth of the lights. The lights lit run through the whole palette, from its first color at an island's edge to its last at the core, where the middle of the palette showed most.
 
 ### One tempo and one density for every effect
 
@@ -74,7 +88,7 @@ The former Palette, Palette rows and Palette cols modes are the Gradient effect,
 
 **Action: *re-set a control*: set `whiteMode` to Min on a driver that should keep the brighter, paler look; set `whiteTemperature` and `warmWhiteTemperature` where the LEDs differ from 6,500 K and 2,700 K.**
 
-`whiteMode` starts on Accurate, where it started on Min: the white LED takes its part off red, green and blue, so a color stays as the effect drew it. That part is taken from the light each LED emits, after brightness and the curve, so on the CIE and gamma curves a light with a white LED shows a color as a light with red, green and blue alone shows it. A driver still on the default changes with it. A driver holds the color temperature of each white LED its fixture profile carries. A profile with a cold and a warm white, RGBCCT among them, lit both alike; now a cold white goes to the cold LED, a warm white to the warm one and a color between them to both. A profile with only a warm white takes its part out of red, green and blue under Accurate, as a cold white does. An RGBW strip at 6,500 K splits a color as it did, so one already on Accurate shows what it showed.
+`whiteMode` starts on Accurate, where it started on Min: the white LED takes its part off red, green and blue, so a color stays as the effect drew it. That part is taken from the light each LED emits, after brightness and the curve, so on the CIE and gamma curves a light with a white LED shows a color as a light with red, green and blue alone shows it. A driver still on the default changes with it. A driver holds the color temperature of each white LED its fixture profile carries. A profile with a cold and a warm white, RGBCCT among them, lit both alike; now a cold white goes to the cold LED, a warm white to the warm one and a color between them to both. A profile with only a warm white takes its part out of red, green and blue under Accurate, as a cold white does. An RGBW strip at 6,500 K splits a color between its LEDs as it did. One already on Accurate shows what it showed on the linear curve, and on the CIE and gamma curves a mixed color shifts, since its white part is now taken after the curve: check the colors of a tuned show.
 
 ### LavaLamp is Metaballs' lava mode
 

@@ -1,214 +1,13 @@
 /// @module DeviceGroupSync
 /// @also SharedControls, DeviceGroup, ControlModule
 
-/// A device group carries its members' shared controls: a value an effects preset may set, changed here, goes out by name with its value and stamp, the newer stamp winning on every member; a value the group set is not sent on; a look is fetched from its maker once per stamp; only what an effects preset may set applies; a full table keeps the newest values.
+/// A device group carries its members' shared controls: a value an effects preset may set, changed here, goes out by name with its value and stamp, the newer stamp winning on every member; a value the group set is not sent on; only what an effects preset may set applies; a full table keeps the newest values.
 
 #include "doctest.h"
-#include "dirty_hook.h"   // DirtyHookGuard
-#include "look_recorder.h"   // LookRecorder: the transition an applied look asks for
-#include "core/module/Scheduler.h"
-#include "core/services/OscPacket.h"
-#include "core/system/ControlModule.h"
-#include "core/system/DeviceGroup.h"
-#include "core/system/DeviceGroupSync.h"
-#include "core/system/Devices.h"
-#include "core/system/DevicesModule.h"   // Discovery, which seats the sync a look's landing reaches
-#include "core/util/ClockSync.h"
-#include "core/util/fnv.h"
-#include "platform/platform_clock.h"   // setTestNowMs, millis, uptimeUs
-#include "platform/platform_heap.h"   // setTestAllocRefusedFrom
-#include "platform/platform_fs.h"   // fsWriteAtomic, fsRemove
-
-#include <algorithm>
-#include <cstdio>
-#include <cstring>
-#include <string>
-#include <vector>
+#include "shared_controls_rig.h"   // Member, RecordingSync, LookCase and the messages a group sends
 
 using namespace mm;
-
-namespace {
-
-struct ClockGuard { ~ClockGuard() { platform::setTestNowMs(0); } };
-
-/// An effect with what a slot drives: a brightness, a speed no slot drives, a switch, and a pin no group may set.
-struct Lamp : MoonModule {
-    uint8_t brightness = 10;
-    uint8_t speed = 1;
-    bool on = false;
-    int8_t pin = 4;
-    int32_t color = 0;
-    uint8_t trim = 0;    ///< an expert control: this board's tuning
-    uint8_t meter = 0;   ///< a readonly control: what the board measured
-    ModuleRole role() const MM_NONBLOCKING override { return ModuleRole::Effect; }
-    void defineControls() override {
-        MoonModule::defineControls();
-        controls_.addControl("brightness", brightness);
-        controls_.addControl("speed", speed);
-        controls_.addControl("on", on);
-        controls_.addPin("pin", pin);
-        controls_.addControl("color", color, 0, 0xFFFFFF);
-        controls_.addControl("trim", trim);
-        controls_.setAdvanced(controls_.count() - 1);
-        controls_.addControl("meter", meter);
-        controls_.setReadOnly(controls_.count() - 1, true);
-    }
-};
-
-/// A system module, as WiFi is: its channel is the device's own.
-struct Radio : MoonModule {
-    uint8_t channel = 6;
-    void defineControls() override {
-        MoonModule::defineControls();
-        controls_.addControl("channel", channel);
-    }
-};
-
-/// The Effects card as a group meets it: the tempo every effect follows, its own and no preset's.
-struct Card : MoonModule {
-    uint8_t tempo = 60;
-    void defineControls() override { controls_.addControl("tempo", tempo); }
-    /// One on `m`'s device, named Effects.
-    template <typename M> static Card* on(M& m) {
-        auto* card = new Card;
-        card->setName("Effects");
-        m.scheduler.addModule(card);
-        card->rebuildControls();
-        return card;
-    }
-};
-
-/// The sync with its datagrams recorded instead of sent.
-struct RecordingSync : DeviceGroupSync {
-    using DeviceGroupSync::DeviceGroupSync;
-    std::vector<std::vector<uint8_t>> sent;
-    /// The datagrams sent to `address`.
-    std::vector<std::vector<uint8_t>> to(const char* address) const {
-        std::vector<std::vector<uint8_t>> out;
-        for (const auto& p : sent) if (osc::Reader(p.data(), p.size(), address).ok()) out.push_back(p);
-        return out;
-    }
-protected:
-    void transmit(const uint8_t* data, size_t len) override { sent.emplace_back(data, data + len); }
-};
-
-/// A values message for group `id`: one parameter, its value and stamp, and the sender's digest, which a test leaves unequal.
-std::vector<uint8_t> valuesMessage(const char* id, const char* param, int32_t value, uint64_t hlc, uint32_t writer = 7) {
-    std::vector<uint8_t> p(256);
-    osc::Writer w(p.data(), p.size(), SharedControls::kValuesAddress, ",sisihi");
-    w.str(id);
-    w.i32(0);
-    w.str(param);
-    w.i32(static_cast<uint32_t>(value));
-    w.i64(hlc);
-    w.i32(writer);
-    p.resize(w.size());
-    return p;
-}
-
-/// A look's advertisement for group `id`: its name, stamp, size, digest and the chunks the sender holds.
-std::vector<uint8_t> lookAdvert(const char* id, const char* name, uint64_t hlc, uint32_t size, uint32_t digest, uint32_t have) {
-    std::vector<uint8_t> p(256);
-    osc::Writer w(p.data(), p.size(), SharedControls::kLookAddress, ",sshiiiiii");
-    w.str(id);
-    w.str(name);
-    w.i64(hlc);
-    w.i32(7);
-    w.i32(size);
-    w.i32(digest);
-    w.i32(0);   // a cut
-    w.i32(0);
-    w.i32(have);
-    p.resize(w.size());
-    return p;
-}
-
-/// How a look came in, as its header carries it: the fade in milliseconds, and the style, side, live flag and angle packed.
-struct Way { uint32_t fadeMs = 0, how = 0; };
-
-/// Chunk `index` of document `doc`, look `name` for group `id`, stamped `hlc`; `digest` as given, the document's own by default, coming in by `way`, a cut by default.
-std::vector<uint8_t> lookChunk(const char* id, const char* name, uint64_t hlc, const std::string& doc, uint32_t index, uint32_t digest = 0, Way way = {}) {
-    std::vector<uint8_t> p(2048);
-    osc::Writer w(p.data(), p.size(), SharedControls::kChunkAddress, ",sshiiiiihib");
-    w.str(id);
-    w.str(name);
-    w.i64(hlc);
-    w.i32(7);
-    w.i32(static_cast<uint32_t>(doc.size()));
-    w.i32(digest ? digest : fnv1a(doc.data(), doc.size()));
-    w.i32(way.fadeMs);
-    w.i32(way.how);
-    w.i64(0);
-    w.i32(index);
-    const size_t offset = size_t{index} * SharedControls::kChunkBytes;
-    w.blob(reinterpret_cast<const uint8_t*>(doc.data()) + offset, std::min<size_t>(SharedControls::kChunkBytes, doc.size() - offset));
-    p.resize(w.size());
-    return p;
-}
-
-/// A request for the chunks in `missing` of the look stamped `hlc`, group `id`.
-std::vector<uint8_t> lookNeed(const char* id, uint64_t hlc, uint32_t missing) {
-    std::vector<uint8_t> p(128);
-    osc::Writer w(p.data(), p.size(), SharedControls::kNeedAddress, ",shii");
-    w.str(id);
-    w.i64(hlc);
-    w.i32(7);
-    w.i32(missing);
-    p.resize(w.size());
-    return p;
-}
-
-/// A preset document setting the lamp's speed to 33, padded with spaces to `size` bytes: JSON whitespace, so it applies at any size.
-std::string speedDoc(size_t size = 0) {
-    std::string doc = R"({"Lamp":{"speed":33}})";
-    if (doc.size() < size) doc.insert(1, size - doc.size(), ' ');
-    return doc;
-}
-
-/// A device in the group "Stage" it made, a Lamp, and the Control module with fader1 driving the lamp's brightness.
-struct Member {
-    ClockGuard clock;
-    Scheduler scheduler;
-    Devices* devices = new Devices;
-    DeviceGroup* group = new DeviceGroup;
-    ControlModule* control = new ControlModule;
-    Lamp* lamp = new Lamp;
-    Radio* radio = new Radio;
-    char saved[256] = "";
-    Member() {
-        platform::setTestNowMs(1000);
-        devices->setName("Devices");
-        control->setName("Control");
-        lamp->setName("Lamp");
-        radio->setName("WiFi");
-        scheduler.addModule(devices);
-        scheduler.addModule(lamp);
-        scheduler.addModule(radio);
-        scheduler.addModule(control);
-        scheduler.setup();
-        devices->addChild(group);
-        group->setName("Stage");
-        group->setup();
-        REQUIRE(scheduler.setControl("Control", "fader1Target", "{\"value\":\"Lamp.brightness\"}") == Scheduler::SetControlResult::Ok);
-    }
-    ~Member() { scheduler.release(); }
-    const char* id() const { return group->groupId(); }
-};
-
-/// A values message's one parameter, value and stamp, read back.
-struct Read { std::string id, param; int32_t value = 0; Stamp stamp{}; };
-Read readValues(const std::vector<uint8_t>& p) {
-    osc::Reader r(p.data(), p.size(), SharedControls::kValuesAddress);
-    Read out;
-    out.id = r.str();
-    r.i32();
-    out.param = r.str();
-    out.value = static_cast<int32_t>(r.i32());
-    out.stamp = Stamp{r.i64(), r.i32()};
-    return out;
-}
-
-}  // namespace
+using namespace shared_controls_rig;
 
 TEST_CASE("a slot change on a member sends what it drives, by name, with its value and stamp") {
     Member m;
@@ -245,6 +44,24 @@ TEST_CASE("a control changed on its own card reaches the group though no slot dr
         CHECK(readValues(values[0]).value == 9);
         sync.close();
     }
+}
+
+// A device short of memory holds no record of a change, so the change stays one to share and goes out once there is room.
+TEST_CASE("a change no group could hold for want of memory is shared once there is room") {
+    Member m;
+    RecordingSync sync(*m.devices);
+    sync.tick(*m.devices, m.saved, sizeof(m.saved));
+    sync.receive(*m.devices);
+    REQUIRE(m.scheduler.setControl("Lamp", "speed", "{\"value\":9}") == Scheduler::SetControlResult::Ok);
+    platform::setTestAllocRefusedFrom(1);   // the group's table cannot grow
+    sync.receive(*m.devices);
+    platform::setTestAllocRefusedFrom(0);
+    CHECK(sync.to(SharedControls::kValuesAddress).empty());
+    sync.receive(*m.devices);
+    const auto values = sync.to(SharedControls::kValuesAddress);
+    REQUIRE(values.size() == 1);
+    CHECK(readValues(values[0]).value == 9);
+    sync.close();
 }
 
 // A slot holds one byte, and a color or a temperature is wider: the group reads the control itself, so the whole value travels.
@@ -379,190 +196,6 @@ TEST_CASE("a member back from a restart takes the group's newer value, and a cha
         m.control->tick20ms();   // fader1 follows the brightness the group set
         sync.receive(*m.devices);   // the pass reads the new brightness as the group's
         CHECK(sync.to(SharedControls::kValuesAddress).empty());
-        sync.close();
-    }
-}
-
-namespace {
-/// Tell `sync` a look was applied here, as the Control card tells its surfaces: document `doc`, coming in by `way`, live when a playlist stepped to it.
-void applied(DeviceGroupSync& sync, const char* name, const std::string& doc, const LookTransition& way = {}, bool live = false) {
-    const AppliedLook look{doc.c_str(), way, live};
-    sync.presetApplied(name, &look);
-}
-
-/// A member and its group's sync for a look case, the markers loaded; chunks heard by index.
-struct LookCase {
-    Member m;
-    RecordingSync sync{*m.devices};
-    LookCase() { sync.tick(*m.devices, m.saved, sizeof(m.saved)); }
-    ~LookCase() { sync.close(); }
-    /// Hear chunks `indices` of `doc`, look `name` stamped `hlc`.
-    void hear(const char* name, uint64_t hlc, const std::string& doc, std::initializer_list<uint32_t> indices) {
-        for (uint32_t i : indices) { const auto c = lookChunk(m.id(), name, hlc, doc, i); sync.handle(*m.devices, c.data(), c.size()); }
-    }
-};
-
-/// Read and apply what a member has: the 20 ms read, then the frame boundary, where a look whose time has come applies.
-void settleLook(RecordingSync& sync, Member& m) {
-    for (int i = 0; i < 3; i++) {
-        sync.receive(*m.devices);
-        sync.applyLooks();   // as Discovery's seat hands the boundary's call to its sync
-        m.scheduler.preparePending();
-    }
-}
-}  // namespace
-
-TEST_CASE("a look applied here goes out as its document in chunks, to every group held") {
-    Member m;
-    {
-        RecordingSync sync(*m.devices);
-        sync.tick(*m.devices, m.saved, sizeof(m.saved));
-        sync.sent.clear();
-        applied(sync, "sunset", speedDoc());
-        const auto chunks = sync.to(SharedControls::kChunkAddress);
-        REQUIRE(chunks.size() == 1);   // a small preset is one chunk
-        osc::Reader r(chunks[0].data(), chunks[0].size(), SharedControls::kChunkAddress);
-        CHECK(std::string(r.str()) == m.id());
-        CHECK(std::string(r.str()) == "sunset");
-        r.i64(); r.i32();
-        CHECK(r.i32() == speedDoc().size());
-        sync.close();
-    }
-}
-
-// A member saves the look it takes, as the maker saves the preset it applied, so a group whose members all lose power comes back on it.
-TEST_CASE("a member takes a pushed look from its chunk, applies it once whole and once per stamp, and saves it as one applied here is") {
-    static int notes = 0;
-    notes = 0;
-    Member m;
-    mm::DirtyHookGuard hook([]() MM_NONBLOCKING { notes++; });
-    {
-        RecordingSync sync(*m.devices);
-        sync.tick(*m.devices, m.saved, sizeof(m.saved));
-        m.lamp->clearDirty();
-        const auto c = lookChunk(m.id(), "warm sunset", uint64_t{5000} << 16, speedDoc(), 0);
-        sync.handle(*m.devices, c.data(), c.size());
-        settleLook(sync, m);
-        CHECK(m.lamp->speed == 33);
-        CHECK(m.lamp->dirty());   // marked to save
-        CHECK(notes > 0);         // and the debounced save asked for
-        m.lamp->speed = 1;
-        sync.handle(*m.devices, c.data(), c.size());   // the same chunk repeated
-        settleLook(sync, m);
-        CHECK(m.lamp->speed == 1);
-        sync.close();
-    }
-}
-
-TEST_CASE("a large look whose middle chunk is lost is asked for, and applied once it arrives") {
-    LookCase t;
-    const std::string doc = speedDoc(2500);   // three chunks
-    const uint64_t hlc = uint64_t{5000} << 16;
-    t.hear("big", hlc, doc, {0, 2});
-    t.sync.sent.clear();
-    platform::setTestNowMs(platform::millis() + SharedControls::kSpreadMs);
-    settleLook(t.sync, t.m);
-    CHECK(t.m.lamp->speed == 1);   // not whole: not applied
-    const auto needs = t.sync.to(SharedControls::kNeedAddress);
-    REQUIRE(needs.size() == 1);
-    osc::Reader r(needs[0].data(), needs[0].size(), SharedControls::kNeedAddress);
-    r.str(); r.i64(); r.i32();
-    CHECK(r.i32() == 0x2u);   // chunk 1 only
-    t.hear("big", hlc, doc, {1});
-    settleLook(t.sync, t.m);
-    CHECK(t.m.lamp->speed == 33);
-}
-
-TEST_CASE("a member holding a look answers a request for its chunks at its offset, and stays quiet about one another sent first") {
-    Member m;
-    const std::string doc = speedDoc(1500);   // two chunks
-    const uint64_t hlc = uint64_t{5000} << 16;
-    {
-        RecordingSync sync(*m.devices);
-        sync.tick(*m.devices, m.saved, sizeof(m.saved));
-        for (uint32_t i : {0u, 1u}) { const auto c = lookChunk(m.id(), "duo", hlc, doc, i); sync.handle(*m.devices, c.data(), c.size()); }
-        settleLook(sync, m);
-        sync.sent.clear();
-        const auto need = lookNeed(m.id(), hlc, 0x3u);
-        sync.handle(*m.devices, need.data(), need.size());
-        const auto c0 = lookChunk(m.id(), "duo", hlc, doc, 0);   // another member answers chunk 0 first
-        sync.handle(*m.devices, c0.data(), c0.size());
-        platform::setTestNowMs(platform::millis() + SharedControls::kSpreadMs);
-        settleLook(sync, m);
-        const auto chunks = sync.to(SharedControls::kChunkAddress);
-        REQUIRE(chunks.size() == 1);
-        osc::Reader r(chunks[0].data(), chunks[0].size(), SharedControls::kChunkAddress);
-        r.str(); r.str(); r.i64(); r.i32(); r.i32(); r.i32(); r.i32(); r.i32(); r.i64();   // past the header, its way in included, and the time
-        CHECK(r.i32() == 1u);   // only the chunk nobody sent
-        sync.close();
-    }
-}
-
-namespace {
-// The note a member writes for a look sent whole in one chunk, "" when it writes none.
-std::string noteForLook(Member& m, const char* name, const std::string& doc, uint32_t digest = 0) {
-    RecordingSync sync(*m.devices);
-    sync.tick(*m.devices, m.saved, sizeof(m.saved));
-    const auto c = lookChunk(m.id(), name, uint64_t{5000} << 16, doc, 0, digest);
-    sync.handle(*m.devices, c.data(), c.size());
-    settleLook(sync, m);
-    const std::string note = sync.sharedNote() ? sync.sharedNote() : "";
-    sync.close();
-    return note;
-}
-}  // namespace
-
-TEST_CASE("a look whose document does not match its digest is refused, said so, and asked for again") {
-    Member m;
-    CHECK(noteForLook(m, "bad", speedDoc(), 0x12345678u) == "look bad damaged");
-    CHECK(m.lamp->speed == 1);
-}
-
-TEST_CASE("a look reaching past the effects is refused whole, said so, so membership sets no network setting on a member") {
-    Member m;
-    CHECK(noteForLook(m, "sneaky", R"({"Lamp":{"speed":33},"WiFi":{"channel":11}})") == "look sneaky sets more than effects");
-    CHECK(m.radio->channel == 6);
-    CHECK(m.lamp->speed == 1);   // the whole look stays out, the effect's part included
-}
-
-// A member on an older build sends a look with the pad its file names; a root key starting with $ is the document's own and ignored, so the look applies as it does on the device that holds it.
-TEST_CASE("a look carrying a root $slot applies and leaves no note") {
-    Member m;
-    CHECK(noteForLook(m, "padded", R"({"$slot":3,"Lamp":{"speed":33}})").empty());
-    CHECK(m.lamp->speed == 33);
-}
-
-// The Reviewer's case: a large look on a board without room for it, its next chunk writing through a null document.
-TEST_CASE("a look memory refuses leaves its slot empty, so its chunks are dropped safely and the next copy tries afresh") {
-    LookCase t;
-    const std::string doc = speedDoc(2500);   // three chunks
-    const uint64_t hlc = uint64_t{5000} << 16;
-    platform::setTestAllocRefusedFrom(2000);   // the document's 2501 bytes refused, every smaller allocation allowed
-    t.hear("big", hlc, doc, {0, 1});           // the second of the same stamp: no document to write into
-    platform::setTestAllocRefusedFrom(0);
-    REQUIRE(t.sync.sharedNote() != nullptr);
-    CHECK(std::string(t.sync.sharedNote()) == "look big too large");
-    t.hear("big", hlc, doc, {0, 1, 2});
-    settleLook(t.sync, t.m);
-    CHECK(t.m.lamp->speed == 33);   // with room again, the same look is taken whole
-}
-
-TEST_CASE("an advertisement of a newer look makes a member ask for all of it") {
-    Member m;
-    const std::string doc = speedDoc(1500);
-    {
-        RecordingSync sync(*m.devices);
-        sync.tick(*m.devices, m.saved, sizeof(m.saved));
-        const auto a = lookAdvert(m.id(), "duo", uint64_t{5000} << 16, static_cast<uint32_t>(doc.size()), fnv1a(doc.data(), doc.size()), 0x3u);
-        sync.handle(*m.devices, a.data(), a.size());
-        sync.sent.clear();
-        platform::setTestNowMs(platform::millis() + SharedControls::kSpreadMs);
-        settleLook(sync, m);
-        const auto needs = sync.to(SharedControls::kNeedAddress);
-        REQUIRE(needs.size() == 1);
-        osc::Reader r(needs[0].data(), needs[0].size(), SharedControls::kNeedAddress);
-        r.str(); r.i64(); r.i32();
-        CHECK(r.i32() == 0x3u);
         sync.close();
     }
 }

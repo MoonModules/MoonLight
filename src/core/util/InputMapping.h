@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/util/ControlSurface.h"   // surfaceBankSize: how many controls each bank of the surface holds
 #include "core/util/format.h"   // formatTo: nonblocking formatting into a fixed buffer
 #include "core/module/Control.h"        // ListSource: a mapping list is a list like any other
 #include "core/util/JsonSink.h"       // writeListRow emits a row as JSON
@@ -54,9 +55,6 @@ namespace mm {
 inline constexpr int kMinActionValue = -32768;
 inline constexpr int kMaxActionValue = 32767;
 
-/// The largest pad a target may name; a number past it addresses nothing, so it is refused rather than wrapped.
-inline constexpr unsigned long kMaxPadNumber = 64;
-
 
 /// What one physical input does: a surface control, and how the input changes it.
 /// @xref{the-target-is-the-surface|what a target may name}.
@@ -96,13 +94,13 @@ inline constexpr uint8_t kPadType = 4;
 inline constexpr const char* kSurfaceModule = "Control";
 inline constexpr uint8_t kTargetTypeCount = sizeof(kTargetTypes) / sizeof(kTargetTypes[0]);
 
-/// The highest number each target type has, indexed by type, so a parse cannot accept a control that does not exist.
+/// The highest number each target type has, indexed by type: its bank's size on the surface, so a parse refuses a control that does not exist rather than wrapping onto another.
 inline constexpr unsigned long kTargetTypeMaxNumber[kTargetTypeCount] = {
-    0,               // unassigned
-    8,               // switch
-    8,               // encoder
-    8,               // fader
-    kMaxPadNumber,   // pad
+    0,   // unassigned
+    surfaceBankSize(SurfaceControl::Switch),
+    surfaceBankSize(SurfaceControl::Encoder),
+    surfaceBankSize(SurfaceControl::Fader),
+    surfaceBankSize(SurfaceControl::Pad),
 };
 
 /// Whether a target type is numbered; a named test, so a future unnumbered type reads clearly.

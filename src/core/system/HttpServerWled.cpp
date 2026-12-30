@@ -220,7 +220,7 @@ void HttpServerModule::writeWledInfoBody(JsonSink& sink) {
     int signal = (rssi == 0) ? 0 : (2 * (rssi + 100));
     if (signal < 0) signal = 0; else if (signal > 100) signal = 100;
     // The real pipeline shape and render rate.
-    const LightSummary& ls = lightSummary();
+    const LightSummary ls = lightSummary();
     const LightOutput* out = LightOutput::active();
     const unsigned renderFps = scheduler_ ? scheduler_->fps() : 0;
     const char* rgbw = (ls.channelsPerLight >= 4) ? "true" : "false";

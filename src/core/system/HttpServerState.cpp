@@ -205,7 +205,6 @@ bool HttpServerModule::visitOwnLeaves(MoonModule* mod, Fn&& fn, uint16_t& next, 
         write(vs);
         fn(mod, fnv1a(path, std::strlen(path)), fnv1a(vs.data(), vs.size()), path, vs);
     };
-    static const char* sevStr[] = {"status", "warning", "error"};
     auto& ctrls = mod->controls();
     for (; next < kHeaderLeaves + ctrls.count(); next++) {
         if (stop()) return false;
@@ -227,7 +226,7 @@ bool HttpServerModule::visitOwnLeaves(MoonModule* mod, Fn&& fn, uint16_t& next, 
                 break;
             case 3:
                 std::snprintf(path, sizeof(path), "%s/@severity", mod->name());
-                leaf([&](JsonSink& s) { s.appendf("\"%s\"", sevStr[static_cast<int>(mod->severity())]); });
+                leaf([&](JsonSink& s) { s.appendf("\"%s\"", MoonModule::severityName(mod->severity())); });
                 break;
             default: {   // each control's value
                 auto& c = ctrls[static_cast<uint8_t>(next - kHeaderLeaves)];
@@ -558,14 +557,13 @@ void HttpServerModule::stepInto(JsonSink& sink, TreeCursor& c, MoonModule* mod) 
 }
 
 void HttpServerModule::writeStatus(JsonSink& sink, MoonModule* mod) {
-    // Only emit when the module has a status; severity strings are stable wire format ("status", "warning", "error"), documented in HttpServerModule.md.
+    // Only emit when the module has a status; the severity names are a stable wire format, MoonModule::kSeverityNames.
     const char* s = mod->status();
     if (!s) return;
-    static const char* sevStr[] = {"status", "warning", "error"};
     // writeJsonString emits its own quotes and escapes a `"` or `\` that a raw %s would turn into invalid JSON; severity is a fixed vocabulary and stays a plain %s.
     sink.append(",\"status\":");
     sink.writeJsonString(s);
-    sink.appendf(",\"severity\":\"%s\"", sevStr[static_cast<int>(mod->severity())]);
+    sink.appendf(",\"severity\":\"%s\"", MoonModule::severityName(mod->severity()));
 }
 
 void HttpServerModule::writeControl(JsonSink& sink, const ControlDescriptor& c) {

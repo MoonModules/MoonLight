@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/util/ActiveInstance.h"   // the seat the device's own place is read through
 #include "platform/nonblocking.h"
 
 #include <cstdint>
@@ -39,6 +40,20 @@ private:
         start = static_cast<int16_t>(lo);
         len = static_cast<uint16_t>(hi - lo);
     }
+};
+
+/// Where this device stands in a wall, answered by the module that holds its position and its size: the one home, which core reads through this seat.
+struct WallMember {
+    /// This device's place, unplaced where it is no part of a wall.
+    virtual WallPlace place() const MM_NONBLOCKING = 0;
+    /// The place of the device's one member, unplaced on a device with none.
+    static WallPlace current() MM_NONBLOCKING {
+        const WallMember* m = ActiveInstance<WallMember>::active();
+        return m ? m->place() : WallPlace{};
+    }
+
+protected:
+    ~WallMember() = default;
 };
 
 }  // namespace mm

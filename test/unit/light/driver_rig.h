@@ -76,7 +76,7 @@ struct PwmRig {
         d.defineControls();
         d.setSourceBuffer(&src);
         d.correctionForTest().rebuild(255, kRGB, 3);
-        d.rebuildCorrection(255);
+        d.rebuildCorrection();
     }
     /// Release the PWM channels, so the next case finds them free.
     ~PwmRig() { d.release(); }

@@ -99,9 +99,10 @@ void ControlList::addPassword(const char* name, char* var, uint8_t bufSize, bool
                            .max = bufSize, .validate = validate};
 }
 
-void ControlList::addReadOnly(const char* name, char* var, uint8_t bufSize) {
+void ControlList::addReadOnly(const char* name, const char* var, uint8_t bufSize) {
     if (!grow(name)) return;
-    controls_[count_++] = {var, name, 0, ControlType::ReadOnly, 0, bufSize};
+    // The one cast: the descriptor's pointer serves writable types too, and a read-only control is written by no path.
+    controls_[count_++] = {const_cast<char*>(var), name, 0, ControlType::ReadOnly, 0, bufSize};
 }
 
 void ControlList::addReadOnlyInt(const char* name, int8_t& var, const char* unit) {

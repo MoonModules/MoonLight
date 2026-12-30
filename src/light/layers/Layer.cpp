@@ -13,10 +13,7 @@ Layer::~Layer() { if (liveScratch_) platform::free(liveScratch_); }
 
 void Layer::defineControls() {
     MoonModule::defineControls();   // the children's controls, first, as every override chains
-    static constexpr const char* kBlendModeOptions[] = {"alpha", "additive", "multiply", "screen", "darken", "lighten",
-                                                        "difference", "exclusion"};
-    static_assert(sizeof(kBlendModeOptions) / sizeof(kBlendModeOptions[0]) == kBlendModeCount, "one option per mode");
-    controls_.addSelect("blendMode", blendMode, kBlendModeOptions, kBlendModeCount);
+    controls_.addSelect("blendMode", blendMode, kBlendNames, kBlendChoices);
     controls_.addControl("opacity", opacity, 0, 255);
 }
 
@@ -425,7 +422,7 @@ bool Layer::buildFoldedLUT(const Coord3D& logical,
 }
 
 uint8_t Layer::requiredChannels() const {
-    const FixtureChannels& f = fixture_;
+    const FixtureChannels& f = fixtureChannels();
     uint8_t top = 0;
     for (uint8_t o : {f.pan, f.tilt, f.zoom, f.rotate, f.gobo})
         if (o != FixtureChannels::kAbsent && o + 1 > top) top = static_cast<uint8_t>(o + 1);

@@ -57,12 +57,9 @@ public:
     ~Layer() override;
 
 
-    /// The blend modes, in option order, which kBlendModeOptions fixes so a persisted preset keeps its meaning.
-    enum BlendMode : uint8_t { kBlendAlpha, kBlendAdditive, kBlendMultiply, kBlendScreen, kBlendDarken, kBlendLighten,
-                               kBlendDifference, kBlendExclusion, kBlendModeCount };
-    /// How this layer combines with the layers below it.
+    /// How this layer combines with the layers below it: a choice from `kBlendNames`.
     /// @guide Multiply darkens what is beneath it, additive adds light, and alpha blends by opacity.
-    uint8_t blendMode = kBlendAdditive;
+    uint8_t blendMode = blendChoice(BlendOp::Additive);
     /// How strongly this layer shows, from invisible to full.
     uint8_t opacity = 255;
     /// Whether this layer shows in a composite: at opacity 0 it neither renders nor blends, so a show switches looks by opacity at no cost. The bottom layer lies over black, so it fades out like any other.
@@ -82,12 +79,8 @@ public:
     /// Publish the two composition controls the `Drivers` container reads.
     void defineControls() override;
 
-    /// The `BlendMap` op each `blendMode` selects, in BlendMode order so an index and its op cannot drift; class scope keeps the render path provably nonblocking.
-    static constexpr BlendOp kBlendOps[kBlendModeCount] = {BlendOp::Alpha, BlendOp::Additive, BlendOp::Multiply, BlendOp::Screen,
-                                                           BlendOp::Darken, BlendOp::Lighten, BlendOp::Difference,
-                                                           BlendOp::Exclusion};
     /// The `BlendMap` op this layer's `blendMode` selects, read by `Drivers`.
-    BlendOp blendOp() const { return blendMode < kBlendModeCount ? kBlendOps[blendMode] : BlendOp::Alpha; }
+    BlendOp blendOp() const { return blendOpOf(blendMode); }
 
     /// Point this layer at the shared `Layouts` describing the physical topology.
     void setLayouts(Layouts* lg) { layouts_ = lg; }
@@ -96,10 +89,8 @@ public:
     /// Set channels per light: 3 for RGB, 4 for RGBW, more for a fixture profile; zero is rejected so every effect can assume cpl >= 1.
     void setChannelsPerLight(uint8_t cpl) { if (cpl > 0) channelsPerLight_ = cpl; }
 
-    /// Set where this layer's fixtures keep their motion channels; every offset is absent by default, so setPan() is a no-op on a plain LED strip.
-    void setFixtureChannels(const FixtureChannels& fc) { fixture_ = fc; }
-    /// Where this layer's fixtures keep their motion channels.
-    const FixtureChannels& fixtureChannels() const { return fixture_; }
+    /// Where the rig's fixtures keep their motion channels, read where the Drivers card seats them; every offset is absent on a plain LED strip, which setPan() leaves as it is.
+    const FixtureChannels& fixtureChannels() const { return OutputCommon::current().fixture; }
 
     /// Cold path: size the box from the layouts, build the mapping, and clear the buffer.
     void prepare() override;
@@ -348,7 +339,6 @@ private:
     Buffer buffer_;
     MappingLUT lut_;
     uint8_t channelsPerLight_ = 3;
-    FixtureChannels fixture_;
     bool lutSkipped_ = false;
     bool masksSlots_ = false;
     lengthType physicalWidth_ = 0;

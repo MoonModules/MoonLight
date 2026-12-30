@@ -136,7 +136,6 @@ struct Device {
         layouts.applyState();
         layer.applyState();
         layouts.prepare();
-        layouts.tick1s();   // the place out and the wall in
     }
     ~Device() {
         layer.release();

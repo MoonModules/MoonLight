@@ -259,7 +259,7 @@ TEST_CASE("A driver's fixture Select is populated from the library, and picking 
     CHECK(std::strcmp(opts[1], "GRB") == 0);
 
     // Default reference "RGB" resolves to RGB order.
-    drv.rebuildCorrection(255);
+    drv.rebuildCorrection();
     CHECK(drv.correctionForTest().offRed == 0);   // RGB: R at 0
     CHECK(drv.correctionForTest().offGreen == 1);
 
@@ -269,6 +269,31 @@ TEST_CASE("A driver's fixture Select is populated from the library, and picking 
     drv.onControlChanged("fixture");                 // then the change reaction
     CHECK(drv.correctionForTest().offGreen == 0);  // GRB: G at 0: the pick took, not reverted
     CHECK(drv.correctionForTest().offRed == 1);    // R at 1
+}
+
+// The profile names have one home, the library: every driver's selector points at the library's own list, so a deleted row shows on each driver with no copy to refresh.
+TEST_CASE("Every driver's fixture Select reads the library's one name list, across a deleted row too") {
+    FixtureProfilesModule lib;
+    lib.defineControls();
+    uint32_t a = 0, b = 0;
+    lib.addListRow(a); lib.addListRow(b);
+    const uint8_t rowB = lib.indexOfId(b);
+
+    mm::NetworkSendDriver one, two;
+    one.defineControls();
+    two.defineControls();
+    const auto optionsOf = [](mm::DriverBase& d) {
+        for (uint8_t i = 0; i < d.controls().count(); i++)
+            if (std::strcmp(d.controls()[i].name, "fixture") == 0) return reinterpret_cast<const char* const*>(d.controls()[i].aux);
+        return static_cast<const char* const*>(nullptr);
+    };
+    CHECK(optionsOf(one) == lib.names());
+    CHECK(optionsOf(two) == lib.names());
+
+    const std::string nameB = lib.nameAt(rowB);
+    CHECK(lib.deleteListRow(a));                       // b moves up a row
+    CHECK(nameB == optionsOf(one)[lib.indexOfId(b)]);  // and each selector reads it there
+    for (uint8_t i = 0; i < lib.profileCount(); i++) CHECK(lib.names()[i] == lib.nameAt(i));
 }
 
 // Editing a profile reaches every driver referencing it at once: prepareTree re-resolves each Correction, so two drivers on one profile both follow the edit.
@@ -294,7 +319,7 @@ TEST_CASE("Editing a profile flows to every driver referencing it (consistency)"
                 *static_cast<uint8_t*>(d->controls()[i].ptr) = lib.indexOfId(id);
         d->rebuildControls();
         d->onControlChanged("fixture");
-        d->rebuildCorrection(255);
+        d->rebuildCorrection();
     }
     // Both see RGB order now.
     CHECK(a.correctionForTest().offRed == 0);
@@ -305,8 +330,8 @@ TEST_CASE("Editing a profile flows to every driver referencing it (consistency)"
     lib.setListRowField(id, "ch1", "{\"value\":1}");   // R
 
     // Re-resolve each driver, as prepareTree() does after the mutation. Both must now see GRB.
-    a.rebuildCorrection(255);
-    b.rebuildCorrection(255);
+    a.rebuildCorrection();
+    b.rebuildCorrection();
     CHECK(a.correctionForTest().offGreen == 0);   // driver A picked up the edit
     CHECK(a.correctionForTest().offRed == 1);
     CHECK(b.correctionForTest().offGreen == 0);   // driver B too: one definition, both consistent
@@ -354,7 +379,7 @@ uint32_t builtinId(FixtureProfilesModule& m, const char* name) {
 void pickProfile(FixtureProfilesModule& lib, mm::DriverBase& drv, const char* name) {
     pointAtProfile(lib, drv, builtinId(lib, name));
     drv.onControlChanged("fixture");
-    drv.rebuildCorrection(255);
+    drv.rebuildCorrection();
 }
 }  // namespace
 
@@ -477,12 +502,12 @@ TEST_CASE("A driver referencing a missing profile falls back to the default buil
     pointAtProfile(lib, drv, custom);
     drv.rebuildControls();
     drv.onControlChanged("fixture");
-    drv.rebuildCorrection(255);
+    drv.rebuildCorrection();
     REQUIRE(drv.correctionForTest().outChannels == 4);     // referencing the custom
 
     // Delete the referenced profile, the driver's stored id now dangles.
     REQUIRE(lib.deleteListRow(custom));
-    drv.rebuildCorrection(255);                            // re-resolve, as the device does after a mutation
+    drv.rebuildCorrection();                            // re-resolve, as the device does after a mutation
     // Fell back to the default (RGB): valid 3-channel output, R@0/G@1/B@2, not blanked, not stale W-first.
     CHECK(drv.correctionForTest().outChannels == 3);
     CHECK(drv.correctionForTest().offRed == 0);
@@ -584,7 +609,7 @@ TEST_CASE("A driver's fixture is set by the profile's name") {
         if (std::strcmp(drv.controls()[i].name, "fixture") == 0)
             CHECK(mm::applyControlValue(drv.controls()[i], R"({"fixture":"GRBW"})", "fixture", mm::ApplyPolicy::Strict) == mm::ApplyResult::Ok);
     drv.onControlChanged("fixture");
-    drv.rebuildCorrection(255);
+    drv.rebuildCorrection();
     CHECK((drv.correctionForTest().offGreen == 0 && drv.correctionForTest().offWhite == 3));
 }
 
@@ -673,7 +698,7 @@ static void selectHalfGreenProfile(FixtureProfilesModule& lib, mm::NetworkSendDr
     REQUIRE(lib.addListRow(id));   // R, G, B
     REQUIRE(lib.setListRowField(id, "gainGreen", "{\"value\":128}"));
     drv.defineControls();
-    drv.rebuildCorrection(255);
+    drv.rebuildCorrection();
     pointAtProfile(lib, drv, id);
     drv.rebuildControls();
 }

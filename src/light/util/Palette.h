@@ -1,12 +1,11 @@
 #pragma once
 
 #include "core/util/color.h"   // RGB, scale8, hsvToRgb
-#include "core/util/JsonSink.h" // paletteOptions emits the dropdown {name,colors} objects
+#include "platform/nonblocking.h"   // MM_NONBLOCKING: the active palette is read on the render path
 
 #include <cstddef>
 #include <atomic>
 #include <cstdint>
-#include <cstdio>    // snprintf: the seam copies the names it is handed
 
 namespace mm {
 
@@ -286,119 +285,5 @@ private:
     static inline Palette active_ = fromBuiltin(0);
     static inline std::atomic<uint16_t> requested_{0};   ///< a palette a layer asked for, plus one, 0 for none
 };
-
-/// How many scripted palettes the picker offers and their names, the catalog's at their places, then the user's `.mlp` files; Drivers sets them, as Palette.h holds no filesystem, the seam `Palettes::active()` is too.
-///
-/// They come AFTER the built-ins, whose indices the WLED API and a knob stepping through the list rely on, so adding a script renumbers only the scripted tail.
-struct LivePalettes {
-    /// How many scripted palettes the picker offers.
-    static uint8_t count() { return count_; }
-    /// One scripted palette's name, or empty when the index names none.
-    static const char* nameAt(uint8_t i) { return (i < count_ && names_ && names_[i]) ? names_[i] : ""; }
-    /// What the script declared about itself, for the picker's emoji filter. Empty when the device carries a `.mlp` the catalog does not know, which is a script the user wrote.
-    static const char* tagsAt(uint8_t i) { return (i < count_ && tags_ && tags_[i]) ? tags_[i] : ""; }
-    /// Whether the device holds this palette's file, which a catalog palette may lack.
-    static bool presentAt(uint8_t i) { return i < count_ && (!present_ || present_[i]); }
-
-    /// REFERENCES the caller's arrays; it does not copy them. A null `present` means every one is held.
-    static void set(const char* const* names, const char* const* tags, uint8_t n, const bool* present = nullptr) {
-        names_ = names;
-        tags_ = tags;
-        present_ = present;
-        count_ = names ? (n > kMax ? kMax : n) : 0;
-    }
-    /// Detach, for a publisher whose storage is about to go away.
-    static void clear(const char* const* names = nullptr) {
-        if (names && names_ != names) return;      // someone else owns the seam now: leave it
-        names_ = nullptr;
-        tags_ = nullptr;
-        present_ = nullptr;
-        count_ = 0;
-    }
-
-    /// Scripted palettes sort LAST, after the built-ins, and the position is the whole point.
-    static bool isLive(uint8_t pickerIndex) { return pickerIndex >= palettes::kCount; }
-    /// The index into the underlying array (scripted or built-in) behind a picker index.
-    static uint8_t sourceIndex(uint8_t pickerIndex) {
-        return isLive(pickerIndex) ? static_cast<uint8_t>(pickerIndex - palettes::kCount)
-                                   : pickerIndex;
-    }
-
-    /// Case-insensitive name order, for sorting the scripted names among themselves.
-    static int cmpName(const char* a, const char* b) {
-        for (; *a && *b; ++a, ++b) {
-            const char la = (*a >= 'A' && *a <= 'Z') ? static_cast<char>(*a + 32) : *a;
-            const char lb = (*b >= 'A' && *b <= 'Z') ? static_cast<char>(*b + 32) : *b;
-            if (la != lb) return la < lb ? -1 : 1;
-        }
-        return *a ? 1 : (*b ? -1 : 0);
-    }
-
-    /// The most scripted palettes a device carries, which keeps the picker readable.
-    static constexpr uint8_t kMax = 16;
-private:
-    static inline const char* const* names_ = nullptr;
-    static inline const char* const* tags_ = nullptr;
-    static inline const bool* present_ = nullptr;
-    static inline uint8_t count_ = 0;
-};
-
-/// One option object of the picker, its comma before it past the first; nothing past the last. The BUILT-INS come first, keeping the indices every saved selection and the WLED API depend on, then the scripted tail.
-inline void paletteOption(JsonSink& sink, int i) {
-    if (i < 0) return;
-    if (i < palettes::kCount) {
-        const Palette p = Palettes::fromBuiltin(static_cast<uint8_t>(i));
-        sink.appendf("%s{\"name\":\"%s\",\"tags\":\"%s\",\"colors\":\"", i > 0 ? "," : "",
-                     palettes::kBuiltins[i].name, palettes::kBuiltins[i].tags);
-        for (uint8_t e = 0; e < Palette::kEntries; e++)
-            sink.appendf("%s%02x%02x%02x", e > 0 ? " " : "", p.entry[e].r, p.entry[e].g, p.entry[e].b);
-        sink.append("\"}");
-        return;
-    }
-    const int s = i - palettes::kCount;
-    if (s >= LivePalettes::count()) return;
-    const Palette& p = *Palettes::active();
-    // The escaping writer for the NAME: a script names its palette, and a quote in that name would end the string early and cost the UI the whole control frame.
-    sink.append(",{\"name\":");
-    sink.writeJsonString(LivePalettes::nameAt(static_cast<uint8_t>(s)));
-    sink.appendf(",\"live\":true,\"tags\":\"%s\",\"colors\":\"", LivePalettes::tagsAt(static_cast<uint8_t>(s)));
-    // One the device does not hold has no colors yet, and the UI downloads it when it is picked.
-    if (!LivePalettes::presentAt(static_cast<uint8_t>(s))) { sink.append("\",\"absent\":true}"); return; }
-    for (uint8_t e = 0; e < Palette::kEntries; e++)
-        sink.appendf("%s%02x%02x%02x", e > 0 ? " " : "", p.entry[e].r, p.entry[e].g, p.entry[e].b);
-    sink.append("\"}");
-}
-
-/// Emit a palette control's options, the one option or the one name the sink asks for.
-inline void paletteOptions(JsonSink& sink) {
-    /// A NAME REQUEST rather than an options dump.
-    if (sink.nameIndex() >= 0) {
-        const uint8_t i = static_cast<uint8_t>(sink.nameIndex());
-        const uint8_t src = LivePalettes::sourceIndex(i);
-        // A RAW name here, not a JSON string: this path fills a char buffer for the display strip (ControlModule::paletteNameAt), so quoting it would put the quotes on the strip.
-        if (LivePalettes::isLive(i)) { sink.append(LivePalettes::nameAt(src)); return; }
-        if (src < palettes::kCount) sink.append(palettes::kBuiltins[src].name);
-        return;
-    }
-    if (sink.optionIndex() >= 0) { paletteOption(sink, sink.optionIndex()); return; }
-    for (int i = 0; i < palettes::kCount + LivePalettes::count(); i++) paletteOption(sink, i);
-}
-
-/// Emit the built-in palette names as a bare JSON string array, the element list WLED's /json
-inline void paletteNames(JsonSink& sink) {
-    for (uint8_t i = 0; i < palettes::kCount; i++)
-        sink.appendf("%s\"%s\"", i > 0 ? "," : "", palettes::kBuiltins[i].name);
-    // The scripted tail too, in the SAME order the picker and `seg[0].pal` use.
-    for (uint8_t i = 0; i < LivePalettes::count(); i++) {
-        // The escaping writer: a user-supplied name with a quote would end the string early.
-        sink.append(",");
-        sink.writeJsonString(LivePalettes::nameAt(i));
-    }
-}
-
-/// How many entries paletteNames() writes.
-inline uint8_t paletteCount() {
-    return static_cast<uint8_t>(palettes::kCount + LivePalettes::count());
-}
 
 }  // namespace mm

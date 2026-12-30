@@ -2,6 +2,7 @@
 /// What a saved document restores into a running tree: a value-dependent control, user modules among reordered or unknown siblings, a control that exists only after prepare(), a secret kept out of a shared document, and the flat format older builds wrote.
 
 #include "doctest.h"
+#include "core/util/JsonSink.h"   // the sink a state document is written through
 #include "core/system/FilesystemModule.h"
 #include "core/util/ModuleFactory.h"
 #include "core/module/Scheduler.h"
@@ -356,59 +357,3 @@ TEST_CASE("The device's own config file holds a secret, and a document written f
     std::filesystem::remove_all(root);
 }
 
-// Temporary, until the release after 2026-10-08: a device updated from a build that saved flat files keeps its config, as the boot load reads the flat file as a document, keeps a saved `$name` and saves the result as a document.
-TEST_CASE("A config file in the flat format older builds wrote loads at boot and is saved back as a document") {
-    TempRoot temp("flat_convert_test", /*withConfig=*/true);
-    const char* tmpRoot = temp.path.c_str();
-
-    mm::ModuleFactory::registerType<mm::Layer>("Layer");
-    mm::ModuleFactory::registerType<mm::RainbowEffect>("RainbowEffect");
-    mm::ModuleFactory::registerType<mm::NoiseEffect>("NoiseEffect");
-
-    {
-        std::ofstream f(std::string(tmpRoot) + "/.config/Layer.json");
-        f << R"({"channelsPerLight":3,"enabled":true,"0.type":"RainbowEffect","0.enabled":false,)"
-             R"("1.type":"NoiseEffect","1.$name":"Sky","1.scale":77,"1.enabled":true,)"
-             R"("2.type":"NoiseEffect","2.scale":5,"2.enabled":true,"3.type":"NoiseEffect","3.scale":6,"3.enabled":true})";
-    }
-
-    mm::Scheduler scheduler;
-    auto* fs = new mm::FilesystemModule();
-    fs->setTypeName("FilesystemModule");
-    fs->setScheduler(&scheduler);
-    // main.cpp wires a Rainbow under a name of its own, which the flat file never recorded.
-    auto* layer = new mm::Layer();
-    layer->setTypeName("Layer");
-    layer->setName("Layer");
-    auto* bow = new mm::RainbowEffect();
-    bow->setTypeName("RainbowEffect");
-    bow->setName("Bow");
-    layer->addChild(bow);
-    bow->markWiredByCode();
-    scheduler.addModule(fs);
-    scheduler.addModule(layer);
-    scheduler.setup();
-
-    REQUIRE(layer->childCount() == 4);
-    CHECK(layer->child(0) == bow);                      // the wired child, found rather than created twice
-    CHECK_FALSE(bow->enabled());                        // with the value the file held for it
-    CHECK(std::strcmp(layer->child(1)->name(), "Sky") == 0);
-    CHECK(static_cast<mm::NoiseEffect*>(layer->child(1))->scale == 77);
-    CHECK(std::strcmp(layer->child(2)->name(), "Noise") == 0);
-    CHECK(std::strcmp(layer->child(3)->name(), "Noise-2") == 0);   // siblings keep distinct names
-    CHECK(static_cast<mm::NoiseEffect*>(layer->child(3))->scale == 6);
-
-    fs->flush();   // the conversion marked it for saving
-    std::string saved;
-    {   // closed before the folder is removed: Windows refuses to delete an open file
-        std::ifstream f(std::string(tmpRoot) + "/.config/Layer.json");
-        saved.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
-    }
-    CHECK(saved.rfind("{\"Layer\":{", 0) == 0);
-    CHECK(saved.find("\"Bow\":{\"type\":\"RainbowEffect\"") != std::string::npos);
-    CHECK(saved.find("1.type") == std::string::npos);
-
-    scheduler.release();
-    std::filesystem::remove_all(tmpRoot);
-    mm::platform::fsSetRoot(".");
-}

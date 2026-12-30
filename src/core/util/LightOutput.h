@@ -21,7 +21,7 @@ class JsonSink;
 ///
 /// ## The summary is plain data
 ///
-/// `LightSummary` is a flat struct of small integers, overwritten in place on each rebuild, the same pull pattern as `AudioFrame`. `lightCount` is a `uint32_t` to hold any count on any board.
+/// `LightSummary` is a flat struct of small integers, answered by value from the shape the output was last prepared for, so a reader holds its own copy. `lightCount` is a `uint32_t` to hold any count on any board.
 ///
 /// A new field means the producer fills it in one place and every consumer that wants it reads it, with no new seam.
 ///
@@ -29,7 +29,7 @@ class JsonSink;
 ///
 /// A color wheel (Home Assistant, HomeKit through MQTT, the WLED app) picks a palette by color. Matching happens in hue and saturation, so the interface carries those two, and the RGB forms are conversions on top.
 
-/// A small plain-data summary of the light pipeline's output, @xref{the-summary-is-plain-data|overwritten in place}.
+/// A small plain-data summary of the light pipeline's output, @xref{the-summary-is-plain-data|answered by value}.
 struct LightSummary {
     uint32_t lightCount = 0;              ///< total physical lights driven (Layer::physicalLightCount()).
     uint8_t  channelsPerLight = 3;        ///< 3 = RGB, 4 = RGBW, more = multi-channel DMX fixtures.
@@ -39,7 +39,7 @@ struct LightSummary {
 class LightOutput {
 public:
     /// The live pipeline's shape.
-    virtual const LightSummary& summary() const = 0;
+    virtual LightSummary summary() const = 0;
     /// The palette whose representative color is nearest a hue (0..359) and saturation (0..255), @xref{palettes-as-colors|matched in hue and saturation}.
     virtual uint8_t nearestPalette(uint16_t hue, uint8_t sat) const = 0;
     /// A palette's representative hue (0..359) and saturation (0..255).
@@ -74,10 +74,9 @@ protected:
 };
 
 /// The live summary, or the all-zero one when no light output is running.
-inline const LightSummary& lightSummary() {
-    static const LightSummary kNone{};
+inline LightSummary lightSummary() {
     const LightOutput* out = LightOutput::active();
-    return out ? out->summary() : kNone;
+    return out ? out->summary() : LightSummary{};
 }
 
 }  // namespace mm

@@ -9,6 +9,7 @@
 #include "correction_presets.h"
 #include "doctest.h"
 #include "hub75_port.h"   // PioPortGuard, PioHost, PioAvailable, optionIndex
+#include "scoped_output.h"   // the Drivers card's record, for a rig with no Drivers container
 #include "light/drivers/Correction.h"
 #include "light/drivers/Hub75Driver.h"
 #include "light/drivers/Hub75GpioOutput.h"
@@ -31,6 +32,7 @@ struct Hub75Bench {
     mm::Layer layer;             ///< the layer the driver reads
     mm::Buffer source;           ///< the rendered frame the driver corrects
     mm::Hub75Driver driver;      ///< the driver under test
+    mm::ScopedOutput output;     ///< the Drivers card's record, whose level a case sets
 
     /// Release the driver as its owner does before destroying it, while the layer and the frame it reads still stand, so a case that ends without release() leaves nothing allocated.
     ~Hub75Bench() { driver.release(); }
@@ -193,7 +195,8 @@ template <class Rig>
 void showGrayAt(Rig& r, uint8_t brightness, uint8_t value) {
     r.open();
     REQUIRE(mm::setControlValue(r.driver, "curve", static_cast<uint8_t>(mm::Correction::Curve::Linear)));
-    r.driver.rebuildCorrection(brightness);
+    r.output.values.level = brightness;
+    r.driver.rebuildCorrection();
     r.paint(0, value, value, value);
     r.driver.tick();
 }

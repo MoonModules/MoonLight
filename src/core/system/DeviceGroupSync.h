@@ -175,8 +175,8 @@ private:
     bool readControl(const char* module, const ControlDescriptor& c, uint32_t moduleKey, Scan& scan);
     /// Send again what each group's Trickle says is due: the one timed value inside the lead, the group's values after it.
     void repeatShared(MoonModule& devices);
-    /// Hold a change made here to `module`.`control` in every group, and count it in `scan`, unless a group set it.
-    void noteChange(const char* module, const char* control, int32_t value, Scan& scan);
+    /// Hold a change made here to `module`.`control` in every group, and count it in `scan`, unless a group set it; false when no group could hold it.
+    bool noteChange(const char* module, const char* control, int32_t value, Scan& scan);
     /// True when the datagram is a shared value or part of a look, handled or not.
     bool handleShared(MoonModule& devices, const uint8_t* pkt, size_t len);
     /// Send group `g`'s values and look advertisement, as its definition goes.

@@ -132,7 +132,6 @@ add_executable(mm_tests
     unit/core/unit_WledNetworks.cpp
     unit/core/unit_Mdns.cpp
     unit/core/unit_EsphomeOta.cpp
-    unit/core/unit_NetworkModule_legacy.cpp
     unit/core/unit_IpSettings.cpp
     unit/core/unit_NetworkModule.cpp
     unit/core/unit_NetworkModule_ethernet.cpp
@@ -156,6 +155,7 @@ add_executable(mm_tests
     unit/core/unit_NameResolver.cpp
     unit/core/unit_GroupReceivers.cpp
     unit/core/unit_SharedControls.cpp
+    unit/core/unit_SharedLooks.cpp
     unit/core/unit_OscService.cpp
     unit/core/unit_Scheduler_prepareScope.cpp
     unit/core/unit_Scheduler_unique_names.cpp

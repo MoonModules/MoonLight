@@ -16,20 +16,15 @@
 ///
 /// ## What core decides
 ///
-/// Which register holds a value, which frame slot it spills to, when a host argument is reloaded, and how an inline op expands.
-/// All of it identically for every target, because what differs per target is how an instruction is encoded, and that already lives behind the assembler.
+/// Which register holds a value, which frame slot it spills to, when a host argument is reloaded, and how an inline op expands: the same for every target, since targets differ only in how an instruction is encoded, which the assembler hides.
 ///
 /// ## The assembler contract
 ///
-/// Each backend supplies a constructor, the label and frame calls, the move, arithmetic, shift, load and store forms, the branches, the two call forms, and a spill-slot bound.
-/// The branches are the fused forms, compare-and-branch as one call.
-/// arm64 has no such instruction and spells each as two inside its own assembler.
+/// Each backend supplies a constructor, the label and frame calls, the move, arithmetic, shift, load and store forms, the branches, two call forms and a spill-slot bound. A branch compares and jumps in one call, which arm64 spells as two.
 ///
 /// ## Include order
 ///
-/// A backend includes its own assembler header before this one.
-/// `Reg` and `Label` are declared per assembler, each register file being a different size, so this header names them without declaring them.
-/// That is also why it is a template rather than a compiled unit, there being no single `Reg` to compile against.
+/// A backend includes its own assembler header before this one: `Reg` and `Label` are declared per assembler, each register file a different size. So this header names them undeclared, and is a template: no single `Reg` exists to compile against.
 
 namespace mm::moonlive {
 
@@ -77,17 +72,17 @@ size_t lowerWith(IrProgram& ir, uint8_t* out, size_t cap, const RegBudget* squee
     if (ir.fnCount == 0) a.prologue(frameSlots);
 
     // Lazily, since the range up front exhausts the table; per-function labels are the exception.
-    LabelId fnLabel[kMaxIrEntries];
+    LabelId fnLabel[kMaxEntryPoints];
     for (uint8_t f = 0; f < ir.fnCount; f++) fnLabel[f] = a.newLabel();
 
     // Only for a script whose functions call each other, as balls calls its drawBall.
     const bool guardDepth = ir.hasScriptCall();
     // Its own epilogue, so a refusal unwinds through the same decrement as a normal exit.
-    LabelId tooDeep[kMaxIrEntries];
+    LabelId tooDeep[kMaxEntryPoints];
     if (guardDepth)
         for (uint8_t f = 0; f < ir.fnCount; f++) tooDeep[f] = a.newLabel();
     // The one exit, bound ahead of the decrement; zero-initialized for GCC 14's bound analysis.
-    LabelId fnExit[kMaxIrEntries] = {};
+    LabelId fnExit[kMaxEntryPoints] = {};
     for (uint8_t f = 0; f < ir.fnCount; f++) fnExit[f] = a.newLabel();
     // -1 until the first function opens, so a function-less program's Ret is refused.
     int curFn = -1;

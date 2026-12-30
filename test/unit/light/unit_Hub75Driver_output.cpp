@@ -520,11 +520,11 @@ TEST_CASE("Hub75Driver's memory readout counts a gain's lookup and the 16-bit ta
     auto w = runningWiredDriver();
     mm::Hub75Driver& d = w->driver;
     d.correctionForTest().gainGreen = 128;
-    d.rebuildCorrection(255);
+    d.rebuildCorrection();
     d.prepare();
     CHECK(d.dynamicBytes() == 16u * 32u * 3u + 4u * 256u);   // the frame and the gain's lookup, four rows of 256 bytes
     d.correctionForTest().wide = true;
-    d.rebuildCorrection(255);
+    d.rebuildCorrection();
     d.prepare();
     CHECK(d.dynamicBytes() == 16u * 32u * 3u + 4u * 256u + 2u * 256u);   // and the 16-bit curve
     d.release();

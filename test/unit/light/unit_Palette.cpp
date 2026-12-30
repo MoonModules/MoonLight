@@ -3,8 +3,10 @@
 /// Pins the palette's gradient→16-entry expansion and the colorFromPalette lookup: endpoint fidelity, mid-gradient interpolation, the 0-255 wheel wrap, the brightness fold, and that the Palettes::active() seam swaps on setActive. The live Drivers wiring is the bench test.
 
 #include "doctest.h"
+#include "light/util/LivePalettes.h"
 #include "light/util/Palette.h"
 
+#include <cstdio>
 #include <cstring>
 #include <string>
 
@@ -78,7 +80,7 @@ TEST_CASE("Palettes::active swaps the global palette on setActive") {
     mm::Palettes::setActive(0);
 }
 
-// The HomeKit-color-wheel → palette mapping (MQTT/Homebridge). Each palette's representative (hue, sat) is computed from its expanded entries; nearestForHue picks the closest. A vivid hue snaps to that hue's palette family; a low-saturation target snaps to the desaturated Rainbow.
+// The HomeKit color wheel to palette mapping (MQTT, Homebridge): each palette has a representative hue and saturation from its entries, and nearestForHue picks the closest. A vivid hue snaps to its family, a pale one to the desaturated Rainbow.
 TEST_CASE("Palettes::nearestForHue maps a color to the closest palette") {
     // A vivid red hue lands on a red/orange-family palette (Party≈13° / Lava≈24° are the reds), never on the all-hue Rainbow (index 0, which has ~0 saturation).
     const uint8_t redIdx = mm::Palettes::nearestForHue(5, 255);
@@ -108,7 +110,7 @@ TEST_CASE("Palettes::nearestForHue maps a color to the closest palette") {
     CHECK((wh < 45 || wh > 315));         // red/orange either side of the 0/360 seam
 }
 
-// Regression (reviewer #4): a hue >= 360 (a broker client can send "400,…" on hsv/set) must not overflow the int32 squared-distance math, nearestForHue folds any input into 0..359 up front. 400 % 360 == 40 (orange), 720 % 360 == 0 (red), so both resolve to a valid, sensible index.
+// Regression: a hue of 360 or more, which a broker client can send on hsv/set, must not overflow the squared-distance math: nearestForHue folds any input into 0..359 first, so 400 reads as 40 (orange) and 720 as 0 (red).
 TEST_CASE("Palettes::nearestForHue folds an out-of-range hue instead of overflowing") {
     const uint8_t i400 = mm::Palettes::nearestForHue(400, 255);   // == 40°
     const uint8_t i40  = mm::Palettes::nearestForHue(40, 255);
@@ -120,39 +122,54 @@ TEST_CASE("Palettes::nearestForHue folds an out-of-range hue instead of overflow
     CHECK(mm::Palettes::nearestForHue(65535, 200) < mm::palettes::kCount);
 }
 
-// Regression: /api/state crashed with SIGSEGV (strlen on a dangling pointer) whenever a device carried .mlp files. The LivePalettes seam references its publisher's arrays, a throwaway Drivers (the /api/modules probe) published on construction and was immediately destroyed, and the seam kept pointing into the freed object. The fix is twofold: publication moved to prepare() (a probe never runs it), and clear() takes the caller's array so a departing publisher can only ever unpublish itself. These pin the seam half.
-
-TEST_CASE("LivePalettes: a departing publisher cannot unpublish its successor") {
-    static const char* aNames[] = {"a.mlp"};
-    static const char* aTags[]  = {""};
-    static const char* bNames[] = {"b.mlp", "c.mlp"};
-    static const char* bTags[]  = {"", ""};
-    mm::LivePalettes::set(aNames, aTags, 1);
-    mm::LivePalettes::set(bNames, bTags, 2);          // B takes the seam over
-    mm::LivePalettes::clear(aNames);                  // A is destroyed later: must be a no-op
-    CHECK(mm::LivePalettes::count() == 2);
-    CHECK(std::strcmp(mm::LivePalettes::nameAt(0), "b.mlp") == 0);
-    mm::LivePalettes::clear(bNames);                  // the owner clears: the seam empties
-    CHECK(mm::LivePalettes::count() == 0);
-}
-
-TEST_CASE("LivePalettes: an unconditional clear detaches whoever owns the seam") {
-    static const char* names[] = {"x.mlp"};
-    static const char* tags[]  = {""};
-    mm::LivePalettes::set(names, tags, 1);
-    mm::LivePalettes::clear();                        // no argument: the reset everyone may use
+// Regression: /api/state crashed with SIGSEGV (strlen on a dangling pointer) whenever a device carried .mlp files, the list pointing into a probe Drivers that was already destroyed. The list holds its names itself, so no reader can outlive them.
+TEST_CASE("LivePalettes holds its names itself, so the list outlives whatever filled it") {
+    mm::LivePalettes::clear();
+    {
+        char name[] = "a.mlp";
+        CHECK(mm::LivePalettes::add(name));
+        name[0] = 'z';                                 // the caller's buffer changes, then goes
+    }
+    CHECK(mm::LivePalettes::count() == 1);
+    CHECK(std::strcmp(mm::LivePalettes::nameAt(0), "a.mlp") == 0);
+    mm::LivePalettes::clear();
     CHECK(mm::LivePalettes::count() == 0);
     CHECK(std::strcmp(mm::LivePalettes::nameAt(0), "") == 0);   // and reads stay safe
+    CHECK_FALSE(mm::LivePalettes::scanned());                   // so the next reader scans
 }
 
-// The WLED shim serves `palettes` as a POSITIONAL array and `palcount` as its length: Home Assistant renders one dropdown entry per name and sends the index back as seg[0].pal. Both stopped at the built-ins while the device's own `palette` control already accepted the scripted indices above them, so a scripted palette was unnameable and unselectable from HA. paletteCount() is the one home for that length; this pins it to what paletteNames() actually writes.
+TEST_CASE("LivePalettes lists a name once, takes no more than it holds, and sorts the user's own after the catalog") {
+    mm::LivePalettes::restart();
+    CHECK(mm::LivePalettes::scanned());
+    CHECK(mm::LivePalettes::add("zebra.mlp", "\U0001F3A8", false));   // a catalog entry: at its place, held or not
+    CHECK(mm::LivePalettes::add("mine.mlp"));
+    CHECK(mm::LivePalettes::add("Aurora.mlp"));
+    CHECK_FALSE(mm::LivePalettes::add("mine.mlp"));                   // the same file in a second folder
+    mm::LivePalettes::sortFrom(1);
+    CHECK(std::strcmp(mm::LivePalettes::nameAt(0), "zebra.mlp") == 0);
+    CHECK_FALSE(mm::LivePalettes::presentAt(0));
+    CHECK(std::strcmp(mm::LivePalettes::nameAt(1), "Aurora.mlp") == 0);   // by name, case aside
+    CHECK(std::strcmp(mm::LivePalettes::nameAt(2), "mine.mlp") == 0);
+    CHECK(mm::LivePalettes::presentAt(2));
+    CHECK(std::strcmp(mm::LivePalettes::tagsAt(2), "") == 0);
+
+    char name[16];
+    for (int i = 0; mm::LivePalettes::count() < mm::LivePalettes::kMax; i++) {
+        std::snprintf(name, sizeof(name), "fill%d.mlp", i);
+        REQUIRE(mm::LivePalettes::add(name));
+    }
+    CHECK_FALSE(mm::LivePalettes::add("one-more.mlp"));
+    CHECK(mm::LivePalettes::count() == mm::LivePalettes::kMax);
+    mm::LivePalettes::clear();
+}
+
+// The WLED shim serves `palettes` as a positional array and `palcount` as its length, and Home Assistant sends an index back as seg[0].pal. Both cover the scripted palettes, so one is selectable there: paletteCount() is what paletteNames() writes.
 TEST_CASE("the WLED palette list and its count cover the scripted palettes too") {
-    static const char* names[] = {"aurora.mlp", "ember.mlp"};
-    static const char* tags[]  = {"", ""};
     mm::LivePalettes::clear();
     CHECK(mm::paletteCount() == mm::palettes::kCount);      // no scripts: the built-ins alone
 
-    mm::LivePalettes::set(names, tags, 2);
+    mm::LivePalettes::add("aurora.mlp");
+    mm::LivePalettes::add("ember.mlp");
     CHECK(mm::paletteCount() == mm::palettes::kCount + 2);
 
     // And the array agrees with the count: one entry per name, scripted ones last so the built-in indices every saved selection depends on never move.
