@@ -86,6 +86,9 @@ struct Device {
 
     void press(const char* button) { control->onControlChanged(button); }
 
+    /// Point a slot at a control by name, or at none with "", as the card's assignment field does.
+    void assign(const char* which, const char* target) { setText(which, target); press(which); }
+
     /// The row JSON for a preset by name, which is how the pad grid is inspected.
     std::string rowNamed(const char* name) const {
         for (mm::ListRow i = 0; i < control->listRowCount(); i++) {
@@ -696,8 +699,9 @@ namespace {
 /// A surface that records the looks it is told of, as a device group's sync is.
 struct LookListener : mm::ControlSurface {
     std::vector<std::string> looks;
+    int applies = 0;   ///< every preset applied, a look or not
     void sendValue(mm::SurfaceControl, uint8_t, uint8_t) override {}
-    void lookApplied(const char* name) override { looks.emplace_back(name); }
+    void presetApplied(const char* name, bool look) override { applies++; if (look) looks.emplace_back(name); }
 };
 }  // namespace
 
@@ -715,6 +719,7 @@ TEST_CASE("an applied effects preset is told to the surfaces as a look, and a dr
     d.control->addSurface(&listener, mm::ControlModule::Seed::None);
     d.apply("geometry");
     CHECK(listener.looks.empty());
+    CHECK(listener.applies == 1);   // told of all the same, so a surface reads the values it brought as the preset's
     d.apply("look");
     CHECK(listener.looks == std::vector<std::string>{"look"});
     d.control->removeSurface(&listener);
@@ -732,6 +737,7 @@ TEST_CASE("a live look stays on this device and is not told to the surfaces") {
     CHECK(d.control->applyLookByName("look", mm::StateSource::Live));
     CHECK(std::string(d.control->currentLook()) == "look");
     CHECK(listener.looks.empty());
+    CHECK(listener.applies == 1);   // an apply all the same: its values are the step's, and a group sends none of them on
     d.control->removeSurface(&listener);
 }
 
@@ -1661,22 +1667,32 @@ TEST_CASE("a surface control drives whatever it is assigned to") {
     CHECK(palette() == before);
 
     // Assign it, and the same move lands on the palette.
-    auto assign = [&](const char* which, const char* target) {
-        auto& cs = d.control->controls();
-        for (uint8_t i = 0; i < cs.count(); i++)
-            if (std::strcmp(cs[i].name, which) == 0) {
-                std::snprintf(static_cast<char*>(cs[i].ptr), 40, "%s", target);
-                d.control->onControlChanged(which);
-            }
-    };
-    assign("fader2Target", "Drivers.palette");
+    d.assign("fader2Target", "Drivers.palette");
     setFader("fader2", 9);
     CHECK(palette() == 9);
 
     // Clearing it stops the binding: the control stays, and drives nothing.
-    assign("fader2Target", "");
+    d.assign("fader2Target", "");
     setFader("fader2", 21);
     CHECK(palette() == 9);            // unchanged by the cleared fader
+}
+
+TEST_CASE("an empty assignment on a slot with a default drives that default, so a cleared slot returns to it") {
+    // A card saved before a default existed holds an empty assignment there: it reads as the default, with no migration.
+    Device d;
+    CHECK(std::string(d.control->encoderTarget(1)) == "Effects.tempo");
+    d.assign("encoder2Target", "Drivers.brightness");
+    CHECK(std::string(d.control->encoderTarget(1)) == "Drivers.brightness");   // pointed elsewhere by hand
+    d.assign("encoder2Target", "");
+    CHECK(std::string(d.control->encoderTarget(1)) == "Effects.tempo");        // cleared: back at its default
+    CHECK(std::string(d.control->surfaceTarget(0)) == "Drivers.brightness");
+    CHECK(std::string(d.control->switchTarget(0)) == "Drivers.on");
+    CHECK(d.control->encoderTarget(3) == nullptr);                             // only a slot that has a default is filled: this one stays free
+
+    // A default names its module too: renaming that module moves the slot with it.
+    d.control->onModuleRenamed("Effects", "Fx");
+    CHECK(std::string(d.control->encoderTarget(1)) == "Fx.tempo");
+    CHECK(std::string(d.control->encoderTarget(0)) == "Drivers.palette");      // a default naming another module stays a default
 }
 
 TEST_CASE("a surface control follows the control it drives, so the two never disagree") {
@@ -1694,16 +1710,8 @@ TEST_CASE("a surface control follows the control it drives, so the two never dis
             if (std::strcmp(cs[i].name, name) == 0) return *static_cast<uint8_t*>(cs[i].ptr);
         return static_cast<uint8_t>(0);
     };
-    auto assign = [&](const char* which, const char* target) {
-        auto& cs = d.control->controls();
-        for (uint8_t i = 0; i < cs.count(); i++)
-            if (std::strcmp(cs[i].name, which) == 0) {
-                std::snprintf(static_cast<char*>(cs[i].ptr), 40, "%s", target);
-                d.control->onControlChanged(which);
-            }
-    };
 
-    assign("fader4Target", "Drivers.palette");
+    d.assign("fader4Target", "Drivers.palette");
     *palettePtr = 17;                 // moved from somewhere that is not the surface
     d.control->tick20ms();            // the sampling tick that mirrors and follows
     CHECK(faderValue("fader4") == 17);
@@ -1779,7 +1787,7 @@ struct AutomapFx : mm::MoonModule {
 }  // namespace
 
 // The desk follows the effect switched on last, from the second slot of each bank; a slot assigned by hand keeps its target.
-TEST_CASE("automap puts the effect enabled last on the desk from the second slot, and a hand-assigned slot wins") {
+TEST_CASE("automap puts the effect enabled last on the desk from the second slot, stepping over a hand-assigned slot, which wins") {
     Device d;
     auto* walk = new AutomapFx();
     walk->setName("Walk");
@@ -1794,7 +1802,9 @@ TEST_CASE("automap puts the effect enabled last on the desk from the second slot
     CHECK(std::string(d.control->switchTarget(1)) == "Walk.pulse");
     CHECK(std::string(d.control->surfaceTarget(1)) == "Walk.bpm");
     CHECK(std::string(d.control->surfaceTarget(2)) == "Walk.speed");
-    CHECK(std::string(d.control->encoderTarget(1)) == "Walk.mode");
+    CHECK(std::string(d.control->encoderTarget(1)) == "Effects.tempo");     // the effects' tempo and density keep encoders 2 and 3,
+    CHECK(std::string(d.control->encoderTarget(2)) == "Effects.density");   // assigned as by hand,
+    CHECK(std::string(d.control->encoderTarget(3)) == "Walk.mode");         // so automap starts at the first slot nobody assigned
     CHECK(std::string(d.control->surfaceTarget(0)) == "Drivers.brightness");   // the first slot stays the device's
 
     orb->setEnabled(true);

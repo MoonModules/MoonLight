@@ -89,6 +89,7 @@
 #include "light/effects/DistortionWavesEffect.h"
 #include "light/effects/GameOfLifeEffect.h"
 #include "light/effects/GEQ3DEffect.h"
+#include "light/effects/GradientEffect.h"
 #include "light/effects/PaintBrushEffect.h"
 #include "light/effects/SolidEffect.h"
 #include "light/effects/TwinkleEffect.h"
@@ -301,6 +302,7 @@ void mm::registerModuleTypes() {
     mm::ModuleFactory::registerType<mm::GEQEffect>("GEQEffect", "light/effects.md#geq");
     mm::ModuleFactory::registerType<mm::GEQ3DEffect>("GEQ3DEffect", "light/effects.md#geq3d");
     mm::ModuleFactory::registerType<mm::LinesEffect>("LinesEffect", "light/effects.md#lines");
+    mm::ModuleFactory::registerType<mm::GradientEffect>("GradientEffect", "light/effects.md#gradient");
     mm::ModuleFactory::registerType<mm::LissajousEffect>("LissajousEffect", "light/effects.md#lissajous");
     mm::ModuleFactory::registerType<mm::MetaballsEffect>("MetaballsEffect", "light/effects.md#metaballs");
     mm::ModuleFactory::registerType<mm::MoonLiveEffect>("MoonLiveEffect", "light/effects.md#moonlive");

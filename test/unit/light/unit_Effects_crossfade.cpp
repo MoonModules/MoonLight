@@ -65,7 +65,7 @@ struct Fade {
         auto* layer = new mm::Layer();
         layer->setChannelsPerLight(3);
         auto* fx = new mm::SolidEffect();
-        fx->red = r; fx->green = g; fx->blue = b;
+        fx->color = (r << 16) | (g << 8) | b;
         fx->minRGB = 0;
         layer->addChild(fx);
         effects.addChild(layer);
@@ -400,13 +400,13 @@ TEST_CASE("A new look rebuilds Effects and re-binds Drivers alone: the rest of t
     drivers->setEffects(effects);
     for (mm::MoonModule* m : {static_cast<mm::MoonModule*>(other), static_cast<mm::MoonModule*>(layouts), static_cast<mm::MoonModule*>(effects), static_cast<mm::MoonModule*>(drivers)}) scheduler.addModule(m);
     scheduler.setup();
-    const char* look = R"({"Effects":{"$patch":"replace","enabled":true,"Layer":{"type":"Layer","$patch":"replace","enabled":true,"Solid":{"type":"SolidEffect","red":200,"enabled":true}}}})";
+    const char* look = R"({"Effects":{"$patch":"replace","enabled":true,"Layer":{"type":"Layer","$patch":"replace","enabled":true,"Solid":{"type":"SolidEffect","color":13107200,"enabled":true}}}})";
     REQUIRE(mm::applyStateDocument(scheduler, look).ok);
     scheduler.prepareTree();
     other->prepares = 0;
     driver->prepares = 0;
 
-    const char* next = R"({"Effects":{"$patch":"replace","enabled":true,"Layer":{"type":"Layer","$patch":"replace","enabled":true,"Solid":{"type":"SolidEffect","green":200,"enabled":true}}}})";
+    const char* next = R"({"Effects":{"$patch":"replace","enabled":true,"Layer":{"type":"Layer","$patch":"replace","enabled":true,"Solid":{"type":"SolidEffect","color":51200,"enabled":true}}}})";
     REQUIRE(mm::applyStateDocument(scheduler, next).ok);
     scheduler.prepareRequested();
     CHECK(other->prepares == 0);    // the rest of the tree stays as it is

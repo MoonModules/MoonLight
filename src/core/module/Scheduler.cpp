@@ -519,33 +519,7 @@ bool Scheduler::getControlWide(const char* moduleName, const char* controlName,
     for (uint8_t i = 0; i < ctrls.count(); i++) {
         const auto& c = ctrls[i];
         if (std::strcmp(c.name, controlName) != 0) continue;
-        if (!c.ptr) return false;
-        switch (c.type) {
-            case ControlType::Bool:
-                out = *static_cast<const bool*>(c.ptr) ? 1 : 0;
-                return true;
-            case ControlType::Uint8:
-            case ControlType::Select:
-            case ControlType::Palette:
-                out = *static_cast<const uint8_t*>(c.ptr);
-                return true;
-            case ControlType::Uint16:
-                out = *static_cast<const uint16_t*>(c.ptr);
-                return true;
-            case ControlType::Int16:
-                out = *static_cast<const int16_t*>(c.ptr);
-                return true;
-            case ControlType::Int32:
-                out = *static_cast<const int32_t*>(c.ptr);
-                return true;
-            // A Pin is int8_t storage (ControlList::addPin), so it cannot share the Int32 case.
-            case ControlType::Pin:
-                out = *static_cast<const int8_t*>(c.ptr);
-                return true;
-            // Text, a file path, a password and a button hold no number.
-            default:
-                return false;
-        }
+        return controlValueWide(c, out);
     }
     return false;
 }

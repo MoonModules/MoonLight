@@ -7,8 +7,9 @@
 #include "core/module/StateDocument.h"   // applyStateDocument: a group created, renamed or dropped as the API does it
 #include "core/system/Devices.h"           // the fleet's clock, which stamps a deletion and a shared change
 #include "core/services/OscPacket.h"
-#include "core/system/ControlModule.h"     // the slots whose changes are shared, and what each drives
+#include "core/system/ControlModule.h"     // the surface a look applied there is heard through
 #include "core/system/DeviceGroup.h"
+#include "core/system/DevicesModule.h"   // Discovery's seat, which a look landing at a frame boundary reaches this sync through
 #include "core/util/JsonSink.h"
 #include "core/util/Mdns.h"   // parseMac: a member's place names it by MAC
 #include "core/util/fnv.h"
@@ -23,6 +24,20 @@
 
 namespace mm {
 
+namespace {
+/// Call `fn(group)` for each group held under `devices`.
+template <class Fn>
+void forEachGroup(MoonModule& devices, Fn&& fn) {
+    for (uint8_t c = 0; c < devices.childCount(); c++)
+        if (MoonModule* m = devices.child(c); m->role() == ModuleRole::DeviceGroup) fn(*static_cast<DeviceGroup*>(m));
+}
+
+/// A group's look landed on the tree. Through Discovery's seat rather than a pointer to the sync, since the frame boundary may come after the sync is gone.
+void lookLanded(uintptr_t group, const StateDocumentResult&) {
+    if (DevicesModule* discovery = DevicesModule::active()) discovery->groupSync().afterLook(static_cast<uint32_t>(group));
+}
+}  // namespace
+
 void DeviceGroupSync::tick(MoonModule& devices, char* saved, size_t savedCap) {
     devices_ = &devices;
     if (!loaded_) loaded_ = loadTombs(saved);
@@ -30,6 +45,7 @@ void DeviceGroupSync::tick(MoonModule& devices, char* saved, size_t savedCap) {
     ensureOpen();
     readAll(devices);
     attach();
+    shareChanges();   // the first pass reads what this device holds, so a member back from a restart takes the group's values
     if (open_) {
         sendDue(devices);
         for (uint8_t i = 0; i < tombCount_; i++) if (tombs_[i].sendsLeft) { sendDeletion(tombs_[i]); tombs_[i].sendsLeft--; }
@@ -67,8 +83,19 @@ void DeviceGroupSync::receive(MoonModule& devices) {
         std::memcpy(pending_.data(), buf_.data(), static_cast<size_t>(len));
         pendingLen_ = static_cast<size_t>(len);
     }
-    shared_.tickLooks(FleetTime::nowUs(), FleetTime::synced(), kMaxHoldUs);
+    shared_.tickLooks(FleetTime::nowUs(), FleetTime::synced(), kMaxHoldUs, lookLanded);
     sendLookChunks(devices);
+    shareChanges();   // after what arrived applied, so a value a group set is seen as the group's
+    repeatShared(devices);
+}
+
+void DeviceGroupSync::repeatShared(MoonModule& devices) {
+    forEachGroup(devices, [&](DeviceGroup& g) {
+        if (!g.sharedDue()) return;
+        // Inside the lead the one changed value goes again for the same moment, so a member that hears both still switches with the others; after it, the group's values as state to converge on.
+        if (timedAtUs_ > FleetTime::nowUs()) sendOne(g.groupId());
+        else sendShared(g);   // buf_ is free here: a datagram set aside was copied out of it
+    });
 }
 
 
@@ -93,6 +120,8 @@ void DeviceGroupSync::close() {
     pendingLen_ = 0;
     held_.resize(0);
     heldCount_ = 0;
+    stateCount_ = 0;
+    timedAtUs_ = 0;
     seenCount_ = 0;      // release frees the held ids and the markers with the buffers,
     tombCount_ = 0;
     placeCount_ = 0;
@@ -222,11 +251,17 @@ void DeviceGroupSync::applyDue(MoonModule& devices) {
     }
 }
 
-void DeviceGroupSync::sendTimed(const uint8_t* data, size_t len) {
+void DeviceGroupSync::sendOne(const char* groupId) {
+    uint8_t msg[160];   // one value fits, and the bundle is built around it
+    uint16_t from = 0;
+    sendTimed(msg, shared_.writeValues(msg, sizeof(msg), groupId, from, timedParam_), timedAtUs_);
+}
+
+void DeviceGroupSync::sendTimed(const uint8_t* data, size_t len, int64_t atUs) {
     if (!len) return;
-    if (!FleetTime::synced()) { send(data, len); return; }
+    if (!atUs) { send(data, len); return; }   // off the fleet clock: plain, applied on arrival
     uint8_t bundle[192];
-    const size_t n = osc::writeBundle(bundle, sizeof(bundle), osc::timetagOfUs(FleetTime::nowUs() + kApplyLeadUs), data, len);
+    const size_t n = osc::writeBundle(bundle, sizeof(bundle), osc::timetagOfUs(atUs), data, len);
     if (n) send(bundle, n);
     else send(data, len);   // too long for a timed change: plain, applied on arrival
 }
@@ -239,24 +274,15 @@ bool DeviceGroupSync::handleShared(MoonModule& devices, const uint8_t* pkt, size
         DeviceGroup* g = r.ok() && DeviceGroup::isId(id) ? groupById(devices, id) : nullptr;
         if (!g) return true;   // a group this device does not hold
         Hlc* clock = devices.acceptsRole(ModuleRole::DeviceGroup) ? &static_cast<Devices&>(devices).clock() : nullptr;
-        if (!shared_.merge(kind, r, SharedControls::keyOf(id), clock)) g->hearInconsistent();   // this device holds newer: Trickle sends it soon
+        // A values message carries its sender's digest, so only that one counts as agreeing; any kind this device holds newer than brings Trickle back to a second.
+        const bool agrees = shared_.merge(kind, r, SharedControls::keyOf(id), clock);
+        if (!agrees || kind == 0) g->hearShared(agrees);
         return true;
     }
     return false;
 }
 
 namespace {
-/// The surface control at Control slot `slot`, ordered switches, faders, encoders as ControlModule counts them.
-SurfaceControl kindOfSlot(uint8_t slot) {
-    return slot < ControlModule::kSwitchCount ? SurfaceControl::Switch
-         : slot < ControlModule::kSwitchCount + ControlModule::kFaderCount ? SurfaceControl::Fader : SurfaceControl::Encoder;
-}
-/// Its index within its bank.
-uint8_t indexOfSlot(uint8_t slot) {
-    return slot < ControlModule::kSwitchCount ? slot
-         : slot < ControlModule::kSwitchCount + ControlModule::kFaderCount ? static_cast<uint8_t>(slot - ControlModule::kSwitchCount)
-                                                                            : static_cast<uint8_t>(slot - ControlModule::kSwitchCount - ControlModule::kFaderCount);
-}
 /// Call `fn(id)` for the id of each group held under `devices`.
 template <class Fn>
 void forEachGroupId(const MoonModule& devices, Fn&& fn) {
@@ -265,60 +291,82 @@ void forEachGroupId(const MoonModule& devices, Fn&& fn) {
         if (m->role() == ModuleRole::DeviceGroup) fn(static_cast<const DeviceGroup*>(m)->groupId());
     }
 }
-/// The slot of a bank's control.
-uint8_t slotOf(SurfaceControl kind, uint8_t index) {
-    return kind == SurfaceControl::Switch ? index
-         : kind == SurfaceControl::Fader ? static_cast<uint8_t>(ControlModule::kSwitchCount + index)
-                                         : static_cast<uint8_t>(ControlModule::kSwitchCount + ControlModule::kFaderCount + index);
-}
 }  // namespace
 
 void DeviceGroupSync::attach() {
-    static_assert(kSlots == ControlModule::kSlotCount, "a seen record per Control slot");
     ControlModule* c = ControlModule::active();
     if (attached_ || !c) return;
-    // Each slot's parameter is seen before any change counts, so what this device holds at boot stays local until a real change: a member back from a restart takes the group's values.
-    for (uint8_t slot = 0; slot < kSlots; slot++) {
-        int32_t value = 0;
-        changedHere(slot, c->targetOf(kindOfSlot(slot), indexOfSlot(slot)), value);
-    }
-    c->addSurface(this, ControlModule::Seed::None);
+    c->addSurface(this, ControlModule::Seed::None);   // for a look applied there, which goes to the group whole
     attached_ = true;
 }
 
-bool DeviceGroupSync::changedHere(uint8_t slot, const char* target, int32_t& value) {
-    SlotSeen& seen = slotSeen_[slot];
-    const uint32_t key = target ? fnv1a(target, std::strlen(target)) : 0;
-    char module[24];
-    const char* control = nullptr;
-    const ControlDescriptor* c = SharedControls::shareable(target, module, control);   // only what a member would apply is sent
+void DeviceGroupSync::shareChanges() {
     Scheduler* sched = Scheduler::instance();
-    if (!c || !sched || !sched->getControlWide(module, control, value)) { seen = SlotSeen{key, 0}; return false; }
-    const bool moved = seen.target == key && seen.value != value;   // a slot pointed at another parameter re-reads its baseline
-    seen = SlotSeen{key, value};
-    return moved && !shared_.holds(target, value);   // a value a group set is not sent on
-}
-
-void DeviceGroupSync::sendValue(SurfaceControl kind, uint8_t index, uint8_t) {
-    ControlModule* c = ControlModule::active();
-    if (kind == SurfaceControl::Pad || !c || index >= ControlModule::kSwitchCount) return;
-    const char* target = c->targetOf(kind, index);
-    int32_t value = 0;
-    if (changedHere(slotOf(kind, index), target, value)) shareValue(target, value);
-}
-
-void DeviceGroupSync::shareValue(const char* param, int32_t value) {
-    if (!devices_) return;
+    if (!sched || !devices_ || !grouped()) return;
+    Scan scan;
+    for (uint8_t i = 0; i < sched->moduleCount(); i++) scanModule(*sched, *sched->module(i), scan);
+    stateCount_ = scan.at;
+    if (!scan.changed) return;
+    // One change goes timed, so the members apply it together; several at once, a preset's or a script's, go as the group's values in as few datagrams as hold them.
+    timedAtUs_ = scan.changed == 1 && FleetTime::synced() ? FleetTime::nowUs() + kApplyLeadUs : 0;
+    std::memcpy(timedParam_, scan.param, sizeof(timedParam_));
     forEachGroupId(*devices_, [&](const char* id) {
-        if (!shared_.setLocal(SharedControls::keyOf(id), param, value, stampNow(*devices_))) return;
-        uint8_t msg[160];   // its own buffer: a merged value's apply moves a slot and reaches here while buf_ still holds the datagram being read
-        uint16_t from = 0;
-        sendTimed(msg, shared_.writeValues(msg, sizeof(msg), id, from, param));
+        DeviceGroup* g = groupById(*devices_, id);
+        if (!g) return;
+        if (scan.changed == 1) sendOne(id);
+        else sendShared(*g);
+        g->sharedChanged();   // a datagram WiFi may drop: Trickle sends the change again before it applies
     });
 }
 
-void DeviceGroupSync::lookApplied(const char* name) {
-    if (!devices_) return;
+bool DeviceGroupSync::grouped() {
+    bool any = false;
+    forEachGroupId(*devices_, [&](const char*) { any = true; });
+    if (any) return true;
+    if (stateCount_) state_.resize(0);   // a device in no group reads nothing and holds no readings
+    stateCount_ = 0;
+    return false;
+}
+
+void DeviceGroupSync::scanModule(Scheduler& sched, MoonModule& m, Scan& scan) {
+    for (uint8_t i = 0; i < m.childCount(); i++) scanModule(sched, *m.child(i), scan);
+    // A value travels as "Module.control", so only the module that name reaches shares its own.
+    if (!m.name() || !SharedControls::shares(m) || sched.firstByName(m.name()) != &m) return;
+    const uint32_t moduleKey = fnv1a(m.name(), std::strlen(m.name()));
+    const ControlList& cs = m.controls();
+    for (uint8_t i = 0; i < cs.count(); i++)
+        if (!readControl(m.name(), cs[i], moduleKey, scan)) return;   // memory refused: what is past here waits for a later pass
+}
+
+bool DeviceGroupSync::readControl(const char* module, const ControlDescriptor& c, uint32_t moduleKey, Scan& scan) {
+    int32_t value = 0;
+    if (!SharedControls::shares(c) || !controlValueWide(c, value)) return true;
+    if (!state_.ensure(scan.at + 1u)) return false;
+    Seen& seen = state_[scan.at];
+    const uint32_t key = moduleKey * 16777619u ^ fnv1a(c.name, std::strlen(c.name));
+    // A control met where another was, or for the first time, is read as it stands: only a change to one already seen is shared, so what a device holds at boot and what a preset brings stay unsent.
+    const bool moved = scan.at < stateCount_ && seen.key == key && seen.value != value;
+    seen = Seen{key, value};
+    scan.at++;
+    if (moved) noteChange(module, c.name, value, scan);
+    return true;
+}
+
+void DeviceGroupSync::noteChange(const char* module, const char* control, int32_t value, Scan& scan) {
+    char param[SharedControls::kParamLen];
+    const int len = mm::formatTo(param, sizeof(param), "%s.%s", module, control);
+    if (len < 0 || len >= static_cast<int>(sizeof(param)) || shared_.holds(param, value)) return;   // a value a group set is not sent on
+    bool held = false;
+    forEachGroupId(*devices_, [&](const char* id) { held |= shared_.setLocal(SharedControls::keyOf(id), param, value, stampNow(*devices_)); });
+    if (!held) return;
+    std::memcpy(scan.param, param, sizeof(param));
+    scan.changed++;
+}
+
+void DeviceGroupSync::presetApplied(const char* name, bool look) {
+    readAfresh();   // a preset brings its values, so none goes out on its own: a live step and a preset past the effects stay on this device
+    if (!devices_ || !look) return;
+    timedAtUs_ = 0;
     const int64_t atUs = FleetTime::synced() ? FleetTime::nowUs() + kApplyLeadUs : 0;   // the members switch together, as a shared value does
     char* doc = ControlModule::readPreset(name);   // read once, each group holding its own copy
     const size_t size = doc ? std::strlen(doc) + 1 : 0;
@@ -326,6 +374,7 @@ void DeviceGroupSync::lookApplied(const char* name) {
         char* copy = size ? static_cast<char*>(platform::alloc(size)) : nullptr;
         if (copy) std::memcpy(copy, doc, size);
         shared_.lookLocal(SharedControls::keyOf(id), name, copy, stampNow(*devices_), atUs);
+        if (DeviceGroup* g = groupById(*devices_, id)) g->sharedChanged();   // its advertisement likewise
     });
     platform::free(doc);
     sendLookChunks(*devices_);   // the first chunks now, the rest on the next reads
@@ -448,15 +497,11 @@ void DeviceGroupSync::holdGroups(MoonModule& devices) {
 }
 
 void DeviceGroupSync::sendDue(MoonModule& devices) {
-    for (uint8_t c = 0; c < devices.childCount(); c++) {
-        MoonModule* m = devices.child(c);
-        if (m->role() != ModuleRole::DeviceGroup) continue;
-        auto* g = static_cast<DeviceGroup*>(m);
-        if (!g->sendDue() || !open_) continue;
-        for (uint16_t k = 0; k < g->chunkCount(kPerChunk); k++)
-            send(buf_.data(), g->writeChunk(buf_.data(), buf_.count(), k, kPerChunk));
-        sendShared(*g);
-    }
+    forEachGroup(devices, [&](DeviceGroup& g) {
+        if (!g.sendDue() || !open_) return;
+        for (uint16_t k = 0; k < g.chunkCount(kPerChunk); k++)
+            send(buf_.data(), g.writeChunk(buf_.data(), buf_.count(), k, kPerChunk));
+    });
 }
 
 Stamp DeviceGroupSync::stampNow(MoonModule& devices) {

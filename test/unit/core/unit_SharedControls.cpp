@@ -1,7 +1,7 @@
 /// @module DeviceGroupSync
 /// @also SharedControls, DeviceGroup, ControlModule
 
-/// A device group carries its members' shared controls: a slot's change goes out as what it drives, by name, value and stamp, the newer stamp winning on every member; a value the group set is not sent on; a look is fetched from its maker once per stamp; only what an effects preset may set applies; a full table keeps the newest values.
+/// A device group carries its members' shared controls: a value an effects preset may set, changed here, goes out by name with its value and stamp, the newer stamp winning on every member; a value the group set is not sent on; a look is fetched from its maker once per stamp; only what an effects preset may set applies; a full table keeps the newest values.
 
 #include "doctest.h"
 #include "dirty_hook.h"   // DirtyHookGuard
@@ -11,6 +11,7 @@
 #include "core/system/DeviceGroup.h"
 #include "core/system/DeviceGroupSync.h"
 #include "core/system/Devices.h"
+#include "core/system/DevicesModule.h"   // Discovery, which seats the sync a look's landing reaches
 #include "core/util/ClockSync.h"
 #include "core/util/fnv.h"
 #include "platform/platform_clock.h"   // setTestNowMs, millis, uptimeUs
@@ -35,6 +36,9 @@ struct Lamp : MoonModule {
     uint8_t speed = 1;
     bool on = false;
     int8_t pin = 4;
+    int32_t color = 0;
+    uint8_t trim = 0;    ///< an expert control: this board's tuning
+    uint8_t meter = 0;   ///< a readonly control: what the board measured
     ModuleRole role() const MM_NONBLOCKING override { return ModuleRole::Effect; }
     void defineControls() override {
         MoonModule::defineControls();
@@ -42,6 +46,11 @@ struct Lamp : MoonModule {
         controls_.addControl("speed", speed);
         controls_.addControl("on", on);
         controls_.addPin("pin", pin);
+        controls_.addControl("color", color, 0, 0xFFFFFF);
+        controls_.addControl("trim", trim);
+        controls_.setAdvanced(controls_.count() - 1);
+        controls_.addControl("meter", meter);
+        controls_.setReadOnly(controls_.count() - 1, true);
     }
 };
 
@@ -183,9 +192,10 @@ TEST_CASE("a slot change on a member sends what it drives, by name, with its val
     Member m;
     {
         RecordingSync sync(*m.devices);
-        sync.tick(*m.devices, m.saved, sizeof(m.saved));   // attaches to the Control module
+        sync.tick(*m.devices, m.saved, sizeof(m.saved));   // reads what the device holds
         sync.sent.clear();
         REQUIRE(m.scheduler.setControl("Control", "fader1", "{\"value\":77}") == Scheduler::SetControlResult::Ok);
+        sync.receive(*m.devices);   // the 20 ms pass reads what changed
         const auto values = sync.to(SharedControls::kValuesAddress);
         REQUIRE(values.size() == 1);
         const Read r = readValues(values[0]);
@@ -197,16 +207,60 @@ TEST_CASE("a slot change on a member sends what it drives, by name, with its val
     }
 }
 
-TEST_CASE("a parameter no slot drives never leaves the board, and what a member held at boot is not sent") {
+// A group's members hold one look, so an edit on a card reaches them as an edit on a desk does: the Control card's slots are how a device is driven from outside, not what a group shares.
+TEST_CASE("a control changed on its own card reaches the group though no slot drives it, and what a member held at boot is not sent") {
     Member m;
     {
         RecordingSync sync(*m.devices);
         sync.tick(*m.devices, m.saved, sizeof(m.saved));
-        CHECK(sync.to(SharedControls::kValuesAddress).size() <= 1);   // the Trickle repeat's digest at most, holding no value
+        sync.receive(*m.devices);
+        CHECK(sync.to(SharedControls::kValuesAddress).empty());   // what it held at boot stays here
+        REQUIRE(m.scheduler.setControl("Lamp", "speed", "{\"value\":9}") == Scheduler::SetControlResult::Ok);
+        sync.receive(*m.devices);
+        const auto values = sync.to(SharedControls::kValuesAddress);
+        REQUIRE(values.size() == 1);
+        CHECK(readValues(values[0]).param == "Lamp.speed");
+        CHECK(readValues(values[0]).value == 9);
+        sync.close();
+    }
+}
+
+// A slot holds one byte, and a color or a temperature is wider: the group reads the control itself, so the whole value travels.
+TEST_CASE("a value wider than a slot's byte travels whole, so a color changed here is the color on every member") {
+    Member m;
+    {
+        RecordingSync sync(*m.devices);
+        sync.tick(*m.devices, m.saved, sizeof(m.saved));
+        REQUIRE(m.scheduler.setControl("Lamp", "color", "{\"value\":16728096}") == Scheduler::SetControlResult::Ok);   // 0xFF4020
+        sync.receive(*m.devices);
+        REQUIRE(m.scheduler.setControl("Lamp", "color", "{\"value\":16716000}") == Scheduler::SetControlResult::Ok);   // 0xFF10E0: the top byte as it was
+        sync.sent.clear();
+        sync.receive(*m.devices);
+        const auto values = sync.to(SharedControls::kValuesAddress);
+        REQUIRE(values.size() == 1);
+        CHECK(readValues(values[0]).param == "Lamp.color");
+        CHECK(readValues(values[0]).value == 16716000);
+        sync.close();
+    }
+}
+
+// Several values changed in one pass, a script's or a preset's on the same effects, go as the group's values in one datagram, where WiFi drops a burst of them.
+TEST_CASE("two values changed in one pass go out in one datagram") {
+    Member m;
+    {
+        RecordingSync sync(*m.devices);
+        sync.tick(*m.devices, m.saved, sizeof(m.saved));
         sync.sent.clear();
         REQUIRE(m.scheduler.setControl("Lamp", "speed", "{\"value\":9}") == Scheduler::SetControlResult::Ok);
-        m.control->tick20ms();
-        CHECK(sync.to(SharedControls::kValuesAddress).empty());
+        REQUIRE(m.scheduler.setControl("Lamp", "brightness", "{\"value\":55}") == Scheduler::SetControlResult::Ok);
+        sync.receive(*m.devices);
+        const auto values = sync.to(SharedControls::kValuesAddress);
+        REQUIRE(values.size() == 1);
+        osc::Reader r(values[0].data(), values[0].size(), SharedControls::kValuesAddress);
+        r.str(); r.i32();
+        int held = 0;
+        while (r.more()) { r.str(); r.i32(); r.i64(); r.i32(); held++; }
+        CHECK(held == 2);
         sync.close();
     }
 }
@@ -222,6 +276,26 @@ TEST_CASE("a member applies a parameter by name though no slot of its own drives
     }
 }
 
+// The Effects card holds what every effect follows, the tempo and the density, so a group sets them as it sets the Drivers card's brightness and palette.
+TEST_CASE("a member applies a value of the Effects card's own, as it does one of the Drivers card's") {
+    struct Card : MoonModule {
+        uint8_t tempo = 60;
+        void defineControls() override { controls_.addControl("tempo", tempo); }
+    };
+    Member m;
+    auto* effects = new Card;
+    effects->setName("Effects");
+    m.scheduler.addModule(effects);
+    effects->rebuildControls();
+    {
+        RecordingSync sync(*m.devices);
+        const auto p = valuesMessage(m.id(), "Effects.tempo", 96, uint64_t{5000} << 16);
+        sync.handle(*m.devices, p.data(), p.size());
+        CHECK(effects->tempo == 96);
+        sync.close();
+    }
+}
+
 // @covers rule:mooncore#messages-between-devices
 TEST_CASE("a newer stamp wins and an older one loses, so a crossing repeat keeps the newer value and asks for a repeat") {
     Member m;
@@ -230,12 +304,36 @@ TEST_CASE("a newer stamp wins and an older one loses, so a crossing repeat keeps
         const auto newer = valuesMessage(m.id(), "Lamp.speed", 50, uint64_t{6000} << 16);
         const auto older = valuesMessage(m.id(), "Lamp.speed", 20, uint64_t{5000} << 16);
         sync.handle(*m.devices, newer.data(), newer.size());
-        for (int s = 0; s < 7; s++) m.group->tick1s();   // Trickle's interval grows past a second
-        (void)m.group->sendDue();
+        for (int s = 0; s < 60; s++) m.group->tick20ms();   // the shared values' interval grows past a second
+        (void)m.group->sharedDue();
         sync.handle(*m.devices, older.data(), older.size());
         CHECK(m.lamp->speed == 50);
-        m.group->tick1s();
-        CHECK(m.group->sendDue());   // this device holds newer: its interval went back to a second
+        for (int s = 0; s < 50; s++) m.group->tick20ms();
+        CHECK(m.group->sharedDue());   // this device holds newer: its interval went back to a second
+        sync.close();
+    }
+}
+
+// A changed value is one datagram, and WiFi drops some: the values are due again within 60 ms, inside the 100 ms the members wait to apply the change, and alone, so a member reads them with no wait for a definition.
+TEST_CASE("a value changed here is due again within 60 ms, with no definition, so a member that missed its datagram takes it in time") {
+    Member m;
+    {
+        RecordingSync sync(*m.devices);
+        sync.tick(*m.devices, m.saved, sizeof(m.saved));
+        for (int s = 0; s < 400; s++) m.group->tick20ms();   // the group at rest: its interval has grown to eight seconds
+        for (int s = 0; s < 8; s++) m.group->tick1s();
+        (void)m.group->sendDue();
+        (void)m.group->sharedDue();
+        m.group->tick20ms();
+        CHECK_FALSE(m.group->sharedDue());   // a quiet tick at rest
+        sync.sent.clear();
+        REQUIRE(m.scheduler.setControl("Control", "fader1", "{\"value\":77}") == Scheduler::SetControlResult::Ok);
+        sync.receive(*m.devices);
+        REQUIRE(sync.to(SharedControls::kValuesAddress).size() == 1);   // the change itself, the datagram a member may miss
+        bool again = false;
+        for (int s = 0; s < 3; s++) { m.group->tick20ms(); again |= m.group->sharedDue(); }
+        CHECK(again);                        // the values go again
+        CHECK_FALSE(m.group->sendDue());     // the definition stays on its own timer
         sync.close();
     }
 }
@@ -264,6 +362,7 @@ TEST_CASE("a member back from a restart takes the group's newer value, and a cha
         sync.handle(*m.devices, p.data(), p.size());
         CHECK(m.lamp->brightness == 99);
         m.control->tick20ms();   // fader1 follows the brightness the group set
+        sync.receive(*m.devices);   // the pass reads the new brightness as the group's
         CHECK(sync.to(SharedControls::kValuesAddress).empty());
         sync.close();
     }
@@ -307,7 +406,7 @@ TEST_CASE("a look applied here goes out as its document in chunks, to every grou
         RecordingSync sync(*m.devices);
         sync.tick(*m.devices, m.saved, sizeof(m.saved));
         sync.sent.clear();
-        sync.lookApplied("sunset");
+        sync.presetApplied("sunset", true);
         const auto chunks = sync.to(SharedControls::kChunkAddress);
         REQUIRE(chunks.size() == 1);   // a small preset is one chunk
         osc::Reader r(chunks[0].data(), chunks[0].size(), SharedControls::kChunkAddress);
@@ -526,8 +625,7 @@ TEST_CASE("a full group keeps its newest values, so two members holding the same
         a.mergeValues(r, SharedControls::keyOf("g"), nullptr);
     }
     CHECK(a.digest(SharedControls::keyOf("g")) == b.digest(SharedControls::keyOf("g")));
-    REQUIRE(a.note() != nullptr);
-    CHECK(std::string(a.note()) == "shared controls full");
+    CHECK(a.note() == nullptr);   // a full group is the bound at work, the newest kept, with no complaint
     CHECK(a.holds("Lamp.p32", 32));   // the newest is held, so it stays out of the outgoing changes
     CHECK_FALSE(a.holds("Lamp.p0", 0));
 }
@@ -574,7 +672,7 @@ TEST_CASE("a group that leaves this device takes its values and look with it, so
         }
         sync.sent.clear();
         const PresetFile preset("look", speedDoc());
-        sync.lookApplied("look");
+        sync.presetApplied("look", true);
         const auto looks = sync.to(SharedControls::kChunkAddress);
         REQUIRE(looks.size() == 1);   // the Stage group's look still has its place
         osc::Reader r(looks[0].data(), looks[0].size(), SharedControls::kChunkAddress);
@@ -605,6 +703,7 @@ TEST_CASE("a change made here on the fleet clock goes out as a bundle applying 1
         OnFleetClock fleet;
         sync.sent.clear();
         REQUIRE(m.scheduler.setControl("Control", "fader1", "{\"value\":77}") == Scheduler::SetControlResult::Ok);
+        sync.receive(*m.devices);
         REQUIRE(sync.sent.size() == 1);
         uint64_t tag = 0;
         const uint8_t* inner = nullptr;
@@ -644,4 +743,153 @@ TEST_CASE("a timed change waits for its moment on a member on the fleet clock; o
         CHECK(m.lamp->speed == 43);
         sync.close();
     }
+}
+
+// The repeat inside the lead names the moment the change's first datagram named: a plain one would apply on arrival, ahead of the members still holding the first.
+TEST_CASE("a change's first repeat is timed for the same moment as the change, so no member applies it early") {
+    LookCase c;
+    {
+        OnFleetClock fleet;
+        c.sync.sent.clear();
+        REQUIRE(c.m.scheduler.setControl("Control", "fader1", "{\"value\":77}") == Scheduler::SetControlResult::Ok);
+        c.sync.receive(*c.m.devices);
+        REQUIRE(c.sync.sent.size() == 1);
+        for (int s = 0; s < 3 && c.sync.sent.size() < 2; s++) { c.m.group->tick20ms(); c.sync.receive(*c.m.devices); }
+        REQUIRE(c.sync.sent.size() == 2);   // again within 60 ms
+        uint64_t tag[2] = {};
+        for (int i = 0; i < 2; i++) {
+            const uint8_t* inner = nullptr;
+            size_t innerLen = 0;
+            REQUIRE(osc::readBundle(c.sync.sent[i].data(), c.sync.sent[i].size(), tag[i], inner, innerLen));
+            CHECK(readValues(std::vector<uint8_t>(inner, inner + innerLen)).param == "Lamp.brightness");
+        }
+        CHECK(tag[1] == tag[0]);
+    }
+}
+
+// A preset brings its values as a whole, so none of them is a change made by hand: a live step, a playlist's, stays on this device, and so does a preset past the effects.
+TEST_CASE("a preset applied here sends none of the values it brings, a live step included, and the next change by hand is shared") {
+    LookCase c;
+    {
+        c.sync.receive(*c.m.devices);
+        c.sync.sent.clear();
+        c.m.lamp->speed = 44;                   // what the step set
+        c.sync.presetApplied("step", false);    // as the Control card tells its surfaces
+        c.sync.receive(*c.m.devices);
+        CHECK(c.sync.sent.empty());
+        REQUIRE(c.m.scheduler.setControl("Lamp", "speed", "{\"value\":9}") == Scheduler::SetControlResult::Ok);
+        c.sync.receive(*c.m.devices);
+        const auto values = c.sync.to(SharedControls::kValuesAddress);
+        REQUIRE(values.size() == 1);
+        CHECK(readValues(values[0]).value == 9);
+    }
+}
+
+// The show is shared, and a board's own facts stay: an expert control tunes one board, and a readonly one is what it measured.
+TEST_CASE("an expert control and a readonly one stay on their board, changed here or named by a member") {
+    LookCase c;
+    {
+        c.sync.receive(*c.m.devices);
+        c.sync.sent.clear();
+        c.m.lamp->trim = 5;
+        c.m.lamp->meter = 7;
+        c.sync.receive(*c.m.devices);
+        CHECK(c.sync.to(SharedControls::kValuesAddress).empty());
+        for (const char* param : {"Lamp.trim", "Lamp.meter"}) {
+            const auto v = valuesMessage(c.m.id(), param, 99, uint64_t{5000} << 16);
+            c.sync.handle(*c.m.devices, v.data(), v.size());
+        }
+        CHECK(c.m.lamp->trim == 5);
+        CHECK(c.m.lamp->meter == 7);
+    }
+}
+
+// The readings are kept in tree order, so a module that left shifts the ones after it: a control met where another was is read as it stands.
+TEST_CASE("a module removed between two passes sends none of the controls that moved up, and a change after it is shared") {
+    LookCase c;
+    {
+        auto* spot = new Lamp;
+        spot->setName("Spot");
+        c.m.lamp->addChild(spot);
+        spot->setup();
+        spot->brightness = 200;
+        c.sync.receive(*c.m.devices);
+        c.m.lamp->removeChild(spot);
+        spot->release();
+        Scheduler::deleteTree(spot);
+        c.sync.sent.clear();
+        c.sync.receive(*c.m.devices);
+        CHECK(c.sync.sent.empty());   // Lamp's values sit where Spot's were, and are no change
+        REQUIRE(c.m.scheduler.setControl("Lamp", "speed", "{\"value\":9}") == Scheduler::SetControlResult::Ok);
+        c.sync.receive(*c.m.devices);
+        REQUIRE(c.sync.to(SharedControls::kValuesAddress).size() == 1);
+    }
+}
+
+// A look carries every value of its moment. The group's older values go with it, or a change back to one of them would read as the group's own and stay on this device.
+TEST_CASE("a look drops the values written before it, so a change back to one of them is shared again") {
+    LookCase c;
+    const PresetFile preset("sunset", speedDoc());
+    {
+        const auto on = valuesMessage(c.m.id(), "Lamp.on", 1, uint64_t{2000} << 16);
+        c.sync.handle(*c.m.devices, on.data(), on.size());
+        c.sync.receive(*c.m.devices);
+        REQUIRE(c.m.lamp->on);
+        c.m.lamp->on = false;                    // the look turns it off, here and on every member
+        c.sync.presetApplied("sunset", true);
+        c.sync.receive(*c.m.devices);
+        c.sync.sent.clear();
+        REQUIRE(c.m.scheduler.setControl("Lamp", "on", "{\"value\":true}") == Scheduler::SetControlResult::Ok);
+        c.sync.receive(*c.m.devices);
+        const auto values = c.sync.to(SharedControls::kValuesAddress);
+        REQUIRE(values.size() == 1);
+        CHECK(readValues(values[0]).param == "Lamp.on");
+    }
+}
+
+// A member back from a restart hears the values before the look's chunks: the look lands last and would set a newer value back, so that value goes on top again.
+TEST_CASE("a value written after the group's look goes on top once the look lands, and a late copy of one written before it is left out") {
+    LookCase c;
+    {
+        const uint64_t lookAt = uint64_t{5000} << 16;
+        const auto newer = valuesMessage(c.m.id(), "Lamp.speed", 200, lookAt + 65536);
+        const auto older = valuesMessage(c.m.id(), "Lamp.brightness", 99, lookAt - 65536);
+        c.sync.handle(*c.m.devices, newer.data(), newer.size());
+        c.sync.handle(*c.m.devices, older.data(), older.size());
+        CHECK(c.m.lamp->speed == 200);
+        CHECK(c.m.lamp->brightness == 99);
+        const auto chunk = lookChunk(c.m.id(), "warm", lookAt, speedDoc(), 0);   // sets the speed to 33
+        c.sync.handle(*c.m.devices, chunk.data(), chunk.size());
+        c.sync.receive(*c.m.devices);
+        c.m.scheduler.preparePending();                    // the frame boundary, where the look lands
+        REQUIRE(c.m.lamp->speed == 33);
+        c.sync.afterLook(SharedControls::keyOf(c.m.id()));   // as the boundary tells Discovery
+        CHECK(c.m.lamp->speed == 200);
+        c.sync.sent.clear();
+        c.sync.receive(*c.m.devices);
+        CHECK(c.sync.to(SharedControls::kValuesAddress).empty());   // what the look and the group set is no change made here
+        c.m.lamp->brightness = 10;
+        c.sync.handle(*c.m.devices, older.data(), older.size());
+        CHECK(c.m.lamp->brightness == 10);
+    }
+}
+
+// The whole path on the module that owns it: the frame boundary tells Discovery the look is on the tree, and Discovery's sync puts the newer value back.
+TEST_CASE("Discovery hears of a group's look landing at the frame boundary, so a value written after the look ends on top") {
+    Member m;
+    auto* discovery = new DevicesModule;
+    discovery->setName("Discovery");
+    m.devices->addChild(discovery);
+    discovery->setup();
+    discovery->prepare();   // takes Discovery's seat, as the scheduler does at boot
+    discovery->tick1s();    // loads the markers and reads the groups held
+    const uint64_t lookAt = uint64_t{5000} << 16;
+    const auto newer = valuesMessage(m.id(), "Lamp.speed", 200, lookAt + 65536);
+    discovery->groupSync().handle(*m.devices, newer.data(), newer.size());
+    REQUIRE(m.lamp->speed == 200);
+    const auto chunk = lookChunk(m.id(), "warm", lookAt, speedDoc(), 0);   // sets the speed to 33
+    discovery->groupSync().handle(*m.devices, chunk.data(), chunk.size());
+    discovery->tick20ms();           // the look is whole: handed to the frame boundary
+    m.scheduler.preparePending();    // where it lands, and Discovery hears of it
+    CHECK(m.lamp->speed == 200);
 }

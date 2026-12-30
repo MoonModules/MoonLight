@@ -9,7 +9,7 @@
 /// Audio-driven effects (Blurz, GEQ, GEQ3D, FreqMatrix, FreqSaws, NoiseMeter, PaintBrush, AudioSpectrum) are deliberately ABSENT: their output depends on whatever the audio service holds, so a hash over their frames would pin the test rig's audio state rather than the effect. Their migrations rely on their behavior tests plus the Canvas equivalence test in unit_Canvas.
 /// @also AuroraEffect, BallpitEffect, BouncingBallsEffect, DissolveEffect, DistortionWavesEffect, EchoEffect,
 /// @also FireEffect, FireworksEffect, FishTankEffect, FixedRectangleEffect, FluidEffect,
-/// @also FlyingToastersEffect, GameOfLifeEffect, LissajousEffect, MetaballsEffect,
+/// @also FlyingToastersEffect, GameOfLifeEffect, GradientEffect, LissajousEffect, MetaballsEffect,
 /// @also NebulaEffect, NoiseEffect, MoonManEffect, PlasmaEffect, PolarNoiseEffect, PraxisEffect,
 /// @also RainbowEffect, RingsEffect, RubiksCubeEffect, SdfShapesEffect, SineEffect, SolidEffect,
 /// @also SphereMoveEffect, SpiralEffect, StarFieldEffect, TetrixEffect, TextEffect, TwinkleEffect,
@@ -21,6 +21,7 @@
 
 #include "light/effects/BouncingBallsEffect.h"
 #include "light/effects/FixedRectangleEffect.h"
+#include "light/effects/GradientEffect.h"
 #include "light/effects/LissajousEffect.h"
 #include "light/effects/PraxisEffect.h"
 #include "light/effects/SolidEffect.h"
@@ -94,11 +95,12 @@ TEST_CASE("time-driven effects render byte-identical frames (migration guard)") 
     SUBCASE("SpiralEffect")          { SpiralEffect e;          golden::checkGolden("SpiralEffect",          golden::renderHash(e, 16, 16, 1), 0xa62a2abaa3c5a609ull); }
     SUBCASE("RingsEffect")           { RingsEffect e;           golden::checkGolden("RingsEffect",           golden::renderHash(e, 16, 16, 1), 0x4f6b03ada51247d1ull); }   // its first frame steps by the frame's length, not the uptime
     SUBCASE("WaveEffect")            { WaveEffect e;            golden::checkGolden("WaveEffect",            golden::renderHash(e, 16, 16, 1), 0x53fbd86e8b6961ccull); }
-    SUBCASE("TwinkleEffect")         { TwinkleEffect e;         golden::checkGolden("TwinkleEffect",         golden::renderHash(e, 16, 16, 1), 0x504ada9b7dcf2056ull); }
+    SUBCASE("TwinkleEffect")         { TwinkleEffect e;         golden::checkGolden("TwinkleEffect",         golden::renderHash(e, 16, 16, 1), 0x16a7cdf72850a2fcull); }   // colortwinkles, the mode it starts in since 2026-12-30
     SUBCASE("RainbowEffect")         { RainbowEffect e;         golden::checkGolden("RainbowEffect",         golden::renderHash(e, 16, 16, 1), 0x75a2b1be1db07979ull); }
     SUBCASE("BouncingBallsEffect")    { BouncingBallsEffect e;       golden::checkGolden("BouncingBallsEffect", golden::renderHash(e, 16, 16, 1), 0x7ccdb8b944eec0fcull); }   // its balls in closed form, phases hashed by column
     SUBCASE("FixedRectangleEffect")   { FixedRectangleEffect e;      golden::checkGolden("FixedRectangleEffect", golden::renderHash(e, 16, 16, 1), 0x22b828f908e9ce1cull); }
-    SUBCASE("LissajousEffect")        { LissajousEffect e;           golden::checkGolden("LissajousEffect", golden::renderHash(e, 16, 16, 1), 0x599d0a697dd1aa4aull); }   // a comet on the curve, each row solving it and each light testing its row's chords
+    SUBCASE("GradientEffect")         { GradientEffect e;            golden::checkGolden("GradientEffect", golden::renderHash(e, 16, 16, 1), 0x88beea86576c8933ull); }   // the palette once along y, turning at the default tempo
+    SUBCASE("LissajousEffect")        { LissajousEffect e;           golden::checkGolden("LissajousEffect", golden::renderHash(e, 16, 16, 1), 0xc06a3fddc98c9cfdull); }   // a comet on the curve, each row solving it and each light testing its row's chords
     SUBCASE("PraxisEffect")           { PraxisEffect e;              golden::checkGolden("PraxisEffect", golden::renderHash(e, 16, 16, 1), 0x0420f0404b3f12c5ull); }
     SUBCASE("SolidEffect")            { SolidEffect e;               golden::checkGolden("SolidEffect", golden::renderHash(e, 16, 16, 1), 0x56711c1cf0c8ae83ull); }
     SUBCASE("SphereMoveEffect")       { SphereMoveEffect e;          golden::checkGolden("SphereMoveEffect", golden::renderHash(e, 16, 16, 1), 0xe17753eae2a25f83ull); }   // its jitter hashed by place and tick

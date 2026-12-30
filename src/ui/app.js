@@ -462,6 +462,9 @@ function buildChoice(moduleName, ctrl, key, pick) {
             if (i === selectIndex(ctrl)) o.selected = true;
             el.appendChild(o);
         });
+        // An index no option holds is a pick not made yet: the dropdown shows empty, where a browser would show its first option as if chosen and take no pick of it.
+        const at = selectIndex(ctrl);
+        if (!(at >= 0 && at < (ctrl.options || []).length)) el.selectedIndex = -1;
         // The open popup is marked page-wide (trackOpenSelects), so updateModuleControls skips it; the press also stamps the dragTs cooldown for the frames after it closes.
         el.dataset.open = "false";
         el.addEventListener("pointerdown", () => { dragTs[key] = Date.now(); });
@@ -1069,9 +1072,6 @@ function buildNavFooter() {
 }
 
 function selectModule(name) {
-    // Surface demo sweep (REMOVABLE): leaving a surface re-arms it, so re-opening demos again while
-    // a re-render of the SAME surface (a pad click) does not.
-    if (name !== selectedModule) surfaceDemoShownFor = null;
     selectedModule = name;
     safeLocalSet(LS_SELECTED, name);
     document.querySelectorAll(".nav-item").forEach((el) => {
@@ -1185,97 +1185,7 @@ function buildCards() {
         if (panel) { panel.classList.add("panel-root"); panel.appendChild(panelGrips()); }
         panelFit(root.name);
     }
-    // Surface demo sweep (REMOVABLE): delete this line and the block above it to remove the feature.
-    // `main` is the root of the rendered subtree, so it holds the encoder strips, the pad grid and
-    // the fader strips wherever they sit in the card nesting.
-    if (root && main.querySelector(".list-pads-fixed")) startSurfaceDemo(main, root.name);
 }
-
-// ============================================================================
-// Surface demo sweep: REMOVABLE BLOCK
-//
-// A hardware control desk sweeps its motorised faders and rings when it powers up, both to show it
-// is alive and to show what it has. This does the same for three seconds after the surface appears.
-//
-// It is deliberately isolated so it can be deleted whole: this block, plus the single
-// `startSurfaceDemo()` call at the end of renderCards(). It is a VIEW-ONLY animation: it never
-// calls sendControl, so it cannot write a swept value to the device, and the first WebSocket patch
-// after it finishes restores whatever the device actually holds.
-// ============================================================================
-const SURFACE_DEMO_MS = 1000;
-let surfaceDemoUntil = 0;
-/// The module the sweep last ran for. renderCards() fires on every state push and every mutation (a
-/// pad click refetches and re-renders), so "the surface was rendered" is NOT "the surface was
-/// opened": without this the sweep replayed on every button press.
-let surfaceDemoShownFor = null;
-
-function startSurfaceDemo(root, moduleName) {
-    // The sweep is pure decoration, so it is the first thing to drop for someone who asked for less
-    // motion. Checked before the once-per-surface flag, so the flag is not burned by a skipped run.
-    if (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    if (surfaceDemoShownFor === moduleName) return;   // already demoed this surface
-    // Every bank is queried from the SAME root. The encoder and fader strips sit on the top-level
-    // card while the pad grid is inside a nested one, so scoping to the card that contains the pads
-    // found the pads and nothing else.
-    const q = (sel) => [...root.querySelectorAll(sel)];
-    // Every bank is re-queried each frame, for the same reason the pads are: a state push mid-sweep
-    // re-renders the card and replaces these nodes. A list captured once would keep writing values to
-    // detached elements while the visible controls sat frozen: which is what stopped the knobs and
-    // faders a few hundred ms into a refresh, while the (live-queried) pads ran the full period.
-    const liveInputs = () => [
-        ...q(".control-encoder .encoder-input"),
-        ...q(".control-fader .fader-input"),
-    ];
-    const knobs  = q(".control-encoder .encoder-input");
-    const faders = q(".control-fader .fader-input");
-    // Pads are looked up LIVE each frame rather than captured: a state push mid-sweep re-renders the
-    // card and replaces these nodes, and a captured list would spend the rest of the run toggling
-    // classes on detached elements: which is why the chase stopped partway through.
-    const livePads = () => q(".list-pad:not(.list-pad-empty)");
-    if (!knobs.length && !faders.length && !livePads().length) return;
-    surfaceDemoShownFor = moduleName;
-
-    // No snapshot: the demo starts on the first render, BEFORE the caller assigns input.value, so a
-    // snapshot here captures the browser's default (50) and restoring it would overwrite every real
-    // value. The device state is the truth, so the sweep ends by replaying it.
-    const start = performance.now();
-    surfaceDemoUntil = start + SURFACE_DEMO_MS;
-
-    const step = (now) => {
-        const t = (now - start) / SURFACE_DEMO_MS;
-        if (t >= 1) {
-            // Put the real values back by re-applying device state, which also repaints the knobs
-            // and readouts through the normal patch path.
-            surfaceDemoUntil = 0;
-            updateValues();
-            livePads().forEach(p => p.classList.remove("list-pad-demo"));
-            return;
-        }
-        // A traveling wave rather than every control moving together: the phase offset per column is
-        // what makes it read as a sweep across the desk.
-        liveInputs().forEach((el, i) => {
-            const lo = Number(el.min) || 0, hi = Number(el.max) || 255;
-            const phase = t * 1.5 * Math.PI * 2 - i * 0.5;
-            el.value = Math.round(lo + (hi - lo) * (0.5 + 0.45 * Math.sin(phase)));
-            redrawRangeDecorations(el);
-        });
-        // The pads chase in sequence, one lit at a time, so the grid shows its extent. Paced by TIME
-        // rather than by pad count, so the chase runs at the same speed and for the full duration
-        // whatever number of presets exist.
-        const pads = livePads();
-        if (pads.length) {
-            const lit = Math.floor(t * SURFACE_DEMO_MS / 120) % pads.length;
-            pads.forEach((p, i) => p.classList.toggle("list-pad-demo", i === lit));
-        }
-        requestAnimationFrame(step);
-    };
-    requestAnimationFrame(step);
-}
-
-/// True while the sweep is running: updateValues() skips patching the swept inputs, so a WebSocket
-/// push mid-demo does not fight the animation for the same DOM node.
-function surfaceDemoRunning() { return surfaceDemoUntil > performance.now(); }
-// ======================= end REMOVABLE BLOCK ================================
 
 function renderModuleTree(mod, parentEl, depth) {
     const { card, childrenEl } = createCard(mod, depth);
@@ -2812,7 +2722,9 @@ function createControl(moduleName, moduleType, ctrl, writeTo = (name, value) => 
     // (updateModuleControls) reads the input by [data-mid][data-key] the same way, so no extra patch case.
     const isNumericType = ctrl.type === "uint8" || ctrl.type === "uint16" || ctrl.type === "int16" ||
                           ctrl.type === "int32";
-    if (ctrl.numberField && isNumericType) {
+    if (ctrl.color && isNumericType) {
+        buildColorControl(row, key, moduleName, ctrl, def, write, resetButton);
+    } else if (ctrl.numberField && isNumericType) {
         const nMin = Number(ctrl.min ?? 0);
         const nMax = Number(ctrl.max ?? 65535);
         const input = document.createElement("input");
@@ -5116,10 +5028,6 @@ function updateModuleControls(mod) {
             case "int32":
             case "pin": {   // pin is a plain number input (no slider sibling); patches the same way
                 const input = queryByName(`input[data-mid="${cssEscape(mid)}"][data-key="${k}"]`, "data-mid", mid);
-                // While the demo sweep animates a control, leave it alone: the sweep restores the
-                // real value when it ends, and the next patch after that lands normally.
-                if (input && surfaceDemoRunning() &&
-                    (input.classList.contains("encoder-input") || input.classList.contains("fader-input"))) break;
                 if (input && numberFieldValue(input) !== Number(ctrl.value)) {
                     input.value = numberFieldText(input, ctrl.value ?? 0);
                     const val = input.nextElementSibling;
@@ -5333,14 +5241,171 @@ function updateModuleControls(mod) {
     }
 }
 
-// A number field's text for a value: "0x18" for a hex field, as a datasheet and the I2C scan write it, otherwise decimal.
+// A color 0xRRGGBB as hue (0..360), saturation and value (0..1), and back: the hexcone model (Smith, 1978).
+function rgbToHsv(n) {
+    const r = (n >> 16 & 255) / 255, g = (n >> 8 & 255) / 255, b = (n & 255) / 255;
+    const max = Math.max(r, g, b), d = max - Math.min(r, g, b);
+    let h = 0;
+    if (d) h = max === r ? ((g - b) / d + 6) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+    return { h: h * 60, s: max ? d / max : 0, v: max };
+}
+function hsvToRgb(h, s, v) {
+    const f = (k) => { const x = (k + h / 60) % 6; return Math.round((v - v * s * Math.max(0, Math.min(x, 4 - x, 1))) * 255); };
+    return f(5) << 16 | f(3) << 8 | f(1);
+}
+
+// The color wheel's picture, hue around and saturation outward at full value, drawn once and shared by every color control; the control rounds it into a disc.
+const COLOR_WHEEL_PX = 360;   // twice the 180 px it shows at, for a sharp wheel on a dense screen
+let colorWheelImage = null;
+function colorWheel() {
+    if (colorWheelImage) return colorWheelImage;
+    const c = document.createElement("canvas");
+    c.width = c.height = COLOR_WHEEL_PX;
+    const ctx = c.getContext("2d"), img = ctx.createImageData(COLOR_WHEEL_PX, COLOR_WHEEL_PX), R = COLOR_WHEEL_PX / 2;
+    for (let y = 0; y < COLOR_WHEEL_PX; y++) for (let x = 0; x < COLOR_WHEEL_PX; x++) {
+        const dx = x + 0.5 - R, dy = y + 0.5 - R;
+        const rgb = hsvToRgb((Math.atan2(dy, dx) * 180 / Math.PI + 360) % 360, Math.min(1, Math.hypot(dx, dy) / R), 1);
+        img.data.set([rgb >> 16 & 255, rgb >> 8 & 255, rgb & 255, 255], (y * COLOR_WHEEL_PX + x) * 4);
+    }
+    ctx.putImageData(img, 0, 0);
+    return colorWheelImage = c;
+}
+
+// A color control: the palette control's trigger, showing the color and its hex, over a panel that opens inside the card with a wheel (hue around, saturation outward), a value slider, the hex field and a pipette.
+// Drawn here because the browser's own color picker is OS-drawn and looks different on every device. The hex field carries data-mid and data-key, so the live patch finds it as any number field and calls its _redraw.
+function buildColorControl(row, key, moduleName, ctrl, def, write, resetButton) {
+    const make = (tag, cls) => { const e = document.createElement(tag); if (cls) e.className = cls; return e; };
+    const wrap = make("div", "color-control");
+    const trigger = make("button", "palette-trigger");
+    trigger.type = "button";
+    const swatch = make("span", "palette-swatch"), name = make("span", "palette-name"), caret = make("span", "palette-caret");
+    caret.textContent = "▾";
+    trigger.append(swatch, name, caret);
+    const panel = make("div", "color-panel");
+    panel.hidden = true;
+    const wheel = make("canvas", "color-wheel");
+    wheel.width = wheel.height = COLOR_WHEEL_PX;
+    const value = make("input", "color-value");
+    value.type = "range"; value.min = 0; value.max = 255; value.title = "value";
+    const hex = make("input");
+    hex.type = "text"; hex.spellcheck = false;
+    hex.dataset.color = "1"; hex.dataset.mid = moduleName; hex.dataset.key = ctrl.name;
+    hex.value = numberFieldText(hex, ctrl.value ?? 0);
+    // Hue and saturation are kept beside the number, which black and gray lose: the marker stays where it was put while the value goes to 0.
+    let hsv = rgbToHsv(Number(ctrl.value) || 0);
+    let shown = Number(ctrl.value) || 0;
+
+    const paint = () => {
+        swatch.style.background = name.textContent = numberFieldText(hex, shown);
+        value.value = Math.round(hsv.v * 255);
+        if (panel.hidden) return;
+        const ctx = wheel.getContext("2d"), R = COLOR_WHEEL_PX / 2;
+        ctx.drawImage(colorWheel(), 0, 0);
+        ctx.fillStyle = `rgba(0, 0, 0, ${1 - hsv.v})`;   // the value dims the whole wheel, so it shows the colors a pick gives
+        ctx.fillRect(0, 0, COLOR_WHEEL_PX, COLOR_WHEEL_PX);
+        const a = hsv.h * Math.PI / 180, x = R + Math.cos(a) * hsv.s * (R - 8), y = R + Math.sin(a) * hsv.s * (R - 8);
+        for (const [width, style] of [[6, "#000"], [3, "#fff"]]) {
+            ctx.beginPath(); ctx.arc(x, y, 9, 0, 2 * Math.PI);
+            ctx.lineWidth = width; ctx.strokeStyle = style; ctx.stroke();
+        }
+    };
+    // A pick from the wheel or the slider: shown at once, sent as a slider sends.
+    const pick = () => {
+        shown = hsvToRgb(hsv.h, hsv.s, hsv.v);
+        hex.value = numberFieldText(hex, shown);
+        paint();
+        dragTs[key] = Date.now();
+        debounceSend(key, 150, () => write(ctrl.name, shown));
+    };
+    // A value from outside, the device's echo or a reset: the wheel follows, keeping its hue where the color names none.
+    const follow = () => {
+        const n = numberFieldValue(hex);
+        if (Number.isNaN(n)) return;
+        if (n !== hsvToRgb(hsv.h, hsv.s, hsv.v)) hsv = rgbToHsv(n);
+        shown = n;
+        paint();
+    };
+    hex._redraw = follow;
+    // A color from outside the wheel, the pipette's or the system picker's: shown and sent as a pick is.
+    const take = (text) => {
+        hex.value = text;
+        follow();
+        dragTs[key] = Date.now();
+        debounceSend(key, 150, () => write(ctrl.name, shown));
+    };
+    // The pipette picks a color from the screen: the browser's EyeDropper where it has one, else the system's color picker, whose own pipette does the same.
+    const pipette = make("button", "color-pipette");
+    pipette.type = "button";
+    pipette.title = "pick a color from the screen";
+    pipette.innerHTML = '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M4 20l1-4 9-9 3 3-9 9z M13 6l2-2a2.1 2.1 0 0 1 3 3l-2 2z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>';
+    const system = make("input", "color-system");
+    system.type = "color";
+    system.tabIndex = -1;
+    system.addEventListener("input", () => take(system.value));
+    pipette.addEventListener("click", async () => {
+        if (window.EyeDropper) {
+            try { take((await new EyeDropper().open()).sRGBHex); } catch { /* Escape leaves the color as it is */ }
+            return;
+        }
+        system.value = numberFieldText(hex, shown);
+        if (system.showPicker) system.showPicker(); else system.click();
+    });
+
+    const pickAt = (e) => {
+        const box = wheel.getBoundingClientRect(), R = box.width / 2;
+        const dx = e.clientX - box.left - R, dy = e.clientY - box.top - R;
+        hsv.h = (Math.atan2(dy, dx) * 180 / Math.PI + 360) % 360;
+        hsv.s = Math.min(1, Math.hypot(dx, dy) / R);
+        if (hsv.v === 0) hsv.v = 1;   // a pick on a black wheel means the color, not black again
+        pick();
+    };
+    wheel.addEventListener("pointerdown", (e) => { wheel.setPointerCapture(e.pointerId); pickAt(e); });
+    wheel.addEventListener("pointermove", (e) => { if (wheel.hasPointerCapture(e.pointerId)) pickAt(e); });
+    value.addEventListener("input", () => { hsv.v = Number(value.value) / 255; pick(); });
+    hex.addEventListener("input", () => {
+        dragTs[key] = Date.now();
+        const n = numberFieldValue(hex);
+        if (Number.isNaN(n)) { cancelSend(key); return; }   // mid-typing: the write queued a keystroke ago is superseded
+        follow();
+        debounceSend(key, 500, () => write(ctrl.name, n));
+    });
+    hex.addEventListener("change", () => { hex.value = numberFieldText(hex, shown); });   // blur or Enter: a half-typed color goes back to the one shown
+
+    // Focus stays on a field of the panel while it is open, which holds the card's rebuild (userIsEditing) the way an open select does: a press on the wheel or the panel's edge keeps it there.
+    const keepFocus = (e) => { if (!e.target.matches("input")) e.preventDefault(); };
+    panel.addEventListener("pointerdown", keepFocus);
+    panel.addEventListener("mousedown", keepFocus);
+    const open = (yes) => {
+        panel.hidden = !yes;
+        row.style.alignItems = yes ? "flex-start" : "";
+        if (yes) { paint(); value.focus({ preventScroll: true }); }
+    };
+    trigger.addEventListener("click", () => open(panel.hidden));
+    wrap.addEventListener("focusout", (e) => { if (!wrap.contains(e.relatedTarget)) open(false); });
+    wrap.addEventListener("keydown", (e) => { if (e.key === "Escape" && !panel.hidden) { open(false); trigger.focus(); } });
+
+    const fields = make("div", "color-fields");
+    fields.append(hex, pipette, system);
+    panel.append(wheel, value, fields);
+    wrap.append(trigger, panel);
+    row.appendChild(wrap);
+    paint();
+    resetButton(() => { hex.value = numberFieldText(hex, def); follow(); });
+}
+
+// A number field's text for a value: "0x18" for a hex field, as a datasheet and the I2C scan write it, "#b60f62" for a color field, as a color picker reads it, otherwise decimal.
 function numberFieldText(input, v) {
     const n = Number(v) || 0;
+    if (input.dataset.color) return "#" + (n & 0xFFFFFF).toString(16).padStart(6, "0");
     return input.dataset.hex ? "0x" + n.toString(16).padStart(2, "0") : String(n);
 }
 
-// A number field's value, NaN while it holds no number; a hex field takes "0x18" or "18" alike and refuses a valid prefix with junk after it.
+// A number field's value, NaN while it holds no number; a hex field takes "0x18" or "18" alike and refuses a valid prefix with junk after it; a color field takes "#b60f62" or "b60f62".
 function numberFieldValue(input) {
+    if (input.dataset.color) {
+        const c = /^\s*#?([0-9a-f]{6})\s*$/i.exec(input.value);
+        return c ? parseInt(c[1], 16) : NaN;
+    }
     if (!input.dataset.hex) return parseInt(input.value, 10);
     const m = /^\s*(?:0x)?([0-9a-f]+)\s*$/i.exec(input.value);
     return m ? parseInt(m[1], 16) : NaN;

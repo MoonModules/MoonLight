@@ -323,17 +323,15 @@ TEST_CASE("every screen and stream starts on RGB and the linear curve, since a s
     CHECK(screens > 0);
 }
 
-TEST_CASE("with no budget the card shows only maxCurrent at 0, and a budget shows lightCurrent and maxWhite with it") {
+TEST_CASE("with no budget the card shows only maxCurrent at 0, and a budget shows lightCurrent with it") {
     BudgetDriver d;
     d.setBudget(0);
     d.rebuildControls();
     CHECK(d.shows("maxCurrent"));
     CHECK_FALSE(d.shows("lightCurrent"));
-    CHECK_FALSE(d.shows("maxWhite"));
     d.setBudget(2000);
     d.rebuildControls();   // as a control change does
     CHECK(d.shows("lightCurrent"));
-    CHECK(d.shows("maxWhite"));
 }
 
 TEST_CASE("a DMX head, with motion or a dimmer channel, carries no budget and hides it, and an LED profile takes it back live") {
@@ -352,7 +350,6 @@ TEST_CASE("a DMX head, with motion or a dimmer channel, carries no budget and hi
     CHECK(d.litLights() >= 64);
     d.rebuildControls();   // as a control change does
     CHECK_FALSE(d.shows("maxCurrent"));
-    CHECK_FALSE(d.shows("maxWhite"));
 
     d.pick(lib.indexOfId(lib.defaultId()));   // an LED profile: the budget applies again, with no prepare
     CHECK(d.currentLimit() == doctest::Approx(0.1f));

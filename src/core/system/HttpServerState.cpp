@@ -642,6 +642,7 @@ void HttpServerModule::writeControlTail(JsonSink& sink, const ControlDescriptor&
     if (c.minMode) sink.appendf(",\"minMode\":%u", static_cast<unsigned>(c.minMode));   // the mode the UI needs before it shows this
     if (c.numberField) sink.append(",\"numberField\":true");   // render a plain number input, not a slider
     if (c.hex) sink.append(",\"hex\":true");   // that number input reads and writes hexadecimal
+    if (c.color) sink.append(",\"color\":true");   // that number is a color, 0xRRGGBB, picked on a color picker
     if (c.receivers) writeKnownReceivers(sink, static_cast<const char*>(c.ptr));
     if (c.catalog) sink.append(",\"catalog\":true");   // a device-model catalog name: a link to its entry, and the catalog's defaults
     if (c.switchRow) sink.append(",\"switchRow\":true");

@@ -98,6 +98,7 @@ TEST_CASE("Correction BGR preset: full reverse") {
 // RGBW preset adds a fourth white channel derived as min(R, G, B) per pixel.
 TEST_CASE("Correction RGBW preset: 4 channels, white = min(r,g,b)") {
     Correction c;
+    c.whiteMode = mm::WhiteMode::Min;   // the white on top of the color, the mode this pins
     c.curve = Correction::Curve::Linear;   // these pin roles and white math, not the curve
     mm::rebuildFromPreset(c, 255, mm::PresetOrder::RGBW);
     CHECK(c.outChannels == 4);
@@ -114,6 +115,7 @@ TEST_CASE("Correction RGBW preset: 4 channels, white = min(r,g,b)") {
 // GRBW preset combines the GRB reorder with the W derivation (G, R, B, W=min).
 TEST_CASE("Correction GRBW preset: reordered RGB + white") {
     Correction c;
+    c.whiteMode = mm::WhiteMode::Min;   // the white on top of the color, the mode this pins
     c.curve = Correction::Curve::Linear;   // these pin roles and white math, not the curve
     mm::rebuildFromPreset(c, 255, mm::PresetOrder::GRBW);
     CHECK(c.outChannels == 4);
@@ -130,6 +132,7 @@ TEST_CASE("Correction GRBW preset: reordered RGB + white") {
 TEST_CASE("Correction: brightness applied BEFORE white derivation") {
     // White must be min of the *scaled* channels, not the raw ones.
     Correction c;
+    c.whiteMode = mm::WhiteMode::Min;   // the white on top of the color, the mode this pins
     c.curve = Correction::Curve::Linear;   // these pin roles and white math, not the curve
     mm::rebuildFromPreset(c, 128, mm::PresetOrder::RGBW);  // half brightness
     const uint8_t src[3] = {100, 200, 60};  // scaled: 50, 100, 30 → min = 30
@@ -192,6 +195,7 @@ using mm::ChannelRole;
 // A Custom wiring is described by a channel-role array; rebuild() derives the color offsets from it. Here: white first, then B, G, R, a 4-channel arbitrary order that no curated preset names, proving the role array reaches any wiring.
 TEST_CASE("Correction roles array: arbitrary Custom wiring derives correct offsets") {
     Correction c;
+    c.whiteMode = mm::WhiteMode::Min;   // the white on top of the color, the mode this pins
     c.curve = Correction::Curve::Linear;   // these pin roles and white math, not the curve
     const ChannelRole roles[4] = {ChannelRole::White, ChannelRole::Blue,
                                   ChannelRole::Green, ChannelRole::Red};
@@ -252,6 +256,7 @@ TEST_CASE("Correction roles array: non-color role reserves a channel apply() ski
 // WarmWhite, Yellow and UV derive from RGB under the same whiteMode as White, so every channel of a fixture lights: WW ≈ min(RGB), Yellow ≈ min(R,G), UV ≈ max(0, B-max(R,G)), approximations until a per-emitter model.
 TEST_CASE("Correction: WarmWhite/Yellow/UV synthesised from RGB via whiteMode") {
     Correction c;
+    c.whiteMode = mm::WhiteMode::Min;   // the white on top of the color, the mode this pins
     c.curve = Correction::Curve::Linear;   // these pin roles and white math, not the curve
     const ChannelRole roles[6] = {ChannelRole::Red, ChannelRole::Green, ChannelRole::Blue,
                                   ChannelRole::WarmWhite, ChannelRole::Yellow, ChannelRole::UV};
@@ -323,6 +328,7 @@ TEST_CASE("A preset's master dimmer channel is driven, so the fixture actually l
     const R roles[] = {R::Pan, R::None, R::Tilt, R::None, R::None, R::Dimmer,
                        R::None, R::Red, R::Green, R::Blue, R::White};
     mm::Correction c;
+    c.whiteMode = mm::WhiteMode::Min;   // the white on top of the color, the mode this pins
     c.curve = mm::Correction::Curve::Linear;   // the dimmer channel is the subject, not the curve
     c.rebuild(255, roles, 11);
 
@@ -673,6 +679,7 @@ TEST_CASE("Correction gain: one channel's gain leaves the others untouched") {
 // A white phosphor is separate hardware, so an RGB gain must say nothing about it.
 TEST_CASE("Correction gain: an RGB gain does not reach the white die") {
     Correction c;
+    c.whiteMode = mm::WhiteMode::Min;   // the white on top of the color, the mode this pins
     Gained g;
     g.wire(c);
     c.gainBlue = 128;
@@ -705,6 +712,7 @@ TEST_CASE("Correction gain: the curve and the gain compose to the gain's own rat
 // Every built-in profile carries no gain, so it allocates nothing and every channel reads the one curve.
 TEST_CASE("Correction gain: a profile with no gain wants no tables") {
     Correction c;
+    c.whiteMode = mm::WhiteMode::Min;   // the white on top of the color, the mode this pins
     mm::rebuildFromPreset(c, 255, mm::PresetOrder::RGBW);
     CHECK_FALSE(c.wantsGains());
     const uint8_t src[3] = {200, 160, 120};
@@ -741,6 +749,7 @@ TEST_CASE("Correction gainWhite: gains the white die without touching RGB") {
 // A die asked for nothing goes out, rather than resting on the floor that keeps a fade from snapping off.
 TEST_CASE("Correction gainWhite: zero puts the white die out") {
     Correction c;
+    c.whiteMode = mm::WhiteMode::Min;   // the white on top of the color, the mode this pins
     Gained g;
     g.wire(c);
     c.gainWhite = 0;
@@ -792,3 +801,145 @@ TEST_CASE("Correction flags a rebuild that moves, drops or adds a role, and no o
     c.rebuild(255, rgbw, 4);
     CHECK_FALSE(c.layoutChanged);   // the same layout again
 }
+
+// What a white fixture emits for one color, as the red, green and blue its dies add up to: what the eye gets, whichever dies carry it.
+namespace {
+struct Emitted { int r, g, b, cold, warm; };
+Emitted emittedBy(Correction& c, uint8_t r, uint8_t g, uint8_t b) {
+    const uint8_t src[3] = {r, g, b};
+    uint8_t out[8] = {};
+    c.apply(src, out, 3);
+    const int cold = c.offWhite != Correction::kAbsent ? out[c.offWhite] : 0;
+    const int warm = c.offWarmWhite != Correction::kAbsent ? out[c.offWarmWhite] : 0;
+    const int rgb[3] = {out[c.offRed], out[c.offGreen], out[c.offBlue]};
+    Emitted e{0, 0, 0, cold, warm};
+    int* sum[3] = {&e.r, &e.g, &e.b};
+    for (int k = 0; k < 3; k++) *sum[k] = rgb[k] + ((cold * c.coldDie.share[k] + warm * c.warmDie.share[k]) >> 8);
+    return e;
+}
+void rebuildWhites(Correction& c, bool cold, bool warm, uint16_t coldK, uint16_t warmK, mm::WhiteMode mode) {
+    using Role = mm::ChannelRole;
+    c.curve = Correction::Curve::Linear;
+    c.whiteMode = mode;
+    c.whiteKelvin = coldK;
+    c.warmWhiteKelvin = warmK;
+    Role roles[5] = {Role::Red, Role::Green, Role::Blue, Role::None, Role::None};
+    uint8_t n = 3;
+    if (cold) roles[n++] = Role::White;
+    if (warm) roles[n++] = Role::WarmWhite;
+    c.rebuild(255, roles, n);
+}
+}   // namespace
+
+// A white die at 6,500 K counts as red, green and blue in equal parts, so an RGBW strip left at its default gives the white it always gave.
+TEST_CASE("A white LED at 6,500 K carries the smallest of red, green and blue") {
+    Correction c;
+    rebuildWhites(c, true, false, 6500, 2700, mm::WhiteMode::Accurate);
+    CHECK(c.plainWhite);
+    const Emitted e = emittedBy(c, 40, 100, 200);
+    CHECK(e.cold == 40);
+    CHECK(e.r == 40); CHECK(e.g == 100); CHECK(e.b == 200);
+}
+
+// A warm white strip told its temperature shows a warm white from the white LED alone, and a neutral white as that LED plus the green and blue it lacks.
+TEST_CASE("A warm white LED carries a warm color whole and leaves a cold one its blue") {
+    Correction c;
+    rebuildWhites(c, true, false, 2700, 2700, mm::WhiteMode::Accurate);
+    CHECK_FALSE(c.plainWhite);
+    const uint8_t src[3] = {255, 255, 255};
+    uint8_t out[4] = {};
+    c.apply(src, out, 3);
+    CHECK(out[3] == 255);          // the warm LED full
+    CHECK(out[0] == 0);            // its red covers the color's
+    CHECK(out[1] > 60);            // green and blue make up what a warm LED lacks
+    CHECK(out[2] > out[1]);
+    // The die's own color goes to the die: red, green and blue stay nearly dark.
+    const uint8_t warmColor[3] = {255, static_cast<uint8_t>(c.coldDie.share[1] - 1), static_cast<uint8_t>(c.coldDie.share[2] - 1)};
+    c.apply(warmColor, out, 3);
+    CHECK(out[3] >= 250);
+    CHECK(out[0] + out[1] + out[2] <= 9);
+}
+
+// A die under 1,900 K has no blue of its own, so blue is no limit on what it carries: an amber color lights an amber LED.
+TEST_CASE("A white LED with no blue of its own carries a color with no blue") {
+    const mm::RGB amber = mm::kelvinToRgb(1000);
+    REQUIRE(amber.b == 0);
+    CHECK(mm::WhiteDie::of(1000).fit(amber.r, amber.g, amber.b) >= 240);
+    CHECK(mm::WhiteDie::of(1000).fit(0, 0, 255) == 0);   // and a color with none of its red is none of it
+}
+
+namespace {
+/// Check `c` emits one color as drawn: no channel brighter, and none more than a die's rounding darker.
+void checkColorKept(Correction& c, uint8_t r, uint8_t g, uint8_t b) {
+    const Emitted e = emittedBy(c, r, g, b);
+    CAPTURE(+r);
+    CAPTURE(+g);
+    CAPTURE(+b);
+    CAPTURE(e.r);
+    CAPTURE(e.g);
+    CAPTURE(e.b);
+    CHECK((e.r <= r && e.g <= g && e.b <= b && r - e.r <= 3 && g - e.g <= 3 && b - e.b <= 3));
+}
+}   // namespace
+
+// Accurate moves light between LEDs and adds none: whatever the dies and their temperatures, the fixture emits the color the effect drew, to within the rounding of each die.
+TEST_CASE("Accurate keeps every color the same, for one or two white LEDs at any temperature") {
+    const uint16_t kelvins[] = {1000, 2000, 2700, 4000, 6500, 10000};
+    const uint8_t levels[] = {0, 1, 40, 128, 200, 255};
+    for (int dies = 1; dies <= 3; dies++) {
+        for (uint16_t coldK : kelvins) for (uint16_t warmK : kelvins) {
+            CAPTURE(dies);
+            CAPTURE(coldK);
+            CAPTURE(warmK);
+            Correction c;
+            rebuildWhites(c, dies & 1, dies & 2, coldK, warmK, mm::WhiteMode::Accurate);
+            for (uint8_t r : levels) for (uint8_t g : levels) for (uint8_t b : levels) checkColorKept(c, r, g, b);
+        }
+    }
+}
+
+// A fixture with a cold and a warm white LED shares a color between them by its warmth: a cold white on the cold LED, a warm white on the warm one, between them both, and a saturated color on neither.
+TEST_CASE("Two white LEDs share a color by its warmth") {
+    Correction c;
+    rebuildWhites(c, true, true, 6500, 2700, mm::WhiteMode::Accurate);
+    const Emitted cold = emittedBy(c, 255, 255, 255);
+    CHECK(cold.cold == 255); CHECK(cold.warm == 0);
+    const mm::RGB w = mm::kelvinToRgb(2700);
+    const Emitted warm = emittedBy(c, w.r, w.g, w.b);
+    CHECK(warm.warm >= 250); CHECK(warm.cold <= 3);
+    const mm::RGB m = mm::kelvinToRgb(4000);
+    const Emitted mid = emittedBy(c, m.r, m.g, m.b);
+    CHECK(mid.warm > 60); CHECK(mid.cold > 60);
+    const Emitted red = emittedBy(c, 255, 0, 0);
+    CHECK(red.warm == 0); CHECK(red.cold == 0);
+    // Colder than the cold LED is the cold LED's alone, warmer than the warm one the warm LED's alone.
+    const mm::RGB ice = mm::kelvinToRgb(10000);
+    CHECK(emittedBy(c, ice.r, ice.g, ice.b).warm == 0);
+    const mm::RGB candle = mm::kelvinToRgb(2000);
+    CHECK(emittedBy(c, candle.r, candle.g, candle.b).cold == 0);
+}
+
+// Two white LEDs set to one temperature are one color, which they share evenly.
+TEST_CASE("Two white LEDs of one temperature share the light evenly") {
+    Correction c;
+    rebuildWhites(c, true, true, 4000, 4000, mm::WhiteMode::Accurate);
+    const Emitted e = emittedBy(c, 200, 200, 200);
+    CHECK(e.cold == e.warm);
+    CHECK(e.cold > 0);
+}
+
+// Min adds the white LEDs on top of the color and None keeps them dark, at any temperature.
+TEST_CASE("Min leaves red, green and blue as drawn and None keeps both white LEDs dark") {
+    Correction c;
+    rebuildWhites(c, true, true, 6500, 2700, mm::WhiteMode::Min);
+    const uint8_t src[3] = {200, 180, 120};
+    uint8_t out[5] = {};
+    c.apply(src, out, 3);
+    CHECK(out[0] == 200); CHECK(out[1] == 180); CHECK(out[2] == 120);
+    CHECK(out[3] + out[4] > 0);
+    rebuildWhites(c, true, true, 6500, 2700, mm::WhiteMode::None);
+    uint8_t stale[5] = {0, 0, 0, 77, 88};
+    c.apply(src, stale, 3);
+    CHECK(stale[3] == 0); CHECK(stale[4] == 0);
+}
+

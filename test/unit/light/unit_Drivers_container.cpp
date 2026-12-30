@@ -11,6 +11,7 @@
 #include "light/drivers/RmtLedDriver.h"
 #include "light/drivers/PreviewDriver.h"     // the one driver safe mode keeps
 #include "light/effects/SolidEffect.h"        // a running effect, for the summary's effects
+#include "core/module/Scheduler.h"            // a control write, as the UI makes it
 #include "light/layers/Effects.h"
 #include "core/util/JsonSink.h"
 #include "correction_presets.h"                  // mm::rebuildFromPreset

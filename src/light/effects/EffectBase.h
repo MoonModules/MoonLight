@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/module/MoonModule.h"
+#include "core/util/ActiveInstance.h"   // the seat the Effects card's tempo and density are read at
 #include "light/util/light_types.h" // lengthType, nrOfLightsType, Dim
 
 #include <cstdint>
@@ -24,6 +25,8 @@ class Layer; // forward declaration, defined in light/layers/Layer.h and include
 /// Derive from EffectBase and include this one file, the whole surface an effect may use. A scripted MoonLive effect gets the same one, and an effect needing more adds one include. EffectBase holds no state of its own: its accessors forward to the parent Layer, so an effect never caches a `Layer*` or the extents. `DriverBase` does the same for drivers.
 ///
 /// ## Animation
+///
+/// An effect that moves follows the Effects card's `tempo()` and says what a beat moves; one that lights a share of its lights follows the card's `density()`. Both are shown on that card alone, as the palette is on the Drivers card, so an effect's own card holds what only that effect has, and both are read where the card seats them, one value with no copy.
 ///
 /// Speed controls use BPM, so 60 BPM is one beat a second, and animation follows `elapsed()` rather than a frame count, so speed holds at any frame rate. Multiply a time offset by the panel dimension, or a large display looks sluggish.
 ///
@@ -68,6 +71,18 @@ public:
     uint32_t elapsed() const;
     /// This frame's length in local milliseconds, 0 on the first: the step for anything integrated frame by frame, which a fleet-clock step leaves alone.
     uint32_t frameMs() const MM_NONBLOCKING;
+
+    /// The Effects card's tempo in beats a minute, which an effect that moves follows; 0 holds it still.
+    static uint8_t tempo() MM_NONBLOCKING { return common().tempo; }
+    /// The Effects card's density in percent, the share of its lights an effect lights.
+    static uint8_t density() MM_NONBLOCKING { return common().density; }
+    /// What the seated Effects card holds for every effect, and the starting values where no card is seated.
+    static EffectsCommon common() MM_NONBLOCKING {
+        const EffectsCommon* c = ActiveInstance<EffectsCommon>::active();
+        return c ? *c : EffectsCommon{};
+    }
+    /// A density in percent as a share of 255, rounded: 0 at 0, 128 at 50, 255 at 100.
+    static constexpr uint8_t densityShare(uint8_t percent) { return static_cast<uint8_t>((static_cast<uint32_t>(percent > 100 ? 100 : percent) * 255u + 50u) / 100u); }
 
     /// How much of a wall of several devices this effect computes: mirrored draws this device's lights as their own whole picture, region draws them as their part of the wall's one picture.
     enum class Footprint : uint8_t { Mirrored, Region };

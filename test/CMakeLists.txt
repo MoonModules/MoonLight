@@ -222,6 +222,7 @@ add_executable(mm_tests
     unit/light/unit_WaterfallEffect.cpp
     unit/light/unit_GridBlacksLayout.cpp
     unit/light/unit_LayoutComposition.cpp
+    unit/light/unit_GradientEffect.cpp
     unit/light/unit_LissajousEffect.cpp
     unit/light/unit_MirrorModifier.cpp
     unit/light/unit_NoiseMeterEffect.cpp

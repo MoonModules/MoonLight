@@ -31,12 +31,27 @@ namespace mm {
 /// A walk over the tree still reaches the held layers, so a feature they read, such as the audio analysis, keeps running. They render beside the incoming layers, and `Drivers` mixes the two composites by the level this container keeps, `(1−t)·A + t·B`. At the end of the fade they are deleted at the frame boundary.
 ///
 /// Both looks render during a fade, so render time and layer memory double, plus one output-sized frame. A fade starts only when the free heap holds about the look once more and that frame; otherwise the step is a cut, said on this card.
-class Effects : public MoonModule, public LookPlayer {
+class Effects : public MoonModule, public LookPlayer, public EffectsCommon {
 public:
     /// The outgoing layers go with the container.
     ~Effects() override { endFade(); }
     /// A change of its layers rebuilds this container alone: Drivers, which composites them, re-prepares itself in onTreePrepared.
     PrepareScope prepareScope() const MM_NONBLOCKING override { return PrepareScope::Self; }
+
+    /// Publish the tempo and the density every effect follows, `EffectsCommon`'s two, as the device's own state.
+    void defineControls() override {
+        /// The effects' tempo in beats a minute, one value for every effect.
+        /// @guide Each effect that follows it says what a beat moves: a twinkle, a lap of a curve, a turn of the palette. 0 holds them still. It is the device's own, so a preset leaves it as it is.
+        controls_.addControl("tempo", tempo, 0, 255);
+        controls_.setUnit(controls_.count() - 1, "BPM");
+        controls_.setDeviceState(controls_.count() - 1);
+        /// The share of its lights an effect lights, one value for every effect.
+        /// @guide Low is a sparse picture, 100% every light an effect can light. Each effect that follows it maps it onto its own amount. It is the device's own, so a preset leaves it as it is.
+        controls_.addControl("density", density, 0, 100);
+        controls_.setUnit(controls_.count() - 1, "%");
+        controls_.setDeviceState(controls_.count() - 1);
+        MoonModule::defineControls();   // the layers' own controls
+    }
 
     /// The child role this container accepts, which is layers alone.
     const char* acceptsChildRoles() const override { return "layer"; }
@@ -57,6 +72,7 @@ public:
     /// Re-wire the children before they build, so a layer added through the API is wired too, and take the seat back after a release.
     void prepare() override {
         seat_.claim();   // idempotent: a no-op while this Effects holds the seat
+        common_.claim();
         // Found by type when unset, so a tree built from a document wires itself.
         if (!layouts_)
             if (Scheduler* s = Scheduler::instance()) layouts_ = static_cast<Layouts*>(s->topOfType("Layouts"));
@@ -67,6 +83,7 @@ public:
     void release() override {
         endFade();
         seat_.vacate();
+        common_.vacate();
         MoonModule::release();
     }
 
@@ -105,6 +122,7 @@ public:
     void setup() override {
         MoonModule::setup();
         seat_.claim();   // the first Effects is the look player core reaches
+        common_.claim();   // and the one whose tempo and density every effect reads
         // The stack and core a FreeRTOS worker would take, on the second core; no board starts one yet (renderThreads 1).
         pool_.start(static_cast<uint8_t>(platform::cpuCores() - 1), 12288, platform::TaskPriority::RenderWorker, 1);
     }
@@ -256,6 +274,7 @@ private:
     bool heldEnabled_ = true;    ///< Effects' own switch as the held look had it, which a failed apply may have flipped
     WorkerPool pool_;           ///< the render workers beside the render loop
     ActiveInstance<LookPlayer> seat_{*this};   ///< the look player core reaches
+    ActiveInstance<EffectsCommon> common_{*this};   ///< the tempo and density every effect reads
     LayerLoad load_;            ///< the layer load of the last second
     bool composited_ = false;   ///< whether this frame blends several layers, set before they render
 };

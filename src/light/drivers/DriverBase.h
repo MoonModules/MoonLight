@@ -274,8 +274,12 @@ protected:
     /// The fixture profile applied per light, for channel order and white.
     /// @guide A reorder or a reboot keeps it. After renaming the profile, re-pick it: the next reboot falls back to the default.
     uint8_t fixtureSel_ = 0;
-    /// How the white channel is derived, shown when the profile carries one.
-    uint8_t whiteMode_ = static_cast<uint8_t>(WhiteMode::Min);
+    /// The white LED: off, added on top (paler), or carrying the color's white part.
+    uint8_t whiteMode_ = static_cast<uint8_t>(WhiteMode::Accurate);
+    /// The white LED's color temperature: 6,500 K cold, 4,000 neutral, 2,700 warm.
+    uint16_t whiteTemperature_ = WhiteDie::kNeutralKelvin;
+    /// The warm white LED's color temperature, where the profile carries two.
+    uint16_t warmWhiteTemperature_ = 2700;
     /// This driver's dim, multiplied with the global brightness.
     uint8_t localBrightness_ = 255;
     /// How brightness maps to output: CIE 1931, a gamma, or linear.
@@ -318,7 +322,8 @@ protected:
     /// Whether `name` is one of the correction controls, for a driver's own prepare test.
     static bool isCorrectionControl(const char* name) {
         return std::strcmp(name, "fixture") == 0 || std::strcmp(name, "localBrightness") == 0
-            || std::strcmp(name, "whiteMode") == 0 || std::strcmp(name, "curve") == 0;
+            || std::strcmp(name, "whiteMode") == 0 || std::strcmp(name, "curve") == 0
+            || std::strcmp(name, "whiteTemperature") == 0 || std::strcmp(name, "warmWhiteTemperature") == 0;
     }
     /// Whether `name` is one of the current limit's controls.
     static bool isCurrentControl(const char* name) {
@@ -332,8 +337,6 @@ protected:
     uint16_t lightCurrent_ = 42;
     /// A HUB75 pixel's draw while its row is lit, measured on a 64x64 1/32-scan indoor panel: 1.04 A at full white, 33% duty.
     static constexpr uint16_t kPanelLightCurrent = 24;
-    /// The share of full white the limit allows, in percent, shown on the card.
-    int8_t maxWhite_ = 100;
 
     /// Show the driver's healthy `line`: the current limit's warning or error takes its place when the budget lights fewer lights, and while only the ceiling holds brightness, the line ends with it.
     void showStatusLine(const char* line) MM_NONBLOCKING;

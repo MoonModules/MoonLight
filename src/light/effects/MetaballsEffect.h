@@ -64,6 +64,11 @@ public:
         {1, 160, 100},
     };
 
+    /// The field under the gain, as 256ths. The field is held to 24 bits first, where every gain already saturates a light, so the product fits 32 bits.
+    static constexpr uint32_t gained(uint32_t field, uint32_t gain) {
+        return ((field < 0xFFFFFFu ? field : 0xFFFFFFu) * gain) >> 8;
+    }
+
     /// Place each ball on its orbit, then color every pixel by the summed field.
     void tick() MM_NONBLOCKING override {
         uint8_t* buf = buffer();
@@ -89,7 +94,7 @@ public:
         for (lengthType y = 0; y < h; y++) {
             uint8_t* row = buf + static_cast<size_t>(y) * w * cpl;
             for (lengthType x = 0; x < w; x++) {
-                const uint32_t field = (draw::blobField(x, y, bx, by, n, r2) * gain) >> 8;
+                const uint32_t field = gained(draw::blobField(x, y, bx, by, n, r2), gain);
                 const uint8_t level = field > 255 ? 255 : static_cast<uint8_t>(field);
                 // Lava reads the field as the palette index alone, so the palette's low end colors the gaps; balls reads it as the brightness too.
                 const RGB c = lava ? colorFromPalette(*Palettes::active(), static_cast<uint8_t>(level + hue_shift))

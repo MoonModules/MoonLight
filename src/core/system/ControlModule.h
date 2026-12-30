@@ -661,17 +661,17 @@ public:
 
     /// A fader drives its target through Scheduler::setControl, the same domain-neutral primitive.
     const char* surfaceTarget(uint8_t index) const {
-        return index < kFaderCount ? pickTarget(faderTargets_[index], index, autoFaders_) : nullptr;
+        return index < kFaderCount ? pickTarget(assigned(1, index), index, autoFaders_) : nullptr;
     }
 
     /// What a switch drives, as "Module.control", or null when it drives nothing yet.
     const char* switchTarget(uint8_t index) const {
-        return index < kSwitchCount ? pickTarget(switchTargets_[index], index, autoSwitches_) : nullptr;
+        return index < kSwitchCount ? pickTarget(assigned(0, index), index, autoSwitches_) : nullptr;
     }
 
     /// What an encoder drives, as "Module.control", or null when it drives nothing yet.
     const char* encoderTarget(uint8_t index) const {
-        return index < kEncoderCount ? pickTarget(encoderTargets_[index], index, autoEncoders_) : nullptr;
+        return index < kEncoderCount ? pickTarget(assigned(2, index), index, autoEncoders_) : nullptr;
     }
 
     /// The effect the surface follows: the one enabled last, so switching a look on brings its controls to the desk, or else the first one running.
@@ -689,11 +689,16 @@ public:
         char (*banks[3])[kTargetLen] = {autoSwitches_, autoFaders_, autoEncoders_};
         uint8_t next[3] = {};
         bool changed = false;
+        // Whether bank `b` has a slot left that nobody assigned by hand, stepping over the ones somebody did.
+        const auto freeSlot = [&](int b) {
+            while (next[b] < kAutoSlots && assigned(static_cast<uint8_t>(b), next[b] + 1)[0]) changed |= setAuto(banks[b][next[b]++], nullptr, nullptr);
+            return next[b] < kAutoSlots;
+        };
         if (MoonModule* focus = focusedEffect()) {
             const ControlList& cs = focus->controls();
             for (uint8_t i = 0; i < cs.count(); i++) {
-                const int b = autoBank(cs[i], next[1] < kAutoSlots);
-                if (b >= 0 && next[b] < kAutoSlots) changed |= setAuto(banks[b][next[b]++], focus, cs[i].name);
+                const int b = autoBank(cs[i], freeSlot(1));
+                if (b >= 0 && freeSlot(b)) changed |= setAuto(banks[b][next[b]++], focus, cs[i].name);
             }
         }
         for (uint8_t b = 0; b < 3; b++)
@@ -716,14 +721,17 @@ public:
     /// A binding names its module, so a rename rewrites every binding that named the old one, and the card saves them; one the new name makes too long says so.
     void onModuleRenamed(const char* from, const char* to) override {
         uint8_t moved = 0, tooLong = 0;
-        auto follow = [&](char* t) {
-            const Retarget r = retarget(t, from, to);
-            moved += r == Retarget::Moved;
-            tooLong += r == Retarget::TooLong;
-        };
-        for (auto& t : switchTargets_) follow(t);
-        for (auto& t : encoderTargets_) follow(t);
-        for (auto& t : faderTargets_) follow(t);
+        char (*hand[3])[kTargetLen] = {switchTargets_, faderTargets_, encoderTargets_};
+        for (uint8_t b = 0; b < 3; b++)
+            for (uint8_t i = 0; i <= kAutoSlots; i++) {
+                char* t = hand[b][i];
+                const bool own = t[0];
+                if (!own) std::snprintf(t, kTargetLen, "%s", assigned(b, i));   // a default names its module too, written down where the rename moves it
+                const Retarget r = retarget(t, from, to);
+                if (!own && r != Retarget::Moved) t[0] = 0;
+                moved += r == Retarget::Moved;
+                tooLong += r == Retarget::TooLong;
+            }
         if (moved) markDirty();
         if (tooLong) setStatusf(Severity::Warning, "%u binding(s) to %s no longer fit after its rename: assign them again", tooLong, to);
     }
@@ -1426,8 +1434,7 @@ private:
         }
         padsRevision_++;
         // Only a look leaves the board, the rule Home Assistant follows, and only a saved one: a live step stays on this device. @xref{a-device-group}
-        if (lookOnly && source != StateSource::Live)
-            for (uint8_t s = 0; s < surfaceCount_; s++) surfaces_[s]->lookApplied(presetName);
+        for (uint8_t s = 0; s < surfaceCount_; s++) surfaces_[s]->presetApplied(presetName, lookOnly && source != StateSource::Live);
         writeStrip("applied %s", presetName);
         return true;
     }
@@ -1596,9 +1603,12 @@ private:
     /// The control NAMES for those assignments ("fader1Target"), built once and borrowed by the control descriptors.
     static constexpr uint8_t kTargetNameLen = 20;
     char targetNames_[kSwitchCount + kEncoderCount + kFaderCount][kTargetNameLen] = {};
-    char faderTargets_[kFaderCount][kTargetLen]     = {"Drivers.brightness"};
-    char switchTargets_[kSwitchCount][kTargetLen]   = {"Drivers.on"};
-    char encoderTargets_[kEncoderCount][kTargetLen] = {"Drivers.palette"};
+    char faderTargets_[kFaderCount][kTargetLen]     = {};
+    char switchTargets_[kSwitchCount][kTargetLen]   = {};
+    char encoderTargets_[kEncoderCount][kTargetLen] = {};
+    /// What a slot drives until somebody assigns it, per bank in automap's order: switches, faders, encoders.
+    static constexpr uint8_t kDefaultSlots = 3;
+    static constexpr const char* kDefaultTargets[3][kDefaultSlots] = {{"Drivers.on"}, {"Drivers.brightness"}, {"Drivers.palette", "Effects.tempo", "Effects.density"}};
     /// The slots of each bank automap fills: all but the first.
     static constexpr uint8_t kAutoSlots = 7;
     static_assert(kSwitchCount == kAutoSlots + 1 && kFaderCount == kAutoSlots + 1 && kEncoderCount == kAutoSlots + 1, "automap leaves the first slot of each bank");
@@ -1606,7 +1616,14 @@ private:
     char autoFaders_[kAutoSlots][kTargetLen]   = {};   ///< fader 2 onward
     char autoEncoders_[kAutoSlots][kTargetLen] = {};   ///< encoder 2 onward
 
-    /// A hand-assigned target wins, then automap's, which starts at the second slot.
+    /// What slot `index` of bank `b` is assigned to: an empty assignment reads as the slot's default, so clearing a slot returns it there and a default added later reaches a card saved before it.
+    const char* assigned(uint8_t b, uint8_t index) const {
+        const char (*hand[3])[kTargetLen] = {switchTargets_, faderTargets_, encoderTargets_};
+        const char* own = hand[b][index];
+        return !own[0] && index < kDefaultSlots && kDefaultTargets[b][index] ? kDefaultTargets[b][index] : own;
+    }
+
+    /// An assigned target wins, then automap's, which starts at the second slot.
     static const char* pickTarget(const char* hand, uint8_t index, const char (*autoTargets)[kTargetLen]) {
         if (hand[0]) return hand;
         return index > 0 && autoTargets[index - 1][0] ? autoTargets[index - 1] : nullptr;

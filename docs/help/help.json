@@ -57,6 +57,14 @@
    "line": "The container holding every rendering layer, which `Drivers` composites into one output.",
    "summary": "Each layer renders independently into its own buffer, over the physical topology the shared `Layouts` describes.",
    "image": "https://moonmodules.org/MoonLight/assets/light/Effects.png",
+   "controls": {
+    "tempo": {
+     "line": "in beats a minute; 0 holds the effects still"
+    },
+    "density": {
+     "line": "the share of its lights an effect lights, in percent"
+    }
+   },
    "role": "generic",
    "dim": 0,
    "doc": "light/supporting.md#effects",
@@ -2009,9 +2017,38 @@
    "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/effects/LinesEffect.h",
    "tests": "https://moonmodules.org/MoonLight/reference/tests.html#lineseffect"
   },
+  "GradientEffect": {
+   "line": "The palette spread across the picture and moving through it: a rainbow along a strip, bands across a panel, a diagonal, layers through a cube.",
+   "summary": "`xRepeat`, `yRepeat` and `zRepeat` say how often the palette repeats across each axis: 1 shows it once, 2 twice, 0 gives every light along that axis the same color, and a negative count runs it the other way. On a wall of devices the palette spreads across the whole wall.",
+   "image": "https://moonmodules.org/MoonLight/assets/light/effects/GradientEffect.gif",
+   "controls": {
+    "xRepeat": {
+     "line": "How often the palette repeats across x; negative reverses it."
+    },
+    "yRepeat": {
+     "line": "How often the palette repeats across y.",
+     "more": "It starts at 1 with the other two at 0, so a strip, which runs along y, shows the whole palette along its length."
+    },
+    "zRepeat": {
+     "line": "How often the palette repeats through the depth."
+    },
+    "minRGB": {
+     "line": "Palette entries darker than this on every channel are left out."
+    },
+    "randomColors": {
+     "line": "Shuffle the palette's entries, reproducibly."
+    }
+   },
+   "role": "effect",
+   "tags": "💫🖌️🧩⭐",
+   "dim": 3,
+   "doc": "light/effects.md#gradient",
+   "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/effects/GradientEffect.h",
+   "tests": "https://moonmodules.org/MoonLight/reference/tests.html#gradienteffect"
+  },
   "LissajousEffect": {
    "line": "A comet runs along a Lissajous curve through the picture: a swinging dot on a single light, a sweeping bar on a strip, a snake on a panel, a knot through a cube.",
-   "summary": "Three oscillators, one per axis, trace the curve; the figure turns slowly as their phases drift. `length` is the share of the curve lit behind the head, from a dot up to the whole figure, its trail fading and its colors running along the palette.",
+   "summary": "Three oscillators, one per axis, trace the curve; the figure turns slowly as their phases drift. The Effects card's `density` is the share of the curve lit behind the head, from a dot up to the whole figure, its trail fading and its colors running along the palette, and the card's `tempo` runs the head: a lap of the curve in 4 beats.",
    "attribution": "[Andrew Tuline](https://moonmodules.org/MoonLight/reference/attributions.html#andrew-tuline)",
    "image": "https://moonmodules.org/MoonLight/assets/light/effects/LissajousEffect.gif",
    "controls": {
@@ -2023,12 +2060,6 @@
     },
     "zFrequency": {
      "line": "The z oscillator's frequency, the knot's depth on a cube."
-    },
-    "length": {
-     "line": "How much of the curve is lit behind the head, a dot up to the figure."
-    },
-    "speed": {
-     "line": "How fast the head runs and the figure turns."
     }
    },
    "role": "effect",
@@ -2544,37 +2575,25 @@
    "tests": "https://moonmodules.org/MoonLight/reference/tests.html#sineeffect"
   },
   "SolidEffect": {
-   "line": "A flat fill with five color modes: a plain RGB(W) color, the palette spread across the lights, one RMS-averaged palette color, or the palette banded along rows or columns.",
-   "summary": "Brightness scales every mode except Palette avg.",
+   "line": "One color on every light, in three modes: a color picked on a color wheel, a white by its color temperature, or the palette's one average color.",
+   "summary": "How bright it shows is the layer's `opacity` and the global brightness, as for every effect. The palette spread across the lights is the Gradient effect.",
    "image": "https://moonmodules.org/MoonLight/assets/light/effects/SolidEffect.gif",
    "controls": {
-    "red": {
-     "line": "The flat color's red channel."
-    },
-    "green": {
-     "line": "Its green channel."
-    },
-    "blue": {
-     "line": "Its blue channel."
-    },
-    "white": {
-     "line": "Its white channel, written only where the light carries one."
-    },
-    "brightness": {
-     "line": "Scales the color in every mode except Palette avg."
-    },
     "colorMode": {
-     "line": "Which of the five color modes fills the layer."
+     "line": "Which of the three color modes fills the layer."
+    },
+    "color": {
+     "line": "The Color mode's color, as 0xRRGGBB."
+    },
+    "temperature": {
+     "line": "The White mode's color temperature, warm low and cold high."
     },
     "minRGB": {
-     "line": "The band modes drop palette entries darker than this on every channel."
-    },
-    "randomColors": {
-     "line": "The band modes shuffle the surviving entries, reproducibly."
+     "line": "The average skips palette entries darker than this on every channel."
     }
    },
    "role": "effect",
-   "tags": "💫",
+   "tags": "💫🧩⭐",
    "dim": 3,
    "doc": "light/effects.md#solid",
    "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/effects/SolidEffect.h",
@@ -3717,18 +3736,12 @@
   },
   "TwinkleEffect": {
    "line": "Lights twinkle on their own clocks in palette colors: sparkles, a twinkling field or a night sky, on any layout.",
-   "summary": "Each light twinkles on its own clock, and each cycle the twinkles land on other lights. A mode is the curve over a cycle: random flashes and fades fast, twinklefox swells and fades, twinklecat snaps on and fades slowly, colortwinkles rises and falls evenly.\n\n`density` is the share of lights that twinkle in a cycle, and `floor` the glow of as many fixed lights. A night sky: twinklefox, a low `bpm`, `density` near 10, `floor` near 40, the Starlight palette, and a Rotate modifier to turn it.",
+   "summary": "Each light twinkles on its own clock, and each cycle the twinkles land on other lights. A mode is the curve over a cycle: colortwinkles rises and falls evenly, twinklefox swells and fades, twinklecat snaps on and fades slowly, random flashes and fades fast.\n\nThe Effects card's `density` is the share of lights that twinkle in a cycle, and `floor` the glow of as many fixed lights; the card's `tempo` paces them, a light of the base rate twinkling once in 2 beats. A night sky: twinklefox, a low `tempo`, `density` near 4%, `floor` near 40, the Starlight palette, and a Rotate modifier to turn it.",
    "attribution": "[Mark Kriegsman](https://moonmodules.org/MoonLight/reference/attributions.html#mark-kriegsman), [Limpkin](https://moonmodules.org/MoonLight/reference/attributions.html#limpkin)",
    "image": "https://moonmodules.org/MoonLight/assets/light/effects/TwinkleEffect.gif",
    "controls": {
     "mode": {
      "line": "The curve over each light's cycle."
-    },
-    "bpm": {
-     "line": "Twinkles per minute, before each light's own rate."
-    },
-    "density": {
-     "line": "The share of lights that twinkle each cycle and glow at the floor."
     },
     "floor": {
      "line": "The glow of the fixed lights between their twinkles."
@@ -4172,10 +4185,13 @@
      "more": "42 mA for WS2812, 24 for a panel pixel, more for COB. Measure, limit off: (white − black) × scan ÷ lights, ÷ duty on HUB75 (0.33 for 33%)."
     },
     "whiteMode": {
-     "line": "How the white channel is derived, shown when the profile carries one."
+     "line": "The white LED: off, added on top (paler), or carrying the color's white part."
     },
-    "maxWhite": {
-     "line": "The share of full white the limit allows, in percent, shown on the card."
+    "whiteTemperature": {
+     "line": "The white LED's color temperature: 6,500 K cold, 4,000 neutral, 2,700 warm."
+    },
+    "warmWhiteTemperature": {
+     "line": "The warm white LED's color temperature, where the profile carries two."
     },
     "start": {
      "line": "The first light shown."
@@ -4318,7 +4334,13 @@
      "more": "A reorder or a reboot keeps it. After renaming the profile, re-pick it: the next reboot falls back to the default."
     },
     "whiteMode": {
-     "line": "How the white channel is derived, shown when the profile carries one."
+     "line": "The white LED: off, added on top (paler), or carrying the color's white part."
+    },
+    "whiteTemperature": {
+     "line": "The white LED's color temperature: 6,500 K cold, 4,000 neutral, 2,700 warm."
+    },
+    "warmWhiteTemperature": {
+     "line": "The warm white LED's color temperature, where the profile carries two."
     },
     "start": {
      "line": "The first light shown."
@@ -4368,7 +4390,13 @@
      "more": "A reorder or a reboot keeps it. After renaming the profile, re-pick it: the next reboot falls back to the default."
     },
     "whiteMode": {
-     "line": "How the white channel is derived, shown when the profile carries one."
+     "line": "The white LED: off, added on top (paler), or carrying the color's white part."
+    },
+    "whiteTemperature": {
+     "line": "The white LED's color temperature: 6,500 K cold, 4,000 neutral, 2,700 warm."
+    },
+    "warmWhiteTemperature": {
+     "line": "The warm white LED's color temperature, where the profile carries two."
     },
     "start": {
      "line": "The first light shown."
@@ -4431,7 +4459,13 @@
      "more": "A reorder or a reboot keeps it. After renaming the profile, re-pick it: the next reboot falls back to the default."
     },
     "whiteMode": {
-     "line": "How the white channel is derived, shown when the profile carries one."
+     "line": "The white LED: off, added on top (paler), or carrying the color's white part."
+    },
+    "whiteTemperature": {
+     "line": "The white LED's color temperature: 6,500 K cold, 4,000 neutral, 2,700 warm."
+    },
+    "warmWhiteTemperature": {
+     "line": "The warm white LED's color temperature, where the profile carries two."
     },
     "start": {
      "line": "The first light shown."
@@ -4489,7 +4523,13 @@
      "more": "A reorder or a reboot keeps it. After renaming the profile, re-pick it: the next reboot falls back to the default."
     },
     "whiteMode": {
-     "line": "How the white channel is derived, shown when the profile carries one."
+     "line": "The white LED: off, added on top (paler), or carrying the color's white part."
+    },
+    "whiteTemperature": {
+     "line": "The white LED's color temperature: 6,500 K cold, 4,000 neutral, 2,700 warm."
+    },
+    "warmWhiteTemperature": {
+     "line": "The warm white LED's color temperature, where the profile carries two."
     },
     "start": {
      "line": "The first light shown."
@@ -4576,7 +4616,13 @@
      "more": "A reorder or a reboot keeps it. After renaming the profile, re-pick it: the next reboot falls back to the default."
     },
     "whiteMode": {
-     "line": "How the white channel is derived, shown when the profile carries one."
+     "line": "The white LED: off, added on top (paler), or carrying the color's white part."
+    },
+    "whiteTemperature": {
+     "line": "The white LED's color temperature: 6,500 K cold, 4,000 neutral, 2,700 warm."
+    },
+    "warmWhiteTemperature": {
+     "line": "The warm white LED's color temperature, where the profile carries two."
     },
     "start": {
      "line": "The first light shown."
@@ -4644,10 +4690,13 @@
      "more": "42 mA for WS2812, 24 for a panel pixel, more for COB. Measure, limit off: (white − black) × scan ÷ lights, ÷ duty on HUB75 (0.33 for 33%)."
     },
     "whiteMode": {
-     "line": "How the white channel is derived, shown when the profile carries one."
+     "line": "The white LED: off, added on top (paler), or carrying the color's white part."
     },
-    "maxWhite": {
-     "line": "The share of full white the limit allows, in percent, shown on the card."
+    "whiteTemperature": {
+     "line": "The white LED's color temperature: 6,500 K cold, 4,000 neutral, 2,700 warm."
+    },
+    "warmWhiteTemperature": {
+     "line": "The warm white LED's color temperature, where the profile carries two."
     },
     "start": {
      "line": "The first light shown."
@@ -4708,10 +4757,13 @@
      "more": "42 mA for WS2812, 24 for a panel pixel, more for COB. Measure, limit off: (white − black) × scan ÷ lights, ÷ duty on HUB75 (0.33 for 33%)."
     },
     "whiteMode": {
-     "line": "How the white channel is derived, shown when the profile carries one."
+     "line": "The white LED: off, added on top (paler), or carrying the color's white part."
     },
-    "maxWhite": {
-     "line": "The share of full white the limit allows, in percent, shown on the card."
+    "whiteTemperature": {
+     "line": "The white LED's color temperature: 6,500 K cold, 4,000 neutral, 2,700 warm."
+    },
+    "warmWhiteTemperature": {
+     "line": "The warm white LED's color temperature, where the profile carries two."
     },
     "lanes": {
      "line": "Parallel HUB75 ribbons driven at once."
@@ -4804,10 +4856,13 @@
      "more": "42 mA for WS2812, 24 for a panel pixel, more for COB. Measure, limit off: (white − black) × scan ÷ lights, ÷ duty on HUB75 (0.33 for 33%)."
     },
     "whiteMode": {
-     "line": "How the white channel is derived, shown when the profile carries one."
+     "line": "The white LED: off, added on top (paler), or carrying the color's white part."
     },
-    "maxWhite": {
-     "line": "The share of full white the limit allows, in percent, shown on the card."
+    "whiteTemperature": {
+     "line": "The white LED's color temperature: 6,500 K cold, 4,000 neutral, 2,700 warm."
+    },
+    "warmWhiteTemperature": {
+     "line": "The warm white LED's color temperature, where the profile carries two."
     },
     "start": {
      "line": "The first light shown."
@@ -4869,7 +4924,13 @@
      "more": "A reorder or a reboot keeps it. After renaming the profile, re-pick it: the next reboot falls back to the default."
     },
     "whiteMode": {
-     "line": "How the white channel is derived, shown when the profile carries one."
+     "line": "The white LED: off, added on top (paler), or carrying the color's white part."
+    },
+    "whiteTemperature": {
+     "line": "The white LED's color temperature: 6,500 K cold, 4,000 neutral, 2,700 warm."
+    },
+    "warmWhiteTemperature": {
+     "line": "The warm white LED's color temperature, where the profile carries two."
     },
     "start": {
      "line": "The first light shown."
@@ -4925,10 +4986,13 @@
      "more": "42 mA for WS2812, 24 for a panel pixel, more for COB. Measure, limit off: (white − black) × scan ÷ lights, ÷ duty on HUB75 (0.33 for 33%)."
     },
     "whiteMode": {
-     "line": "How the white channel is derived, shown when the profile carries one."
+     "line": "The white LED: off, added on top (paler), or carrying the color's white part."
     },
-    "maxWhite": {
-     "line": "The share of full white the limit allows, in percent, shown on the card."
+    "whiteTemperature": {
+     "line": "The white LED's color temperature: 6,500 K cold, 4,000 neutral, 2,700 warm."
+    },
+    "warmWhiteTemperature": {
+     "line": "The warm white LED's color temperature, where the profile carries two."
     },
     "start": {
      "line": "The first light shown."
@@ -6293,7 +6357,7 @@
     },
     {
      "title": "Shared controls",
-     "text": "Membership makes a device follow the group's controls. A switch, encoder or fader changed on one member sets what it drives on every member; an effects preset applied on one is applied, and saved, on all. A restarted member takes the group's values. A slot holds a byte, so a wider control is shared at that width."
+     "text": "Membership makes a device follow the group's controls. A value of the show changed on one member, an effect's, a modifier's or a layer's control, the tempo, the brightness or the palette, changes on every member; an effects preset applied on one is applied, and saved, on all. A restarted member takes the group's values."
     },
     {
      "title": "Updating the members",
@@ -6660,7 +6724,8 @@
     "maxCurrent",
     "lightCurrent",
     "whiteMode",
-    "maxWhite",
+    "whiteTemperature",
+    "warmWhiteTemperature",
     "start",
     "count"
    ]

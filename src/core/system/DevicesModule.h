@@ -260,18 +260,17 @@ public:
         MoonModule::release();
     }
 
+    /// The device groups' sync this module runs: what a group asks of it (a deleted id, its status note) and what a landed look tells it.
+    DeviceGroupSync& groupSync() MM_NONBLOCKING { return groupSync_; }
+    /// The same, to read.
+    const DeviceGroupSync& groupSync() const MM_NONBLOCKING { return groupSync_; }
+
     /// Read the groups' messages, so a shared control changed on a member applies here within a frame or two.
     void tick20ms() MM_NONBLOCKING override {
         MoonModule::tick20ms();
         if (parent()) groupSync_.receive(*parent());
         if (FleetClock* c = fleetClock()) c->poll();
     }
-
-    /// Whether a deletion marker names the group with this id, so a new group takes another.
-    bool groupDeleted(const char* id) const { return groupSync_.deleted(id); }
-
-    /// What a group's status adds about the shared controls, or null.
-    const char* sharedNote() const MM_NONBLOCKING { return groupSync_.sharedNote(); }
 
     /// Drain inbound packets, announce ourselves on a slow cadence, and age out the silent.
     void tick1s() MM_NONBLOCKING override {

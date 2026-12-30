@@ -26,5 +26,7 @@ The plans being built, each counted from its own step markers by `moondeck/repor
 | [A live sound-reactive show on a projection dome](Plan-20261216%20-%20A%20live%20sound-reactive%20show%20on%20a%20projection%20dome.md) | 20261216 | 8 | 0 | 0 | 1 | 9 |
 | [Playlist](Plan-20261218%20-%20Playlist.md) | 20261218 | 2 | 0 | 0 | 10 | 12 |
 | [The Rubik's cube](Plan-20261223%20-%20The%20Rubik%27s%20cube.md) | 20261223 | 4 | 0 | 4 | 1 | 9 |
-| [Core light, one picture on every light](Plan-20261229%20-%20Core%20light%2C%20one%20picture%20on%20every%20light.md) | 20261229 | 12 | 1 | 2 | 9 | 24 |
+| [Core light, one picture on every light](Plan-20261229%20-%20Core%20light%2C%20one%20picture%20on%20every%20light.md) | 20261229 | 13 | 1 | 2 | 9 | 25 |
 | [New effects and modifiers](Plan-20261229%20-%20New%20effects%20and%20modifiers.md) | 20261229 | 15 | 0 | 0 | 0 | 15 |
+| [One home for every fact](Plan-20261230%20-%20One%20home%20for%20every%20fact.md) | 20261230 | 17 | 0 | 0 | 0 | 17 |
+| [Repo-wide sweeps](Plan-20261230%20-%20Repo-wide%20sweeps.md) | 20261230 | 7 | 0 | 0 | 0 | 7 |

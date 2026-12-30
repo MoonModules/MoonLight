@@ -8,6 +8,8 @@
 #include "light/effects/RainbowEffect.h"
 #include "light/effects/SpiralEffect.h"
 #include "light/effects/DemoReelEffect.h"
+#include "light/effects/SolidEffect.h"
+#include "light/effects/TwinkleEffect.h"
 #include "light/effects/FireEffect.h"   // heap-holding effect — the cascade-release probe
 #include "light/modifiers/MultiplyModifier.h"
 #include "light/modifiers/ModifierBase.h"
@@ -671,4 +673,47 @@ TEST_CASE("render workers leave a demo reel's effect swap to the render loop") {
     for (int i = 0; i < 2; i++) CHECK(moved[i] > 0);   // each reel moved on
     CHECK(HostedProbe::created.load() > 0);            // the probe was picked and created
     CHECK(HostedProbe::createdElsewhere.load() == 0);  // on the render loop, as the swap runs there
+}
+
+// The effects have one tempo and one density, on the Effects card alone, as the palette is on the Drivers card: the card seats them and an effect reads them there, one value with no copy, and a preset leaves them as the device has them.
+TEST_CASE("the tempo and density set on the Effects card are what every effect reads, kept as the device's own") {
+    // With no Effects card seated an effect runs at the values a device starts them.
+    CHECK(mm::EffectBase::tempo() == mm::EffectsCommon{}.tempo);
+    CHECK(mm::EffectBase::density() == mm::EffectsCommon{}.density);
+
+    mm::Scheduler scheduler;
+    auto* effects = new mm::Effects();
+    auto* layer = new mm::Layer();
+    auto* solid = new mm::SolidEffect();
+    auto* twinkle = new mm::TwinkleEffect();
+    effects->setName("Effects");
+    layer->setName("Layer");
+    solid->setName("Solid");
+    twinkle->setName("Twinkle");
+    layer->addChild(solid);
+    layer->addChild(twinkle);
+    effects->addChild(layer);
+    scheduler.addModule(effects);
+    effects->rebuildControls();
+    effects->prepare();   // takes the seat
+
+    CHECK(scheduler.setControl("Effects", "tempo", "{\"value\":96}") == mm::Scheduler::SetControlResult::Ok);
+    CHECK(scheduler.setControl("Effects", "density", "{\"value\":20}") == mm::Scheduler::SetControlResult::Ok);
+    CHECK(solid->tempo() == 96);
+    CHECK(twinkle->tempo() == 96);
+    CHECK(twinkle->density() == 20);
+
+    // An effect's card holds what only that effect has: the tempo and the density show on the Effects card alone.
+    for (mm::MoonModule* fx : {static_cast<mm::MoonModule*>(solid), static_cast<mm::MoonModule*>(twinkle)})
+        for (uint8_t i = 0; i < fx->controls().count(); i++) {
+            CHECK(std::string(fx->controls()[i].name) != "tempo");
+            CHECK(std::string(fx->controls()[i].name) != "density");
+        }
+
+    // Both are the device's own state: saved in the Effects file, left out of a preset.
+    uint8_t own = 0;
+    for (uint8_t i = 0; i < effects->controls().count(); i++) own += effects->controls()[i].deviceState;
+    CHECK(own == 2);
+    scheduler.release();
+    CHECK(mm::EffectBase::tempo() == mm::EffectsCommon{}.tempo);   // the card gone, its seat is empty
 }

@@ -77,6 +77,9 @@ inline RGB colorFromPalette(const Palette& p, uint8_t index, uint8_t brightness 
     return c;
 }
 
+/// Whether color `c` reaches `floor` on any channel: what an effect keeps of a palette when a floor leaves its dark entries out.
+inline bool reachesFloor(const RGB& c, uint8_t floor) { return c.r >= floor || c.g >= floor || c.b >= floor; }
+
 /// Cross-fade two colors: `amt`/255 of the way from `a` to `b` (amt 0 = a, 255 = b).
 inline RGB blend(RGB a, RGB b, uint8_t amt) { return Palette::lerpRGB(a, b, amt); }
 

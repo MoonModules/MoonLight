@@ -549,11 +549,18 @@ test("a saved Random or StarSky restores as a Twinkle in its mode, its own contr
     assert.ok(report.some(r => r.kind === "review" && r.where.endsWith(".S")));   // the night sky's settings, said
 });
 
-test("a saved Lissajous restores with its fade retired, the trail being its length now", () => {
-    const doc = { Effects: { "$patch": "replace", L: { type: "Layer", J: { type: "LissajousEffect", fadeRate: 128, speed: 90 } } } };
+test("a saved Lissajous restores with its fade, length and speed retired, the Effects card's density and tempo setting them now", () => {
+    const doc = { Effects: { "$patch": "replace", L: { type: "Layer", J: { type: "LissajousEffect", fadeRate: 128, length: 40, speed: 90 } } } };
     const { files, report } = applyMigrations({ "/.config/Effects.json": JSON.stringify(doc) }, []);
-    assert.deepEqual(JSON.parse(files["/.config/Effects.json"]).Effects.L.J, { type: "LissajousEffect", speed: 90 });
+    assert.deepEqual(JSON.parse(files["/.config/Effects.json"]).Effects.L.J, { type: "LissajousEffect" });
     assert.ok(report.some(r => r.kind === "retired" && r.where.includes("fadeRate")));
+});
+
+test("a saved Twinkle restores with its bpm and density retired, the Effects card's tempo and density setting them now", () => {
+    const doc = { Effects: { "$patch": "replace", L: { type: "Layer", T: { type: "TwinkleEffect", mode: 1, bpm: 90, density: 128, floor: 40 } } } };
+    const { files, report } = applyMigrations({ "/.config/Effects.json": JSON.stringify(doc) }, []);
+    assert.deepEqual(JSON.parse(files["/.config/Effects.json"]).Effects.L.T, { type: "TwinkleEffect", mode: 1, floor: 40 });
+    assert.equal(report.filter(r => r.kind === "retired" && r.detail.includes("Effects card")).length, 2);
 });
 
 test("a saved MIDI service's host restores as its participant", () => {

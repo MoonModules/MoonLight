@@ -35,6 +35,7 @@ struct Bench : group_bench::Bench {
     Bench() : group_bench::Bench("Kitchen") {}
     std::string member(ListRow row) const { JsonSink s; group->writeListRow(s, row); return s.data(); }
     std::string options() const { JsonSink s; group->writeListOptionSets(s); return s.data(); }
+    std::string picker(ListRow row) const { JsonSink s; group->writeListRowDetail(s, row); return s.data(); }
 };
 
 const uint8_t kMacA[6] = {0x08, 0xb6, 0x1f, 0x6f, 0xbd, 0x3c};
@@ -70,7 +71,7 @@ TEST_CASE("DeviceGroup: a new group takes no id a deletion marker names, its mom
     for (uint8_t i = 0; i < b.discovery->controls().count(); i++)   // Discovery's saved markers name the id a group made now would take
         if (std::strcmp(b.discovery->controls()[i].name, "deletedGroups") == 0) std::snprintf(static_cast<char*>(b.discovery->controls()[i].ptr), 400, "%s:1:1;", id);
     b.discovery->tick1s();   // the markers load
-    REQUIRE(b.discovery->groupDeleted(id));
+    REQUIRE(b.discovery->groupSync().deleted(id));
     auto* hall = new DeviceGroup;
     b.devices.addChild(hall);
     hall->setName("Hall");
@@ -96,6 +97,22 @@ TEST_CASE("DeviceGroup: a member is picked from Discovery's devices and kept by 
     CHECK(b.group->hasMember(kMacA));
     CHECK(b.member(0).find("\"device\":\"MM-A\"") != std::string::npos);
     CHECK(b.member(0).find("\"status\":\"present\"") != std::string::npos);
+}
+
+// A member's picker shows the device the member is, as every select shows its value: its place in the offered list, and an empty pick while the row is empty.
+TEST_CASE("DeviceGroup: a member's picker shows its own device among the offered ones, and an empty pick for an empty row") {
+    Bench b;
+    const uint8_t macB[6] = {0x24, 0xdc, 0xc3, 0xa0, 0xb4, 0xb4};
+    const uint8_t ipB[4] = {192, 168, 1, 21};
+    hearWithMac(*b.discovery, kIpA, "MM-A", kMacA);
+    hearWithMac(*b.discovery, ipB, "MM-B", macB);
+    uint32_t second = 0, empty = 0;
+    REQUIRE(b.group->addListRow(second));
+    REQUIRE(b.group->setListRowField(second, "device", "{\"value\":1}"));   // the second offered device
+    REQUIRE(b.group->hasMember(macB));
+    CHECK(b.picker(0).find("\"optionsRef\":\"devices\",\"value\":1}") != std::string::npos);
+    REQUIRE(b.group->addListRow(empty));
+    CHECK(b.picker(1).find("\"value\":-1}") != std::string::npos);
 }
 
 TEST_CASE("DeviceGroup: only one of ours, MoonLight or MoonBase, is offered or taken as a member, since only MoonLight runs the sync") {

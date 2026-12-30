@@ -13,6 +13,7 @@
 #include <vector>
 
 using mm::golden::LayerFixture;
+using mm::golden::ScopedEffectsCommon;
 using mm::golden::ScopedTestClock;
 using mm::TwinkleEffect;
 
@@ -40,22 +41,27 @@ TwinkleEffect& twinkleOn(LayerFixture& fx, Set set) {
 }  // namespace
 
 TEST_CASE("Twinkle lights the density's share of the lights, and none at density 0") {
+    ScopedEffectsCommon common;
     ScopedTestClock clock(1000);
     LayerFixture full(32, 32);
-    twinkleOn(full, [](TwinkleEffect& e) { e.mode = TwinkleEffect::kTwinklecat; e.density = 128; });   // twinklecat is lit all its cycle but its last step
+    common.values.density = 50;
+    twinkleOn(full, [](TwinkleEffect& e) { e.mode = TwinkleEffect::kTwinklecat; });   // twinklecat is lit all its cycle but its last step
     const size_t lit = litAt(full, 1000);
     CHECK(lit > 400);   // half of 1,024
     CHECK(lit < 624);
 
     LayerFixture none(32, 32);
-    twinkleOn(none, [](TwinkleEffect& e) { e.density = 0; e.floor = 255; });
+    common.values.density = 0;
+    twinkleOn(none, [](TwinkleEffect& e) { e.floor = 255; });
     CHECK(litAt(none, 1000) == 0);
 }
 
 TEST_CASE("Twinkle keeps each light's color, so with every light glowing at the full floor the picture holds still") {
+    ScopedEffectsCommon common;
     ScopedTestClock clock(1000);
     LayerFixture fx(16, 16);
-    twinkleOn(fx, [](TwinkleEffect& e) { e.density = 255; e.floor = 255; });
+    common.values.density = 100;
+    twinkleOn(fx, [](TwinkleEffect& e) { e.floor = 255; });
     fx.tickAt(1000);
     const std::vector<uint8_t> first = fx.frame();
     fx.tickAt(61000);
@@ -76,9 +82,11 @@ TEST_CASE("Twinkle draws a light the same on a small grid and inside a larger on
 }
 
 TEST_CASE("Twinkle's lights keep no step: at one moment the twinklers stand at many brightnesses") {
+    ScopedEffectsCommon common;
     ScopedTestClock clock(1000);
     LayerFixture fx(16, 16);
-    twinkleOn(fx, [](TwinkleEffect& e) { e.mode = TwinkleEffect::kColortwinkles; e.density = 255; });
+    common.values.density = 100;
+    twinkleOn(fx, [](TwinkleEffect& e) { e.mode = TwinkleEffect::kColortwinkles; });
     fx.tickAt(5000);
     const std::vector<uint8_t> bytes = fx.frame();
     std::set<unsigned> levels;
@@ -100,21 +108,26 @@ TEST_CASE("Twinkle's curves: random flashes an eighth of the cycle, twinklecat f
 }
 
 TEST_CASE("Twinkle's floor keeps the density's share of lights glowing between their twinkles") {
+    ScopedEffectsCommon common;
     ScopedTestClock clock(1000);
     LayerFixture dark(16, 16), floored(16, 16);
-    twinkleOn(dark, [](TwinkleEffect& e) { e.density = 255; });
-    twinkleOn(floored, [](TwinkleEffect& e) { e.density = 255; e.floor = 40; });
+    common.values.density = 100;
+    twinkleOn(dark, [](TwinkleEffect& e) { e.mode = TwinkleEffect::kRandom; });
+    twinkleOn(floored, [](TwinkleEffect& e) { e.mode = TwinkleEffect::kRandom; e.floor = 40; });
     const size_t darkLit = litAt(dark, 3000), flooredLit = litAt(floored, 3000);
     CHECK(darkLit < 128);      // random mode: a flash an eighth of each cycle
     CHECK(flooredLit > 240);   // every twinkler of 256 glows between its flashes, all but the palette's black
 }
 
 TEST_CASE("Twinkle's twinkles land on other lights from cycle to cycle") {
+    ScopedEffectsCommon common;
     ScopedTestClock clock(1000);
     LayerFixture fx(16, 16);
-    twinkleOn(fx, [](TwinkleEffect& e) { e.mode = TwinkleEffect::kTwinklecat; e.density = 64; e.bpm = 60; });
+    common.values.density = 25;
+    common.values.tempo = 120;
+    twinkleOn(fx, [](TwinkleEffect& e) { e.mode = TwinkleEffect::kTwinklecat; });
     std::vector<std::set<size_t>> lit;
-    for (uint32_t t : {1000u, 21000u}) {   // twenty seconds apart: twenty cycles and more at 60 bpm
+    for (uint32_t t : {1000u, 21000u}) {   // twenty seconds apart: twenty cycles and more at a tempo of 120, two beats a cycle
         fx.tickAt(t);
         const std::vector<uint8_t> bytes = fx.frame();
         std::set<size_t> on;

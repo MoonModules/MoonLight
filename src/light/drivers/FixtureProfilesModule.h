@@ -87,6 +87,16 @@ public:
         });
     }
 
+    /// Whether the profile carries the white die, at either precision: the one a driver's `whiteTemperature` describes.
+    bool profileHasColdWhite(uint32_t id) const {
+        return profileHasRole(id, [](ChannelRole r) { return r == ChannelRole::White || r == ChannelRole::WhiteFine; });
+    }
+
+    /// Whether the profile carries the warm white die, at either precision: the one a driver's `warmWhiteTemperature` describes.
+    bool profileHasWarmWhite(uint32_t id) const {
+        return profileHasRole(id, [](ChannelRole r) { return r == ChannelRole::WarmWhite || r == ChannelRole::WarmWhiteFine; });
+    }
+
     /// Whether the profile carries a channel the white mode would synthesize; any channel apply() synthesizes from RGB counts, since one control governs them all.
     bool profileHasSynthChannel(uint32_t id) const {
         return profileHasRole(id, [](ChannelRole r) {

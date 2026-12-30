@@ -39,8 +39,8 @@ public:
     /// The Control card's display changed to `text`, for a transport whose desk has a display. Does nothing by default.
     virtual void sendDisplay(const char* text) { (void)text; }
 
-    /// A look, a preset of effects alone, was applied here by name, for a transport that passes it on. Ignored by default.
-    virtual void lookApplied(const char* name) { (void)name; }
+    /// A preset was applied here by name; `look` says it is a saved preset of effects alone, which a transport passes on. Ignored by default.
+    virtual void presetApplied(const char* name, bool look) { (void)name; (void)look; }
 };
 
 }  // namespace mm

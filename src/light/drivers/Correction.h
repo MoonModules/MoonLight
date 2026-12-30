@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <initializer_list>   // anyPresent: the offsets a fixture may carry
 
+#include "core/util/color.h"   // kelvinToRgb: a white die's color from its temperature
 #include "light/drivers/ChannelRole.h"
 #include "light/util/FixtureChannels.h"   // kMotionBase + forEachMotionSlot: the layer-slot packing
 
@@ -19,13 +20,49 @@ namespace mm {
 ///
 /// A light's wire format is a `ChannelRole` array, resolved from the fixture-profile library into a `Correction` at rebuild time. The curated orders are seeded rows in that library rather than an enum here.
 
-/// More than one algorithm is accepted, so white derivation is a mode rather than a formula.
+/// How a white LED is set from a color. None keeps it off. Min adds it on top of the color, as the smallest of red, green and blue: brighter, and paler. Accurate moves that part onto the white LED, so the color stays as the effect drew it.
 enum class WhiteMode : uint8_t { None, Min, Accurate };
 
 inline constexpr const char* kWhiteModeOptions[] = {"None", "Min", "Accurate"};
 inline constexpr uint8_t kWhiteModeCount =
     sizeof(kWhiteModeOptions) / sizeof(kWhiteModeOptions[0]);
 
+
+/// One white die's color: how much red, green and blue its full light equals, in 256ths, and each share's reciprocal, so a light is fitted and reduced with multiplies.
+struct WhiteDie {
+    uint16_t share[3] = {256, 256, 256};   ///< red, green and blue at the die's full light, 256 for a channel's full
+    uint32_t inv[3] = {256, 256, 256};     ///< 65536 over each share, 0 for a channel the die lacks
+    uint8_t spare[3] = {0, 0, 0};          ///< 255 for a channel the die lacks, which then limits no fit
+
+    /// The sRGB white point, where a die counts as red, green and blue in equal parts.
+    static constexpr uint16_t kNeutralKelvin = 6500;
+
+    /// A die at a color temperature: the blackbody's color against the sRGB white point's, its largest channel at 256.
+    static constexpr WhiteDie of(uint16_t kelvin) {
+        const RGB c = kelvinToRgb(kelvin);
+        const RGB ref = kelvinToRgb(kNeutralKelvin);
+        const uint32_t ratio[3] = {c.r * 65536u / ref.r, c.g * 65536u / ref.g, c.b * 65536u / ref.b};
+        const uint32_t top = std::max(ratio[0], std::max(ratio[1], ratio[2]));
+        WhiteDie d;
+        for (int k = 0; k < 3; k++) {
+            const uint32_t share = ratio[k] * 256u / top;
+            d.share[k] = static_cast<uint16_t>(share);
+            d.inv[k] = share ? 65536u / share : 0;
+            d.spare[k] = share ? 0 : 255;   // a die under 1,900 K has no blue, so a color with no blue still fits it
+        }
+        return d;
+    }
+
+    /// Whether the die equals red, green and blue in equal parts, which fits a light with one minimum.
+    constexpr bool neutral() const { return share[0] == 256 && share[1] == 256 && share[2] == 256; }
+
+    /// The most of this die a color holds, 0..255: the channel that runs out first decides.
+    constexpr uint8_t fit(uint8_t r, uint8_t g, uint8_t b) const {
+        const uint32_t fits[3] = {((r * inv[0]) >> 8) | spare[0], ((g * inv[1]) >> 8) | spare[1], ((b * inv[2]) >> 8) | spare[2]};
+        const uint32_t w = std::min(std::min(fits[0], fits[1]), std::min<uint32_t>(fits[2], 255u));
+        return static_cast<uint8_t>(w);
+    }
+};
 
 /// What a correction resolves to, copied whole: the curve's table, the gains and the channel offsets.
 struct CorrectionData {
@@ -97,7 +134,17 @@ struct CorrectionData {
     /// Set by a rebuild that moves, drops or adds a role, when a frame a driver keeps holds bytes the new profile leaves unwritten; the driver reads and clears it.
     bool layoutChanged = true;
     uint8_t outChannels = 3;        // bytes emitted per light (= channelsPerLight of the wiring)
-    WhiteMode whiteMode = WhiteMode::Min;   // how white is synthesized from RGB (white lights only)
+    WhiteMode whiteMode = WhiteMode::Accurate;   // how white is synthesized from RGB (white lights only): the color stays as the effect drew it
+    /// The color temperature of the white die and of the warm white die, in K, which `resolveWhites` turns into their colors.
+    uint16_t whiteKelvin = WhiteDie::kNeutralKelvin, warmWhiteKelvin = 2700;
+    /// The two dies' colors, cold then warm.
+    WhiteDie coldDie = WhiteDie::of(WhiteDie::kNeutralKelvin), warmDie = WhiteDie::of(2700);
+    /// Whether the fixture carries each die, at either precision.
+    bool hasCold = false, hasWarm = false;
+    /// Whether white is one neutral die, the common RGBW strip, whose white is the smallest of red, green and blue.
+    bool plainWhite = false;
+    /// The two dies' red and blue shares crossed, which a light's split between them divides by; 0 when the dies are one color.
+    int32_t dieDet = 0;
 };
 
 /// The transform itself, its offsets derived cold from the role array so the hot path stays an indexed store per channel.
@@ -243,9 +290,20 @@ struct Correction : CorrectionData {
         hasFine = anyPresent({offRedFine, offGreenFine, offBlueFine, offWhiteFine, offWarmWhiteFine, offDimmerFine});
         plainRgb = !hasMotion && !hasFine && offDimmer == kAbsent && !anyPresent({offWhite, offWarmWhite, offYellow, offUV});
         outChannels = nChannels;
+        resolveWhites();
         if (layoutOf(*this, kOffsetOf, kChannelRoleCount) != was) layoutChanged = true;
         // After the offsets: whether the 16-bit table is filled depends on hasFine.
         rebuildBrightness(brightness);
+    }
+
+    /// Turn the two temperatures into the dies' colors and note which dies the fixture carries (cold path), after the offsets it reads.
+    void resolveWhites() {
+        coldDie = WhiteDie::of(whiteKelvin);
+        warmDie = WhiteDie::of(warmWhiteKelvin);
+        hasCold = anyPresent({offWhite, offWhiteFine});
+        hasWarm = anyPresent({offWarmWhite, offWarmWhiteFine});
+        plainWhite = hasCold != hasWarm && (hasCold ? coldDie : warmDie).neutral();
+        dieDet = static_cast<int32_t>(warmDie.share[0]) * coldDie.share[2] - static_cast<int32_t>(warmDie.share[2]) * coldDie.share[0];
     }
 
     /// Hot path: transform one source light into its output bytes, integer-only and allocation-free.
@@ -266,9 +324,10 @@ struct Correction : CorrectionData {
         uint8_t r = src[0];
         uint8_t g = src[1];
         uint8_t b = src[2];
-        const uint8_t w = writeWhites(t, r, g, b, out);
+        uint8_t cold = 0, warm = 0;
+        writeWhites(t, r, g, b, out, cold, warm);
         writeColors(t, r, g, b, out);
-        if constexpr (sizeof(T) == 1) { if (hasFine) applyFine(r, g, b, w, out); }
+        if constexpr (sizeof(T) == 1) { if (hasFine) applyFine(r, g, b, cold, warm, out); }
     }
 
     /// Hot path step: the curve on each color, applied ONCE, since everything before it is linear light.
@@ -295,12 +354,12 @@ struct Correction : CorrectionData {
         if (offTiltFine != kAbsent && offTilt != kAbsent) out[offTiltFine] = out[offTilt];
     }
 
-    /// Hot path step: every synthesized emitter from the linear color, returning the white component (0 when none is synthesized). Accurate mode pulls it out of `r`, `g` and `b`.
+    /// Hot path step: every synthesized emitter from the linear color, giving what each white die carries (0 when none is synthesized). Accurate mode takes that light out of `r`, `g` and `b`.
     template <typename T>
-    inline uint8_t writeWhites(const Tables<T>& t, uint8_t& r, uint8_t& g, uint8_t& b, T* out) const {
+    inline void writeWhites(const Tables<T>& t, uint8_t& r, uint8_t& g, uint8_t& b, T* out, uint8_t& cold, uint8_t& warm) const {
         // One gate for every synthesised emitter; None zeroes them, since the buffer is reused.
-        if (whiteMode == WhiteMode::None) { zeroWhites(out); return 0; }
-        return mixWhites(t, r, g, b, out);
+        if (whiteMode == WhiteMode::None) { zeroWhites(out); return; }
+        mixWhites(t, r, g, b, out, cold, warm);
     }
 
     /// Hot path step: the synthesized emitters at 0, for a reused buffer with white synthesis off.
@@ -312,28 +371,59 @@ struct Correction : CorrectionData {
         if (offUV != kAbsent)        out[offUV] = 0;
     }
 
-    /// Hot path step: warm white, yellow, UV and white from the linear color, returning the white component.
+    /// Hot path step: yellow, UV and the white dies from the linear color, giving what each die carries.
     template <typename T>
-    inline uint8_t mixWhites(const Tables<T>& t, uint8_t& r, uint8_t& g, uint8_t& b, T* out) const {
-        const uint8_t w = std::min(r, std::min(g, b));   // the white component
-        // Computed off the PRE-subtraction values, which only rebalance the RGB emitters.
-        if (offWarmWhite != kAbsent) out[offWarmWhite] = t.white[w];
-        // yellow ≈ min(R,G) (the shared red+green component).
-        if (offYellow != kAbsent)    out[offYellow] = t.base[std::min(r, g)];
-        // Driven from the blue with no red or green to pair with, so it stays dark on warm colors.
+    inline void mixWhites(const Tables<T>& t, uint8_t& r, uint8_t& g, uint8_t& b, T* out, uint8_t& cold, uint8_t& warm) const {
+        // Yellow and UV read the color before the whites take their part: yellow ≈ min(R,G), the shared red and green.
+        if (offYellow != kAbsent) out[offYellow] = t.base[std::min(r, g)];
+        // UV is driven from the blue with no red or green to pair with, so it stays dark on warm colors.
         if (offUV != kAbsent) out[offUV] = t.base[b - std::min(b, std::max(r, g))];
-        // White last: it is the only emitter that rebalances RGB.
-        if (offWhite != kAbsent) {
-            if (whiteMode == WhiteMode::Accurate) { r -= w; g -= w; b -= w; }  // pull white out of RGB
-            out[offWhite] = t.white[w];
+        // The whites last: they are the only emitters that rebalance RGB, and a light with no white LED skips them.
+        if (!hasCold && !hasWarm) return;
+        splitWhites(r, g, b, cold, warm);
+        if (whiteMode == WhiteMode::Accurate) takeWhitesOut(r, g, b, cold, warm);
+        if (offWhite != kAbsent)     out[offWhite] = t.white[cold];
+        if (offWarmWhite != kAbsent) out[offWarmWhite] = t.white[warm];
+    }
+
+    /// Hot path step: how much of a color each white die carries. One die takes all that fits it, a neutral one the smallest of red, green and blue; two dies share it.
+    inline void splitWhites(uint8_t r, uint8_t g, uint8_t b, uint8_t& cold, uint8_t& warm) const {
+        if (plainWhite) { (hasCold ? cold : warm) = std::min(r, std::min(g, b)); return; }
+        if (hasCold && hasWarm) { splitTwoDies(r, g, b, cold, warm); return; }
+        if (hasCold) cold = coldDie.fit(r, g, b);
+        if (hasWarm) warm = warmDie.fit(r, g, b);
+    }
+
+    /// Hot path step: a color shared by two dies by its warmth, solved where red and blue both run out (Cramer's rule), then held to the green. A color beyond one die's warmth is that die's alone.
+    inline void splitTwoDies(uint8_t r, uint8_t g, uint8_t b, uint8_t& cold, uint8_t& warm) const {
+        // Two dies of one color share the light evenly.
+        if (dieDet == 0) { cold = warm = static_cast<uint8_t>(coldDie.fit(r, g, b) / 2); return; }
+        const int32_t sign = dieDet < 0 ? -1 : 1;
+        const int32_t nWarm = sign * (static_cast<int32_t>(r) * coldDie.share[2] - static_cast<int32_t>(b) * coldDie.share[0]);
+        const int32_t nCold = sign * (static_cast<int32_t>(b) * warmDie.share[0] - static_cast<int32_t>(r) * warmDie.share[2]);
+        if (nWarm <= 0) { cold = coldDie.fit(r, g, b); return; }
+        if (nCold <= 0) { warm = warmDie.fit(r, g, b); return; }
+        const int32_t det = sign * dieDet;
+        int32_t a = nWarm * 256 / det, c = nCold * 256 / det;
+        const int32_t green = (a * warmDie.share[1] + c * coldDie.share[1]) >> 8;
+        if (green > g) { a = a * g / green; c = c * g / green; }
+        warm = static_cast<uint8_t>(std::min<int32_t>(a, 255));
+        cold = static_cast<uint8_t>(std::min<int32_t>(c, 255));
+    }
+
+    /// Hot path step: the light the white dies carry, taken out of red, green and blue, so the color stays what the effect drew.
+    inline void takeWhitesOut(uint8_t& r, uint8_t& g, uint8_t& b, uint8_t cold, uint8_t warm) const {
+        uint8_t* const channel[3] = {&r, &g, &b};
+        for (int k = 0; k < 3; k++) {
+            const uint32_t lit = (cold * coldDie.share[k] + warm * warmDie.share[k]) >> 8;
+            *channel[k] = static_cast<uint8_t>(*channel[k] - std::min<uint32_t>(*channel[k], lit));
         }
-        return w;
     }
 
     /// Hot path, 16-bit profiles only: each color channel with a fine role as its high and low byte from the same table, and a fine dimmer wide open.
-    void applyFine(uint8_t r, uint8_t g, uint8_t b, uint8_t w, uint8_t* out) const {
+    void applyFine(uint8_t r, uint8_t g, uint8_t b, uint8_t cold, uint8_t warm, uint8_t* out) const {
         if (offDimmerFine != kAbsent) out[offDimmerFine] = 255;   // wide open is 65535, not 65280
-        const uint8_t value[5] = {r, g, b, w, w};   // both whites carry the white component, 0 when none is synthesized
+        const uint8_t value[5] = {r, g, b, cold, warm};   // each white die's own part, 0 when none is synthesized
         // Each channel's own gained table, so a fine channel is gained exactly as an 8-bit one and at full resolution.
         const Tables<uint16_t>& w16 = t16;
         const Tables<uint8_t>& n8 = t8;

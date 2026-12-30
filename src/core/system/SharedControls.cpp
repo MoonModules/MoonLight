@@ -20,7 +20,7 @@ namespace mm {
 
 namespace {
 
-/// Whether `param` names a control as a slot does: "Module.control", short enough to hold.
+/// Whether `param` names a control: "Module.control", short enough to hold.
 bool validParam(const char* param) {
     const size_t n = std::strlen(param);
     return n > 2 && n < SharedControls::kParamLen && std::strchr(param, '.') && param[0] != '.';
@@ -32,7 +32,7 @@ bool validName(const char* name) {
     return n > 0 && n < SharedControls::kNameLen && !std::strchr(name, '/') && !std::strstr(name, "..");
 }
 
-/// Whether a control of this type holds a value a slot drives: a number, a toggle or a choice; a pin, an address or text stays the board's own.
+/// Whether a control of this type holds a value a group shares: a number, a toggle or a choice; a pin, an address or text stays the board's own.
 bool valueType(ControlType t) {
     switch (t) {
         case ControlType::Uint8: case ControlType::Uint16: case ControlType::Int16: case ControlType::Int32:
@@ -43,11 +43,13 @@ bool valueType(ControlType t) {
     }
 }
 
-/// Whether a group may set `m`'s controls: an effect, a modifier or a layer, which an effects preset carries, or the Drivers card itself.
+/// Whether a group may set `m`'s controls: an effect, a modifier or a layer, which an effects preset carries, or the Effects or the Drivers card itself, which hold what every effect follows: the tempo and the density, the brightness and the palette.
 bool lookModule(const MoonModule& m) {
     const ModuleRole r = m.role();
     if (r == ModuleRole::Effect || r == ModuleRole::Modifier || r == ModuleRole::Layer) return true;
-    return !m.parent() && m.name() && std::strcmp(m.name(), ControlModule::kCapturable[ControlModule::kDriversRole]) == 0;
+    if (m.parent() || !m.name()) return false;
+    return std::strcmp(m.name(), ControlModule::kCapturable[ControlModule::kEffectsRole]) == 0
+        || std::strcmp(m.name(), ControlModule::kCapturable[ControlModule::kDriversRole]) == 0;
 }
 
 /// The top-level module named `name`, or null.
@@ -91,12 +93,17 @@ const ControlDescriptor* SharedControls::shareable(const char* param, char (&mod
     control = ControlModule::splitTarget(param, module);
     Scheduler* sched = Scheduler::instance();
     MoonModule* m = control && sched ? sched->firstByName(module) : nullptr;
-    if (!m || !lookModule(*m)) return nullptr;
+    if (!m) return nullptr;
     const ControlList& cs = m->controls();
     for (uint8_t i = 0; i < cs.count(); i++)
-        if (std::strcmp(cs[i].name, control) == 0) return valueType(cs[i].type) ? &cs[i] : nullptr;
+        if (std::strcmp(cs[i].name, control) == 0) return shares(*m) && shares(cs[i]) ? &cs[i] : nullptr;
     return nullptr;
 }
+
+bool SharedControls::shares(const MoonModule& m) { return lookModule(m); }
+
+// The show is shared; an expert control tunes one board (a pin, a core split), so it stays on that board.
+bool SharedControls::shares(const ControlDescriptor& c) { return valueType(c.type) && !c.readonly && c.minMode == kModeUser; }
 
 uint32_t SharedControls::keyOf(const char* groupId) {
     return fnv1a(groupId, std::strlen(groupId));
@@ -131,22 +138,12 @@ uint8_t SharedControls::groupCount() const {
     return n;
 }
 
-void SharedControls::refreshFull() {
-    full_ = false;
-    for (uint16_t i = 0; i < valueCount_ && !full_; i++) {
-        uint16_t count = 0;
-        oldest(values_[i].group, count);
-        full_ = count >= kMaxPerGroup;
-    }
-}
-
 SharedControls::Value* SharedControls::add(uint32_t group, const char* param, const Stamp& s) {
     uint16_t count = 0;
     Value* o = oldest(group, count);
     Value* slot = nullptr;
     if (count >= kMaxPerGroup) {
         // The group is full: its own oldest-stamped value gives way to a newer one, so the group's members keep the same newest values.
-        full_ = true;
         if (s.newerThan(o->stamp)) slot = o;
     } else if (!count && groupCount() >= kMaxGroups) {
         full_ = true;   // one group more than the table holds: its values stay unheld, and the status says so
@@ -228,6 +225,9 @@ bool SharedControls::mergeValues(osc::Reader& r, uint32_t group, Hlc* clock) {
 }
 
 void SharedControls::mergeOne(uint32_t group, const char* param, int32_t value, const Stamp& s) {
+    // A look carries every value of its moment, so one written before the group's look is already in it, and a late copy leaves the look as it is.
+    const Look* l = lookOf(group, false);
+    if (l && l->name[0] && !s.newerThan(l->stamp)) return;
     Value* v = find(group, param);
     if (v && !s.newerThan(v->stamp)) return;   // ours is as new or newer: last writer wins
     if (!v) v = add(group, param, s);
@@ -251,7 +251,21 @@ void SharedControls::apply(const char* param, int32_t value) {
     sched->setControl(module, control, body);
 }
 
+void SharedControls::landed(uint32_t group) {
+    // Dropped here rather than when the look was first heard of, so a value a group set stays known as the group's until the look replaces it.
+    if (const Look* l = lookOf(group, false)) supersede(*l);
+    for (uint16_t i = 0; i < valueCount_; i++)
+        if (values_[i].group == group) apply(values_[i].param, values_[i].value);
+}
+
 // ---- The look -------------------------------------------------------------------------------
+
+void SharedControls::supersede(const Look& l) {
+    uint16_t kept = 0;
+    for (uint16_t i = 0; i < valueCount_; i++)
+        if (values_[i].group != l.group || values_[i].stamp.newerThan(l.stamp)) values_[kept++] = values_[i];
+    valueCount_ = kept;
+}
 
 SharedControls::Look* SharedControls::lookOf(uint32_t group, bool make) {
     for (uint8_t i = 0; i < lookCount_; i++)
@@ -333,6 +347,7 @@ void SharedControls::lookLocal(uint32_t group, const char* name, char* doc, cons
     l->atUs = atUs;
     l->applied = true;   // applied here already
     lookNote_[0] = 0;
+    supersede(*l);
 }
 
 bool SharedControls::merge(uint8_t kind, osc::Reader& r, uint32_t group, Hlc* clock) {
@@ -405,6 +420,7 @@ void SharedControls::fill(Look& l, uint32_t index, const uint8_t* data, size_t n
         if (effectsOnly(l.text)) return;
         mm::formatTo(lookNote_, sizeof(lookNote_), "look %s sets more than effects", l.name);
         l.applied = true;   // held unapplied, so the members' digests agree
+        supersede(l);
         return;
     }
     mm::formatTo(lookNote_, sizeof(lookNote_), "look %s damaged", l.name);
@@ -455,7 +471,7 @@ bool SharedControls::due(const Look& l, int64_t fleetNowUs, bool synced, int64_t
     return !(synced && l.atUs > fleetNowUs && l.atUs - fleetNowUs <= maxHoldUs);   // whole, and its time come or not to be waited for
 }
 
-void SharedControls::tickLooks(int64_t fleetNowUs, bool synced, int64_t maxHoldUs) {
+void SharedControls::tickLooks(int64_t fleetNowUs, bool synced, int64_t maxHoldUs, Scheduler::BoundaryDone landed) {
     Scheduler* sched = Scheduler::instance();
     for (uint8_t i = 0; sched && i < lookCount_; i++) {
         Look& l = looks_[i];
@@ -464,7 +480,7 @@ void SharedControls::tickLooks(int64_t fleetNowUs, bool synced, int64_t maxHoldU
         if (!copy) continue;
         std::memcpy(copy, l.text, l.size + 1);
         // Applied as the maker applied it, so it saves here too and the group comes back from a power cycle on it.
-        if (!sched->applyAtFrameBoundary(copy, nullptr, 0, StateSource::Request)) { platform::free(copy); continue; }   // the next read tries again
+        if (!sched->applyAtFrameBoundary(copy, landed, l.group, StateSource::Request)) { platform::free(copy); continue; }   // the next read tries again
         l.applied = true;
         lookNote_[0] = 0;
     }

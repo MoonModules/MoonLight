@@ -343,40 +343,6 @@ TEST_CASE("A newly-added profile becomes selectable on a driver") {
     CHECK(lib.deriveCorrection(id, 255, c));        // the driver now references the new profile, resolves fine
 }
 
-// whiteMode shows only when the referenced profile carries a white channel, since an RGB or GRB strip has nothing to synthesise.
-TEST_CASE("whiteMode is hidden for a no-white profile, shown for an RGBW one") {
-    FixtureProfilesModule lib;
-    lib.defineControls();                              // seeds the built-ins
-
-    mm::NetworkSendDriver drv;
-    auto whiteModeHidden = [&]() -> int {
-        drv.rebuildControls();
-        for (uint8_t i = 0; i < drv.controls().count(); i++)
-            if (std::strcmp(drv.controls()[i].name, "whiteMode") == 0)
-                return drv.controls()[i].hidden ? 1 : 0;
-        return -1;
-    };
-    auto pickProfile = [&](const char* name) {
-        uint8_t idx = 0;
-        while (idx < lib.profileCount() && std::strcmp(lib.nameAt(idx), name) != 0) idx++;
-        for (uint8_t i = 0; i < drv.controls().count(); i++)
-            if (std::strcmp(drv.controls()[i].name, "fixture") == 0)
-                *static_cast<uint8_t*>(drv.controls()[i].ptr) = idx;
-        drv.rebuildControls();          // buildFixtureOptions maps idx→id
-        drv.onControlChanged("fixture");
-    };
-    drv.defineControls();
-
-    pickProfile("GRB");                   // no white
-    CHECK(whiteModeHidden() == 1);       // hidden
-
-    pickProfile("RGBW");                  // has white
-    CHECK(whiteModeHidden() == 0);       // shown
-
-    pickProfile("RGB");                   // no white again
-    CHECK(whiteModeHidden() == 1);       // hidden
-}
-
 // Find a built-in profile id by its name (the seeded rows have stable names).
 namespace {
 uint32_t builtinId(FixtureProfilesModule& m, const char* name) {
@@ -391,6 +357,59 @@ void pickProfile(FixtureProfilesModule& lib, mm::DriverBase& drv, const char* na
     drv.rebuildCorrection(255);
 }
 }  // namespace
+
+// whiteMode shows only when the referenced profile carries a white channel, since an RGB or GRB strip has nothing to synthesise.
+TEST_CASE("whiteMode is hidden for a no-white profile, shown for an RGBW one") {
+    FixtureProfilesModule lib;
+    lib.defineControls();                              // seeds the built-ins
+
+    mm::NetworkSendDriver drv;
+    auto whiteModeHidden = [&]() -> int {
+        drv.rebuildControls();
+        for (uint8_t i = 0; i < drv.controls().count(); i++)
+            if (std::strcmp(drv.controls()[i].name, "whiteMode") == 0)
+                return drv.controls()[i].hidden ? 1 : 0;
+        return -1;
+    };
+    drv.defineControls();
+
+    pickProfile(lib, drv, "GRB");         // no white
+    CHECK(whiteModeHidden() == 1);       // hidden
+
+    pickProfile(lib, drv, "RGBW");        // has white
+    CHECK(whiteModeHidden() == 0);       // shown
+
+    pickProfile(lib, drv, "RGB");         // no white again
+    CHECK(whiteModeHidden() == 1);       // hidden
+}
+
+// Each white LED's temperature shows where the profile carries that LED: none on RGB, the white's on RGBW, both on RGBCCT.
+TEST_CASE("A driver shows a temperature for each white LED its profile carries") {
+    FixtureProfilesModule lib;
+    lib.defineControls();                              // seeds the built-ins
+
+    mm::NetworkSendDriver drv;
+    auto shown = [&](const char* name) {
+        drv.rebuildControls();
+        for (uint8_t i = 0; i < drv.controls().count(); i++)
+            if (std::strcmp(drv.controls()[i].name, name) == 0) return !drv.controls()[i].hidden;
+        return false;
+    };
+    const auto pick = [&](const char* name) { pickProfile(lib, drv, name); };
+    drv.defineControls();
+
+    // The white mode starts on Accurate, which keeps a color as the effect drew it.
+    for (uint8_t i = 0; i < drv.controls().count(); i++)
+        if (std::strcmp(drv.controls()[i].name, "whiteMode") == 0)
+            CHECK(*static_cast<uint8_t*>(drv.controls()[i].ptr) == static_cast<uint8_t>(mm::WhiteMode::Accurate));
+
+    pick("GRB");
+    CHECK_FALSE(shown("whiteTemperature")); CHECK_FALSE(shown("warmWhiteTemperature"));
+    pick("GRBW");
+    CHECK(shown("whiteTemperature")); CHECK_FALSE(shown("warmWhiteTemperature"));
+    pick("RGBCCT");
+    CHECK(shown("whiteTemperature")); CHECK(shown("warmWhiteTemperature"));
+}
 
 // The migrated color-order built-ins resolve to the right channel offsets. WRGB (ws2814) puts white at channel 0, so R/G/B shift up one, a distinctive layout that catches a bad migration.
 TEST_CASE("Built-in WRGB resolves to W,R,G,B offsets") {

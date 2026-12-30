@@ -34,6 +34,34 @@ v9.0.0 drops the network settings move, the config file conversion and the migra
 
 ## v8.1.0
 
+### A device group shares every effect control
+
+**Action: *none*.**
+
+The members of a device group follow a change to any value an effects preset may set: an effect's, a modifier's or a layer's control, and the Effects and Drivers cards' own, such as the tempo, the density, the brightness and the palette. An expert control tunes one board and stays on it. A change counts wherever it is made, on a card, a desk, the API or a script, and at its full width, so a color or a temperature travels whole. Before, only a value a Control slot drove was shared, and only as far as its byte reached. A change that WiFi drops is sent again within 60 ms.
+
+### One tempo and one density for every effect
+
+**Action: *re-set a control*: set `tempo` and `density` on the Effects card.**
+
+The effects have one `tempo`, in beats a minute, and one `density`, the share of its lights an effect lights, in percent. They are on the Effects card alone, as the palette is on the Drivers card, and are the device's own state, so a preset leaves them as they are and they stay when the effect changes. Twinkle, Lissajous and Gradient follow them, each saying what a beat moves: Twinkle a twinkle in 2 beats, Lissajous a lap in 4, Gradient a turn of the palette in 8. A saved Twinkle `bpm` or `density` and a saved Lissajous `length` or `speed` retire: set the two on the Effects card, where Twinkle's `density` of 128 is 50%.
+
+Encoders 2 and 3 drive the two wherever those slots are unassigned, on a device that saved its Control card before as well. A slot with a default returns to it when cleared: fader 1, switch 1 and encoders 1 to 3 can be pointed elsewhere, and an empty one drives its default.
+
+### Solid is one color, and Gradient spreads the palette
+
+**Action: *re-set a control*: pick Solid's `color` and its `colorMode` again, and add a Gradient where Solid spread the palette.**
+
+One `color` control replaces `red`, `green` and `blue`, so a saved Solid starts on the default color. `white` and `brightness` retire: a driver's `whiteMode` sets the white LED from the color, and the layer's `opacity` dims it. The mode list reads Color, White, Palette avg: White fills with a color temperature, and `minRGB` filters the average.
+
+The former Palette, Palette rows and Palette cols modes are the Gradient effect, with `randomColors` and `minRGB` on its card. `xRepeat`, `yRepeat` and `zRepeat` say how often the palette repeats across each axis: `yRepeat` 1, where it starts, is the former Palette rows, `xRepeat` 1 Palette cols, and `zRepeat` runs through the depth. The Effects card's `tempo` turns the palette through the lights, 0 holding it still, and on a wall of devices the palette spreads across the whole wall.
+
+### Two white LEDs share a color by its warmth
+
+**Action: *re-set a control*: set `whiteMode` to Min on a driver that should keep the brighter, paler look; set `whiteTemperature` and `warmWhiteTemperature` where the LEDs differ from 6,500 K and 2,700 K.**
+
+`whiteMode` starts on Accurate, where it started on Min: the white LED takes its part off red, green and blue, so a color stays as the effect drew it. A driver still on the default changes with it. A driver holds the color temperature of each white LED its fixture profile carries. A profile with a cold and a warm white, RGBCCT among them, lit both alike; now a cold white goes to the cold LED, a warm white to the warm one and a color between them to both. A profile with only a warm white takes its part out of red, green and blue under Accurate, as a cold white does. An RGBW strip at 6,500 K shows what it showed.
+
 ### LavaLamp is Metaballs' lava mode
 
 **Action: *re-add a module*: add a Metaballs with `mode` lava where a LavaLamp ran, or restore a backup through the File Manager, which brings it back that way.**
@@ -44,7 +72,7 @@ Metaballs draws the lamp: `mode` lava runs up to three blobs on the lamp's slow 
 
 **Action: *re-add a module*: add a Twinkle where a Random or a StarSky ran, or restore a backup through the File Manager, which brings each back as a Twinkle in its mode.**
 
-Twinkle merges both: `mode` random is Random's look, and twinklefox with `floor` 40 is StarSky's. Random's `fade` and StarSky's `star_fill_ratio`, `usePalette` and `speed` retire; set `density` and `bpm` instead. A night sky is twinklefox, a low `bpm`, `density` near 10, `floor` near 40, the Starlight palette on the Drivers card, and a Rotate modifier. Twinkle is the effect a fresh device starts with.
+Twinkle merges both: `mode` random is Random's look, and twinklefox with `floor` 40 is StarSky's. Random's `fade` and StarSky's `star_fill_ratio`, `usePalette` and `speed` retire; set the Effects card's `density` and `tempo` instead. A night sky is twinklefox, a low `tempo`, `density` near 4%, `floor` near 40, the Starlight palette on the Drivers card, and a Rotate modifier. Twinkle is the effect a fresh device starts with, in `mode` colortwinkles, the first of the list; random is the last. A `mode` is saved as its place in the list, so a saved Twinkle shows another curve now: pick its `mode` again.
 
 ### The Rubik's cube solves order 3 by the beginner's method
 
@@ -54,9 +82,9 @@ With `randomTurning` off, a 3 x 3 x 3 cube scrambles and then solves itself by t
 
 ### Lissajous runs a comet along its curve
 
-**Action: *re-set a control*: set `length` and `xFrequency`.**
+**Action: *re-set a control*: set the Effects card's `density` and `xFrequency`.**
 
-`length` replaces `fadeRate`: it sets how much of the curve is lit behind the head, from a dot to the whole figure. `xFrequency` runs 1 to 8 beside the new `yFrequency` and `zFrequency`, so a saved value above 8 clamps to 8, the old default of 64 among them: every saved Lissajous holds its `xFrequency`.
+The Effects card's `density` replaces `fadeRate`: it sets how much of the curve is lit behind the head, from a dot to the whole figure, and the Effects card's `tempo` replaces `speed`. `xFrequency` runs 1 to 8 beside the new `yFrequency` and `zFrequency`, so a saved value above 8 clamps to 8, the old default of 64 among them: every saved Lissajous holds its `xFrequency`.
 
 ### The live palettes number one higher
 
@@ -82,7 +110,7 @@ The FSEQ Player's own playlist, `shuffle`, `loopMode`, `crossfade` and the previ
 
 Pi 5 PIO drops `latchBlank`. The driver ignores the old key. If you used it, start with that many clocks in `blankBefore` and 0 in `blankAfter`. Retune on the panel because the encoder now scales every bit plane. Both controls default to 0 and accept 0–16, and a change applies on the next frame.
 
-Check `maxWhite` after upgrading. The current budget now counts [blanked duty](hardware/hub75-panels.md#power), including the Pi outputs' lit time even at 0/0. A current-limited panel may run brighter.
+Check the driver's status after upgrading. The current budget now counts [blanked duty](hardware/hub75-panels.md#power), including the Pi outputs' lit time even at 0/0. A current-limited panel may run brighter.
 
 ### A preset's pad lives in the Control module's file
 
@@ -144,7 +172,7 @@ A screen applies its own gamma, so an LED curve on top darkens every mid-tone a 
 
 **Action: *re-set a control*. On a driver whose lights at full white pass 2 A, brightness stops rising at the level 2 A carries, and one past the floor lights only its first lights, until `maxCurrent` is set to its supply's rating, or to 0 for no limit.**
 
-Each LED driver's card carries `maxCurrent` (mA, the supply's rating less the board's own draw; a device model sets it for a board sold with its supply) and, in expert mode, `lightCurrent` (one light at full white: 42 mA, a WS2812's measured draw; 24 mA on HUB75 and panel cards, a panel pixel's measured peak; a card saved on a 7.1.0 development build keeps the value it saved). The driver pays the lights' idle draw first, about 1 mA each, and the brightness that fills what is left is the ceiling: below it the slider acts as with no budget, which is brighter than before where the old budget scaled every level, above it brightness holds, and `maxWhite` and the status show that share and level. Network outputs and panel cards start at 0, no budget, since their receivers and panels take their own supply; setting `maxCurrent` budgets them too. At 0 the limit is off, with no work per frame, and the card shows `maxCurrent` alone: `lightCurrent` and `maxWhite` appear once a budget is set. Below a tenth of full white it lights the first lights in wire order, as many as the budget carries, and its status names the count; a budget at or below the lights' idle draw shows an error: the idle draw alone passes it, so fewer lights on the output or a supply rated for their idle draw ends it. A HUB75 panel counts one row in its scan for the duty its drive lights, and a panel card the scan of the layout's panels. Screens, streams, Hue, PWM lights and DMX heads carry no budget, a head being a fixture profile with motion or a dimmer channel, whose own supply is sized for every channel at full.
+Each LED driver's card carries `maxCurrent` (mA, the supply's rating less the board's own draw; a device model sets it for a board sold with its supply) and, in expert mode, `lightCurrent` (one light at full white: 42 mA, a WS2812's measured draw; 24 mA on HUB75 and panel cards, a panel pixel's measured peak; a card saved on a 7.1.0 development build keeps the value it saved). The driver pays the lights' idle draw first, about 1 mA each, and the brightness that fills what is left is the ceiling: below it the slider acts as with no budget, which is brighter than before where the old budget scaled every level, above it brightness holds, and the status names that level. Network outputs and panel cards start at 0, no budget, since their receivers and panels take their own supply; setting `maxCurrent` budgets them too. At 0 the limit is off, with no work per frame, and the card shows `maxCurrent` alone: `lightCurrent` appears once a budget is set. Below a tenth of full white it lights the first lights in wire order, as many as the budget carries, and its status names the count; a budget at or below the lights' idle draw shows an error: the idle draw alone passes it, so fewer lights on the output or a supply rated for their idle draw ends it. A HUB75 panel counts one row in its scan for the duty its drive lights, and a panel card the scan of the layout's panels. Screens, streams, Hue, PWM lights and DMX heads carry no budget, a head being a fixture profile with motion or a dimmer channel, whose own supply is sized for every channel at full.
 
 ### The preview's positions travel in chunks, as real 16-bit coordinates
 

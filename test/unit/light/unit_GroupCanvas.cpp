@@ -1,5 +1,5 @@
 /// @module Layouts
-/// @also Layer, RainEffect, PlanesEffect, LinesEffect, TruchetEffect, RaymarchEffect, PlasmaEffect, SphereMoveEffect, LissajousEffect, RipplesEffect, BouncingBallsEffect, PaintBrushEffect, TwinkleEffect, MoonLiveEffect
+/// @also Layer, RainEffect, PlanesEffect, LinesEffect, TruchetEffect, RaymarchEffect, PlasmaEffect, SphereMoveEffect, LissajousEffect, GradientEffect, RipplesEffect, BouncingBallsEffect, PaintBrushEffect, TwinkleEffect, MoonLiveEffect
 
 /// A device placed in a wall of several, its position and the wall's size on its Layouts: a region effect's tiles rendered apart, each only its own lights, equal the whole wall rendered at once, and a mirrored effect draws as it always has.
 
@@ -11,6 +11,7 @@
 #include "light/effects/PaintBrushEffect.h"
 #include "light/effects/PlanesEffect.h"
 #include "light/effects/PlasmaEffect.h"
+#include "light/effects/GradientEffect.h"
 #include "light/effects/RainEffect.h"
 #include "light/effects/RainbowEffect.h"
 #include "light/effects/RaymarchEffect.h"
@@ -218,6 +219,16 @@ TEST_CASE("Two cubes stacked in depth draw their parts of one moving sphere") {
 
 TEST_CASE("Lissajous on each of nine boards traces its part of one comet on one figure") {
     checkSplitEqualsWhole<LissajousEffect>([](LissajousEffect&) {}, 120);
+}
+
+TEST_CASE("Gradient on each of nine boards shows its part of one palette spread across the wall, along either axis and on a diagonal") {
+    const int16_t repeats[][2] = {{1, 0}, {0, 1}, {2, 1}, {-1, -3}};
+    for (const auto& r : repeats)
+        checkSplitEqualsWhole<GradientEffect>([&r](GradientEffect& e) { e.xRepeat = r[0]; e.yRepeat = r[1]; }, 40);
+}
+
+TEST_CASE("Two cubes stacked in depth show their parts of one palette spread through the depth") {
+    checkStackEqualsWhole<GradientEffect>([](GradientEffect& e) { e.yRepeat = 0; e.zRepeat = 1; }, 40);
 }
 
 TEST_CASE("Ripples on each of nine boards draws its part of one surface around the wall's center") {

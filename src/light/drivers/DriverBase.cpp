@@ -29,6 +29,8 @@ void DriverBase::rebuildCorrection(uint8_t globalBrightness) {
     // Applied unconditionally, so brightness works even before the fixture-profile library is up.
     const uint8_t tableBrightness = adoptBrightness(globalBrightness);
     correction_.whiteMode = static_cast<WhiteMode>(whiteMode_);
+    correction_.whiteKelvin = whiteTemperature_;
+    correction_.warmWhiteKelvin = warmWhiteTemperature_;
     correction_.curve = static_cast<Correction::Curve>(curveSel_);
     // A missing id falls back to the default, so a driver degrades rather than crashing.
     if (auto* lib = FixtureProfilesModule::active()) {
@@ -38,7 +40,8 @@ void DriverBase::rebuildCorrection(uint8_t globalBrightness) {
             lib->deriveCorrection(profileId_, tableBrightness, correction_);
         }
     } else {
-        // No library yet, so apply brightness here, as deriveCorrection would have.
+        // No library yet, so apply brightness and the dies' colors here, as deriveCorrection would have.
+        correction_.resolveWhites();
         correction_.rebuildBrightness(tableBrightness);
     }
     // Allocated the first time the table is wanted and kept until release, since the encode task may be reading it while this rebuild runs.
@@ -99,7 +102,6 @@ void DriverBase::applyCurrentLimit(nrOfLightsType lights) {
     const CurrentLimit c = currentLimitFor(lights);
     limitVerdict_ = c.verdict;
     litLights_ = c.lit;
-    maxWhite_ = static_cast<int8_t>(std::lround(c.limit * 100.0f));
     // Rebaked only when the held level moves or a table top clipped or would clip full white: a ceiling change above the brightness in use changes no light, so the table stays.
     if (c.limit != limit_ || c.ceiling != timeCeiling_) {
         const uint8_t level = levelFor(lastGlobalBrightness_);
@@ -131,7 +133,7 @@ void DriverBase::writeLimitLine(nrOfLightsType lights) {
                       static_cast<unsigned>(maxCurrent_), static_cast<unsigned>(static_cast<uint32_t>(lights) * idleCurrent()));
     } else {
         std::snprintf(limitLine(), kFailBufLen, "%u of %u lights lit: %u.%u A carries no more at %u%%, set maxCurrent to the supply's rating",
-                      static_cast<unsigned>(std::min(litLights_, lights)), static_cast<unsigned>(lights), bw, bt, static_cast<unsigned>(maxWhite_));
+                      static_cast<unsigned>(std::min(litLights_, lights)), static_cast<unsigned>(lights), bw, bt, static_cast<unsigned>(std::lround(limit_ * 100.0f)));
     }
 }
 
@@ -221,10 +223,13 @@ void DriverBase::defineCorrectionControls() {
     // Hidden unless the referenced profile carries a channel there is something to synthesize for.
     auto* lib = FixtureProfilesModule::active();
     controls_.setHidden(controls_.count() - 1, !(lib && lib->profileHasSynthChannel(profileId_)));
-    if (limitsCurrent()) {
-        controls_.addReadOnlyInt("maxWhite", maxWhite_, "%");   // the readout after every control that moves it
-        controls_.setHidden(controls_.count() - 1, !limiting);
-    }
+    // Each die's temperature shows where the profile carries that die.
+    controls_.addControl("whiteTemperature", whiteTemperature_, kKelvinMin, kKelvinMax);
+    controls_.setUnit(controls_.count() - 1, "K");
+    controls_.setHidden(controls_.count() - 1, !(lib && lib->profileHasColdWhite(profileId_)));
+    controls_.addControl("warmWhiteTemperature", warmWhiteTemperature_, kKelvinMin, kKelvinMax);
+    controls_.setUnit(controls_.count() - 1, "K");
+    controls_.setHidden(controls_.count() - 1, !(lib && lib->profileHasWarmWhite(profileId_)));
 }
 
 bool DriverBase::resolveGainTables() {
