@@ -51,9 +51,6 @@ public:
     /// Copy that wiring-order frame into the output, all of it when `force` says the output holds something else.
     virtual void copyWiringFrame(uint8_t* /*out*/, size_t /*bytes*/, bool /*force*/) {}
 
-    /// Structural work this effect's tick decided on, run on the render loop before the next frame renders: create, destroy and reparent belong to a serial phase, so they wait for the render loop.
-    virtual void applyPending() {}
-
     /// The parent, always a Layer, defined in Layer.h once Layer is complete.
     Layer* layer() const;
 
@@ -116,19 +113,20 @@ public:
 protected:
     /// Start a frame's note of what it follows.
     void followsNone() MM_NONBLOCKING { follows_ = 0; }
-    /// Say on the card which of the Effects card's two this frame read, when that changed and the status line is free or this note's: an effect's own status stays.
+    /// Say on the card which of the Effects card's two this frame read, where the status line is free or holds this note, as read from the card: a line cleared underneath comes back, and an effect's own stays.
     void showFollows() MM_NONBLOCKING {
-        if (follows_ == shownFollows_ || status() != kFollowLines[shownFollows_]) return;
-        shownFollows_ = follows_;
+        uint8_t shown = 0;
+        while (shown < kFollowLineCount && status() != kFollowLines[shown]) shown++;
+        if (shown == kFollowLineCount || shown == follows_) return;
         if (follows_) setStatus(kFollowLines[follows_]);
         else clearStatus();
     }
 
 private:
     static constexpr uint8_t kFollowsTempo = 1, kFollowsDensity = 2;
-    static constexpr const char* kFollowLines[] = {nullptr, "follows tempo", "follows density", "follows tempo and density"};   ///< by the two bits above
+    static constexpr uint8_t kFollowLineCount = 4;
+    static constexpr const char* kFollowLines[kFollowLineCount] = {nullptr, "follows tempo", "follows density", "follows tempo and density"};   ///< by the two bits above
     uint8_t follows_ = 0;        ///< which of the Effects card's two this frame read
-    uint8_t shownFollows_ = 0;   ///< what the card's status line says of it
 };
 
 } // namespace mm

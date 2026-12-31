@@ -29,6 +29,9 @@ export const FILE_RENAMES = {
 // Old module type value (any "type" / "N.type" key) → new type. `set` writes a control the
 // merge made explicit when its value is deterministic; `review` flags what a map cannot decide.
 export const TYPE_RENAMES = {
+    // Rainbow is Gradient on the diagonal: the palette once across x and y, the same through the depth, and every entry however dark; a turn took Rainbow one beat of its speed, Gradient 8 beats of the tempo.
+    "RainbowEffect": { type: "GradientEffect", date: "2026-12-30", set: { "xRepeat": 1, "yRepeat": 1, "zRepeat": 0, "minRGB": 0 },
+                       review: "set the Effects card's tempo to 8 times Rainbow's speed, 255 at most: Gradient turns once in 8 beats" },
     // LavaLamp is Metaballs' lava mode on its three blobs; its bpm, radius and intensity carry over by name, the gain one step of 256 higher than the lamp's.
     "LavaLampEffect": { type: "MetaballsEffect", date: "2026-12-29", set: { "mode": "lava", "count": 3 } },
     // Random and StarSky folded into Twinkle, whose modes are the curves over a light's cycle and whose density and floor replace their own controls.
@@ -163,11 +166,11 @@ export const CONTROL_RENAMES = {
 
 // A control removed on purpose → why, scoped like the renames. Its stored value is dropped, since nothing carries it.
 export const CONTROL_RETIREMENTS = {
-    // Random's and StarSky's own controls, which the Effects card's density and tempo and Twinkle's floor replace.
+    // Random's and StarSky's own controls, which the Effects card's density and tempo and Twinkle's floor replace; `speed` is Rainbow's too, restored as a Gradient.
     "fade": { date: "2026-12-23", onTypes: ["TwinkleEffect"], detail: "the Effects card's density and tempo set the sparkle now" },
     "star_fill_ratio": { date: "2026-12-23", onTypes: ["TwinkleEffect"], detail: "now density, the share of lights that twinkle" },
     "usePalette": { date: "2026-12-23", onTypes: ["TwinkleEffect"], detail: "Twinkle always reads the palette: pick Starlight for white stars" },
-    "speed": { date: "2026-12-23", onTypes: ["TwinkleEffect", "LissajousEffect"], detail: "now tempo, on the Effects card" },
+    "speed": { date: "2026-12-23", onTypes: ["TwinkleEffect", "LissajousEffect", "GradientEffect"], detail: "now tempo, on the Effects card" },
     // The tempo and the density are the Effects card's, one value for every effect, so Twinkle's own go.
     "bpm": { date: "2026-12-30", onTypes: ["TwinkleEffect"], detail: "now tempo, on the Effects card" },
     "density": { date: "2026-12-30", onTypes: ["TwinkleEffect"], detail: "now density on the Effects card, in percent: 128 was 50%" },
@@ -197,6 +200,8 @@ export const CONTROL_RETIREMENTS = {
 export const TYPE_RETIREMENTS = {
     // MIGRATING: the Tasks card is MoonShine's System tasks band.
     "TasksModule": { date: "2026-11-27", detail: "the Tasks card is MoonShine's System tasks band" },
+    // MIGRATING: a playlist item with the tag `all effects` plays every effect in turn.
+    "DemoReelEffect": { date: "2026-12-30", detail: "a playlist item with the tag all effects plays every effect in turn" },
 };
 
 // Old control VALUE → new, keyed by the control's (post-rename) name. Same honesty levels:

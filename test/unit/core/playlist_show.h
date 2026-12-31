@@ -28,7 +28,7 @@
 
 namespace playlist_test {
 
-/// A device with Effects, Drivers, Control and Playlist on an isolated filesystem, and two looks saved as presets: noise and rainbow.
+/// A device with Effects, Drivers, Control and Playlist on an isolated filesystem, and two looks saved as presets: noise and gradient.
 struct Show {
     mm::Scheduler scheduler;                ///< the device's module tree
     mm::FilesystemModule* fs = nullptr;     ///< the presets' filesystem
@@ -39,7 +39,7 @@ struct Show {
     std::string root_;                      ///< the isolated filesystem's folder
     uint32_t now_ = 1000000;                ///< the test's clock, in ms
 
-    /// The device built, with noise and rainbow saved.
+    /// The device built, with noise and gradient saved.
     Show() {
         root_ = mm::uniqueTempDir("mm_playlist_test");
         std::filesystem::remove_all(root_);
@@ -67,8 +67,8 @@ struct Show {
         layer = add(effects, "Layer");
         add(layer, "NoiseEffect");
         save("noise");
-        swapEffect("RainbowEffect");
-        save("rainbow");
+        swapEffect("GradientEffect");
+        save("gradient");
     }
 
     /// The device and its folder gone, the clock back.
@@ -216,8 +216,8 @@ struct EndingEffect : mm::EffectBase {
     uint32_t ends() const MM_NONBLOCKING override { return endsSoFar; }
 };
 
-/// A playlist of the two looks, noise for 2 s and rainbow for 3 s.
-inline constexpr const char* kTwoLooks = "[{\"preset\":\"noise\",\"duration\":2},{\"preset\":\"rainbow\",\"duration\":3}]";
+/// A playlist of the two looks, noise for 2 s and gradient for 3 s.
+inline constexpr const char* kTwoLooks = "[{\"preset\":\"noise\",\"duration\":2},{\"preset\":\"gradient\",\"duration\":3}]";
 
 /// The repeat member a playlist document carries, by the option's name.
 inline std::string repeatMember(mm::PlaylistModule::Repeat r) { return ",\"repeat\":" + std::to_string(r); }

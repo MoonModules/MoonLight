@@ -327,63 +327,8 @@ if(APPLE)
     endif()
 endif()
 
-# Generate build_id.h from library.json + git: the build id and the default version, for build_info.cpp alone.
-# ALWAYS out-of-date on purpose — see the same rule in esp32/main/CMakeLists.txt for why: MM_BUILD_ID
-# must track the git hash on every build, and pinning this to library.json's mtime is what made the
-# reported build stamp go stale, which reads as a failed flash and sends debugging at the wrong binary. The generator
-# rewrites the header only when its content changes, so an unchanged tree recompiles build_info.cpp alone, the one unit
-# holding the clock, and relinks.
-add_custom_target(build_info_gen ALL
-    COMMAND ${UV_EXECUTABLE} run python ${CMAKE_SOURCE_DIR}/moondeck/build/generate_build_info.py
-    BYPRODUCTS ${CMAKE_SOURCE_DIR}/src/core/util/build_id.h ${CMAKE_SOURCE_DIR}/src/core/util/build_date.stamp
-    COMMENT "Generating build_id.h (git build id)"
-    VERBATIM
-)
-# The one unit holding the clock recompiles on every build, the generator touching its stamp.
-set_source_files_properties(${CMAKE_SOURCE_DIR}/src/core/util/build_info.cpp PROPERTIES
-    OBJECT_DEPENDS ${CMAKE_SOURCE_DIR}/src/core/util/build_date.stamp)
-
-# Embed UI files as C arrays. Pass UV_EXECUTABLE through as a single value
-# (no semicolons on the command line — those would either get split by `make`
-# on POSIX hosts or land as literals in the value on MSBuild) and let
-# embed_ui.cmake assemble the `<uv> run python` list internally.
-# Every UI file, by glob, so a file added to src/ui re-embeds without a second edit here: the hand-kept list had already missed migrate.js, semver.js and preview-adapt.js.
-file(GLOB UI_SOURCES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/src/ui/*.js ${CMAKE_SOURCE_DIR}/src/ui/*.html
-     ${CMAKE_SOURCE_DIR}/src/ui/*.css ${CMAKE_SOURCE_DIR}/src/ui/*.png ${CMAKE_SOURCE_DIR}/src/ui/vendor/*.js)
-add_custom_command(
-    OUTPUT ${CMAKE_SOURCE_DIR}/src/ui/ui_embedded.h
-    COMMAND ${CMAKE_COMMAND} -DUI_DIR=${CMAKE_SOURCE_DIR}/src/ui -DOUT=${CMAKE_SOURCE_DIR}/src/ui/ui_embedded.h -DUV_EXECUTABLE=${UV_EXECUTABLE} -P ${CMAKE_SOURCE_DIR}/src/ui/embed_ui.cmake
-    DEPENDS ${UI_SOURCES} ${CMAKE_SOURCE_DIR}/src/ui/embed_ui.cmake ${CMAKE_SOURCE_DIR}/moondeck/build/bundle_ui.py
-    COMMENT "Embedding UI files"
-)
-add_custom_target(ui_embed DEPENDS ${CMAKE_SOURCE_DIR}/src/ui/ui_embedded.h)
-
-# The MoonLive script catalog: names of every factory script, so the picker can offer the whole
-# library while the device holds only what someone actually picked. Globbed, so the DEPENDS is the
-# directory contents rather than a file list that would drift; CONFIGURE_DEPENDS re-globs when a
-# script is added or removed.
-file(GLOB_RECURSE MOONLIVE_SCRIPTS CONFIGURE_DEPENDS
-     ${CMAKE_SOURCE_DIR}/moonlive/*.mle ${CMAKE_SOURCE_DIR}/moonlive/*.mll ${CMAKE_SOURCE_DIR}/moonlive/*.mlm
-     ${CMAKE_SOURCE_DIR}/moonlive/*.mls ${CMAKE_SOURCE_DIR}/moonlive/*.mlp)
-# The file LIST itself is a dependency, not just each file's timestamp: DEPENDS notices an edited
-# script but not a DELETED one, so removing a script left it in the catalog and the device went on
-# offering a name that no longer exists upstream. The stamp is written at configure time from the
-# glob, so a removal changes it and the command re-runs.
-string(REPLACE ";" "\n" MOONLIVE_SCRIPT_LIST "${MOONLIVE_SCRIPTS}")
-set(MOONLIVE_STAMP ${CMAKE_BINARY_DIR}/moonlive_scripts.stamp)
-file(CONFIGURE OUTPUT ${MOONLIVE_STAMP} CONTENT "${MOONLIVE_SCRIPT_LIST}\n")
-# The rule's OUTPUT is a stamp in the build tree, not the header: a clean deletes every OUTPUT, and the header is a tracked source.
-# Deleted and rewritten, it takes a new timestamp with the same bytes, and check_esp32_built then calls every ESP32 build stale.
-# The generator writes the header only when its content changes, so an unchanged catalog keeps its timestamp.
-set(MOONLIVE_CATALOG_STAMP ${CMAKE_BINARY_DIR}/moonlive_catalog.stamp)
-add_custom_command(
-    OUTPUT ${MOONLIVE_CATALOG_STAMP}
-    COMMAND ${CMAKE_COMMAND} -DSCRIPT_DIR=${CMAKE_SOURCE_DIR}/moonlive -DOUT=${CMAKE_SOURCE_DIR}/src/core/moonlive/script_catalog.h -DUV_EXECUTABLE=${UV_EXECUTABLE} -P ${CMAKE_SOURCE_DIR}/src/core/moonlive/catalog_scripts.cmake
-    COMMAND ${CMAKE_COMMAND} -E touch ${MOONLIVE_CATALOG_STAMP}
-    DEPENDS ${MOONLIVE_SCRIPTS} ${MOONLIVE_STAMP} ${CMAKE_SOURCE_DIR}/src/core/moonlive/catalog_scripts.cmake ${CMAKE_SOURCE_DIR}/src/core/moonlive/catalog_scripts.py
-    COMMENT "Generating MoonLive script catalog"
-)
-add_custom_target(moonlive_catalog DEPENDS ${MOONLIVE_CATALOG_STAMP})
+# The generated headers (build_id.h, ui_embedded.h, script_catalog.h): the one list every build includes.
+include(${CMAKE_SOURCE_DIR}/src/generated_headers.cmake)
 
 # mm_core's HttpServerModule.cpp consumes ui_embedded.h and build_info.cpp
 # consumes build_id.h, so both generated files must exist before any mm_core
@@ -391,8 +336,6 @@ add_custom_target(moonlive_catalog DEPENDS ${MOONLIVE_CATALOG_STAMP})
 # the race (test/ compiles SystemModule.h while build_info_gen is still
 # running); wiring the dep here makes the ordering explicit on every consumer.
 add_dependencies(mm_core ui_embed build_info_gen moonlive_catalog)
-# That ordering does not recompile an object when the embed changes, so HttpServerModule.o depends on the embed itself.
-set_source_files_properties(${CMAKE_SOURCE_DIR}/src/core/system/HttpServerModule.cpp PROPERTIES OBJECT_DEPENDS ${CMAKE_SOURCE_DIR}/src/ui/ui_embedded.h)
 
 # Windows: give the exe its own icon, so it is recognizable in Explorer, the taskbar and the Start
 # menu whether it was installed or just unzipped. Generated from the same mooninstaller/favicon.png

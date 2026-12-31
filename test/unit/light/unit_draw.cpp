@@ -180,7 +180,7 @@ TEST_CASE("draw: blur spreads in 2D and 3D and is safe at degenerate sizes") {
     }
 }
 
-// A glyph blits upright and unmirrored, so 'L' has its bar on the LEFT and its foot on the BOTTOM row: the column-bit and row-direction reads the DemoReel name overlay stands on.
+// A glyph blits upright and unmirrored, so 'L' has its bar on the LEFT and its foot on the BOTTOM row: the column-bit and row-direction reads the Text effect stands on.
 TEST_CASE("draw: glyph renders upright and un-mirrored (the 'L' probe)") {
     Buffer buf;
     const auto& f = fonts::kFont4x6;                 // 4x6: 'L' bar at col 1, foot on row 4

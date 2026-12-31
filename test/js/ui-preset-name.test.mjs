@@ -19,7 +19,7 @@ const tree = [
 ];
 
 const propose = new Function("findModule", "NAMED_ROLES",
-    `${fnSource("proposedPresetName")}; return proposedPresetName;`)(
+    `${fnSource("presetNameFrom")} ${fnSource("proposedPresetName")}; return proposedPresetName;`)(
     (name) => { const find = (ms) => { for (const m of ms) { if (m.name === name) return m; const f = find(m.children || []); if (f) return f; } return null; }; return find(tree); },
     new Set(["effect", "modifier", "layout", "driver"]));
 
@@ -97,9 +97,18 @@ test("a filled pad's edit button opens its preset file in the shared editor", ()
 
 // A proposal leaves every preset in place: a name a pad holds takes the next free number.
 test("a proposed name a pad holds already becomes the next free numbered name", () => {
-    const unique = (taken) => new Function("presetNames", `${fnSource("uniquePresetName")}; return uniquePresetName;`)(() => taken);
+    const unique = (taken) => new Function("presetNames", `${fnSource("presetNameFrom")} ${fnSource("uniquePresetName")}; return uniquePresetName;`)(() => taken);
     assert.equal(unique([])("Planes"), "Planes");
     assert.equal(unique(["Planes"])("Planes"), "Planes 2");
     assert.equal(unique(["Planes", "Planes 2"])("Planes"), "Planes 3");
     assert.equal(unique(["x".repeat(31)])("x".repeat(31)), "x".repeat(29) + " 2");   // within 31
+});
+
+// The device takes 31 bytes, so a numbered name gives up its own tail for the number.
+test("a name at the device's limit keeps its number inside the 31 bytes", () => {
+    const from = new Function(`${fnSource("presetNameFrom")}; return presetNameFrom;`)();
+    const long = "A".repeat(40);
+    assert.equal(from(long).length, 31);
+    assert.equal(from(long, " 12"), "A".repeat(28) + " 12");
+    assert.equal(from("a/b.c\\d\u00e9"), "a-b-c-d-");
 });

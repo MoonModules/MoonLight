@@ -14,8 +14,8 @@ TEST_CASE("an effect reaches past the first tube of a 1x60x10 rig") {
 
     mm::forEachEffect([&](const char* name, auto make) {
         const std::string effectName(name);
-        // Same exemptions as the background audit: DemoReel delegates to a child absent here, and NetworkReceive blocks waiting for a packet.
-        if (effectName == "DemoReelEffect" || effectName == "NetworkReceiveEffect") return;
+        // The same exemption as the background audit: NetworkReceive blocks waiting for a packet.
+        if (effectName == "NetworkReceiveEffect") return;
         audited++;
 
         mm::Layouts layouts;

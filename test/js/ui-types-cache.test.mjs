@@ -23,35 +23,35 @@ function harness({ cached = null, answer = null, status = 200, editing = false, 
 const settle = () => new Promise((r) => setTimeout(r, 0));
 
 test("the cached catalog shows at once, before the device answers", () => {
-    const h = harness({ cached: catalog("Rainbow") });
+    const h = harness({ cached: catalog("Gradient") });
     h.loadTypes();
-    assert.deepEqual(h.types(), ["Rainbow"]);
+    assert.deepEqual(h.types(), ["Gradient"]);
     assert.equal(h.renders.length, 1);
 });
 
 test("an answer equal to the cached copy keeps the one draw", async () => {
-    const h = harness({ cached: catalog("Rainbow"), answer: catalog("Rainbow") });
+    const h = harness({ cached: catalog("Gradient"), answer: catalog("Gradient") });
     h.loadTypes();
     await settle(); await settle();
     assert.equal(h.renders.length, 1);
 });
 
 test("a changed answer replaces the catalog, is stored, and redraws", async () => {
-    const h = harness({ cached: catalog("Rainbow"), answer: catalog("Rainbow", "Fire") });
+    const h = harness({ cached: catalog("Gradient"), answer: catalog("Gradient", "Fire") });
     h.loadTypes();
     await settle(); await settle();
-    assert.deepEqual(h.types(), ["Rainbow", "Fire"]);
-    assert.equal(h.store.mm_types, catalog("Rainbow", "Fire"));
+    assert.deepEqual(h.types(), ["Gradient", "Fire"]);
+    assert.equal(h.store.mm_types, catalog("Gradient", "Fire"));
     assert.equal(h.renders.length, 2);
 });
 
 test("a refused or cut-short answer keeps the cached copy and stays out of the store", async () => {
     for (const bad of [{ status: 507, answer: "{\"error\":\"out of memory\"}" }, { answer: "{\"types\":[{\"na" }]) {
-        const h = harness({ cached: catalog("Rainbow"), ...bad });
+        const h = harness({ cached: catalog("Gradient"), ...bad });
         h.loadTypes();
         await settle(); await settle();
-        assert.deepEqual(h.types(), ["Rainbow"]);
-        assert.equal(h.store.mm_types, catalog("Rainbow"));
+        assert.deepEqual(h.types(), ["Gradient"]);
+        assert.equal(h.store.mm_types, catalog("Gradient"));
     }
 });
 
@@ -67,24 +67,24 @@ test("with no cached copy, or one of the wrong shape, the list starts empty and 
 });
 
 test("a field being edited holds the redraw as pending, and no state means no redraw yet", () => {
-    const editing = harness({ cached: catalog("Rainbow"), editing: true });
+    const editing = harness({ cached: catalog("Gradient"), editing: true });
     editing.loadTypes();
     assert.equal(editing.renders.length, 0);
     assert.equal(editing.pending(), true);
-    const early = harness({ cached: catalog("Rainbow"), stateKnown: false });
+    const early = harness({ cached: catalog("Gradient"), stateKnown: false });
     early.loadTypes();
-    assert.deepEqual(early.types(), ["Rainbow"]);
+    assert.deepEqual(early.types(), ["Gradient"]);
     assert.equal(early.renders.length, 0);
 });
 
 test("a retry compares the answer with the catalog on screen, not with what another tab stored meanwhile", async () => {
-    const h = harness({ cached: catalog("Rainbow"), status: 500 });
+    const h = harness({ cached: catalog("Gradient"), status: 500 });
     h.loadTypes();   // shows the cached copy; the request fails
     await settle(); await settle();
-    h.store.mm_types = catalog("Rainbow", "Fire");   // another tab stored the fresh catalog
+    h.store.mm_types = catalog("Gradient", "Fire");   // another tab stored the fresh catalog
     h.io.status = 200;
-    h.io.answer = catalog("Rainbow", "Fire");
+    h.io.answer = catalog("Gradient", "Fire");
     h.loadTypes(1);
     await settle(); await settle();
-    assert.deepEqual(h.types(), ["Rainbow", "Fire"]);
+    assert.deepEqual(h.types(), ["Gradient", "Fire"]);
 });

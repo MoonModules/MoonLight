@@ -240,7 +240,6 @@ add_executable(mm_tests
     unit/light/unit_TetrixEffect.cpp
     unit/light/unit_TwinkleEffect.cpp
     unit/light/unit_TransposeModifier.cpp
-    unit/light/unit_DemoReelEffect.cpp
     unit/light/unit_TextEffect.cpp
     unit/light/unit_Coord3D.cpp
     unit/light/unit_effects_render.cpp
@@ -334,7 +333,6 @@ add_executable(mm_tests
     unit/light/unit_PlasmaEffect.cpp
     unit/light/unit_PreviewDriver.cpp
     unit/light/unit_PreviewDriver_lists.cpp
-    unit/light/unit_RainbowEffect.cpp
     unit/light/unit_NetworkReceiveEffect.cpp
     unit/light/unit_NetworkReceiveEffect_protocols.cpp
     unit/light/unit_I80Peripheral.cpp

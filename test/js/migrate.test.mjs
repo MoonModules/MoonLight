@@ -538,6 +538,16 @@ test("a saved LavaLamp restores as Metaballs in its lava mode, its settings carr
     assert.deepEqual(L.A, { type: "MetaballsEffect", mode: "lava", count: 3, bpm: 8, radius: 36, intensity: 200 });
 });
 
+test("a saved Rainbow restores as a Gradient on the diagonal, its speed retired and the tempo named", () => {
+    const doc = { Effects: { "$patch": "replace", L: { type: "Layer",
+        A: { type: "RainbowEffect", speed: 20 } } } };
+    const { files, report } = applyMigrations({ "/.config/Effects.json": JSON.stringify(doc) }, []);
+    const L = JSON.parse(files["/.config/Effects.json"]).Effects.L;
+    assert.deepEqual(L.A, { type: "GradientEffect", xRepeat: 1, yRepeat: 1, zRepeat: 0, minRGB: 0 });
+    assert.ok(report.some(r => r.kind === "retired" && r.where.endsWith("speed")));
+    assert.ok(report.some(r => r.kind === "review" && r.detail.includes("tempo")));
+});
+
 test("a saved Random or StarSky restores as a Twinkle in its mode, its own controls retired", () => {
     const doc = { Effects: { "$patch": "replace", L: { type: "Layer",
         R: { type: "RandomEffect", fade: 70 },
@@ -592,6 +602,15 @@ test("a v7 System card's Tasks child restores as retired, its band living in Moo
     assert.ok(!restored.includes("TasksModule"));
     assert.ok(restored.includes("FilesModule"));   // the child after the gap the retired one left
     assert.equal(old.report.filter(r => r.kind === "retired" && r.detail.includes("MoonShine")).length, 1);
+});
+
+test("a saved DemoReel restores as retired, naming the playlist's tag item, and the effect beside it stays", () => {
+    const doc = { Effects: { type: "Effects", Layer: { type: "Layer", DemoReel: { type: "DemoReelEffect", interval: 8 }, Solid: { type: "SolidEffect" } } } };
+    const { files, report } = applyMigrations({ "/.config/Effects.json": JSON.stringify(doc) }, []);
+    const Layer = JSON.parse(files["/.config/Effects.json"]).Effects.Layer;
+    assert.ok(!("DemoReel" in Layer));
+    assert.equal(Layer.Solid.type, "SolidEffect");
+    assert.ok(report.some(r => r.kind === "retired" && r.where.endsWith("Layer.DemoReel") && r.detail.includes("playlist item")));
 });
 
 test("a saved name that matches an Object prototype key is a name like any other", () => {

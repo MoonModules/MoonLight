@@ -8,7 +8,8 @@
 #include "core/util/HeapBytes.h"   // heapOf: the items blocks in the memory readout
 #include "core/util/format.h"   // formatTo: the now-playing line, nonblocking
 #include "core/util/math16.h"   // Random: a fresh shuffle each pass
-#include "core/util/ModuleFactory.h"   // the effects a tag item plays, and their tags
+#include "core/system/PlaylistTags.h"   // the effects a tag item plays, and the tags an item chooses from
+#include "core/util/ModuleFactory.h"   // an effect's type name and the name its card takes
 #include "platform/platform_clock.h"   // millis
 #include "platform/platform_heap.h"   // alloc, free: the items
 
@@ -225,7 +226,7 @@ public:
         if (row >= count_) { sink.append("{}"); return; }
         const Item& it = items_[row];
         const auto style = static_cast<Transition>(it.transition);
-        sink.appendf("{\"fields\":[{\"name\":\"tag\",\"type\":\"select\",\"optionsRef\":\"tags\",\"value\":%d,\"reshapes\":true},", tagIndex(it.tag));
+        sink.appendf("{\"fields\":[{\"name\":\"tag\",\"type\":\"select\",\"optionsRef\":\"tags\",\"value\":%d,\"reshapes\":true},", PlaylistTags::tagIndex(it.tag));
         // The preset on an item that plays one; a tag item plays effects.
         if (!it.tag[0]) sink.appendf("{\"name\":\"preset\",\"type\":\"select\",\"optionsRef\":\"presets\",\"value\":%d},", optionIndex(it.preset));
         sink.appendf("{\"name\":\"duration\",\"type\":\"uint16\",\"value\":%u,\"min\":0,\"max\":65535},"
@@ -248,7 +249,7 @@ public:
             sink.writeJsonString(name);
         }
         sink.append("],\"tags\":[\"none\",\"all effects\"");
-        eachTag([&](int, const char* tag) { sink.append(","); sink.writeJsonString(tag); return false; });
+        PlaylistTags::eachTag([&](int, const char* tag) { sink.append(","); sink.writeJsonString(tag); return false; });
         sink.append("],\"transitions\":[");
         for (uint8_t t = 0; t < kTransitionCount; t++) sink.appendf("%s\"%s\"", t ? "," : "", kTransitionNames[t]);
         sink.append("]");
@@ -311,7 +312,7 @@ public:
         for (uint8_t i = 0; i < count_; i++)
             if (std::strcmp(items_[i].preset, from) == 0) { copyName(items_[i].preset, to); changed = true; }
         for (uint8_t d = 1; d <= depth_; d++)
-            for (uint8_t i = 0; i < nested_[d - 1]->held(); i++)
+            for (uint8_t i = 0; !nested_[d - 1]->tagged && i < nested_[d - 1]->count; i++)   // a tag's pass names an effect there, no preset
                 if (std::strcmp(nested_[d - 1]->items()[i].preset, from) == 0) copyName(nested_[d - 1]->items()[i].preset, to);
         if (!changed) return;
         markDirty();
@@ -354,22 +355,17 @@ public:
     const char* playingPreset() const { return positioned_ && count_ ? leaf().preset : ""; }
 
 private:
-    /// The registry index of no effect: an item that plays a preset.
-    static constexpr uint8_t kNoType = 0xFF;
-    /// The tag naming every effect, as a tag item saves it.
-    static constexpr const char* kAllEffects = "*";
-
     /// One item: the preset it plays, or the tag whose effects it plays, how long and how its look comes in.
     struct Item {
         uint32_t id = 0;   ///< the handle the editor addresses the item by
         char preset[ControlModule::kMaxNameLen] = {};   ///< the preset; in a tag's pass the effect playing, by the name its card takes
-        char tag[ModuleFactory::kTagLen] = {};   ///< a tag item's tag, kAllEffects for every effect; "" on an item that plays its preset
+        char tag[ModuleFactory::kTagLen] = {};   ///< a tag item's tag, PlaylistTags::kAllEffects for every effect; "" on an item that plays its preset
         uint16_t duration = kDefaultSeconds;   ///< seconds
         uint8_t transition = static_cast<uint8_t>(Transition::Random);   ///< a new item comes in by a style drawn each time
         uint8_t fade = kDefaultFadeSeconds;   ///< seconds the transition takes
         uint16_t angle = 0;   ///< degrees a wipe moves toward and a barn door opens along
         bool in = false;      ///< an iris or a barn door closes, a wipe runs back
-        uint8_t type = kNoType;   ///< in a tag's pass, the registry index of the effect playing
+        uint8_t type = PlaylistTags::kNoType;   ///< in a tag's pass, the registry index of the effect playing
         /// Take `from`'s fields, the effect playing kept: an edit of the tag item reaching its pass.
         void take(const Item& from) {
             const Item was = *this;
@@ -446,7 +442,7 @@ private:
     /// Set field `field` of `it` from `valueJson`: a tag or a preset by its place among the choices, the side, or a number; false for a value out of range.
     static bool setField(Item& it, const char* field, const char* valueJson) {
         const int v = json::parseInt(valueJson, "value");
-        if (std::strcmp(field, "tag") == 0) return tagOption(v, it.tag);
+        if (std::strcmp(field, "tag") == 0) return PlaylistTags::tagOption(v, it.tag);
         if (std::strcmp(field, "in") == 0) { it.in = json::parseBool(valueJson, "value"); return true; }
         if (std::strcmp(field, "preset") != 0) return setNumber(it, field, v);
         const char* name = optionAt(v);
@@ -490,56 +486,10 @@ private:
         return -1;
     }
 
-    /// Whether registered type `i` is an effect a tag item of `tag` plays: one the user may add that carries the tag, or any for kAllEffects.
-    static bool tagged(uint8_t i, const char* tag) {
-        return ModuleFactory::typeRole(i) == ModuleRole::Effect && ModuleFactory::typeUserEditable(i)
-            && (std::strcmp(tag, kAllEffects) == 0 || std::strstr(ModuleFactory::typeTags(i), tag));
-    }
-
-    /// The registry index of the `nth` effect `tag` names, kNoType past the last; with `count`, how many it names.
-    static uint8_t taggedAt(const char* tag, uint8_t nth, uint8_t* count = nullptr) {
-        uint8_t n = 0, found = kNoType;
-        for (uint8_t i = 0; i < ModuleFactory::typeCount(); i++) {
-            if (!tagged(i, tag)) continue;
-            if (n++ == nth) found = i;
-        }
-        if (count) *count = n;
-        return found;
-    }
-
-    /// Visit each tag an effect carries as a choice, in registry order from choice 2, once by the first effect carrying it, until `fn(k, tag)` says stop; whether it did.
-    template <typename Fn>
-    static bool eachTag(Fn fn) {
-        char tag[ModuleFactory::kTagLen];
-        int k = 2;
-        for (uint8_t i = 0; i < ModuleFactory::typeCount(); i++) {
-            size_t pos = 0;
-            while (ModuleFactory::typeRole(i) == ModuleRole::Effect && ModuleFactory::nextTag(ModuleFactory::typeTags(i), pos, tag)) {
-                uint8_t first = 0;   // the first effect carrying it lists it, so each tag is offered once
-                while (first < i && !(ModuleFactory::typeRole(first) == ModuleRole::Effect && std::strstr(ModuleFactory::typeTags(first), tag))) first++;
-                if (first == i && fn(k++, tag)) return true;
-            }
-        }
-        return false;
-    }
-
-    /// The `k`th choice of an item's tag into `out`, which a refused `k` leaves as it is: none, every effect, then each tag `eachTag` visits; false past the last.
-    static bool tagOption(int k, char (&out)[ModuleFactory::kTagLen]) {
-        if (k == 0 || k == 1) { std::snprintf(out, sizeof(out), "%s", k ? kAllEffects : ""); return true; }
-        return eachTag([&](int at, const char* tag) { return at == k && std::snprintf(out, sizeof(out), "%s", tag) >= 0; });
-    }
-
-    /// Where `tag` stands among the tag choices, 0 for none of them.
-    static int tagIndex(const char* tag) {
-        int found = tag[0] && std::strcmp(tag, kAllEffects) == 0;
-        if (tag[0] && !found) eachTag([&](int at, const char* t) { found = std::strcmp(t, tag) == 0 ? at : 0; return found != 0; });
-        return found;
-    }
-
     /// What an item plays, as the card names it: its tag, or its preset.
     static const char* label(const Item& it) MM_NONBLOCKING {
-        if (it.type != kNoType || !it.tag[0]) return it.preset;
-        return std::strcmp(it.tag, kAllEffects) == 0 ? "all effects" : it.tag;
+        if (it.type != PlaylistTags::kNoType || !it.tag[0]) return it.preset;
+        return std::strcmp(it.tag, PlaylistTags::kAllEffects) == 0 ? "all effects" : it.tag;
     }
 
     /// The Playlist container of the playlist preset `name`, parsed into `doc`, or null when it holds none.
@@ -694,7 +644,7 @@ private:
     /// Enter tag item `item`'s pass, at its first effect or with `fromEnd` its last, @xref{a-tag-items-pass}; false, said so, when it names no effect, nests too deep or memory refuses.
     bool pushTag(const Item& item, bool fromEnd) {
         uint8_t n = 0;
-        taggedAt(item.tag, 0, &n);
+        PlaylistTags::taggedAt(item.tag, 0, &n);
         if (n == 0) { skipped(label(item), "names no effect"); return false; }
         if (depth_ >= kMaxDepth) { skipped(label(item), "nests too deep"); return false; }
         void* block = platform::alloc(Nested::bytes(1, n));
@@ -715,9 +665,9 @@ private:
     bool showTagged() {
         Nested& f = *nested_[depth_ - 1];
         Item& it = f.items()[0];
-        it.type = taggedAt(it.tag, f.order()[f.pos]);
-        copyName(it.preset, it.type == kNoType ? "" : ModuleFactory::defaultNameOf(ModuleFactory::typeName(it.type)));
-        return it.type != kNoType;
+        it.type = PlaylistTags::taggedAt(it.tag, f.order()[f.pos]);
+        copyName(it.preset, it.type == PlaylistTags::kNoType ? "" : ModuleFactory::defaultNameOf(ModuleFactory::typeName(it.type)));
+        return it.type != PlaylistTags::kNoType;
     }
 
     /// Leave the nested playlist on top of the stack.
@@ -844,7 +794,7 @@ private:
         const Item& it = leaf();
         const char* name = it.preset;
         const LookTransition way{static_cast<Transition>(it.transition), it.fade * 1000u, it.angle, it.in};
-        if (!c || !(it.type == kNoType ? c->applyLookByName(name, StateSource::Live, way) : c->applyEffectLook(ModuleFactory::typeName(it.type), way))) {
+        if (!c || !(it.type == PlaylistTags::kNoType ? c->applyLookByName(name, StateSource::Live, way) : c->applyEffectLook(ModuleFactory::typeName(it.type), way))) {
             formatTo(statusText_, sizeof(statusText_), "%s did not apply", name[0] ? name : "(no preset)");
             setStatus(statusText_, Severity::Warning);
         }

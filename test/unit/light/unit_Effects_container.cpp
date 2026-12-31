@@ -5,9 +5,8 @@
 #include "light/layouts/Layouts.h"
 #include "light/layers/Effects.h"
 #include "light/layouts/GridLayout.h"
-#include "light/effects/RainbowEffect.h"
+#include "light/effects/GradientEffect.h"
 #include "light/effects/SpiralEffect.h"
-#include "light/effects/DemoReelEffect.h"
 #include "light/effects/SolidEffect.h"
 #include "light/effects/TwinkleEffect.h"
 #include "light/effects/FireEffect.h"   // heap-holding effect — the cascade-release probe
@@ -32,7 +31,7 @@ struct ClockGuard {
 
 // A Effects container with one child Layer must produce the same output as that Layer used directly (no-op container).
 TEST_CASE("Effects with one Layer produces the same output as a bare Layer") {
-    // Pinned time, so both paths read the same millis() and Rainbow's hue sits still between the two ticks, which byte-exact comparison needs.
+    // Pinned time, so both paths read the same millis() and Gradient's wheel stands still between the two ticks, which byte-exact comparison needs.
     mm::platform::setTestNowMs(1000);
     ClockGuard clockGuard;  // restores setTestNowMs(0) even if a REQUIRE below fails
 
@@ -47,7 +46,7 @@ TEST_CASE("Effects with one Layer produces the same output as a bare Layer") {
     mm::Layer bareLayer;
     bareLayer.setLayouts(&layoutsA);
     bareLayer.setChannelsPerLight(3);
-    mm::RainbowEffect bareEffect;
+    mm::GradientEffect bareEffect;
     bareLayer.addChild(&bareEffect);
     bareLayer.applyState();
     bareLayer.tick();
@@ -65,7 +64,7 @@ TEST_CASE("Effects with one Layer produces the same output as a bare Layer") {
     childLayer.setChannelsPerLight(3);
     effectsContainer.addChild(&childLayer);
     effectsContainer.setLayouts(&layoutsB);  // propagates to childLayer
-    mm::RainbowEffect childEffect;
+    mm::GradientEffect childEffect;
     childLayer.addChild(&childEffect);
 
     effectsContainer.applyState();
@@ -94,7 +93,7 @@ TEST_CASE("Effects with two Effects: each child Layer's tick runs and writes its
 
     mm::Layer layerA;
     layerA.setChannelsPerLight(3);
-    mm::RainbowEffect effectA;
+    mm::GradientEffect effectA;
     layerA.addChild(&effectA);
 
     mm::Layer layerB;
@@ -108,7 +107,7 @@ TEST_CASE("Effects with two Effects: each child Layer's tick runs and writes its
     effectsContainer.applyState();
     effectsContainer.tick();
 
-    // Each layer renders its own buffer (Spiral a spiral, Rainbow a hue gradient); the composite of the two is pinned by "Drivers composites two enabled Layers" below.
+    // Each layer renders its own buffer (Spiral a spiral, Gradient the palette); the composite of the two is pinned by "Drivers composites two enabled Layers" below.
     auto& bufA = layerA.buffer();
     auto& bufB = layerB.buffer();
     REQUIRE(bufA.bytes() == static_cast<size_t>(8 * 8 * 3));
@@ -117,7 +116,7 @@ TEST_CASE("Effects with two Effects: each child Layer's tick runs and writes its
     bool aHasNonZero = false, bHasNonZero = false;
     for (size_t i = 0; i < bufA.bytes(); i++) if (bufA.data()[i] != 0) { aHasNonZero = true; break; }
     for (size_t i = 0; i < bufB.bytes(); i++) if (bufB.data()[i] != 0) { bHasNonZero = true; break; }
-    CHECK_MESSAGE(aHasNonZero, "Layer A (Rainbow) wrote no pixels");
+    CHECK_MESSAGE(aHasNonZero, "Layer A (Gradient) wrote no pixels");
     CHECK_MESSAGE(bHasNonZero, "Layer B (Spiral) wrote no pixels");
 }
 
@@ -164,9 +163,9 @@ TEST_CASE("Drivers composites two enabled Layers into one output buffer") {
     // Bottom layer: a spiral base.
     mm::Layer bottom; bottom.setChannelsPerLight(3);
     mm::SpiralEffect base; bottom.addChild(&base);
-    // Top layer: rainbow, additive at full opacity → bottom + top, clamped.
+    // Top layer: gradient, additive at full opacity → bottom + top, clamped.
     mm::Layer top; top.setChannelsPerLight(3);
-    mm::RainbowEffect over; top.addChild(&over);
+    mm::GradientEffect over; top.addChild(&over);
     top.blendMode = mm::blendChoice(mm::BlendOp::Additive);
     top.opacity = 255;
 
@@ -209,7 +208,7 @@ TEST_CASE("Drivers composites two enabled Layers into one output buffer") {
 // Disabling the top layer drops cleanly to the single (bottom) layer, no crash, the driver now sees the bottom layer's content. Pins the robustness path.
 TEST_CASE("Drivers composition drops to single layer when one is disabled") {
     mm::SpiralEffect base;
-    mm::RainbowEffect over;
+    mm::GradientEffect over;
     TwoLayers rig(base, over);
     rig.top.setEnabled(false);         // only the bottom layer remains
     rig.prepare();
@@ -274,7 +273,7 @@ TEST_CASE("Drivers allocates the output buffer only when compositing or mapping 
         layouts.addChild(&grid);
         mm::Effects effects;
         mm::Layer a; a.setChannelsPerLight(3); mm::SpiralEffect ea; a.addChild(&ea);
-        mm::Layer b; b.setChannelsPerLight(3); mm::RainbowEffect eb; b.addChild(&eb);
+        mm::Layer b; b.setChannelsPerLight(3); mm::GradientEffect eb; b.addChild(&eb);
         effects.addChild(&a); effects.addChild(&b);
         effects.setLayouts(&layouts);
         CaptureDriver cap; mm::Drivers drivers; drivers.addChild(&cap);   // driver first: ~Drivers stops the worker before ~CaptureDriver
@@ -482,8 +481,8 @@ TEST_CASE("a composite's layer at opacity 0 is not rendered, the bottom one incl
 
 // On the StadBeest the walk look, the bottom of three layers, stayed lit at opacity 0 while the autopilot faded the others in and out.
 TEST_CASE("the bottom layer of a composite fades by its own opacity, over black") {
-    mm::platform::setTestNowMs(5000);   // frozen, so every frame draws the same rainbow and each compares with the first
-    mm::RainbowEffect base;
+    mm::platform::setTestNowMs(5000);   // frozen, so every frame draws the same picture and each compares with the first
+    mm::GradientEffect base;
     mm::SpiralEffect over;
     TwoLayers rig(base, over);
     rig.top.opacity = 0;   // only the bottom shows, so the output is the bottom scaled by its opacity
@@ -494,7 +493,7 @@ TEST_CASE("the bottom layer of a composite fades by its own opacity, over black"
     const std::vector<uint8_t> full(bottom.data(), bottom.data() + bottom.bytes());
     bool lit = false;
     for (size_t i = 0; i < full.size(); i++) { CHECK(rig.cap.src_->data()[i] == full[i]); lit = lit || full[i]; }
-    REQUIRE(lit);   // the rainbow lights something, so a fade is visible
+    REQUIRE(lit);   // Gradient lights something, so a fade is visible
 
     rig.bottom.opacity = 0;
     rig.frame();
@@ -507,7 +506,7 @@ TEST_CASE("the bottom layer of a composite fades by its own opacity, over black"
 
 // A faded bottom layer keeps its moving heads' aim, while a faded layer above it blends its aim into theirs by its mode: opacity fades a position only where something lies under it.
 TEST_CASE("a faded bottom layer keeps its motion bytes, and a faded top layer blends its own into them") {
-    mm::RainbowEffect base;
+    mm::GradientEffect base;
     mm::SpiralEffect over;
     TwoLayers rig(base, over);
     rig.bottom.setChannelsPerLight(6);   // RGBW, then pan and tilt
@@ -539,12 +538,12 @@ struct FourLayers {
     mm::GridLayout grid;
     mm::Effects effects;
     mm::Layer layers[4];
-    mm::RainbowEffect rainbowA, rainbowB;
+    mm::GradientEffect gradientA, gradientB;
     mm::SpiralEffect spiralA, spiralB;
     FourLayers() {
         grid.width = 16; grid.height = 16; grid.depth = 1;
         layouts.addChild(&grid);
-        mm::MoonModule* fx[4] = {&rainbowA, &spiralA, &rainbowB, &spiralB};
+        mm::MoonModule* fx[4] = {&gradientA, &spiralA, &gradientB, &spiralB};
         for (int i = 0; i < 4; i++) {
             layers[i].setChannelsPerLight(3);
             layers[i].addChild(fx[i]);
@@ -610,69 +609,6 @@ TEST_CASE("render workers leave a modifier's rebuild to the render loop, one lay
         CHECK(probes[i].folds.load() > built[i]);   // a rebuild the frames asked for, beyond applyState's
         CHECK(probes[i].elsewhere.load() == 0);
     }
-}
-
-// A hosted effect that records the thread it is created on, as a stand-in the reel can pick.
-struct HostedProbe : mm::RainbowEffect {
-    static inline std::thread::id renderThread = std::this_thread::get_id();
-    static inline std::atomic<bool> armed{false};
-    static inline std::atomic<int> created{0}, createdElsewhere{0};
-    HostedProbe() {
-        if (!armed.load()) return;   // registerType builds a probe instance too
-        created.fetch_add(1);
-        if (std::this_thread::get_id() != renderThread) createdElsewhere.fetch_add(1);
-    }
-};
-
-TEST_CASE("render workers leave a demo reel's effect swap to the render loop") {
-    // Create and setParent write state every layer shares (the factory's name buffer, the last-enabled effect), so two reels advancing side by side swap on the render loop.
-    ClockGuard clockGuard;
-    mm::ModuleFactory::registerType<mm::RainbowEffect>("RainbowEffect");
-    mm::ModuleFactory::registerType<mm::SpiralEffect>("SpiralEffect");
-    mm::ModuleFactory::registerType<HostedProbe>("HostedProbeEffect");
-    mm::ModuleFactory::registerType<mm::DemoReelEffect>("DemoReelEffect");
-
-    mm::Layouts layouts;
-    mm::GridLayout grid;
-    grid.width = 8; grid.height = 8; grid.depth = 1;
-    layouts.addChild(&grid);
-    mm::Effects effects;
-    mm::Layer layers[2];
-    mm::DemoReelEffect reels[2];
-    for (int i = 0; i < 2; i++) {
-        layers[i].setChannelsPerLight(3);
-        reels[i].interval = 1;
-        reels[i].randomPalette = false;
-        layers[i].addChild(&reels[i]);
-        effects.addChild(&layers[i]);
-    }
-    effects.setLayouts(&layouts);
-    effects.setup();
-    if (effects.renderWorkers() == 0) return;   // a one-core host renders on the render loop alone, where the swap already is
-    effects.applyState();
-    const int n = reels[0].eligibleCountForTest();
-    REQUIRE(n >= 2);
-    HostedProbe::created = 0;
-    HostedProbe::createdElsewhere = 0;
-    HostedProbe::armed = true;
-    // Each frame is past the interval: the tick decides a swap and the next frame's serial phase applies it, so a lap of n effects fits in n + 2 frames.
-    const int frames = 2 * (n + 2);
-    const char* previous[2] = {reels[0].currentTypeForTest(), reels[1].currentTypeForTest()};
-    int moved[2] = {0, 0};
-    for (int frame = 0; frame < frames; frame++) {
-        mm::platform::setTestNowMs(1000 + static_cast<uint32_t>(frame) * 1001);
-        effects.tick();
-        for (int i = 0; i < 2; i++) {
-            const char* now = reels[i].currentTypeForTest();
-            REQUIRE(now != nullptr);
-            if (std::strcmp(now, previous[i]) != 0) moved[i]++;
-            previous[i] = now;
-        }
-    }
-    HostedProbe::armed = false;
-    for (int i = 0; i < 2; i++) CHECK(moved[i] > 0);   // each reel moved on
-    CHECK(HostedProbe::created.load() > 0);            // the probe was picked and created
-    CHECK(HostedProbe::createdElsewhere.load() == 0);  // on the render loop, as the swap runs there
 }
 
 // An Effects card in a scheduler with one layer holding Solid and Twinkle, the card seated: what a device's effects read their tempo and density from.

@@ -37,9 +37,9 @@ TEST_CASE("every effect holds its memory again after a release and a re-prepare"
 TEST_CASE("every effect owns its background rather than inheriting the last frame") {
     int audited = 0;
     mm::forEachEffect([&](const char* name, auto make) {
-        // DemoReel delegates the frame to a child (none registered, so an empty frame) and NetworkReceive blocks in recvfrom until a packet arrives, so both are skipped.
+        // NetworkReceive blocks in recvfrom until a packet arrives, so it is skipped.
         const std::string effectName(name);
-        if (effectName == "DemoReelEffect" || effectName == "NetworkReceiveEffect") { audited++; return; }
+        if (effectName == "NetworkReceiveEffect") { audited++; return; }
 
         mm::MoonModule* effect = make();
         OneEffectLayer rig(effect);

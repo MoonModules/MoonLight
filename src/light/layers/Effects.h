@@ -202,9 +202,8 @@ public:
     void tick() MM_NONBLOCKING override {
         follow();
         // First, so every layer this frame samples the same entries: Drivers ticks too late for it.
-        Palettes::applyRequest();
         MoonLivePalette::tickActive(platform::millis());
-        // A rebuild a modifier asked for, and an effect's own structural work, run here, one layer at a time, before the layers render side by side: the playing layers and the ones fading out.
+        // A rebuild a modifier asked for runs here, one layer at a time, before the layers render side by side: the playing layers and the ones fading out.
         applyPendingOfLayers();
         composited_ = enabledLayerCount() > 1;
         if (fading()) stepFade();

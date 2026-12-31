@@ -14,7 +14,6 @@
 #include "light/effects/GradientEffect.h"
 #include "light/effects/NoiseEffect.h"
 #include "light/effects/RainEffect.h"
-#include "light/effects/RainbowEffect.h"
 #include "light/effects/RaymarchEffect.h"
 #include "light/effects/RipplesEffect.h"
 #include "light/effects/SphereMoveEffect.h"
@@ -302,7 +301,7 @@ TEST_CASE("A mirrored effect's surface carries no place in the wall, a region ef
     fx.layouts.superSync = true;
     fx.layouts.positionX = kTile;
     fx.layouts.positionY = 2 * kTile;
-    RainbowEffect mirrored;   // declares no footprint
+    struct Plain : EffectBase { void tick() MM_NONBLOCKING override {} } mirrored;   // declares no footprint, so it is mirrored
     LinesEffect region;
     fx.add(mirrored);
     fx.add(region);

@@ -4,14 +4,12 @@
 ///
 /// ## What carries no golden, and why
 ///
-/// DemoReelEffect is absent because it hosts whichever effects the ModuleFactory registry happens to contain, and that registry is global and populated by whatever tests ran before, so its frame depends on test ORDER, not on its own code. A hash there would flap. Its behavior test (unit_DemoReelEffect) covers it with an explicit registry.
-///
 /// Audio-driven effects (Blurz, GEQ, GEQ3D, FreqMatrix, FreqSaws, NoiseMeter, PaintBrush, AudioSpectrum) are deliberately ABSENT: their output depends on whatever the audio service holds, so a hash over their frames would pin the test rig's audio state rather than the effect. Their migrations rely on their behavior tests plus the Canvas equivalence test in unit_Canvas.
 /// @also AuroraEffect, BallpitEffect, BouncingBallsEffect, DissolveEffect, DistortionWavesEffect, EchoEffect,
 /// @also FireEffect, FireworksEffect, FishTankEffect, FixedRectangleEffect, FluidEffect,
 /// @also FlyingToastersEffect, GameOfLifeEffect, GradientEffect, LissajousEffect, MetaballsEffect,
 /// @also NebulaEffect, NoiseEffect, MoonManEffect, PlasmaEffect, PolarNoiseEffect, PraxisEffect,
-/// @also RainbowEffect, RingsEffect, RubiksCubeEffect, SdfShapesEffect, SineEffect, SolidEffect,
+/// @also RingsEffect, RubiksCubeEffect, SdfShapesEffect, SineEffect, SolidEffect,
 /// @also SphereMoveEffect, SpiralEffect, StarFieldEffect, TetrixEffect, TextEffect, TwinkleEffect,
 /// @also RadialSpectrumEffect, VuMetersEffect, TrailsEffect, TruchetEffect, TunnelEffect, WaterRippleEffect, WaveEffect
 
@@ -36,7 +34,6 @@
 #include "light/effects/NoiseEffect.h"
 #include "light/effects/PlasmaEffect.h"
 #include "light/effects/FireEffect.h"
-#include "light/effects/RainbowEffect.h"
 #include "light/effects/AuroraEffect.h"
 #include "light/effects/RingsEffect.h"
 #include "light/effects/SdfShapesEffect.h"
@@ -96,7 +93,6 @@ TEST_CASE("time-driven effects render byte-identical frames (migration guard)") 
     SUBCASE("RingsEffect")           { RingsEffect e;           golden::checkGolden("RingsEffect",           golden::renderHash(e, 16, 16, 1), 0x4f6b03ada51247d1ull); }   // its first frame steps by the frame's length, not the uptime
     SUBCASE("WaveEffect")            { WaveEffect e;            golden::checkGolden("WaveEffect",            golden::renderHash(e, 16, 16, 1), 0x53fbd86e8b6961ccull); }
     SUBCASE("TwinkleEffect")         { TwinkleEffect e;         golden::checkGolden("TwinkleEffect",         golden::renderHash(e, 16, 16, 1), 0x16a7cdf72850a2fcull); }   // colortwinkles, the mode it starts in since 2026-12-30
-    SUBCASE("RainbowEffect")         { RainbowEffect e;         golden::checkGolden("RainbowEffect",         golden::renderHash(e, 16, 16, 1), 0x75a2b1be1db07979ull); }
     SUBCASE("BouncingBallsEffect")    { BouncingBallsEffect e;       golden::checkGolden("BouncingBallsEffect", golden::renderHash(e, 16, 16, 1), 0x7ccdb8b944eec0fcull); }   // its balls in closed form, phases hashed by column
     SUBCASE("FixedRectangleEffect")   { FixedRectangleEffect e;      golden::checkGolden("FixedRectangleEffect", golden::renderHash(e, 16, 16, 1), 0x22b828f908e9ce1cull); }
     SUBCASE("GradientEffect")         { GradientEffect e;            golden::checkGolden("GradientEffect", golden::renderHash(e, 16, 16, 1), 0x752a427969a4a4dfull); }   // the palette once along each axis, turning at the default tempo

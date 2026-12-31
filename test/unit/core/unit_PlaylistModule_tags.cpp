@@ -69,7 +69,7 @@ TEST_CASE("a tag item plays each effect carrying its tag, in registry order, the
     CHECK(std::string(s.effectType()) == reference[0]);
 }
 
-// The demo reel as a playlist item: every effect the user may add, once a pass.
+// Every effect in turn as a playlist item: each one the user may add, once a pass.
 TEST_CASE("a tag item of all effects plays every effect once a pass") {
     Show s;
     const std::vector<std::string> all = taggedTypes("*");
@@ -150,4 +150,16 @@ TEST_CASE("a type's tags split into emoji, a variation selector staying with its
     at = 0;
     CHECK_FALSE(mm::ModuleFactory::nextTag("", at, tag));
     CHECK_FALSE(mm::ModuleFactory::nextTag(nullptr, at, tag));
+}
+
+// A tag's pass names the effect playing where an item names its preset, so a preset renamed away from that name leaves the pass as it is.
+TEST_CASE("a preset renamed while a tag's pass plays an effect of the same name leaves the pass naming its effect") {
+    Show s;
+    const std::vector<std::string> reference = taggedTypes("⭐");
+    s.load(R"([{"tag":"⭐","duration":10,"transition":"cut"}])");
+    const std::string playing = s.playlist->playingPreset();   // the effect's own name, as its card takes it
+    REQUIRE(playing == mm::ModuleFactory::defaultNameOf(reference[0].c_str()));
+    s.save(playing.c_str());                                   // a preset of that name
+    REQUIRE(s.renamePreset(playing.c_str(), "Other"));
+    CHECK(std::string(s.playlist->playingPreset()) == playing);
 }

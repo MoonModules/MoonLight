@@ -83,7 +83,7 @@ struct SdFixture {
     }
 };
 
-// A real 4x4 Layer the effect is parented to, the same fixture shape unit_DemoReelEffect.cpp uses so elapsed()/buffer() resolve through the parent.
+// A real 4x4 Layer the effect is parented to, so elapsed()/buffer() resolve through the parent.
 struct Scene {
     Layouts layouts;
     GridLayout grid;

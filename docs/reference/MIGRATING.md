@@ -15,7 +15,7 @@ The bundle carries the WiFi credentials, so the device comes back on your networ
 For a device still on old firmware (no Backup button yet), the [installer page](https://moonmodules.org/MoonLight/install/) offers the same backup as a bookmarklet.
 
 **From v9.0.0, an upgrade goes one major release at a time.** A device or a backup reaches vX.0.0 from v(X-1).0.0, so a device on v7 or older updates to v8.0.0 before it moves on to v9, and a backup from v7 or older is restored on v8.0.0 first.
-v9.0.0 drops the network settings move, the config file conversion and the migrate.js entries older than v8.0.0; v10.0.0 drops the pad move, which a v8 file reaching v9 still needs.
+v8.1.0 drops the network settings move and the config file conversion; v9.0.0 drops the migrate.js entries older than v8.0.0; v10.0.0 drops the pad move, which a v8 file reaching v9 still needs.
 
 **Read this when upgrading a device that already holds persisted state.** Entries are newest first. Each says what changed and what to do; most need nothing at all, because the lost value re-populates on next use.
 
@@ -33,6 +33,21 @@ v9.0.0 drops the network settings move, the config file conversion and the migra
 ---
 
 ## v8.1.0
+
+### Rainbow is Gradient on the diagonal
+
+**Action: *re-add a module*: add a Gradient where a Rainbow ran, or restore a backup through the File Manager, which brings it back that way. Set the Effects card's `tempo` to 8 times Rainbow's `speed`, 255 at most.**
+
+Gradient spreads the palette across the picture, and its `xRepeat` and `yRepeat` at 1 run it on the diagonal, as Rainbow did; `zRepeat` at 0 gives a cube the same picture in every layer, and `minRGB` at 0 keeps a palette's dark entries. A restored Rainbow comes back with those four.
+Its `speed` goes: a turn took Rainbow one beat of its `speed`, and takes Gradient 8 beats of the Effects card's `tempo`, so Rainbow's 20 is a tempo of 160, and a `speed` above 31 turns slower at the tempo's top of 255.
+The colors travel the other way, and a panel shows the palette twice from corner to corner where Rainbow showed it once.
+On a wall of devices Gradient spreads one palette across the whole wall, where each device drew its own Rainbow.
+
+### DemoReel is a playlist's tag item
+
+**Action: *re-add a module*. A saved DemoReel effect is gone from its layer: add a playlist item with the tag `all effects`.**
+
+The playlist plays every effect in turn, each alone on one layer at its defaults for the item's seconds, with the playlist's transitions, its shuffle and its device group, where DemoReel ran them inside one effect on one device. The name it drew over the effect and the palette it picked per effect go with it: the playlist shows what plays, and the palette is the Drivers card's.
 
 ### A v6.0.0 device updates through v8.0.0
 

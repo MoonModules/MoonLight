@@ -3,7 +3,7 @@
   "module": "Effects",
   "mode": "mutate",
   "instances": {
-    "Pulse": "RainbowEffect"
+    "Pulse": "GradientEffect"
   },
   "also": [
     "Layer",
@@ -170,14 +170,14 @@
         "Effects": {
           "Layer": {
             "Pulse": {
-              "type": "RainbowEffect"
+              "type": "GradientEffect"
             }
           }
         }
       }
     },
     {
-      "name": "measure-rainbow",
+      "name": "measure-gradient",
       "description": "The difference against the measure above is what the two effects cost relative to each other.",
       "op": "measure",
       "measure": true,

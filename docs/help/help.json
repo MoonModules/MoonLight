@@ -93,7 +93,7 @@
    "image": "https://moonmodules.org/MoonLight/assets/light/Layer.png",
    "controls": {
     "blendMode": {
-     "line": "How this layer combines with the layers below it.",
+     "line": "How this layer combines with the layers below it: a choice from `kBlendNames`.",
      "more": "Multiply darkens what is beneath it, additive adds light, and alpha blends by opacity.",
      "tests": [
       {
@@ -158,6 +158,9 @@
      "line": "Blink the lights for five seconds, so this device is found by looking.",
      "more": "Dark and lit twice a second, at their own brightness at most. A peer's map presses it from a device's details."
     },
+    "kPaletteCatalogTags": {
+     "line": "The emoji each declares, \"\" when it declares none."
+    },
     "palette": {
      "line": "What effects sample from: a built-in palette or a scripted `.mlp` one.",
      "tests": [
@@ -172,7 +175,7 @@
      ]
     },
     "paletteScript": {
-     "line": "The scripted palette's file, which `palette` picks.",
+     "line": "The scripted palette's engine, one per Drivers, with the script `palette` picked.",
      "tests": [
       {
        "title": "Palettes a script drives the effects",
@@ -1627,32 +1630,6 @@
    "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/effects/BouncingBallsEffect.h",
    "tests": "https://moonmodules.org/MoonLight/reference/tests.html#bouncingballseffect"
   },
-  "DemoReelEffect": {
-   "line": "Plays every other registered effect in turn, auto-advancing on a timer, so one Layer cycles the whole library hands-free.",
-   "summary": "New effects are picked up automatically. It can pick a fresh palette each cycle and overlay the playing effect's name, and the status line says which is playing. It never hosts itself, and it plays in sequence rather than compositing.",
-   "attribution": "[FastLED](https://moonmodules.org/MoonLight/reference/attributions.html#fastled), [Mark Kriegsman](https://moonmodules.org/MoonLight/reference/attributions.html#mark-kriegsman)",
-   "image": "https://moonmodules.org/MoonLight/assets/light/effects/DemoReelEffect.gif",
-   "controls": {
-    "interval": {
-     "line": "Seconds each effect plays before advancing."
-    },
-    "shuffle": {
-     "line": "Jump to a random next effect instead of registry order."
-    },
-    "randomPalette": {
-     "line": "Pick a random palette on each cycle."
-    },
-    "showName": {
-     "line": "Overlay the playing effect's name in a small font."
-    }
-   },
-   "role": "effect",
-   "tags": "💫",
-   "dim": 3,
-   "doc": "light/effects.md#demoreel",
-   "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/effects/DemoReelEffect.h",
-   "tests": "https://moonmodules.org/MoonLight/reference/tests.html#demoreeleffect"
-  },
   "DistortionWavesEffect": {
    "line": "Two interfering sine waves beat against each other into a moire color field.",
    "summary": "The waves run at independent frequencies and slightly different time rates, and their summed value indexes the active palette.",
@@ -2030,7 +2007,21 @@
    "controls": {
     "xRepeat": {
      "line": "How often the palette repeats across x; negative reverses it.",
-     "more": "All three start at 1: a strip shows the palette along its length, a panel on the diagonal, a cube through its depth too."
+     "more": "All three start at 1: a strip shows the palette along its length, a panel on the diagonal, a cube through its depth too.",
+     "tests": [
+      {
+       "title": "Control a palette preset changes only the palette",
+       "url": "https://moonmodules.org/MoonLight/reference/tests.html#controlmodule:scenario:scenario_Control_a_palette_preset_changes_only_the_palette"
+      },
+      {
+       "title": "Effects teardown under a running pipeline",
+       "url": "https://moonmodules.org/MoonLight/reference/tests.html#uncategorized:scenario:scenario_Effects_teardown_under_a_running_pipeline"
+      },
+      {
+       "title": "State one document adds an effect with its controls",
+       "url": "https://moonmodules.org/MoonLight/reference/tests.html#httpservermodule:scenario:scenario_State_one_document_adds_an_effect_with_its_controls"
+      }
+     ]
     },
     "yRepeat": {
      "line": "How often the palette repeats across y."
@@ -2450,37 +2441,6 @@
    "doc": "light/effects.md#rain",
    "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/effects/RainEffect.h",
    "tests": "https://moonmodules.org/MoonLight/reference/tests.html#raineffect"
-  },
-  "RainbowEffect": {
-   "line": "A diagonal animated rainbow: the always-visible default and test effect.",
-   "summary": "A pixel's hue comes from its own x plus y, walked by the clock, so the bands run diagonally.",
-   "attribution": "[Mark Kriegsman](https://moonmodules.org/MoonLight/reference/attributions.html#mark-kriegsman)",
-   "image": "https://moonmodules.org/MoonLight/assets/light/effects/RainbowEffect.gif",
-   "controls": {
-    "speed": {
-     "line": "Animation BPM: one full hue cycle per beat.",
-     "tests": [
-      {
-       "title": "Control a palette preset changes only the palette",
-       "url": "https://moonmodules.org/MoonLight/reference/tests.html#controlmodule:scenario:scenario_Control_a_palette_preset_changes_only_the_palette"
-      },
-      {
-       "title": "Effects teardown under a running pipeline",
-       "url": "https://moonmodules.org/MoonLight/reference/tests.html#uncategorized:scenario:scenario_Effects_teardown_under_a_running_pipeline"
-      },
-      {
-       "title": "State one document adds an effect with its controls",
-       "url": "https://moonmodules.org/MoonLight/reference/tests.html#httpservermodule:scenario:scenario_State_one_document_adds_an_effect_with_its_controls"
-      }
-     ]
-    }
-   },
-   "role": "effect",
-   "tags": "⚡️",
-   "dim": 2,
-   "doc": "light/effects.md#rainbow",
-   "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/effects/RainbowEffect.h",
-   "tests": "https://moonmodules.org/MoonLight/reference/tests.html#rainboweffect"
   },
   "RingsEffect": {
    "line": "Expanding concentric rings from random centers, with additive overlap and calm defaults.",
@@ -4203,7 +4163,7 @@
      "more": "A status LED takes `start 0, count 1`, the strip `start 1`."
     },
     "protocol": {
-     "line": "The wire protocol: Art-Net, E1.31 or DDP; the port follows.",
+     "line": "The wire protocol, a StreamProtocol: Art-Net, E1.31 or DDP; the port follows.",
      "tests": [
       {
        "title": "NetworkReceive two boards",
@@ -6065,7 +6025,7 @@
    "image": "https://moonmodules.org/MoonLight/assets/core/FirmwareUpdateModule.png",
    "controls": {
     "appVersion": {
-     "line": "The installed version."
+     "line": "The semver: `library.json`'s or a release's `MM_VERSION`, `<next>-dev.<N>` on latest."
     },
     "update": {
      "line": "How this device takes a new version: self, container or manual."
@@ -6155,7 +6115,7 @@
      "more": "It differs from the running version exactly when a report is due."
     },
     "version": {
-     "line": "The version running now."
+     "line": "The version running now, read where the build holds it."
     },
     "send update": {
      "line": "Report again now.",

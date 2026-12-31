@@ -18,7 +18,7 @@ import { installFirmware, INSTALL_KINDS, moonbaseStatus, firmwareImages, hasMoon
 import { isNewer } from "./semver.js";
 import { collectFiles, restoreBundle } from "./migrate.js";
 import { moduleHelp, controlHelp, walkLinks, ROLE_EMOJI, DIM_EMOJI, SCRIPTED_EMOJI, COMPILED_EMOJI, EMOJI_LABEL,
-         emojiTagsFor, emojiChipRow, chipsMatch } from "./help.js";
+         emojiTagsFor, emojiChipRow, chipsMatch, kNameMax } from "./help.js";
 
 // Sections (top to bottom):
 //   1. State + storage
@@ -1687,7 +1687,7 @@ function startRename(nameEl, oldName) {
     const field = document.createElement("input");
     field.className = "card-name-field";
     field.value = oldName;
-    field.maxLength = 15;   // a module name's limit, MoonModule::kNameLen less its terminator
+    field.maxLength = kNameMax;   // a module name's limit, MoonModule::kNameLen less its terminator
     let done = false;
     const finish = async (commit) => {
         if (done) return;
@@ -2060,7 +2060,7 @@ function createCard(mod, depth) {
         };
         const viaMoonBase = hasMoonBase(mod);
         // Each tab is named by the device; the name says which image the rows describe.
-        const KIND_OF = { App: "app", MoonBase: "moonbase", "WiFi coproc": "coprocessor" };
+        const KIND_OF = Object.fromEntries(Object.entries(INSTALL_KINDS).map(([kind, k]) => [k.label, kind]));
         const images = firmwareImages(mod);
         const kind = KIND_OF[images[ctrlValue("image") || 0]] || "app";
         const k = INSTALL_KINDS[kind];
@@ -3570,8 +3570,7 @@ function uniquePresetName(name) {
     const taken = new Set(presetNames());
     if (!taken.has(name)) return name;
     for (let n = 2; ; n++) {
-        const suffix = ` ${n}`;
-        const candidate = name.slice(0, 31 - suffix.length) + suffix;
+        const candidate = presetNameFrom(name, ` ${n}`);
         if (!taken.has(candidate)) return candidate;
     }
 }
@@ -3599,8 +3598,12 @@ function proposedPresetName(containerName) {
     // A prewired module (userEditable false, as the Preview driver) is in every container, so it names none.
     const walk = (m) => { if (NAMED_ROLES.has(m.role) && m.userEditable !== false) found.push(m.name); (m.children || []).forEach(walk); };
     if (root) walk(root);
-    // validPresetName's rule: printable ASCII, . / and backslash excluded, at most 31 bytes. How much it holds is the pad's own line (presetHolds).
-    return (found[0] || containerName || "").replace(/[^\x20-\x7E]|[./\\]/g, "-").slice(0, 31);
+    return presetNameFrom(found[0] || containerName || "");   // how much it holds is the pad's own line (presetHolds)
+}
+
+/// A preset name the device accepts, ControlModule's validPresetName: printable ASCII with no path or dot character, at most 31 bytes, `suffix` included.
+function presetNameFrom(text, suffix = "") {
+    return String(text).replace(/[^\x20-\x7e]|[\/\\.]/g, "-").trim().slice(0, 31 - suffix.length) + suffix;
 }
 
 /// What an effects preset holds, from the counts the device reads out of its file: its layers, and the effects and modifiers in them.
@@ -4593,7 +4596,7 @@ function rowAgeClass(item) {
     return "";
 }
 
-// Severity CSS class from a row's `severity` field ("error"/"warn"), or "" if none/absent. Generic
+// Severity CSS class from a row's `severity` field ("error"/"warning"), or "" if none/absent. Generic
 // over the field name, exactly like rowAgeClass over `*Sec`: any ListSource that emits a `severity`
 // string gets the same visual (a colored row marker). PinsModule is the first user: it flags a GPIO
 // claim on a reserved/strap/input-only pin: but nothing here is pins-specific; a task in a bad state
@@ -4601,7 +4604,7 @@ function rowAgeClass(item) {
 function rowSeverityClass(item) {
     if (!item || typeof item !== "object") return "";
     if (item.severity === "error") return "list-severity-error";
-    if (item.severity === "warn") return "list-severity-warn";
+    if (item.severity === "warning") return "list-severity-warn";
     return "";
 }
 
@@ -5500,7 +5503,7 @@ function mlTypeForRole(role) {
 /// Every shipped script, as picker rows, for the roles a parent accepts.
 ///
 /// One row per script rather than one "MoonLive" row: to a user, `dot` is a thing to add exactly
-/// as `DemoReel` is, and which of the two is compiled is a property, not a category. The scripted
+/// as `Noise` is, and which of the two is compiled is a property, not a category. The scripted
 /// marker rides on the row so the merged list still says which is which, and `script` carries the
 /// file the row would load.
 async function mlScriptItems(roles) {
@@ -5521,7 +5524,7 @@ async function mlScriptItems(roles) {
                 remote: isRemote,
                 // Without the extension: it is the file's business, not the reader's, and it keeps
                 // the row sorting next to the compiled modules rather than in a block of ".mle".
-                displayName: (isRemote ? "\u2601 " : "") + n.replace(/\.ml[elmsp]$/i, ""),
+                displayName: (isRemote ? "\u2601 " : "") + scriptStem(n),
                 role,
                 // The scripted marker is what makes the row's kind visible, so it is added rather
                 // than assumed: a script whose own tags happen to omit it still reads correctly.
@@ -5776,8 +5779,8 @@ function openPicker(anchorEl, opts) {
     }
 
     // Types matching the search box AND all active emoji chips. The query matches
-    // against both the raw typeName ("RainbowEffect") and the displayName
-    // ("Rainbow") supplied by /api/types so typing either form finds the row.
+    // against both the raw typeName ("GradientEffect") and the displayName
+    // ("Gradient") supplied by /api/types so typing either form finds the row.
     function currentMatches() {
         const q = search.value.toLowerCase();
         return filtered.filter(t => {
@@ -5829,8 +5832,8 @@ function openPicker(anchorEl, opts) {
             emoji.className = "type-picker-item-emoji";
             renderEmojiTags(emoji, emojiTagsFor(t));
             item.appendChild(emoji);
-            // Show the factory-stripped name ("Rainbow") not the typeName
-            // ("RainbowEffect"); the role text on the right already conveys
+            // Show the factory-stripped name ("Gradient") not the typeName
+            // ("GradientEffect"); the role text on the right already conveys
             // "effect", so repeating it in the name would just be noise.
             item.appendChild(document.createTextNode(t.displayName || t.name));
             const role = document.createElement("span");
@@ -6388,11 +6391,20 @@ async function mlFetchCatalog() {
     return mlCatalog;
 }
 
-/// Which catalog group a picker's extension belongs to, so a script picker offers only its own role.
+/// Which catalog group a script extension belongs to, null for any other: the UI's one list of them, as MoonLiveScriptFile.h holds the device's.
 function mlGroupForExt(ext) {
-    return ext === ".mle" ? "effects" : ext === ".mll" ? "layouts"
-         : ext === ".mlm" ? "modifiers" : ext === ".mls" ? "services"
-         : ext === ".mlp" ? "palettes" : null;
+    return { ".mle": "effects", ".mll": "layouts", ".mlm": "modifiers", ".mls": "services", ".mlp": "palettes" }[ext] || null;
+}
+
+/// The catalog group of a script's file name or path, null for a file that is no script.
+function mlGroupOf(name) {
+    const dot = name.lastIndexOf(".");
+    return dot < 0 ? null : mlGroupForExt(name.slice(dot).toLowerCase());
+}
+
+/// A script's file name less its extension, any other name as it is.
+function scriptStem(name) {
+    return mlGroupOf(name) ? name.slice(0, name.lastIndexOf(".")) : name;
 }
 
 /// The folder a catalog group files a script under, such as `effects/basics`, or the group's own folder for a script the catalog does not list.
@@ -6418,7 +6430,7 @@ async function downloadMissingScripts() {
     mlMissingBusy = true;
     try {
         for (const name of raw.split("|").filter(Boolean)) {
-            const group = mlGroupForExt(name.slice(name.lastIndexOf(".")));
+            const group = mlGroupOf(name);
             if (!group || Date.now() - (mlMissingTried.get(name) || 0) < 60000) continue;
             mlMissingTried.set(name, Date.now());
             await mlDownloadScript(name, group).catch(() => {});
@@ -6919,7 +6931,6 @@ function renderMoonCloudStats(host, mod) {
 const GALLERY_RAW = "https://raw.githubusercontent.com/MoonModules/MoonLight-Gallery/main/";
 // The gallery's help is the module guide's section of this title, shown under the gallery it explains.
 const GALLERY_GUIDE = "The gallery";
-const GALLERY_SCRIPT_EXT = [".mle", ".mll", ".mlm", ".mls", ".mlp"];
 // An accepted entry shows the next time anyone opens the Gallery; the 30 s only stops a card re-render from fetching again, since GitHub limits raw requests per address.
 const GALLERY_TTL_MS = 30 * 1000;
 
@@ -6948,7 +6959,7 @@ function galleryAppliesUnasked(doc) {
 /// The script files a document names, as the values of its controls.
 function galleryScriptsOf(doc, found = new Set()) {
     if (typeof doc === "string") {
-        if (GALLERY_SCRIPT_EXT.some(e => doc.toLowerCase().endsWith(e))) found.add(doc);
+        if (mlGroupOf(doc)) found.add(doc);
     } else if (doc && typeof doc === "object") {
         for (const v of Object.values(doc)) galleryScriptsOf(v, found);
     }
@@ -6960,9 +6971,9 @@ function galleryFileName(entry) {
     return entry.file.slice(entry.file.lastIndexOf("/") + 1).replace(/^\d+-/, "");
 }
 
-/// A preset name the device accepts (ControlModule's validPresetName): printable ASCII without a path or dot character, at most 31.
+/// The name a gallery entry's preset takes on the device.
 function galleryPresetName(entry) {
-    return String(entry.name || galleryFileName(entry)).replace(/[^\x20-\x7e]|[\/\\.]/g, "-").trim().slice(0, 31) || "gallery";
+    return presetNameFrom(entry.name || galleryFileName(entry)) || "gallery";
 }
 
 /// A link from the gallery's index, kept only when it is http or https, since the index is third-party text.
@@ -7001,7 +7012,7 @@ async function galleryFetchScripts(doc, index) {
         const s = index.find(e => e.kind !== "Preset" && galleryFileName(e).toLowerCase() === script.toLowerCase());
         if (s) { await writeDeviceFile("/moonlive", script, await galleryFetch(s.file)); continue; }
         // A shipped script is downloaded on first use, so a device that never picked it has no copy yet.
-        const group = mlGroupForExt(script.slice(script.lastIndexOf(".")).toLowerCase());
+        const group = mlGroupOf(script);
         if (!((await mlFetchCatalog())[group]?.names || []).includes(script)) throw new Error(`${script} is neither in the gallery nor in this firmware`);
         await mlDownloadScript(script, group);
     }
@@ -7010,7 +7021,7 @@ async function galleryFetchScripts(doc, index) {
 /// The first pad no other preset holds in a pads control, -1 when the grid is full; `exceptId` is the row being placed, whose own pad stays open to it, and a preset on no pad has no slot.
 function galleryFreePad(presets, exceptId) {
     const held = new Set((presets?.value || []).filter(r => r.id !== exceptId && Number.isInteger(r.slot)).map(r => r.slot));
-    for (let s = 0; s < (presets?.gridCols || 8) * (presets?.gridRows || 8); s++) if (!held.has(s)) return s;
+    for (let s = 0; s < presets.gridCols * presets.gridRows; s++) if (!held.has(s)) return s;
     return -1;
 }
 
@@ -7051,7 +7062,7 @@ async function galleryPlace(name, text) {
     if (!held) throw new Error("the device's presets cannot be read; try again");
     // A pad holds one preset: refuse rather than overwrite one of the same name, read from the device so an install still in flight counts.
     if ((held.value || []).some(r => r.name === name)) throw new Error(`a preset named ${name} is already on this device`);
-    const capacity = (held.gridCols || 8) * (held.gridRows || 8);
+    const capacity = held.gridCols * held.gridRows;
     if ((held.value || []).length >= capacity) throw new Error(`the device holds ${capacity} presets; remove one first`);
     await writeDeviceFile("/.config/presets", name + ".json", text);
     const presets = await moduleControl(control, "presets");
@@ -8170,7 +8181,7 @@ function fmMountEditor(host, relPath, opts = {}) {
     // rather than a layout.
     // Highlighting is for SCRIPTS: a .mle/.mll/.mlm/.mls/.mlp is MoonLive, which is C++, so Prism's own C++
     // grammar paints it with nothing of ours to maintain. A .json or a .txt edits as plain text.
-    const hlOn = /\.(mle|mll|mlm|mls|mlp)$/i.test(relPath || "");
+    const hlOn = !!mlGroupOf(relPath || "");
 
     // The highlight layer sits BEHIND a transparent textarea, both sharing one box and one set of
     // font metrics: a textarea cannot color its own text, and this is the standard way around that.
@@ -8563,7 +8574,7 @@ function buildPaletteControl(row, key, def, moduleName, ctrl) {
         const items = liveOpts().map((o, i) => ({
             // The VALUE: a palette is chosen by index, or by file name when it must be downloaded first.
             name: o.absent ? "\u0000" + o.name : String(i),
-            displayName: o.absent ? o.name.replace(/\.mlp$/, "") : (o.name || String(i)),
+            displayName: o.absent ? scriptStem(o.name) : (o.name || String(i)),
             // The SCRIPTED marker is the same 📝 a scripted effect carries, prepended
             // here rather than baked into the device's tag string: it is a UI fact
             // ("this row runs a script"), and the scripted/compiled chips must filter

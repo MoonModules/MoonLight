@@ -1,6 +1,6 @@
 // The module picker offers scripts and compiled modules as one list.
 //
-// To a user, adding `dot` and adding `DemoReel` are the same gesture: one is a MoonLive script and
+// To a user, adding `dot` and adding `Noise` are the same gesture: one is a MoonLive script and
 // the other is compiled, which is a property of the row rather than a category of its own. So the
 // picker merges them, sorts them together, and marks the scripted ones. These tests pin the three
 // things that make that readable: the marker, the ordering, and the two filter chips.
@@ -30,7 +30,7 @@ const CATALOG = {
 function scriptItems(roles) {
     const build = new Function(
         "SCRIPTED_EMOJI", "COMPILED_EMOJI", "mlFetchCatalog", "fmFetchDir",
-        `${fnSource("mlTypeForRole")}\n${fnSource("mlScriptItems")}\nreturn mlScriptItems;`);
+        `${fnSource("mlTypeForRole")}\n${fnSource("mlGroupForExt")}\n${fnSource("mlGroupOf")}\n${fnSource("scriptStem")}\n${fnSource("mlScriptItems")}\nreturn mlScriptItems;`);
     return build(SCRIPTED, COMPILED,
                  async () => CATALOG,
                  async () => [{ name: "balls.mle" }])(roles);
@@ -71,16 +71,16 @@ test("scripts and compiled modules sort as one alphabetical list, markers ignore
     // name: without this the cloud rows collect in a block instead of sitting where they are looked for.
     const sortKey = (t) => (t.displayName || t.name).replace(/^[^\p{L}\p{N}]+/u, "");
     const compiled = [
-        { name: "DemoReel", displayName: "DemoReel", role: "effect", tags: "" },
+        { name: "NoiseEffect", displayName: "Noise", role: "effect", tags: "" },
         { name: "SolidEffect", displayName: "Solid", role: "effect", tags: "" },
     ];
     const merged = [...compiled, ...(await scriptItems(["effect"]))]
         .sort((a, b) => sortKey(a).localeCompare(sortKey(b)));
-    assert.deepEqual(merged.map(m => sortKey(m)), ["aim", "balls", "DemoReel", "Solid"]);
+    assert.deepEqual(merged.map(m => sortKey(m)), ["aim", "balls", "Noise", "Solid"]);
 });
 
 test("the two kind chips partition the list, the compiled one matching by absence", async () => {
-    const compiled = [{ name: "DemoReel", displayName: "DemoReel", role: "effect", tags: "" }];
+    const compiled = [{ name: "NoiseEffect", displayName: "Noise", role: "effect", tags: "" }];
     const merged = [...compiled, ...(await scriptItems(["effect"]))];
     // A compiled module carries no marker of its own, so its chip matches what LACKS the scripted
     // one. That is what keeps ninety existing modules from needing a new tag.

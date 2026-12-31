@@ -116,22 +116,6 @@ TEST_CASE("a brightness change re-bakes the correction without re-laying the dri
     drivers.removeChild(&drv);
 }
 
-// Core reads the light pipeline through LightOutput, so the seat must hold only a live, prepared Drivers.
-TEST_CASE("Drivers is the light output core reads, from prepare until release") {
-    mm::Drivers drivers;
-    CHECK(mm::LightOutput::active() != &drivers);   // a probe that never prepares never publishes
-    drivers.prepare();
-    CHECK(mm::LightOutput::active() == &drivers);
-    CHECK(mm::lightSummary().lightCount == drivers.summary().lightCount);   // answered from the shape the card prepared for
-    // A palette's own color finds a palette of the same color.
-    const mm::LightOutput& out = drivers;
-    const mm::RGB c = out.paletteRgb(out.nearestPalette(mm::RGB{255, 0, 0}));
-    CHECK(c.r == 255);
-    drivers.release();
-    CHECK(mm::LightOutput::active() == nullptr);
-    CHECK(mm::lightSummary().lightCount == 0);      // the all-zero summary, never a dangling one
-}
-
 // The `on` control is master power: on=false scales the correction LUT to zero while preserving the brightness value, so on=true restores the exact level, with no pipeline realloc.
 TEST_CASE("Drivers::on gates the correction LUT without clobbering brightness") {
     mm::Drivers drivers;
@@ -266,6 +250,23 @@ struct TwoLayerPipeline {
     ~TwoLayerPipeline() { drivers.release(); effects.release(); }
 };
 }  // namespace
+
+// Core reads the light pipeline through LightOutput, so the seat must hold only a live, prepared Drivers.
+TEST_CASE("Drivers is the light output core reads, from prepare until release") {
+    mm::Drivers probe;
+    CHECK(mm::LightOutput::active() != &probe);   // only a prepared Drivers publishes
+    {
+        TwoLayerPipeline p;   // 16x16 lights, prepared
+        CHECK(mm::LightOutput::active() == &p.drivers);
+        CHECK(mm::lightSummary().lightCount == 256);   // the shape the card prepared for, which an all-zero summary would fail
+        // A palette's own color finds a palette of the same color.
+        const mm::LightOutput& out = p.drivers;
+        const mm::RGB c = out.paletteRgb(out.nearestPalette(mm::RGB{255, 0, 0}));
+        CHECK(c.r == 255);
+    }
+    CHECK(mm::LightOutput::active() == nullptr);
+    CHECK(mm::lightSummary().lightCount == 0);      // the all-zero summary of an empty seat
+}
 
 // A switched-off pipeline gives its pixels and its shared output back; switched on again where memory is short, each module shows the shortfall on its card and the frames keep running on what it got.
 TEST_CASE("Effects and Drivers free their buffers when switched off, and a re-enable short of memory shows it and keeps rendering") {

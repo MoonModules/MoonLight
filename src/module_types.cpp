@@ -55,7 +55,6 @@
 #include "light/layouts/TorontoBarGourdsLayout.h"
 #include "light/layouts/CarLightsLayout.h"
 #include "light/effects/LinesEffect.h"
-#include "light/effects/RainbowEffect.h"
 #include "light/effects/WaveEffect.h"
 #include "light/effects/FluidEffect.h"
 #include "light/effects/NebulaEffect.h"
@@ -136,7 +135,6 @@
 #include "light/effects/FreqMatrixEffect.h"
 #include "light/effects/GEQEffect.h"
 #include "light/effects/NoiseMeterEffect.h"
-#include "light/effects/DemoReelEffect.h"
 #include "light/modifiers/MultiplyModifier.h"
 #include "light/modifiers/CheckerboardModifier.h"
 #include "light/modifiers/RandomMapModifier.h"
@@ -291,7 +289,6 @@ void mm::registerModuleTypes() {
 #endif
     mm::ModuleFactory::registerType<mm::BlurzEffect>("BlurzEffect", "light/effects.md#blurz");
     mm::ModuleFactory::registerType<mm::BouncingBallsEffect>("BouncingBallsEffect", "light/effects.md#bouncingballs");
-    mm::ModuleFactory::registerType<mm::DemoReelEffect>("DemoReelEffect", "light/effects.md#demoreel");
     mm::ModuleFactory::registerType<mm::DistortionWavesEffect>("DistortionWavesEffect", "light/effects.md#distortionwaves");
     mm::ModuleFactory::registerType<mm::FireEffect>("FireEffect", "light/effects.md#fire");
     mm::ModuleFactory::registerType<mm::FixedRectangleEffect>("FixedRectangleEffect", "light/effects.md#fixedrectangle");
@@ -317,7 +314,6 @@ void mm::registerModuleTypes() {
     mm::ModuleFactory::registerType<mm::PulseEffect>("PulseEffect", "light/effects.md#pulse");
     mm::ModuleFactory::registerType<mm::PlanesEffect>("PlanesEffect", "light/effects.md#planes");
     mm::ModuleFactory::registerType<mm::RainEffect>("RainEffect", "light/effects.md#rain");
-    mm::ModuleFactory::registerType<mm::RainbowEffect>("RainbowEffect", "light/effects.md#rainbow");
     mm::ModuleFactory::registerType<mm::RingsEffect>("RingsEffect", "light/effects.md#rings");
     mm::ModuleFactory::registerType<mm::RipplesEffect>("RipplesEffect", "light/effects.md#ripples");
     mm::ModuleFactory::registerType<mm::RubiksCubeEffect>("RubiksCubeEffect", "light/effects.md#rubikscube");

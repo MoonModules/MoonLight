@@ -103,7 +103,7 @@ public:
 
     /// React to a demand on this module turning on or off, at the frame boundary after it, where allocating is allowed: a provider counts its demands again, as Demand.h describes.
     virtual void onDemandChanged() {}
-    /// The module this one runs outside its children, such as a reel's current effect, so a walk over the tree reaches it; null for most.
+    /// The module this one runs outside its children, such as the layers a fade is leaving, so a walk over the tree reaches it; null for most.
     virtual const MoonModule* hosted() const { return nullptr; }
 
     /// React cheaply to one control changing, which runs on every change.

@@ -26,13 +26,11 @@
 
 namespace shared_controls_rig {
 
-using namespace mm;
-
 /// Restores the real clock when a test ends.
-struct ClockGuard { ~ClockGuard() { platform::setTestNowMs(0); } };
+struct ClockGuard { ~ClockGuard() { mm::platform::setTestNowMs(0); } };
 
 /// An effect with what a slot drives: a brightness, a speed no slot drives, a switch, and a pin no group may set.
-struct Lamp : MoonModule {
+struct Lamp : mm::MoonModule {
     uint8_t brightness = 10;   ///< what fader1 drives
     uint8_t speed = 1;         ///< a value no slot drives
     bool on = false;           ///< a switch
@@ -41,10 +39,10 @@ struct Lamp : MoonModule {
     uint8_t trim = 0;    ///< an expert control: this board's tuning
     uint8_t meter = 0;   ///< a readonly control: what the board measured
     /// An effect, so an effects preset may set it.
-    ModuleRole role() const MM_NONBLOCKING override { return ModuleRole::Effect; }
+    mm::ModuleRole role() const MM_NONBLOCKING override { return mm::ModuleRole::Effect; }
     /// The controls a group shares, beside the pin, the expert and the readonly one it leaves alone.
     void defineControls() override {
-        MoonModule::defineControls();
+        mm::MoonModule::defineControls();
         controls_.addControl("brightness", brightness);
         controls_.addControl("speed", speed);
         controls_.addControl("on", on);
@@ -58,17 +56,17 @@ struct Lamp : MoonModule {
 };
 
 /// A system module, as WiFi is: its channel is the device's own.
-struct Radio : MoonModule {
+struct Radio : mm::MoonModule {
     uint8_t channel = 6;   ///< a network setting no group sets
     /// The channel as its one control.
     void defineControls() override {
-        MoonModule::defineControls();
+        mm::MoonModule::defineControls();
         controls_.addControl("channel", channel);
     }
 };
 
 /// The Effects card as a group meets it: the tempo every effect follows, its own and no preset's.
-struct Card : MoonModule {
+struct Card : mm::MoonModule {
     uint8_t tempo = 60;   ///< the card's own control
     /// The tempo as its one control.
     void defineControls() override { controls_.addControl("tempo", tempo); }
@@ -83,13 +81,13 @@ struct Card : MoonModule {
 };
 
 /// The sync with its datagrams recorded instead of sent.
-struct RecordingSync : DeviceGroupSync {
-    using DeviceGroupSync::DeviceGroupSync;
+struct RecordingSync : mm::DeviceGroupSync {
+    using mm::DeviceGroupSync::DeviceGroupSync;
     std::vector<std::vector<uint8_t>> sent;   ///< every datagram the sync asked to send, in order
     /// The datagrams sent to `address`.
     std::vector<std::vector<uint8_t>> to(const char* address) const {
         std::vector<std::vector<uint8_t>> out;
-        for (const auto& p : sent) if (osc::Reader(p.data(), p.size(), address).ok()) out.push_back(p);
+        for (const auto& p : sent) if (mm::osc::Reader(p.data(), p.size(), address).ok()) out.push_back(p);
         return out;
     }
 protected:
@@ -100,7 +98,7 @@ protected:
 /// A values message for group `id`: one parameter, its value and stamp, and the sender's digest, which a test leaves unequal.
 inline std::vector<uint8_t> valuesMessage(const char* id, const char* param, int32_t value, uint64_t hlc, uint32_t writer = 7) {
     std::vector<uint8_t> p(256);
-    osc::Writer w(p.data(), p.size(), SharedControls::kValuesAddress, ",sisihi");
+    mm::osc::Writer w(p.data(), p.size(), mm::SharedControls::kValuesAddress, ",sisihi");
     w.str(id);
     w.i32(0);
     w.str(param);
@@ -114,7 +112,7 @@ inline std::vector<uint8_t> valuesMessage(const char* id, const char* param, int
 /// A look's advertisement for group `id`: its name, stamp, size, digest and the chunks the sender holds.
 inline std::vector<uint8_t> lookAdvert(const char* id, const char* name, uint64_t hlc, uint32_t size, uint32_t digest, uint32_t have) {
     std::vector<uint8_t> p(256);
-    osc::Writer w(p.data(), p.size(), SharedControls::kLookAddress, ",sshiiiiii");
+    mm::osc::Writer w(p.data(), p.size(), mm::SharedControls::kLookAddress, ",sshiiiiii");
     w.str(id);
     w.str(name);
     w.i64(hlc);
@@ -134,19 +132,19 @@ struct Way { uint32_t fadeMs = 0, how = 0; };
 /// Chunk `index` of document `doc`, look `name` for group `id`, stamped `hlc`; `digest` as given, the document's own by default, coming in by `way`, a cut by default.
 inline std::vector<uint8_t> lookChunk(const char* id, const char* name, uint64_t hlc, const std::string& doc, uint32_t index, uint32_t digest = 0, Way way = {}) {
     std::vector<uint8_t> p(2048);
-    osc::Writer w(p.data(), p.size(), SharedControls::kChunkAddress, ",sshiiiiihib");
+    mm::osc::Writer w(p.data(), p.size(), mm::SharedControls::kChunkAddress, ",sshiiiiihib");
     w.str(id);
     w.str(name);
     w.i64(hlc);
     w.i32(7);
     w.i32(static_cast<uint32_t>(doc.size()));
-    w.i32(digest ? digest : fnv1a(doc.data(), doc.size()));
+    w.i32(digest ? digest : mm::fnv1a(doc.data(), doc.size()));
     w.i32(way.fadeMs);
     w.i32(way.how);
     w.i64(0);
     w.i32(index);
-    const size_t offset = size_t{index} * SharedControls::kChunkBytes;
-    w.blob(reinterpret_cast<const uint8_t*>(doc.data()) + offset, std::min<size_t>(SharedControls::kChunkBytes, doc.size() - offset));
+    const size_t offset = size_t{index} * mm::SharedControls::kChunkBytes;
+    w.blob(reinterpret_cast<const uint8_t*>(doc.data()) + offset, std::min<size_t>(mm::SharedControls::kChunkBytes, doc.size() - offset));
     p.resize(w.size());
     return p;
 }
@@ -154,7 +152,7 @@ inline std::vector<uint8_t> lookChunk(const char* id, const char* name, uint64_t
 /// A request for the chunks in `missing` of the look stamped `hlc`, group `id`.
 inline std::vector<uint8_t> lookNeed(const char* id, uint64_t hlc, uint32_t missing) {
     std::vector<uint8_t> p(128);
-    osc::Writer w(p.data(), p.size(), SharedControls::kNeedAddress, ",shii");
+    mm::osc::Writer w(p.data(), p.size(), mm::SharedControls::kNeedAddress, ",shii");
     w.str(id);
     w.i64(hlc);
     w.i32(7);
@@ -172,17 +170,17 @@ inline std::string speedDoc(size_t size = 0) {
 
 /// A device in the group "Stage" it made, a Lamp, and the Control module with fader1 driving the lamp's brightness.
 struct Member {
-    ClockGuard clock;                             ///< the real clock back when the test ends
-    Scheduler scheduler;                          ///< the device's tree
-    Devices* devices = new Devices;               ///< the container the group sits in
-    DeviceGroup* group = new DeviceGroup;         ///< the group "Stage"
-    ControlModule* control = new ControlModule;   ///< the card whose fader1 drives the lamp's brightness
-    Lamp* lamp = new Lamp;                        ///< the effect a group's values land on
-    Radio* radio = new Radio;                     ///< the system module a group leaves alone
-    char saved[256] = "";                         ///< what the sync asks the device to save
+    ClockGuard clock;                                     ///< the real clock back when the test ends
+    mm::Scheduler scheduler;                              ///< the device's tree
+    mm::Devices* devices = new mm::Devices;               ///< the container the group sits in
+    mm::DeviceGroup* group = new mm::DeviceGroup;         ///< the group "Stage"
+    mm::ControlModule* control = new mm::ControlModule;   ///< the card whose fader1 drives the lamp's brightness
+    Lamp* lamp = new Lamp;                                ///< the effect a group's values land on
+    Radio* radio = new Radio;                             ///< the system module a group leaves alone
+    char saved[256] = "";                                 ///< what the sync asks the device to save
     /// Build the tree at clock 1000, make the group and bind fader1.
     Member() {
-        platform::setTestNowMs(1000);
+        mm::platform::setTestNowMs(1000);
         devices->setName("Devices");
         control->setName("Control");
         lamp->setName("Lamp");
@@ -195,7 +193,7 @@ struct Member {
         devices->addChild(group);
         group->setName("Stage");
         group->setup();
-        REQUIRE(scheduler.setControl("Control", "fader1Target", "{\"value\":\"Lamp.brightness\"}") == Scheduler::SetControlResult::Ok);
+        REQUIRE(scheduler.setControl("Control", "fader1Target", "{\"value\":\"Lamp.brightness\"}") == mm::Scheduler::SetControlResult::Ok);
     }
     /// Release the tree's modules.
     ~Member() { scheduler.release(); }
@@ -208,23 +206,23 @@ struct Read {
     std::string id;      ///< the group's id
     std::string param;   ///< the parameter's name
     int32_t value = 0;   ///< its value
-    Stamp stamp{};       ///< its stamp
+    mm::Stamp stamp{};       ///< its stamp
 };
 /// Read values message `p` back.
 inline Read readValues(const std::vector<uint8_t>& p) {
-    osc::Reader r(p.data(), p.size(), SharedControls::kValuesAddress);
+    mm::osc::Reader r(p.data(), p.size(), mm::SharedControls::kValuesAddress);
     Read out;
     out.id = r.str();
     r.i32();
     out.param = r.str();
     out.value = static_cast<int32_t>(r.i32());
-    out.stamp = Stamp{r.i64(), r.i32()};
+    out.stamp = mm::Stamp{r.i64(), r.i32()};
     return out;
 }
 
 /// Tell `sync` a look was applied here, as the Control card tells its surfaces: document `doc`, coming in by `way`, live when a playlist stepped to it.
-inline void applied(DeviceGroupSync& sync, const char* name, const std::string& doc, const LookTransition& way = {}, bool live = false) {
-    const AppliedLook look{doc.c_str(), way, live};
+inline void applied(mm::DeviceGroupSync& sync, const char* name, const std::string& doc, const mm::LookTransition& way = {}, bool live = false) {
+    const mm::AppliedLook look{doc.c_str(), way, live};
     sync.presetApplied(name, &look);
 }
 

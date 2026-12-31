@@ -158,8 +158,6 @@ void Layer::applyPending() {
         rebuildPending_ = false;
         applyState();
     }
-    for (uint8_t i = 0; i < childCount(); i++)
-        if (child(i)->role() == ModuleRole::Effect) static_cast<EffectBase*>(child(i))->applyPending();
 }
 
 void Layer::ensureLiveScratch() {

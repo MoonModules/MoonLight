@@ -84,8 +84,8 @@
         "Effects": {
           "Layer": {
             "type": "Layer",
-            "Rainbow": {
-              "type": "RainbowEffect"
+            "Gradient": {
+              "type": "GradientEffect"
             }
           }
         }

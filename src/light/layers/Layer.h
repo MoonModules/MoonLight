@@ -102,7 +102,7 @@ public:
     /// Apply the frame's fade, then tick each enabled effect into the layer's buffer.
     void tick() MM_NONBLOCKING override {
         // The serial phase belongs to whoever ticks: a layer container runs it before dispatch, and a layer ticked directly applies its own.
-        if (selfApplies_) { Palettes::applyRequest(); applyPending(); }
+        if (selfApplies_) applyPending();
         // Gated per child here because the layer iterates its own children, not through the Scheduler.
         const uint32_t local = platform::millis();
         elapsed_ = static_cast<uint32_t>(FleetTime::msAt(local));   // fleet time: devices side by side show one moment
@@ -173,7 +173,7 @@ public:
         }
     }
 
-    /// The structural work last frame's tick decided on, applied before this frame renders: a modifier's rebuild, then each effect's own. Effects calls it on the render loop, one layer at a time.
+    /// The structural work last frame's tick decided on, applied before this frame renders: a modifier's rebuild. Effects calls it on the render loop, one layer at a time.
     void applyPending();
 
     /// Size the live-pass snapshot to the current buffer, or free it when nothing is live, so the render path only copies and never allocates.

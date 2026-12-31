@@ -8,7 +8,7 @@
 #include "core/module/StateDocument.h"
 #include "core/system/SystemModule.h"
 #include "light/effects/NoiseEffect.h"
-#include "light/effects/RainbowEffect.h"
+#include "light/effects/GradientEffect.h"
 #include "light/modifiers/MultiplyModifier.h"
 #include "light/modifiers/RegionModifier.h"
 #include "light/layers/Layer.h"
@@ -243,14 +243,14 @@ TEST_CASE("FilesystemModule structural load makes the live tree match the docume
     // ModuleFactory must know the types before reconciliation can construct them.
     mm::ModuleFactory::registerType<mm::Layer>("Layer");
     mm::ModuleFactory::registerType<mm::NoiseEffect>("NoiseEffect");
-    mm::ModuleFactory::registerType<mm::RainbowEffect>("RainbowEffect");
+    mm::ModuleFactory::registerType<mm::GradientEffect>("GradientEffect");
     mm::ModuleFactory::registerType<mm::MultiplyModifier>("MultiplyModifier");
 
-    // Write a Layer.json that asks for one child (RainbowEffect at position 0).
+    // Write a Layer.json that asks for one child (GradientEffect at position 0).
     {
         std::ofstream f(std::string(tmpRoot) + "/.config/Layer.json");
         f << "{\"Layer\":{\"$patch\":\"replace\",\"channelsPerLight\":3,\"enabled\":true,"
-             "\"Rainbow\":{\"type\":\"RainbowEffect\",\"enabled\":true}}}";
+             "\"Gradient\":{\"type\":\"GradientEffect\",\"enabled\":true}}}";
     }
 
     mm::Scheduler scheduler;
@@ -258,7 +258,7 @@ TEST_CASE("FilesystemModule structural load makes the live tree match the docume
     fs->setTypeName("FilesystemModule");
     fs->setScheduler(&scheduler);
 
-    // Build a live tree: Layer with Noise and Multiply. The document lists only Rainbow, so we expect both removed and Rainbow created.
+    // Build a live tree: Layer with Noise and Multiply. The document lists only Gradient, so we expect both removed and Gradient created.
     auto* layer = new mm::Layer();
     layer->setTypeName("Layer");
     layer->setName("Layer");
@@ -276,7 +276,7 @@ TEST_CASE("FilesystemModule structural load makes the live tree match the docume
     scheduler.setup();
 
     REQUIRE(layer->childCount() == 1);
-    CHECK(std::strcmp(layer->child(0)->typeName(), "RainbowEffect") == 0);
+    CHECK(std::strcmp(layer->child(0)->typeName(), "GradientEffect") == 0);
 
     scheduler.release();
     std::filesystem::remove_all(tmpRoot);
@@ -289,7 +289,7 @@ TEST_CASE("FilesystemModule preserves code-wired children when JSON predates the
     const char* tmpRoot = temp.path.c_str();
 
     mm::ModuleFactory::registerType<mm::Layer>("Layer");
-    mm::ModuleFactory::registerType<mm::RainbowEffect>("RainbowEffect");
+    mm::ModuleFactory::registerType<mm::GradientEffect>("GradientEffect");
 
     // Saved file: Layer with no children, the "old release" state.
     {
@@ -302,23 +302,23 @@ TEST_CASE("FilesystemModule preserves code-wired children when JSON predates the
     fs->setTypeName("FilesystemModule");
     fs->setScheduler(&scheduler);
 
-    // Live tree: Layer with a code-wired RainbowEffect child. This mirrors what main.cpp does for NetworkModule + ImprovProvisioningModule.
+    // Live tree: Layer with a code-wired GradientEffect child. This mirrors what main.cpp does for NetworkModule + ImprovProvisioningModule.
     auto* layer = new mm::Layer();
     layer->setTypeName("Layer");
     layer->setName("Layer");
-    auto* rainbow = new mm::RainbowEffect();
-    rainbow->setTypeName("RainbowEffect");
-    rainbow->setName("Rainbow");
-    layer->addChild(rainbow);
-    rainbow->markWiredByCode();
+    auto* gradient = new mm::GradientEffect();
+    gradient->setTypeName("GradientEffect");
+    gradient->setName("Gradient");
+    layer->addChild(gradient);
+    gradient->markWiredByCode();
 
     scheduler.addModule(fs);
     scheduler.addModule(layer);
     scheduler.setup();
 
-    // The code-wired RainbowEffect must still be there after persistence load.
+    // The code-wired GradientEffect must still be there after persistence load.
     REQUIRE(layer->childCount() == 1);
-    CHECK(std::strcmp(layer->child(0)->typeName(), "RainbowEffect") == 0);
+    CHECK(std::strcmp(layer->child(0)->typeName(), "GradientEffect") == 0);
     CHECK(layer->child(0)->isWiredByCode() == true);
 
     scheduler.release();
@@ -332,14 +332,14 @@ TEST_CASE("FilesystemModule does not replace code-wired child on type mismatch")
     const char* tmpRoot = temp.path.c_str();
 
     mm::ModuleFactory::registerType<mm::Layer>("Layer");
-    mm::ModuleFactory::registerType<mm::RainbowEffect>("RainbowEffect");
+    mm::ModuleFactory::registerType<mm::GradientEffect>("GradientEffect");
     mm::ModuleFactory::registerType<mm::NoiseEffect>("NoiseEffect");
 
-    // Saved file: a NoiseEffect under the name the firmware now wires a RainbowEffect to, a stale shape from before the firmware moved a code-wired effect there.
+    // Saved file: a NoiseEffect under the name the firmware now wires a GradientEffect to, a stale shape from before the firmware moved a code-wired effect there.
     {
         std::ofstream f(std::string(tmpRoot) + "/.config/Layer.json");
         f << "{\"Layer\":{\"$patch\":\"replace\",\"channelsPerLight\":3,\"enabled\":true,"
-             "\"Rainbow\":{\"type\":\"NoiseEffect\",\"enabled\":true}}}";
+             "\"Gradient\":{\"type\":\"NoiseEffect\",\"enabled\":true}}}";
     }
 
     mm::Scheduler scheduler;
@@ -350,11 +350,11 @@ TEST_CASE("FilesystemModule does not replace code-wired child on type mismatch")
     auto* layer = new mm::Layer();
     layer->setTypeName("Layer");
     layer->setName("Layer");
-    auto* rainbow = new mm::RainbowEffect();
-    rainbow->setTypeName("RainbowEffect");
-    rainbow->setName("Rainbow");
-    layer->addChild(rainbow);
-    rainbow->markWiredByCode();
+    auto* gradient = new mm::GradientEffect();
+    gradient->setTypeName("GradientEffect");
+    gradient->setName("Gradient");
+    layer->addChild(gradient);
+    gradient->markWiredByCode();
 
     scheduler.addModule(fs);
     scheduler.addModule(layer);
@@ -362,7 +362,7 @@ TEST_CASE("FilesystemModule does not replace code-wired child on type mismatch")
 
     // Code-wired child stays, the type mismatch did not trigger a replacement.
     REQUIRE(layer->childCount() == 1);
-    CHECK(std::strcmp(layer->child(0)->typeName(), "RainbowEffect") == 0);
+    CHECK(std::strcmp(layer->child(0)->typeName(), "GradientEffect") == 0);
     CHECK(layer->child(0)->isWiredByCode() == true);
 
     scheduler.release();

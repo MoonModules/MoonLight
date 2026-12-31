@@ -27,7 +27,7 @@ struct FreshFixturesPerTest : doctest::IReporter {
         mm::platform::setTestMachineRest(mm::platform::Machine::Other);
         mm::platform::setTestPiSoc(mm::platform::PiSoc::Other);
         mm::platform::setTestHub75PioGateOpen(false);
-        mm::Palettes::setActive(0);   // the default palette back, which also drops a request a case's DemoReel left pending
+        mm::Palettes::setActive(0);   // the default palette back
         mm::platform::setTestHub75GpioGateOpen(false);
         static constexpr uint8_t kAnyAddress[4] = {1, 0, 0, 0}, kNoMask[4] = {};
         mm::platform::setTestOnLinkNetwork(kAnyAddress, kNoMask);   // a network holding every address, so a case's receivers are on-link whatever host runs it

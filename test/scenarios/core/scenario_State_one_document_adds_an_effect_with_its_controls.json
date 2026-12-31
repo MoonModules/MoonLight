@@ -8,7 +8,7 @@
   "also": [
     "Effects",
     "Layer",
-    "RainbowEffect"
+    "GradientEffect"
   ],
   "description": "A state document sets any part of the device's state in one request: here an effect with its controls, under a layer, where adding it module by module took one request for the module and one per control. A document that names a control the effect lacks is refused with the reason and the place.",
   "top": [
@@ -51,8 +51,8 @@
         "Effects": {
           "Layer": {
             "Doc": {
-              "type": "RainbowEffect",
-              "speed": 90
+              "type": "GradientEffect",
+              "xRepeat": 4
             }
           }
         }
@@ -62,8 +62,8 @@
       "name": "it-runs-with-its-control",
       "op": "expect_control",
       "id": "Doc",
-      "key": "speed",
-      "equals": "90"
+      "key": "xRepeat",
+      "equals": "4"
     },
     {
       "name": "measure-it",

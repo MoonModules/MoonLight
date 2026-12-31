@@ -190,6 +190,18 @@ TEST_CASE("Noise's card says it follows the tempo and the density") {
     CHECK(std::string(f.effect.status()) == "follows tempo and density");
 }
 
+// Disabling an effect clears its status line, so the note is read from the card and comes back with the first frame after.
+TEST_CASE("Noise's card says what it follows again after the effect was disabled and enabled") {
+    Field f(8, 8);
+    f.frameAt(1000);
+    REQUIRE(f.effect.status() != nullptr);
+    f.effect.release();   // as disabling it does
+    REQUIRE(f.effect.status() == nullptr);
+    f.frameAt(2000);
+    REQUIRE(f.effect.status() != nullptr);
+    CHECK(std::string(f.effect.status()) == "follows tempo and density");
+}
+
 // The status line is the effect's own first: the note of what it follows leaves a line the effect set itself.
 TEST_CASE("the follows note leaves a status line an effect set itself") {
     Field f(8, 8);

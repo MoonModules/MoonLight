@@ -165,9 +165,9 @@ TEST_CASE("ControlModule saves a look and puts it back") {
     REQUIRE(d.control->listRowCount() == 1);
 
     // The user moves on to something else.
-    auto* old = layer->replaceChildAt(0, mm::ModuleFactory::create("RainbowEffect"));
+    auto* old = layer->replaceChildAt(0, mm::ModuleFactory::create("GradientEffect"));
     if (old) { old->release(); mm::Scheduler::deleteTree(old); }
-    REQUIRE(std::strcmp(d.effectType(), "RainbowEffect") == 0);
+    REQUIRE(std::strcmp(d.effectType(), "GradientEffect") == 0);
 
     d.control->applyListRow(d.firstRowId());
     CHECK(std::strcmp(d.effectType(), "NoiseEffect") == 0);
@@ -182,13 +182,13 @@ TEST_CASE("ControlModule: a WLED preset slot applies that preset, and a slot pas
     d.setText("name", "sunset");
     d.press("save");
     REQUIRE(d.control->presetCount() == 1);
-    auto* old = layer->replaceChildAt(0, mm::ModuleFactory::create("RainbowEffect"));
+    auto* old = layer->replaceChildAt(0, mm::ModuleFactory::create("GradientEffect"));
     if (old) { old->release(); mm::Scheduler::deleteTree(old); }
 
     mm::HttpServerModule http;
     http.setScheduler(&d.scheduler);
     http.applyWledState("{\"ps\":5}");
-    CHECK(std::strcmp(d.effectType(), "RainbowEffect") == 0);   // slot 5 of 1: no preset
+    CHECK(std::strcmp(d.effectType(), "GradientEffect") == 0);   // slot 5 of 1: no preset
     http.applyWledState("{\"ps\":1}");
     CHECK(std::strcmp(d.effectType(), "NoiseEffect") == 0);
 }
@@ -346,7 +346,7 @@ TEST_CASE("ControlModule finds a preset's row by its name, and applying the row 
     d.setText("name", "look");
     d.press("save");
 
-    auto* old = layer->replaceChildAt(0, mm::ModuleFactory::create("RainbowEffect"));
+    auto* old = layer->replaceChildAt(0, mm::ModuleFactory::create("GradientEffect"));
     if (old) { old->release(); mm::Scheduler::deleteTree(old); }
 
     uint32_t id = 0;
@@ -763,13 +763,13 @@ TEST_CASE("an effect applied at its defaults replaces the look with that effect 
     d.add(d.layers, "Layer");
     LookListener listener;
     d.control->addSurface(&listener, mm::ControlModule::Seed::None);
-    REQUIRE(d.control->applyEffectLook("RainbowEffect"));
+    REQUIRE(d.control->applyEffectLook("GradientEffect"));
     CHECK(listener.looks.size() == 1);
     CHECK(listener.live);
-    CHECK(listener.doc == R"({"Effects":{"$patch":"replace","enabled":true,"Layer":{"type":"Layer","$patch":"replace","enabled":true,"Rainbow":{"type":"RainbowEffect"}}}})");
+    CHECK(listener.doc == R"({"Effects":{"$patch":"replace","enabled":true,"Layer":{"type":"Layer","$patch":"replace","enabled":true,"Gradient":{"type":"GradientEffect"}}}})");
     REQUIRE(d.layers->childCount() == 1);
     REQUIRE(d.layers->child(0)->childCount() == 1);
-    CHECK(std::string(d.layers->child(0)->child(0)->typeName()) == "RainbowEffect");
+    CHECK(std::string(d.layers->child(0)->child(0)->typeName()) == "GradientEffect");
     CHECK_FALSE(d.control->applyEffectLook("NoSuchEffect"));
     CHECK(listener.looks.size() == 1);
     d.control->removeSurface(&listener);
@@ -853,9 +853,9 @@ TEST_CASE("ControlModule renames a preset by renaming its file") {
     CHECK(d.rowNamed("before").empty());
 
     // The renamed preset still applies, so the rename moved the contents rather than just the label.
-    auto* old = layer->replaceChildAt(0, mm::ModuleFactory::create("RainbowEffect"));
+    auto* old = layer->replaceChildAt(0, mm::ModuleFactory::create("GradientEffect"));
     if (old) { old->release(); mm::Scheduler::deleteTree(old); }
-    REQUIRE(std::strcmp(d.effectType(), "RainbowEffect") == 0);
+    REQUIRE(std::strcmp(d.effectType(), "GradientEffect") == 0);
     d.apply("after");
     CHECK(std::strcmp(d.effectType(), "NoiseEffect") == 0);
 }
@@ -894,7 +894,7 @@ TEST_CASE("ControlModule saves one card as a preset and puts back only that modu
     Device d;
     auto* layer = d.add(d.layers, "Layer");
     auto* noise = static_cast<mm::NoiseEffect*>(d.add(layer, "NoiseEffect"));
-    auto* rainbow = d.add(layer, "RainbowEffect");
+    auto* gradient = d.add(layer, "GradientEffect");
     noise->scale = 7;
 
     d.setSource(noise->name());
@@ -908,7 +908,7 @@ TEST_CASE("ControlModule saves one card as a preset and puts back only that modu
     d.apply("noise only");
     CHECK(noise->scale == 7);
     CHECK(layer->childCount() == 2);
-    CHECK(layer->child(1) == rainbow);
+    CHECK(layer->child(1) == gradient);
 }
 
 // A preset that fails shows its whole failure, the deepest path included, so the user can find what to fix.
@@ -1205,10 +1205,10 @@ TEST_CASE("ControlModule persists the look a preset applied") {
     d.press("save");
 
     // Change the look, and let that change reach the config file.
-    auto* old = layer->replaceChildAt(0, mm::ModuleFactory::create("RainbowEffect"));
+    auto* old = layer->replaceChildAt(0, mm::ModuleFactory::create("GradientEffect"));
     if (old) { old->release(); mm::Scheduler::deleteTree(old); }
     d.fs->flush();
-    REQUIRE(std::strcmp(d.effectType(), "RainbowEffect") == 0);
+    REQUIRE(std::strcmp(d.effectType(), "GradientEffect") == 0);
 
     d.apply("keeper");
     REQUIRE(std::strcmp(d.effectType(), "NoiseEffect") == 0);   // applied to the LIVE tree
@@ -1223,7 +1223,7 @@ TEST_CASE("ControlModule persists the look a preset applied") {
     REQUIRE(mm::platform::fsRead(path, body.data(), body.size()) > 0);
     body.resize(std::strlen(body.c_str()));
     CHECK(body.find("NoiseEffect") != std::string::npos);
-    CHECK(body.find("RainbowEffect") == std::string::npos);
+    CHECK(body.find("GradientEffect") == std::string::npos);
 }
 
 
@@ -2108,7 +2108,7 @@ TEST_CASE("an APC40's top-left pad applies the first preset, and its pads show w
     d.setText("name", "sunset");
     d.press("save");
     REQUIRE(d.control->listRowCount() == 1);
-    auto* old = layer->replaceChildAt(0, mm::ModuleFactory::create("RainbowEffect"));
+    auto* old = layer->replaceChildAt(0, mm::ModuleFactory::create("GradientEffect"));
     if (old) { old->release(); mm::Scheduler::deleteTree(old); }
 
     mm::MidiService midi;
@@ -2173,7 +2173,7 @@ TEST_CASE("an OSC pad press applies the preset on that pad, and its state goes o
     d.setText("name", "sunset");
     d.press("save");
     REQUIRE(d.control->listRowCount() == 1);
-    auto* old = layer->replaceChildAt(0, mm::ModuleFactory::create("RainbowEffect"));
+    auto* old = layer->replaceChildAt(0, mm::ModuleFactory::create("GradientEffect"));
     if (old) { old->release(); mm::Scheduler::deleteTree(old); }
 
     WiredOsc osc;
@@ -2191,7 +2191,7 @@ TEST_CASE("an OSC pad press applies the preset on that pad, and its state goes o
     send("/mm/pad/2", 1);                                // an empty pad
     send("/mm/pad/0", 1);                                // before the grid
     send("/mm/pad/65", 1);                               // past it
-    CHECK(std::strcmp(d.effectType(), "RainbowEffect") == 0);
+    CHECK(std::strcmp(d.effectType(), "GradientEffect") == 0);
     send("/mm/pad/1", 1);
     CHECK(std::strcmp(d.effectType(), "NoiseEffect") == 0);
 
@@ -2208,10 +2208,10 @@ TEST_CASE("an OSC pad press applies the preset on that pad, and its state goes o
     d.control->removeSurface(&osc);
 
     // The applied pad's state, arriving at a device as another device's feedback, applies nothing.
-    auto* again = layer->replaceChildAt(0, mm::ModuleFactory::create("RainbowEffect"));
+    auto* again = layer->replaceChildAt(0, mm::ModuleFactory::create("GradientEffect"));
     if (again) { again->release(); mm::Scheduler::deleteTree(again); }
     send("/mm/padstate/1", mm::ControlModule::kPadActive);
-    CHECK(std::strcmp(d.effectType(), "RainbowEffect") == 0);
+    CHECK(std::strcmp(d.effectType(), "GradientEffect") == 0);
 }
 
 // Two boards feeding each other would otherwise echo a value between them for ever.

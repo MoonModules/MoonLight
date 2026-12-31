@@ -159,65 +159,11 @@ if(CONFIG_SOC_GPIO_PIN_COUNT)
     target_compile_definitions(${COMPONENT_LIB} PRIVATE MM_MAX_GPIO=${MM_MAX_GPIO})
 endif()
 
-# Embed UI files — regenerate on every build. ESP-IDF's bundled Python venv
-# is named `python.exe` on Windows and `python3` on macOS/Linux; bare `python3`
-# fails on the Windows IDF venv. find_package(Python3) lets CMake locate the
-# interpreter via the same logic IDF uses (PATH, IDF env), so the same code
-# works on every host. The host CMakeLists routes through `uv run python`
-# for the same reason — only for the IDF build path do we let CMake pick the
-# interpreter, because adding uv to ESP-IDF docker would be a bigger CI lift
-# than the portability win pays for.
+# The generated headers (build_id.h, ui_embedded.h, script_catalog.h): the one list every build includes.
+# The interpreter is the one CMake finds as the IDF does (PATH, the IDF environment), since the IDF's venv names it `python.exe` on Windows and
+# `python3` elsewhere, and its container carries no uv, the host build's route.
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
-set(UI_DIR ${COMPONENT_DIR}/../../src/ui)
-# Every UI file, by glob, so a file added to src/ui re-embeds without a second edit here: the hand-kept list had already missed migrate.js, semver.js and preview-adapt.js.
-file(GLOB UI_SOURCES CONFIGURE_DEPENDS ${UI_DIR}/*.js ${UI_DIR}/*.html ${UI_DIR}/*.css ${UI_DIR}/*.png
-     ${UI_DIR}/vendor/*.js)
-add_custom_command(
-    OUTPUT ${UI_DIR}/ui_embedded.h
-    COMMAND ${CMAKE_COMMAND} -DUI_DIR=${UI_DIR} -DOUT=${UI_DIR}/ui_embedded.h -DPYTHON_CMD=${Python3_EXECUTABLE} -P ${UI_DIR}/embed_ui.cmake
-    DEPENDS ${UI_SOURCES} ${UI_DIR}/embed_ui.cmake ${UI_DIR}/../../moondeck/build/bundle_ui.py
-    COMMENT "Embedding UI files"
-)
-add_custom_target(ui_embed DEPENDS ${UI_DIR}/ui_embedded.h)
-
-# The MoonLive script catalog: names of every factory script, so the picker can offer the whole
-# library while the device holds only what someone actually picked. CONFIGURE_DEPENDS re-globs when
-# a script is added or removed, so the catalog cannot go stale against the repo.
-set(MOONLIVE_DIR ${COMPONENT_DIR}/../../moonlive)
-set(MOONLIVE_GEN ${COMPONENT_DIR}/../../src/core/moonlive)
-file(GLOB_RECURSE MOONLIVE_SCRIPTS CONFIGURE_DEPENDS
-     ${MOONLIVE_DIR}/*.mle ${MOONLIVE_DIR}/*.mll ${MOONLIVE_DIR}/*.mlm ${MOONLIVE_DIR}/*.mls ${MOONLIVE_DIR}/*.mlp)
-# See the host CMakeLists: the file LIST is a dependency, so a DELETED script regenerates the
-# catalog rather than lingering in it.
-string(REPLACE ";" "\n" MOONLIVE_SCRIPT_LIST "${MOONLIVE_SCRIPTS}")
-set(MOONLIVE_STAMP ${CMAKE_BINARY_DIR}/moonlive_scripts.stamp)
-file(CONFIGURE OUTPUT ${MOONLIVE_STAMP} CONTENT "${MOONLIVE_SCRIPT_LIST}\n")
-# The rule's OUTPUT is a stamp in the build tree, not the tracked header, which a clean would delete: the root CMakeLists.txt carries the reason.
-set(MOONLIVE_CATALOG_STAMP ${CMAKE_BINARY_DIR}/moonlive_catalog.stamp)
-add_custom_command(
-    OUTPUT ${MOONLIVE_CATALOG_STAMP}
-    COMMAND ${CMAKE_COMMAND} -DSCRIPT_DIR=${MOONLIVE_DIR} -DOUT=${MOONLIVE_GEN}/script_catalog.h -DPYTHON_CMD=${Python3_EXECUTABLE} -P ${MOONLIVE_GEN}/catalog_scripts.cmake
-    COMMAND ${CMAKE_COMMAND} -E touch ${MOONLIVE_CATALOG_STAMP}
-    DEPENDS ${MOONLIVE_SCRIPTS} ${MOONLIVE_STAMP} ${MOONLIVE_GEN}/catalog_scripts.cmake ${MOONLIVE_GEN}/catalog_scripts.py
-    COMMENT "Generating MoonLive script catalog"
-)
-add_custom_target(moonlive_catalog DEPENDS ${MOONLIVE_CATALOG_STAMP})
-
-# Generate build_id.h from library.json + git: the build id and the default version, for build_info.cpp alone.
-#
-# **Deliberately ALWAYS out-of-date** — the target runs the generator on every build, not just when
-# library.json changes. MM_BUILD_ID is the git hash the binary is built from, and it is the only
-# trustworthy answer to "which code is on this board?": a stale one reads as "the flash didn't take"
-# and sends debugging at the wrong binary, which pinning the rule to library.json's mtime caused. The generator is a
-# sub-second script and rewrites the header only when its content changes, so an unchanged tree recompiles
-# build_info.cpp alone, the one unit holding the clock, and relinks.
-add_custom_target(build_info_gen ALL
-    COMMAND ${Python3_EXECUTABLE} ${COMPONENT_DIR}/../../moondeck/build/generate_build_info.py
-    BYPRODUCTS ${BUILD_INFO_DIR}/build_id.h ${BUILD_INFO_DIR}/build_date.stamp
-    COMMENT "Generating build_id.h (git build id)"
-    VERBATIM
-)
-# The one unit holding the clock recompiles on every build, the generator touching its stamp.
-set_source_files_properties(${BUILD_INFO_DIR}/build_info.cpp PROPERTIES OBJECT_DEPENDS ${BUILD_INFO_DIR}/build_date.stamp)
+set(MM_PYTHON ${Python3_EXECUTABLE})
+include(${COMPONENT_DIR}/../../src/generated_headers.cmake)
 
 add_dependencies(${COMPONENT_LIB} ui_embed build_info_gen moonlive_catalog)
