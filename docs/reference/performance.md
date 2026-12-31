@@ -181,7 +181,7 @@ The `esp32-lite` build carries both the WiFi and Ethernet stacks. `sdkconfig.def
 
 LUT is half host size (uint16_t vs uint32_t per entry). The 1:1 (no-modifier) path skips the LUT entirely, which `unit_Layer_sparse_mapping` pins as the identity path against a serpentine grid that does build one.
 
-### Heap breakdown (128×128, mirror, RainbowEffect, Ethernet + mDNS)
+### Heap breakdown (128×128, mirror, one full-grid effect, Ethernet + mDNS)
 
 | Component | Bytes | Notes |
 |-----------|-------|-------|

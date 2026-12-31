@@ -79,7 +79,7 @@ def _control_label(module: dict, name: str):
 # above): shared with the latency probe.
 
 
-def send_solid(host: str, rgb, protocol: str = "ArtNet", universes: int = 2,
+def send_solid(host: str, rgb, protocol: str = "Art-Net", universes: int = 2,
                repeats: int = 10, pace_ms: int = 50):
     """Send `repeats` full frames of solid color to the device via the given
     protocol (the receiver autodetects on all three ports). Repeats absorb WiFi

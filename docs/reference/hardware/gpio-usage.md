@@ -9,6 +9,8 @@ Each chip lists two kinds of pin to avoid:
 
 Everything else is free for user I/O. Since the ESP32 I²S / RMT / LED peripherals route through the GPIO matrix, any free GPIO works for a mic or an LED lane; there is no fixed pinout to match.
 
+**The firmware's own lists.** Each chip section opens with the reserved and strap pins as the firmware holds them, shown from [`platform_esp32_gpio.cpp`](../../../src/platform/esp32/platform_esp32_gpio.cpp): `kReserved` is refused always, `kReservedIfPsram` when the module carries PSRAM, and `kStrap` is flagged on a pin that drives an output. The table below each list adds what the firmware leaves to you.
+
 **Sources:** the per-chip Espressif datasheet (linked in each section). When picking defaults for a new chip, read its strapping-pin and flash/PSRAM tables from the datasheet first, not from a tutorial.
 
 ## Usable LED-output GPIOs per MCU (quick reference)
@@ -29,13 +31,14 @@ For **LED output** specifically — the pins a WS2812-class strand data line can
 
 [Datasheet](https://www.espressif.com/sites/default/files/documentation/esp32_datasheet_en.pdf). 34 GPIOs, but several are input-only or strapping.
 
+```cpp
+--8<-- "src/platform/esp32/platform_esp32_gpio.cpp:pins-esp32"
+```
+
+The PICO-V3-02 is the system-in-package part on the QuinLED Dig-Next-2 (datasheet Table 7). Routing a peripheral onto one of its absent pads wedges the flash cache with no panic, so the firmware reads the package from eFuse and refuses those pins by name.
+
 | Avoid | GPIOs | Why |
 |-------|-------|-----|
-| Reserved | **6-11** | SPI flash (the on-package flash bus). Always off-limits. |
-| Reserved | **16, 17** | Extra flash/PSRAM bus on WROVER (PSRAM) modules; free on plain WROOM. |
-| Package | **PICO-V3-02: 9, 10 reserved; 16, 17, 18, 23 absent** | The system-in-package part on the QuinLED Dig-Next-2 wires its PSRAM to 9/10 and has no pads for 16/17/18/23 (datasheet Table 7); routing a peripheral onto an absent pad wedges the flash cache with no panic. 7/8 are free on it. The firmware reads the package from eFuse and refuses these by name. |
-| Package | **PICO-D4: 6-11, 16, 17 reserved** | In-package flash on all of them, PSRAM or not. |
-| Role-conflict | **0, 2, 5, 12, 15** | Boot straps. Usable, but a wrong level at reset changes boot mode (GPIO 12 = flash voltage is the dangerous one). Don't drive during boot. |
 | Input-only | **34, 35, 36, 39** | No output driver and no internal pull-ups. Fine for a mic **SD/SCK/WS input**, useless for an LED output. |
 
 **Clear for output I/O:** 4, 13, 14, 18, 19, 21-23, 25-27, 32, 33 (plus 16/17 on non-PSRAM; minus 18/23 on a PICO-V3-02). Input-only 34-39 suit mic data lines, and 36 is where the classic i80 driver sinks an unset WR line.
@@ -50,25 +53,48 @@ For **LED output** specifically — the pins a WS2812-class strand data line can
 
 [Datasheet](https://www.espressif.com/sites/default/files/documentation/esp32-s3_datasheet_en.pdf). 45 GPIOs. The reserved set **depends on the module's PSRAM**, which is the trap.
 
+```cpp
+--8<-- "src/platform/esp32/platform_esp32_gpio.cpp:pins-esp32s3"
+```
+
+On an R8 module 33-37 are the octal PSRAM's SPIIO4-7 and DQS, and using one corrupts PSRAM, so check the module suffix.
+
 | Avoid | GPIOs | Why |
 |-------|-------|-----|
-| Reserved | **26-32** | SPI flash bus. Always off-limits. |
-| Reserved (**octal-PSRAM only, the N16R8 / R8 modules**) | **33-37** | Octal PSRAM's SPIIO4-7 + DQS. On an R8 module these are **not** GPIOs; using one corrupts PSRAM. On quad-PSRAM (N8R2) or no-PSRAM parts they are free. Check the module suffix. |
 | Role-conflict | **39, 40, 41, 42** | JTAG (MTCK/MTDO/MTDI/MTMS). Usable as GPIO, but you lose hardware JTAG debug. Keep free if you plan to add JTAG. |
 | Role-conflict | **19, 20** | Native USB D-/D+ (the USB-C port on DevKitC boards). Usable, but breaks the native-USB console/DFU. |
 | Role-conflict | **43, 44** | UART0 TX/RX — the default serial console. Take them and you lose `printf`-over-serial. |
-| Role-conflict | **0, 45, 46** | Boot straps. Don't drive at reset. |
 | Absent | **22, 23, 24, 25** | These GPIO numbers **do not exist** on the S3 (a numbering gap in the silicon). Setting a pin control to one is invalid — `GPIO_IS_VALID_GPIO` rejects it, and the pin map flags it as an error. |
 
 **Clear for I/O on the N16R8:** 1-18, 21, 47, 48 (mind GPIO 3 is a soft strap; the on-board WS2812 LED sits on **48** on DevKitC-1 rev v1.1 but on **38** on rev v1.0, so avoid whichever your board uses — the bench board is a rev v1.0, LED on 38, leaving 48 free). Example, the bench mic on the N16R8 is **SCK=47 / WS=48 / SD=21** — clear of octal PSRAM, JTAG (39-42 stay free for a future JTAG probe), the boot straps, and (on this rev) the LED, with the mic wires kept away from the Wi-Fi antenna end.
+
+## ESP32-C3
+
+[Datasheet](https://www.espressif.com/sites/default/files/documentation/esp32-c3_datasheet_en.pdf). 22 GPIOs, RISC-V.
+
+```cpp
+--8<-- "src/platform/esp32/platform_esp32_gpio.cpp:pins-esp32c3"
+```
+
+| Avoid | GPIOs | Why |
+|-------|-------|-----|
+| Role-conflict | **18, 19** | Native USB D-/D+: the console and Improv on USB Serial/JTAG. |
+| Role-conflict | **20, 21** | UART0 RX/TX, the serial console on a board with a USB bridge. |
+
+**Clear for output I/O:** 0, 1, 3, 4, 5, 6, 7, 10. GPIO0 and GPIO1 carry the 32 kHz crystal on a board that fits one.
+
 ## ESP32-P4
 
 [Datasheet](https://www.espressif.com/sites/default/files/documentation/esp32-p4_datasheet_en.pdf). 55 GPIOs, RISC-V. The P4 has **no native radio**; WiFi rides an on-board ESP32-C6 over SDIO, so several pins carry that link.
 
+```cpp
+--8<-- "src/platform/esp32/platform_esp32_gpio.cpp:pins-esp32p4"
+```
+
+The first LED-driver default landed on the straps, which is where [lessons.md](../../contributing/lessons.md) picks it up.
+
 | Avoid | GPIOs | Why |
 |-------|-------|-----|
-| Reserved | **flash/PSRAM pins per module** | The HP SPI flash + PSRAM bus (module-specific; the Waveshare P4-NANO wires them internally). Off-limits. |
-| Role-conflict | **34-38** | Strapping pins (boot mode). Don't drive at reset; the first LED-driver default wrongly landed here (see [lessons.md](../../contributing/lessons.md)). |
 | Role-conflict | **37, 38** | UART0 console on the P4-NANO (`CONFIG_ESP_CONSOLE_UART_DEFAULT`) — the runtime `ESP_LOGI` lines come out here, not over USB. |
 | Board-wired (P4-NANO) | **Ethernet RMII** 28-31 / 49-52, **C6 SDIO** 14-19 / 54, **I2C** 7-8 | Consumed by the NANO's on-board Ethernet PHY, the C6 WiFi co-processor, and the I2C bus. |
 | Board-wired (P4-ETH) | **Ethernet RMII** 28-31 / 34-35 / 49-52, **ES8311 audio** 7-13, **USB D-/D+** 24-25, **microSD** 39-45 | The [Waveshare ESP32-P4-ETH](esp32-p4-eth.md) has no C6/WiFi. It carries its own onboard ES8311 codec, a native USB-C port, and a microSD slot. That page has the full per-signal map. |
@@ -81,9 +107,12 @@ For **LED output** specifically — the pins a WS2812-class strand data line can
 
 [Datasheet](https://documentation.espressif.com/esp32-s31_datasheet_en.pdf). RISC-V, Wi-Fi 6 + on-chip 1 Gbps EMAC; shares the MoonLive RISC-V backend with the P4. The bench board's full schematic pin map (Ethernet RGMII, ES8311 audio codec, SD, USB-host) is on its own page: [ESP32-S31 coreboard](esp32-s31-coreboard.md).
 
+```cpp
+--8<-- "src/platform/esp32/platform_esp32_gpio.cpp:pins-esp32s31"
+```
+
 | Avoid | GPIOs | Why |
 |-------|-------|-----|
-| Reserved | flash/PSRAM per module | On-package flash + PSRAM bus. Off-limits. |
 | Board-wired (coreboard) | **RGMII Ethernet** + **ES8311 I2S/I2C** + **SD** + **USB-host** | The Function-CoreBoard-1 uses a large set for its on-board peripherals — see the [coreboard reference](esp32-s31-coreboard.md) for the exact map, since the audio codec (not a bare I²S mic) drives its own pins. |
 
 For the S31 coreboard, take pins from the coreboard reference's "free" set rather than guessing, because so much of the header is committed to on-board peripherals.

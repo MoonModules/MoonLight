@@ -153,7 +153,7 @@ TEST_CASE("Accurate keeps every color the same on a 16-bit output") {
     }
 }
 
-// A fixture with a cold and a warm white LED shares a color between them by its warmth: a cold white on the cold LED, a warm white on the warm one, between them both, and a saturated color on neither.
+// A fixture with a cold and a warm white LED shares a color between them by its warmth: a cold white on the cold LED, a warm white on the warm one, between them both, and a saturated color leaves both dark.
 TEST_CASE("Two white LEDs share a color by its warmth") {
     Correction c;
     rebuildWhites(c, true, true, 6500, 2700, mm::WhiteMode::Accurate);

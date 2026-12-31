@@ -89,12 +89,15 @@ A shipped binary starts from a download folder or a Start-menu shortcut, where a
 
 ## Generated before compiling
 
-CMake runs these when their sources change; the generated files are ignored by git and rebuilt on every clean build. Both are defined in the root `CMakeLists.txt` (host) and `esp32/main/CMakeLists.txt` (ESP32).
+CMake runs these before it compiles. They are defined once, in [`src/generated_headers.cmake`](../../src/generated_headers.cmake), which the host, ESP32 and Teensy projects include.
 
 | Step | Source | Generated |
 |---|---|---|
-| `build_info_gen` | `library.json` and the git hash | `src/core/util/build_id.h` |
+| `build_info_gen` | `library.json` and the git hash, on every build | `src/core/util/build_id.h` |
 | `ui_embed` | every file in `src/ui`, bundled and minified by `moondeck/build/bundle_ui.py` with a pinned esbuild it fetches into `build/tools` | `src/ui/ui_embedded.h` |
+| `moonlive_catalog` | every script under `moonlive/` | `src/core/moonlive/script_catalog.h` |
+
+The first two are ignored by git and rebuilt on every clean build. The catalog is tracked, and rewritten only when its content changes.
 
 ## Firmware variants
 

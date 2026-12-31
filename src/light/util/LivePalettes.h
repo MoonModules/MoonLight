@@ -89,7 +89,7 @@ private:
     static inline List list_{};
 };
 
-/// One option object of the picker, its comma before it past the first; nothing past the last. The BUILT-INS come first, keeping the indices every saved selection and the WLED API depend on, then the scripted tail.
+/// One option object of the picker, its comma before it past the first, and zero bytes past the last. The BUILT-INS come first, keeping the indices every saved selection and the WLED API depend on, then the scripted tail.
 inline void paletteOption(JsonSink& sink, int i) {
     if (i < 0) return;
     if (i < palettes::kCount) {

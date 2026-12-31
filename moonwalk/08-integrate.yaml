@@ -22,19 +22,19 @@ processes:
           It names every type you can add and what may parent it.
       - id: add
         say: Add a module.
-        when: { call: { operation: addModule, body: '{"type":"RainbowEffect","parent_id":"Layer"}' } }
-        then: [{ module: RainbowEffect, exists: true }]
+        when: { call: { operation: addModule, body: '{"type":"GradientEffect","parent_id":"Layer"}' } }
+        then: [{ module: GradientEffect, exists: true }]
         detail: |
-          The answer names the module, as `{"ok":true,"name":"Rainbow"}`, and every later call addresses it by that name. A second module of the same type is named `Rainbow-2`.
+          The answer names the module, as `{"ok":true,"name":"Gradient"}`, and every later call addresses it by that name. A second module of the same type is named `Gradient-2`.
       - id: controls
         say: Read its controls by name.
-        when: { call: { operation: getModule, params: { name: Rainbow } } }
+        when: { call: { operation: getModule, params: { name: Gradient } } }
         detail: |
           The reply lists every control with its name, type and current value: [What a control is called](reference/integrating.md#what-a-control-is-called).
       - id: set
         say: Set one of its controls.
-        when: { call: { operation: setControl, body: '{"module":"Rainbow","control":"speed","value":40}' } }
-        then: [{ module: RainbowEffect, control: speed, equals: 40 }]
+        when: { call: { operation: setControl, body: '{"module":"Gradient","control":"xRepeat","value":2}' } }
+        then: [{ module: GradientEffect, control: xRepeat, equals: 2 }]
         detail: |
           `{"ok":true}` means it applies to the running tree on the next frame. A number rides as a JSON number, and a failed call answers with a reason: [Three things the payload decides](reference/integrating.md#three-things-the-payload-decides).
   - id: apply-state
@@ -55,8 +55,8 @@ processes:
         when: { manual: "A value sets a control; an object is a child module; null removes one." }
       - id: apply
         say: Apply the document.
-        when: { call: { operation: applyState, body: '{"Effects":{"Layer":{"Swirl":{"type":"RainbowEffect","speed":90}}}}' } }
-        then: [{ module: RainbowEffect, control: speed, equals: 90 }]
+        when: { call: { operation: applyState, body: '{"Effects":{"Layer":{"Swirl":{"type":"GradientEffect","xRepeat":4}}}}' } }
+        then: [{ module: GradientEffect, control: xRepeat, equals: 4 }]
         detail: |
           The answer counts the changes, or names the first failure and where it is.
   - id: moonlive-api

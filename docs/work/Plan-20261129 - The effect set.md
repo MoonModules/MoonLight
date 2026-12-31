@@ -210,6 +210,6 @@ A formula as `light()` cost about 5 µs a light on the C3, 9 to 17 times its com
 
 ## Backlog
 
-- **Absorbed cards**: real z variation for 2D effects, DemoReel's 3D extrude test, BouncingBalls onto the particle kernel, and the MoonLive language Core light's steps 4 to 8 built.
+- **Absorbed cards**: real z variation for 2D effects, BouncingBalls onto the particle kernel, and the MoonLive language Core light's steps 4 to 8 built.
 - **Open questions**: WLED's two- and three-color effects against MoonLight's one palette; a uniform scale, as a zoom of whole-picture coordinates, taken up in step 13.
 - **Open**: Rain's floor costs most of its 2.1 ms on the C3 (each column's splash ring computed once a frame would fix it); trail effects through the volume wait for Halo and Whole, Game of Life for lockstep; the 🗼 tag on three moving-head scripts is missing from the legend in `how-moonlight-works.md`; a cube preset set for the Control desk once the cube effects exist.

@@ -202,7 +202,7 @@ def test_an_http_post_step_sends_an_empty_body_as_a_button_does():
 
 def test_the_modules_a_state_document_can_create_are_the_objects_with_a_type():
     """The live runner cleans up after an apply_state step from this list, so a module the document only sets is never removed."""
-    doc = {"Effects": {"Layer": {"Swirl": {"type": "RainbowEffect", "speed": 90}, "Old": None,
+    doc = {"Effects": {"Layer": {"Swirl": {"type": "GradientEffect", "xRepeat": 4}, "Old": None,
                                  "Pulse": {"bpm": 40}, "Box": {"type": "Layer", "Inner": {"type": "NoiseEffect"}}}}}
     assert runner._typed_names(doc) == ["Swirl", "Box", "Inner"]
 

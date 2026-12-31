@@ -1548,6 +1548,35 @@ TEST_CASE("a return must match the type its function declared") {
     CHECK(compiles("class T { string tags() { return \"x\"; } void tick() { fill(1,2,3); } }"));
 }
 
+// A value function that reaches its closing brace answers with whatever the call before it left, which on a `light()` is the previous light's color. Each path returns, as a bare `return;` already had to carry a value.
+TEST_CASE("a function that returns a value returns one on every path") {
+    uint8_t out[2048];
+    static char pool[moonlive::CompileResult::kMaxStrings];
+    const auto verdict = [&](const std::string& src) {
+        const auto r = moonlive::compileSource(src.c_str(), kTable, kSys, out, sizeof(out), nullptr, nullptr, pool, sizeof(pool));
+        return std::string(r.ok ? "ok" : r.error);
+    };
+    const auto dims = [](const char* body) { return std::string("class T { int dimensions() { ") + body + " } void tick() { fill(1,2,3); } }"; };
+    const std::string open = "this function must return a value on every path";
+
+    CHECK(verdict(dims("fill(1,2,3);")) == open);                                      // an end reached with no return at all
+    CHECK(verdict(dims("if (1 > 0) { return 2; }")) == open);                          // an if with no else leaves the path past it open
+    CHECK(verdict(dims("if (1 > 0) { return 2; } else { fill(1,2,3); }")) == open);    // the then-body alone returns
+    CHECK(verdict(dims("if (1 > 0) { fill(1,2,3); } else { return 3; }")) == open);    // the else-body alone returns
+    CHECK(verdict(dims("if (1 > 0) { return 2; } else if (2 > 0) { return 3; }")) == open);   // a chain with no closing else
+    CHECK(verdict(dims("for (int i = 0; i < 4; i = i + 1) { return 2; }")) == open);   // a loop may run no pass
+    // Each function is judged alone, a struct and a string as a number is.
+    CHECK(verdict("class T { int dimensions() { return 2; } string tags() { } void tick() { fill(1,2,3); } }") == open);
+    CHECK(verdict("class T { RGB light() { if (1 > 0) { return RGB(1,2,3); } } }") == open);
+
+    CHECK(verdict(dims("if (1 > 0) { return 2; } return 3;")) == "ok");                // the guard form: an early return, then the answer
+    CHECK(verdict(dims("if (1 > 0) { return 2; } else { return 3; }")) == "ok");       // both bodies return
+    CHECK(verdict(dims("if (1 > 0) { return 2; } else if (2 > 0) { return 3; } else { return 1; }")) == "ok");
+    CHECK(verdict(dims("for (int i = 0; i < 4; i = i + 1) { if (i > 2) { return 2; } } return 3;")) == "ok");
+    CHECK(verdict(dims("return 2; fill(1,2,3);")) == "ok");                            // a path that ended stays ended, whatever follows
+    CHECK(verdict("class T { RGB light() { if (1 > 0) { return RGB(1,2,3); } return RGB(0,0,0); } }") == "ok");
+}
+
 // A member and a typed function open with the SAME token, and only the token after the name says which. Both orders compile: a class whose members come first, and one that starts with a function, which is what the lookahead exists for.
 TEST_CASE("a member declaration and a typed function are told apart") {
     uint8_t out[2048];

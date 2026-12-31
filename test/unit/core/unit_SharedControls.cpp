@@ -556,7 +556,7 @@ TEST_CASE("a live step applied here goes out as a look carrying its transition a
     CHECK((how & (1u << 9)) != 0);   // live
 }
 
-// The receiving side of that step: the member's look player is asked for the same fade, the look applies, and since it is live nothing is marked for saving. A style no maker sends is a cut.
+// The receiving side of that step: the member's look player is asked for the same fade, the look applies, and since it is live the save mark stays clear. A style no maker sends is a cut.
 TEST_CASE("a member applies a group's live look by the transition it carries and leaves it unsaved") {
     static int saves = 0;
     saves = 0;

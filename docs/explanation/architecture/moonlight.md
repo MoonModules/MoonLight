@@ -123,7 +123,7 @@ Effects know nothing about hardware, protocols, physical LED layout, or mapping.
 
 The Layer's buffer **persists** frame to frame: `Layer::tick()` does not clear it before running effects. It is zeroed once on allocation/resize, and once more in `Layer::prepare()` after `rebuildLUT()`, so a rebuild starts from black and persistence then holds between frames. Each effect owns its background:
 
-- A **full-grid** effect (Plasma, Rainbow, Fire, Noise) writes every pixel each frame.
+- A **full-grid** effect (Plasma, Gradient, Fire, Noise) writes every pixel each frame.
 - A **trail** effect calls `layer()->fadeToBlackBy(amt)` to decay the previous frame, so a comet leaves a fading tail.
 - A **read-prior** effect (FreqMatrix scroll, Game-of-Life, a blur) reads last frame's pixels via `draw::get` / `draw::blur`; the persistence *is* its state.
 - A **sparse** effect that wants a clean frame calls `draw::fill(buf, {0,0,0})` itself (such as RubiksCube).
@@ -308,7 +308,7 @@ Network drivers pace frames with the `fps` control's non-blocking elapsed-time g
 
 How lighting uses the core [multi-device runtime](mooncore.md#multi-device-runtime) (discovery + clock sync) to drive an installation spanning multiple controllers:
 
-- **The same effect on every board.** [Shared controls](mooncore.md#multi-device-runtime) carry every number, switch and choice of the show, an effect's, a modifier's and a layer's, with the tempo, the brightness and the palette, so several boards run one effect with one set of controls. A text, such as the Text effect's, stays on its device. This is the controls half of supersync; the clock is the other.
+- **The same effect on every board.** [Shared controls](mooncore.md#multi-device-runtime) carry every change to a number, switch or choice of the show, an effect's, a modifier's and a layer's, with the tempo, the brightness and the palette, so several boards run one effect with one set of controls. A value a board held before it joined stays its own until it is changed on a member, and an effects preset brings a group to one look at once. A text, such as the Text effect's, stays on its device. This is the controls half of supersync; the clock is the other.
 - **Synced visuals from the shared clock.** Effects animate off the fleet time ([Effects](#effects)), so a wall of controllers animates in lockstep regardless of each one's frame rate. This is the light-domain payoff of the core fleet clock.
 - **One picture across a wall (SuperSync).** Each device places its own layout in the wall from its Layouts, its groups derive the wall from every member's place, and an effect that declares a region draws its part of the wall's one picture: every draw call takes a position in the whole picture, and the canvas maps it to the device's own lights and clips the rest. An axis an effect leaves to the layer's extrude, depth for a 2D effect, is the device's own along the wall, so each device repeats the picture's plane through its own depth. No pixels travel; each device computes its own lights.
 - **Light distribution**: one device sending rendered light data to another uses the existing ArtNet / E1.31 / DDP standards, for a member that cannot compute its part. No bespoke protocol.

@@ -153,7 +153,7 @@ TEST_CASE("LivePalettes lists a name once, takes no more than it holds, and sort
     CHECK(mm::LivePalettes::presentAt(2));
     CHECK(std::strcmp(mm::LivePalettes::tagsAt(2), "") == 0);
 
-    char name[16];
+    char name[24];   // room for any int between "fill" and ".mlp", which GCC checks
     for (int i = 0; mm::LivePalettes::count() < mm::LivePalettes::kMax; i++) {
         std::snprintf(name, sizeof(name), "fill%d.mlp", i);
         REQUIRE(mm::LivePalettes::add(name));

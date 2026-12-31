@@ -1,6 +1,6 @@
 # Plan: repo-wide sweeps
 
-Plan of 2026-12-30, a Refactor, for approval (product owner). **Goal: the changes that reach across the whole repository and were postponed out of a feature branch each land as a change of their own, sized so a reviewer reads every file.** A sweep is its own change: it gets its own review, and every hit is read before it is edited, since a blanket replace renames a symbol by accident.
+Plan of 2026-12-30, a Refactor, for approval (product owner). **Goal: the changes that reach across the whole repository and were postponed out of a feature branch each land sized so a reviewer reads every file: an effect's removal as a change of its own, the rename of "look" gradually.** A sweep is its own change: it gets its own review, and every hit is read before it is edited, since a blanket replace renames a symbol by accident.
 
 ## What is postponed
 
@@ -73,22 +73,21 @@ The stand-in uses are the sweep. They grow with every test written, since any ef
 ## Decisions
 
 - **The words**: "effect preset" in prose where the kind matters, "preset" where the sentence already says which; identifiers take `Preset` for `Look` (`PresetPlayer`, `PresetTransition`). Open: `PresetTransition` against the existing `Transition`, and a name for the group's pushed preset.
+- **The rename goes gradually, with no sweep** (product owner, 2026-12-30). New text says "effect preset". A doc, a help line or a UI text takes the word when its file is touched for another reason, every hit read and the verb left alone. An identifier goes whole, in one small change, when work touches it: a symbol half renamed is two names in the code. The names on the wire stay until step 5, since a group's members move together.
 - **Rainbow's stand-in in tests**: the reference effects, through `stand_in.h` as the proposal above describes, so the tree holds one copy of each effect and a later removal finds its stand-in uses already gone. Open: the proposal's approval.
 - **A saved Rainbow**: `migrate.js` renames the type to Gradient with `xRepeat` and `yRepeat` at 1; its `speed` retires, the tempo being the Effects card's.
 
 ## Steps
 
-Each step is one pull request under 100 files, so the reviewer bot reads all of it.
+Each step is one change under 100 files, so the reviewer bot reads all of it.
 
-1. ⏳ **Rename in prose**: the docs, the help lines and the UI texts, every hit read, the verb left alone.
-2. ⏳ **Rename the identifiers in core** with the tests that name them, and the wire names with a MIGRATING entry for a group's members.
-3. ⏳ **Rename in the light domain, MoonDeck and MoonWalk**, then a check that the noun is gone from the tree.
-4. ⏳ **The stand-in header, the ratchet check and `effect_footprint.py`**, with the count of stand-in uses recorded as it stands.
-5. ⏳ **Rainbow out of the product**: the header, its registration, its card, the migration and its MIGRATING entry, the tutorial on another small effect, the MoonWalk and API examples, the screenshot bed.
-6. ⏳ **Rainbow out of the tests**: the unit tests on the header's stand-ins and the scenarios on a reference effect, each recorded number that moves named with its reason.
-7. ⏳ **DemoReel out**: its footprint, the special cases in the eight tests, the picker's place, the doc mentions, one retirement line in `migrate.js` and its MIGRATING entry, after the product owner compared a tag item's pass with it.
-8. ⏳ **Each later removal** is a change of its own in [the effect set](Plan-20261129%20-%20The%20effect%20set.md): `effect_footprint.py` first, its stand-in uses moved, then its footprint.
+1. ✅ **DemoReel out**: its header and its test, the registration, the special cases in the sweeps and the worker test that named it, the picker test on Noise, the doc mentions, a retirement line in `migrate.js` with its test and a MIGRATING entry. A playlist's tag item is what plays the effects in turn; the name drawn over the effect and the palette picked per effect go with it. The two constructs DemoReel alone used go with it: an effect's own `applyPending` and `Palettes::request`, the crossfade's structural-work test now on a modifier's rebuild. The gates pass, and on a C3 cube and an S3 matrix the type is refused with `unknown type`, by `POST /api/modules` and by a state document, which names where; a modifier added and removed live rebuilds the mapping with no reset.
+2. ⏳ **The stand-in header, the ratchet check and `effect_footprint.py`**, with the count of stand-in uses recorded as it stands. Waits for the proposal's approval.
+3. 🧪 **Rainbow out of the product**: the header, its registration and its card images, the tutorial on the reader's own `MyRainbowEffect` with Sine named as the small real loop, the MoonWalk and API examples on Gradient's `xRepeat`, the screenshot bed on Gradient. `migrate.js` restores a saved Rainbow as a Gradient with `xRepeat` and `yRepeat` at 1, `zRepeat` at 0, the picture Rainbow extruded through a cube, and `minRGB` at 0, Rainbow drawing every palette entry, and retires its `speed`, with a test and a MIGRATING entry. Gradient differs in four ways the entry names: a turn takes 8 beats of the tempo, which tops out at Rainbow's `speed` 31, the colors travel the other way, a panel shows the palette twice from corner to corner, and a wall shows one palette across its devices. DemoReel's card images, left behind by step 1, went with it. The gates pass, a board refuses the type with `unknown type`, and Gradient adds, takes its `xRepeat` and goes again over the API on a C3 cube. Open: the product owner's look at Gradient on the bench, the lights being off for this test.
+4. 🧪 **Rainbow out of the tests**: each test names Gradient directly, the stand-in header waiting with step 2. The core fixtures and tests take Gradient by name, the restore test its `xRepeat` where it read Rainbow's `speed`; the extrude test loses a case the Spiral case already pins, and the group canvas test takes a plain stub for the mirrored effect, every reference effect being a region one. Rainbow's own test and its golden line are gone. The twelve scenarios name Gradient: nine pass on the host inside their recorded ranges, so no recorded number moved, and three are live only. Host suite 4,788 of 4,788, JS 660, Python 1,057. The gates pass. Open: the three live scenarios on a board, which clear a board's layouts, effects and drivers to build their own.
+5. ⏳ **The look's names on the wire** (`lookChunk`, `lookAdvert`, `kLookAddress`) take the new word in one change with a MIGRATING entry for a group's members, once the identifiers around them have moved.
+6. ⏳ **Each later removal** is a change of its own in [the effect set](Plan-20261129%20-%20The%20effect%20set.md): `effect_footprint.py` first, its stand-in uses moved, then its footprint.
 
 ## Verification
 
-The host suite, the JS and Python tests and the docs check per step; a grep for the retired word or type as the last check of its sweep; the product owner compares Gradient at one repeat on x and on y with Rainbow on the bench before step 5.
+The host suite, the JS and Python tests and the docs check per step; a grep for the retired type as the last check of its removal; the product owner looks at Gradient at one repeat on x and on y on the bench, Rainbow being out of the tree since step 3.

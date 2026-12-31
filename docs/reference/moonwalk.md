@@ -311,9 +311,9 @@ An example, from `first-light-show`, shortened:
 | `set` | `module`, `control`, `value` | `{ set: { module: Drivers, control: brightness, value: 20 } }` |
 | `add` | `module` (the container) and `type` | `{ add: { module: Services, type: MidiService } }` |
 | `replace` | `module` and `type` | the same, replacing what is there |
-| `delete`, `clear` | `module` | `{ delete: { module: RainbowEffect } }` |
+| `delete`, `clear` | `module` | `{ delete: { module: GradientEffect } }` |
 | `apply` | a state document, as `PATCH /api/state` takes it | `{ apply: { modules: [...] } }` |
-| `call` | `operation` from `openapi.yaml`, `params` for its path and query, `body` as the reader sends it | `{ call: { operation: getModule, params: { name: Rainbow } } }` |
+| `call` | `operation` from `openapi.yaml`, `params` for its path and query, `body` as the reader sends it | `{ call: { operation: getModule, params: { name: Gradient } } }` |
 | `run` | `script` and `args`, a MoonDeck script, or a `command` | `{ run: { script: moondeck/check/check_specs.py } }` |
 | `read` | a docs `page` and a `section` | `{ read: { page: index.md, section: What it is } }` |
 | `process` | the id of another process | `{ process: osc-control }` |

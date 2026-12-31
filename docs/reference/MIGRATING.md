@@ -49,6 +49,12 @@ On a wall of devices Gradient spreads one palette across the whole wall, where e
 
 The playlist plays every effect in turn, each alone on one layer at its defaults for the item's seconds, with the playlist's transitions, its shuffle and its device group, where DemoReel ran them inside one effect on one device. The name it drew over the effect and the palette it picked per effect go with it: the playlist shows what plays, and the palette is the Drivers card's.
 
+### A script function returns its value on every path
+
+**Action: *update a file*: a script of your own whose `int`, `string`, `RGB` or `Coord3D` function can reach its closing brace gets a `return` there.**
+
+The compiler refuses such a script with `this function must return a value on every path`, shown on its card. It compiled before, and the path with no `return` answered with whatever the call before it left: on a `light()` the previous light's color. Every script in the library returns on every path.
+
 ### A v6.0.0 device updates through v8.0.0
 
 **Action: *none* on a device on v7.0.0 or later. A device on v6.0.0 installs v8.0.0 first, then this release, or is backed up before the update and restored after it.**

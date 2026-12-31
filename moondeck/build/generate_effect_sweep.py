@@ -47,7 +47,7 @@ def render(stems):
 // Deliberately NOT ModuleFactory registrations. The factory is a process-wide registry
 // shared by every test in this binary, and `registerType` APPENDS unconditionally — the
 // same name registered by several test files takes several slots (`Layer` and
-// `RainbowEffect` are each registered many times over). Adding one entry per effect on
+// `GradientEffect` are each registered many times over). Adding one entry per effect on
 // top of that pushes `count_` (a uint8_t) toward its 255 ceiling, where `grow()` returns
 // false and registration silently fails: the bool nobody checks. Constructing directly
 // keeps the sweep independent of whatever else the binary has already registered, and of

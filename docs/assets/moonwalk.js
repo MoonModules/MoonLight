@@ -220,7 +220,7 @@ function style(root) {
     ];
 }
 
-// A condition in words, so a reader sees what the device must show for a step to be done: "a RainbowEffect module exists", "Drivers brightness is 1 to 20". Empty for one the state cannot answer.
+// A condition in words, so a reader sees what the device must show for a step to be done: "a GradientEffect module exists", "Drivers brightness is 1 to 20". Empty for one the state cannot answer.
 export function conditionText(then) {
     const words = (then || []).flatMap((e) => {
         if ("exists" in e) return [e.exists ? `a ${e.module} module exists` : `no ${e.module} module exists`];

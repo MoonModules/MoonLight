@@ -156,13 +156,9 @@ def asset_dir_for(type_name: str) -> Path:
 MAX_NAME = 15
 
 
-def capture_name(type_name: str) -> str:
-    """The name a capture gives a module: its type without the role suffix, as the UI names one, cut to what the device accepts."""
-    for suffix in ("Effect", "Modifier", "Layout", "Driver", "Service", "Module"):
-        if type_name.endswith(suffix) and len(type_name) > len(suffix):
-            type_name = type_name[: -len(suffix)]
-            break
-    return type_name[:MAX_NAME]
+def capture_name(type_name: str, display_names: dict[str, str]) -> str:
+    """The name a capture gives a module: the display name the device publishes for its type in /api/types, cut to what the device accepts."""
+    return display_names.get(type_name, type_name)[:MAX_NAME]
 
 MODULES = [
     # Layouts
@@ -172,7 +168,6 @@ MODULES = [
     # so the capture shows what a script buys that a C++ class does not.
     ("MoonLiveLayout",      "Layouts",  {"script": "rose.mll"}, True),
     # Effects
-    ("RainbowEffect",       "Layer",    {}, True),
     ("NoiseEffect",         "Layer",    {}, True),
     # The generative-fields showcases: each is Dim::D3, so the preview shows a volume.
     ("AuroraEffect",        "Layer",    {}, True),
@@ -216,11 +211,11 @@ MODULES = [
 
 # A modifier reshapes what an effect draws, so it has nothing to show on an empty Layer: it
 # photographs as a dark panel. Every modifier capture therefore lays this effect down first and
-# removes it again afterwards. Rainbow is the bed because a modifier is only visible as a BREAK in
-# something regular: its smooth gradient fills every light, so a fold, a rotation or a transpose
+# removes it again afterwards. Gradient is the bed because a modifier is only visible as a BREAK in
+# something regular: the palette it spreads fills every light, so a fold, a rotation or a transpose
 # shows as an obvious seam. A noise field fills the panel too but is already irregular, which hides
 # the transform the card is meant to show.
-BED_EFFECT = "RainbowEffect"
+BED_EFFECT = "GradientEffect"
 
 # Container types that exist in the pipeline but are not added via REST
 CONTAINERS = ["Layouts", "Effects", "Drivers"]
@@ -632,13 +627,12 @@ def restore_default_layout(host: str, snap: dict) -> bool:
         return False
 
 
-def get_types(host: str) -> set[str]:
+def get_types(host: str) -> dict[str, str]:
+    """The module types the device offers, each with the display name it publishes."""
     r = _get(f"http://{host}/api/types", timeout=5)
     if not r.ok:
-        return set()
-    data = r.json()
-    types = data.get("types", data) if isinstance(data, dict) else data
-    return {t["name"] if isinstance(t, dict) else t for t in types}
+        return {}
+    return {t["name"]: t.get("displayName", t["name"]) for t in r.json().get("types", [])}
 
 
 def source_registered_types() -> set[str]:
@@ -678,7 +672,7 @@ def check_server_freshness(host: str) -> None:
     if not src:
         return  # couldn't parse module_types.cpp: skip rather than false-alarm
     server = get_types(host)
-    missing = sorted(src - server)
+    missing = sorted(src - server.keys())
     if missing:
         print(f"  ⚠️  STALE SERVER: {host} is missing {len(missing)} type(s) the "
               f"source registers: {', '.join(missing[:6])}"
@@ -993,8 +987,8 @@ def main() -> int:
     nav_roots: dict[str, str] = {}
     container_names: dict[str, str] = {}
     core_names: dict[str, str] = {}
+    server_types = get_types(args.host)   # read for every run: a capture names its module by it
     if not args.extras_only:
-        server_types = get_types(args.host)
         if server_types:
             print(f"Server reports {len(server_types)} module types.")
         # Catch a stale / wrong server binary before capturing anything against it.
@@ -1207,7 +1201,7 @@ def main() -> int:
 
                 parent_id = parents.get(parent_type)
                 nav_root = nav_roots.get(parent_type, "")
-                req_id = capture_name(type_name)
+                req_id = capture_name(type_name, server_types)
                 print(f"  {type_name} …", end=" ", flush=True)
 
                 # The bed effect, removed again below, so the pipeline holds exactly one effect

@@ -178,3 +178,12 @@ def test_a_capture_that_changes_nothing_puts_nothing_back(monkeypatch):
     monkeypatch.setattr(sm, "add_module", lambda *a: calls.append(a) or "x")
     sm.restore_pipeline("host", sm.prepare_pipeline("host", drop_modifiers=True, grid=64), "Layer")
     assert calls == []
+
+
+def test_a_capture_names_its_module_by_the_display_name_the_device_publishes(monkeypatch):
+    monkeypatch.setattr(sm, "_get", lambda url, **kwargs: Response({"types": [
+        {"name": "StringsEffect", "displayName": "Strings"}, {"name": "NetworkReceiveEffect", "displayName": "NetworkReceive"}, {"name": "Bare"}]}))
+    names = sm.get_types("host")
+    assert sm.capture_name("StringsEffect", names) == "Strings"
+    assert sm.capture_name("Bare", names) == "Bare"   # a type the device gives no display name keeps its own
+    assert len(sm.capture_name("LongerThanTheDeviceTakes", names)) == sm.MAX_NAME

@@ -235,9 +235,9 @@ def _tree(tmp_path, monkeypatch, files: dict):
 
 
 def test_a_module_type_named_in_the_ui_is_a_finding_and_a_container_is_not(tmp_path, monkeypatch):
-    _tree(tmp_path, monkeypatch, {"src/ui/app.js": "if (m.type === 'NoiseEffect') x('Drivers'); // 'RainbowEffect'\n",
+    _tree(tmp_path, monkeypatch, {"src/ui/app.js": "if (m.type === 'NoiseEffect') x('Drivers'); // 'GradientEffect'\n",
                                   "src/core/x.h": "const char* a = \"NoiseEffect\";\n"})
-    rows = check_code.ui_type_rows({"NoiseEffect", "RainbowEffect", "Drivers"})
+    rows = check_code.ui_type_rows({"NoiseEffect", "GradientEffect", "Drivers"})
     assert rows == [("src/ui/app.js", check_code.UI_TYPE, "line 1: 'NoiseEffect'", 1)]
 
 

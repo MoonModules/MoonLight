@@ -54,6 +54,15 @@ void tick() {
 }
 ```
 
+A function that hands back a value returns one on every path, and the compiler refuses one that can reach its closing brace. An `if` returns for sure only when its `else` returns too, and a `for` may run zero passes, so an early `return` is followed by the answer for the remaining case:
+
+```
+RGB light() {
+  if (yPos == 0) { return RGB(255, 0, 0); }
+  return RGB(0, 0, 0);
+}
+```
+
 `string` names what comes back rather than introducing a string type: a script returns a literal, and building, joining or comparing text is out of scope.
 Text a script assembles, such as a temperature with its unit, lives in a [JSON document](#json-documents-in-a-service), which the host holds.
 

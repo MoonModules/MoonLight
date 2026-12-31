@@ -27,7 +27,7 @@ ARTNET_PORT = 6454
 E131_PORT = 5568
 DDP_PORT = 4048
 CHANNELS_PER_UNIVERSE = 510
-PROTOCOLS = ["ArtNet", "E1.31", "DDP"]   # mirrors NetworkSendDriver.kProtocolOptions
+PROTOCOLS = ["Art-Net", "E1.31", "DDP"]   # mirrors kProtocolNames in src/light/util/StreamProtocols.h
 
 
 def build_artdmx(universe: int, sequence: int, data: bytes) -> bytes:

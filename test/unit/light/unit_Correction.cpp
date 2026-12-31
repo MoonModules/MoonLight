@@ -815,7 +815,7 @@ TEST_CASE("Correction gain: a gained strip leaves the plain path and a dim chann
     CHECK(out[2] == 0);   // dark stays dark
 }
 
-// A driver gives a gained profile a lookup of the multiply, so a gain costs a read per channel; with or without it a light gets the same bytes.
+// A driver gives a gained profile a lookup of the multiply, so a gain costs a read per channel; a light gets the same bytes either way.
 TEST_CASE("Correction gain: the lookup gives every light the bytes the multiply gives") {
     for (const mm::PresetOrder order : {mm::PresetOrder::GRB, mm::PresetOrder::RGBW}) {
         Correction multiplied, looked;

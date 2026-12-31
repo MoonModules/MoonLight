@@ -129,7 +129,7 @@ TEST_CASE("a look carrying a root $slot applies and leaves no note") {
     CHECK(m.lamp->speed == 33);
 }
 
-// The Reviewer's case: a large look on a board without room for it, its next chunk writing through a null document.
+// The Reviewer's case: a large look on a board too small for it, its next chunk writing through a null document.
 TEST_CASE("a look memory refuses leaves its slot empty, so its chunks are dropped safely and the next copy tries afresh") {
     LookCase t;
     const std::string doc = speedDoc(2500);   // three chunks

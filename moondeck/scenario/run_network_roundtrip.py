@@ -36,7 +36,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from run_live_scenario import Client  # shared HTTP wrapper  # noqa: E402
 from _net_probe import (  # shared lights-over-UDP surface  # noqa: E402
-    ARTNET_PORT, E131_PORT, DDP_PORT, CHANNELS_PER_UNIVERSE,
+    ARTNET_PORT, E131_PORT, DDP_PORT, CHANNELS_PER_UNIVERSE, PROTOCOLS,
     build_artdmx, build_e131, build_ddp, load_selected_devices,
 )
 import socket  # noqa: E402
@@ -46,12 +46,8 @@ import _preview_ws  # noqa: E402
 # match means OUR frame arrived, not a coincidence. Distinct on all 3 channels.
 PROBE_RGB = (0x11, 0x22, 0x33)
 
-# The three industry protocols, each on its own port — the receiver autodetects
-# on all of them at once. Order is the comparison order in the output.
-PROTOCOLS = ("ArtNet", "E1.31", "DDP")
 
-
-def seed_once(ip: str, rgb, universes: int, seq: int, protocol: str = "ArtNet"):
+def seed_once(ip: str, rgb, universes: int, seq: int, protocol: str = "Art-Net"):
     """Send one full frame of `rgb` across the universes via `protocol`
     (fire-and-forget). Builders + ports mirror run_network_live's send_solid."""
     payload = bytes(rgb) * (CHANNELS_PER_UNIVERSE // 3)

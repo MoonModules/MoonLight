@@ -137,7 +137,7 @@ paths:
                 module: { type: string, description: The module's name. }
                 control: { type: string, description: The control's name. }
                 value: { description: "The new value, typed as the control is." }
-            example: { module: Rainbow, control: speed, value: 40 }
+            example: { module: Gradient, control: xRepeat, value: 2 }
       responses:
         "200": { $ref: "#/components/responses/Ok" }
         "400": { $ref: "#/components/responses/Error" }
@@ -160,7 +160,7 @@ paths:
                 parent_id: { type: string, description: The parent module's name. }
                 id: { type: string, maxLength: 15, description: "The name to give it, exactly: up to 15 bytes of UTF-8, so fewer characters where they take more than one byte; refused when taken or longer." }
                 name: { type: string, description: "A name to start from when `id` is absent, made free as the type's default is: shortened and numbered to fit, as `NetworkReceiv-2`. The type's default name when both are absent." }
-            example: { type: RainbowEffect, parent_id: Layer }
+            example: { type: GradientEffect, parent_id: Layer }
       responses:
         "200":
           description: The module is added.
@@ -717,7 +717,7 @@ components:
       content:
         application/json:
           schema: { $ref: "#/components/schemas/StateDocument" }
-          example: { Effects: { Layer: { Swirl: { type: RainbowEffect, speed: 90 } } } }
+          example: { Effects: { Layer: { Swirl: { type: GradientEffect, xRepeat: 4 } } } }
     Url:
       required: true
       content:
