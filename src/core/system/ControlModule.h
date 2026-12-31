@@ -32,9 +32,9 @@ namespace mm {
 ///
 /// ## The surface
 ///
-/// Each switch, encoder and fader drives any control you assign: 🔗 in the card's header turns on assign mode, where a tap on one picks what it drives, since a double-click would also move the fader.
+/// Each switch, encoder and fader drives the control you assign: 🔗 in the header turns on assign mode, where a tap picks what it drives.
 ///
-/// From the second slot on, an unassigned slot follows the effect enabled last.
+/// Unassigned, the first slots are on, brightness, palette, tempo and density; the rest follow the effect enabled last: its toggles, choices and numbers up to 255.
 ///
 /// ## Presets
 ///

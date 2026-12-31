@@ -4147,7 +4147,8 @@
      "more": "42 mA for WS2812, 24 for a panel pixel, more for COB. Measure, limit off: (white − black) × scan ÷ lights, ÷ duty on HUB75 (0.33 for 33%)."
     },
     "whiteMode": {
-     "line": "The white LED: off, added on top (paler), or carrying the color's white part."
+     "line": "The white LED: off, added on top (paler), or carrying the color's white part.",
+     "more": "Accurate moves the part of a color the white LED can show onto it, by its temperature below, so the color looks the same. A warm and a cold white LED share that part by the color's warmth."
     },
     "whiteTemperature": {
      "line": "The white LED's color temperature: 6,500 K cold, 4,000 neutral, 2,700 warm."
@@ -4296,7 +4297,8 @@
      "more": "A reorder or a reboot keeps it. After renaming the profile, re-pick it: the next reboot falls back to the default."
     },
     "whiteMode": {
-     "line": "The white LED: off, added on top (paler), or carrying the color's white part."
+     "line": "The white LED: off, added on top (paler), or carrying the color's white part.",
+     "more": "Accurate moves the part of a color the white LED can show onto it, by its temperature below, so the color looks the same. A warm and a cold white LED share that part by the color's warmth."
     },
     "whiteTemperature": {
      "line": "The white LED's color temperature: 6,500 K cold, 4,000 neutral, 2,700 warm."
@@ -4352,7 +4354,8 @@
      "more": "A reorder or a reboot keeps it. After renaming the profile, re-pick it: the next reboot falls back to the default."
     },
     "whiteMode": {
-     "line": "The white LED: off, added on top (paler), or carrying the color's white part."
+     "line": "The white LED: off, added on top (paler), or carrying the color's white part.",
+     "more": "Accurate moves the part of a color the white LED can show onto it, by its temperature below, so the color looks the same. A warm and a cold white LED share that part by the color's warmth."
     },
     "whiteTemperature": {
      "line": "The white LED's color temperature: 6,500 K cold, 4,000 neutral, 2,700 warm."
@@ -4421,7 +4424,8 @@
      "more": "A reorder or a reboot keeps it. After renaming the profile, re-pick it: the next reboot falls back to the default."
     },
     "whiteMode": {
-     "line": "The white LED: off, added on top (paler), or carrying the color's white part."
+     "line": "The white LED: off, added on top (paler), or carrying the color's white part.",
+     "more": "Accurate moves the part of a color the white LED can show onto it, by its temperature below, so the color looks the same. A warm and a cold white LED share that part by the color's warmth."
     },
     "whiteTemperature": {
      "line": "The white LED's color temperature: 6,500 K cold, 4,000 neutral, 2,700 warm."
@@ -4485,7 +4489,8 @@
      "more": "A reorder or a reboot keeps it. After renaming the profile, re-pick it: the next reboot falls back to the default."
     },
     "whiteMode": {
-     "line": "The white LED: off, added on top (paler), or carrying the color's white part."
+     "line": "The white LED: off, added on top (paler), or carrying the color's white part.",
+     "more": "Accurate moves the part of a color the white LED can show onto it, by its temperature below, so the color looks the same. A warm and a cold white LED share that part by the color's warmth."
     },
     "whiteTemperature": {
      "line": "The white LED's color temperature: 6,500 K cold, 4,000 neutral, 2,700 warm."
@@ -4578,7 +4583,8 @@
      "more": "A reorder or a reboot keeps it. After renaming the profile, re-pick it: the next reboot falls back to the default."
     },
     "whiteMode": {
-     "line": "The white LED: off, added on top (paler), or carrying the color's white part."
+     "line": "The white LED: off, added on top (paler), or carrying the color's white part.",
+     "more": "Accurate moves the part of a color the white LED can show onto it, by its temperature below, so the color looks the same. A warm and a cold white LED share that part by the color's warmth."
     },
     "whiteTemperature": {
      "line": "The white LED's color temperature: 6,500 K cold, 4,000 neutral, 2,700 warm."
@@ -4652,7 +4658,8 @@
      "more": "42 mA for WS2812, 24 for a panel pixel, more for COB. Measure, limit off: (white − black) × scan ÷ lights, ÷ duty on HUB75 (0.33 for 33%)."
     },
     "whiteMode": {
-     "line": "The white LED: off, added on top (paler), or carrying the color's white part."
+     "line": "The white LED: off, added on top (paler), or carrying the color's white part.",
+     "more": "Accurate moves the part of a color the white LED can show onto it, by its temperature below, so the color looks the same. A warm and a cold white LED share that part by the color's warmth."
     },
     "whiteTemperature": {
      "line": "The white LED's color temperature: 6,500 K cold, 4,000 neutral, 2,700 warm."
@@ -4719,7 +4726,8 @@
      "more": "42 mA for WS2812, 24 for a panel pixel, more for COB. Measure, limit off: (white − black) × scan ÷ lights, ÷ duty on HUB75 (0.33 for 33%)."
     },
     "whiteMode": {
-     "line": "The white LED: off, added on top (paler), or carrying the color's white part."
+     "line": "The white LED: off, added on top (paler), or carrying the color's white part.",
+     "more": "Accurate moves the part of a color the white LED can show onto it, by its temperature below, so the color looks the same. A warm and a cold white LED share that part by the color's warmth."
     },
     "whiteTemperature": {
      "line": "The white LED's color temperature: 6,500 K cold, 4,000 neutral, 2,700 warm."
@@ -4818,7 +4826,8 @@
      "more": "42 mA for WS2812, 24 for a panel pixel, more for COB. Measure, limit off: (white − black) × scan ÷ lights, ÷ duty on HUB75 (0.33 for 33%)."
     },
     "whiteMode": {
-     "line": "The white LED: off, added on top (paler), or carrying the color's white part."
+     "line": "The white LED: off, added on top (paler), or carrying the color's white part.",
+     "more": "Accurate moves the part of a color the white LED can show onto it, by its temperature below, so the color looks the same. A warm and a cold white LED share that part by the color's warmth."
     },
     "whiteTemperature": {
      "line": "The white LED's color temperature: 6,500 K cold, 4,000 neutral, 2,700 warm."
@@ -4886,7 +4895,8 @@
      "more": "A reorder or a reboot keeps it. After renaming the profile, re-pick it: the next reboot falls back to the default."
     },
     "whiteMode": {
-     "line": "The white LED: off, added on top (paler), or carrying the color's white part."
+     "line": "The white LED: off, added on top (paler), or carrying the color's white part.",
+     "more": "Accurate moves the part of a color the white LED can show onto it, by its temperature below, so the color looks the same. A warm and a cold white LED share that part by the color's warmth."
     },
     "whiteTemperature": {
      "line": "The white LED's color temperature: 6,500 K cold, 4,000 neutral, 2,700 warm."
@@ -4948,7 +4958,8 @@
      "more": "42 mA for WS2812, 24 for a panel pixel, more for COB. Measure, limit off: (white − black) × scan ÷ lights, ÷ duty on HUB75 (0.33 for 33%)."
     },
     "whiteMode": {
-     "line": "The white LED: off, added on top (paler), or carrying the color's white part."
+     "line": "The white LED: off, added on top (paler), or carrying the color's white part.",
+     "more": "Accurate moves the part of a color the white LED can show onto it, by its temperature below, so the color looks the same. A warm and a cold white LED share that part by the color's warmth."
     },
     "whiteTemperature": {
      "line": "The white LED's color temperature: 6,500 K cold, 4,000 neutral, 2,700 warm."
@@ -5181,7 +5192,7 @@
    "guide": [
     {
      "title": "The surface",
-     "text": "Each switch, encoder and fader drives any control you assign: 🔗 in the card's header turns on assign mode, where a tap on one picks what it drives, since a double-click would also move the fader.\n\nFrom the second slot on, an unassigned slot follows the effect enabled last."
+     "text": "Each switch, encoder and fader drives the control you assign: 🔗 in the header turns on assign mode, where a tap picks what it drives.\n\nUnassigned, the first slots are on, brightness, palette, tempo and density; the rest follow the effect enabled last: its toggles, choices and numbers up to 255."
     },
     {
      "title": "Presets",

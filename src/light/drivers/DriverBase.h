@@ -269,6 +269,7 @@ protected:
     /// @guide A reorder or a reboot keeps it. After renaming the profile, re-pick it: the next reboot falls back to the default.
     uint8_t fixtureSel_ = 0;
     /// The white LED: off, added on top (paler), or carrying the color's white part.
+    /// @guide Accurate moves the part of a color the white LED can show onto it, by its temperature below, so the color looks the same. A warm and a cold white LED share that part by the color's warmth.
     uint8_t whiteMode_ = static_cast<uint8_t>(WhiteMode::Accurate);
     /// The white LED's color temperature: 6,500 K cold, 4,000 neutral, 2,700 warm.
     uint16_t whiteTemperature_ = WhiteDie::kNeutralKelvin;
