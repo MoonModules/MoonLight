@@ -61,6 +61,14 @@ struct ScopedTestClock {
     ~ScopedTestClock() { platform::setTestNowMs(0); }   // 0 = back to the real clock
 };
 
+/// The tempo and density every effect follows, seated for a test whose tree holds no Effects card: set `values` before a frame renders.
+struct ScopedEffectsCommon {
+    EffectsCommon values;                           ///< what the effects read while this is in scope
+    ActiveInstance<EffectsCommon> seat{values};     ///< vacated when the scope ends
+    /// Seat the values, so every effect built in this scope reads them.
+    ScopedEffectsCommon() { seat.claim(); }
+};
+
 /// FNV-1a over the buffer, @xref{why-a-hash-and-not-a-stored-frame|rather than the frame}. Any stable hash works; FNV-1a is 4 lines and needs no dependency.
 inline uint64_t hashBuffer(const uint8_t* data, size_t bytes) {
     uint64_t h = 1469598103934665603ull;

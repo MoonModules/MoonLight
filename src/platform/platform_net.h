@@ -63,10 +63,8 @@ const char* deviceIp();
 
 // Network: ESP32 only, stubs on host.
 
-/// Override the per-chip default pin and PHY map with a board's own, before ethInit.
-void setEthConfig(const EthPinConfig& cfg);
-/// Bring up the Ethernet driver.
-bool ethInit();
+/// Bring up the Ethernet driver on `cfg`'s pins and PHY, the board's own or the per-chip default.
+bool ethInit(const EthPinConfig& cfg);
 /// Tear down a running driver so ethInit can re-init with new config; safe when no driver runs.
 void ethStop();
 /// PHY link detected, meaning a cable is plugged; a fast check.

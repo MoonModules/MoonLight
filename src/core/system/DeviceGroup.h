@@ -2,6 +2,7 @@
 
 #include "core/module/MoonModule.h"
 #include "core/module/Control.h"
+#include "core/util/Trickle.h"        // the repeat timer, one for the definition and one for what the members share
 #include "core/util/Hlc.h"             // Stamp: when and by whom each part of the definition was written
 #include "core/util/JsonSink.h"
 #include "core/util/ScratchBuffer.h"   // the members, grown by doubling as they are added
@@ -32,7 +33,9 @@ class DevicesModule;
 ///
 /// ## Shared controls
 ///
-/// Membership makes a device follow the group's controls. A switch, encoder or fader changed on one member sets what it drives on every member; an effects preset applied on one is applied, and saved, on all. A restarted member takes the group's values. A slot holds a byte, so a wider control is shared at that width.
+/// A value of the show changed on one member changes on all: an effect's, a modifier's or a layer's control, the tempo, the brightness, the palette. An effects preset applied on one is applied, and saved, on all, with its transition.
+///
+/// A playlist on one member steps every member. A restarted member takes the group's values.
 ///
 /// ## Updating the members
 ///
@@ -52,7 +55,9 @@ class DevicesModule;
 ///
 /// DeviceGroupSync carries the definition between devices; this module merges it.
 ///
-/// **Repeats by Trickle** (RFC 6206). The definition goes out at a random moment in the second half of an interval unless a member was heard sending the same one, the interval doubling from 1 s to 64 s while the members agree and back to 1 s on any difference, so the traffic stays near flat as a group grows.
+/// **Repeats by Trickle** (RFC 6206, [Trickle.h](../util/Trickle.h)). The definition goes out at a random moment in the second half of an interval unless a member was heard sending the same one, the interval doubling from 1 s to 64 s while the members agree and back to 1 s on any difference, so the traffic stays near flat as a group grows.
+///
+/// The shared values and the look repeat on a timer of their own in 20 ms ticks. A change made here starts it over at 60 ms, inside the 100 ms the members wait to apply the change, then 120 ms, 240 ms and on.
 ///
 /// **Deletion markers.** A device remembers the last eight deleted groups; a member off through more than eight deletions brings its copy back, to delete again.
 ///
@@ -72,6 +77,8 @@ public:
 
     /// Count the members missing every ten seconds for the status, and run the Trickle timer.
     void tick1s() MM_NONBLOCKING override;
+    /// Run the shared values' Trickle timer, which counts in these ticks.
+    void tick20ms() MM_NONBLOCKING override;
 
     /// A rename of this group is an edit of its shared name, stamped and shared; the rename a merge asked for is the shared name already.
     void onModuleRenamed(const char* from, const char* to) override;
@@ -156,6 +163,13 @@ public:
     /// Whether Trickle says to send the definition now; cleared by the call.
     bool sendDue() { const bool due = sendDue_; sendDue_ = false; return due; }
 
+    /// A shared value or the look changed here: their repeat starts over at kSharedFirst, so a member that missed the change's one datagram takes it before the change applies.
+    void sharedChanged();
+    /// A message of the shared values or the look was heard, `consistent` when it holds what this device holds.
+    void hearShared(bool consistent);
+    /// Whether Trickle says to send the shared values and the look's advertisement now; cleared by the call.
+    bool sharedDue() { const bool due = sharedDue_; sharedDue_ = false; return due; }
+
     /// How many messages the definition takes, `per` members each.
     uint16_t chunkCount(uint16_t per) const { return static_cast<uint16_t>(count_ / per + 1); }
 
@@ -198,8 +212,8 @@ private:
     bool grow();
     /// A local edit: saved, and Trickle back to its shortest interval so the members hear it at once.
     void edited();
-    /// Start a Trickle interval of `seconds`, its send moment in the second half.
-    void startInterval(uint8_t seconds);
+    /// What spreads a Trickle send moment: the id and the clock, so a group's members do not all send in the same second.
+    uint32_t salt() const;
     /// The fleet's clock, in the Devices container, or null outside one.
     Hlc* clock();
     /// Count the members and the missing among them for the status, with what the shared controls add.
@@ -230,10 +244,15 @@ private:
     char     nameHlc_[40] = "";   ///< the name's stamp as "hlc:writer" in hex, saved hidden
     char     status_[128] = "";   ///< "3 members, 1 missing, shared controls full, clock: MM-C3, ±0.4 ms"
     uint8_t  statusTick_ = 0;     ///< ticks toward the next status
-    uint8_t  interval_ = 1, sendAt_ = 1, elapsed_ = 0, heard_ = 0;   ///< Trickle: the interval in seconds, its send moment, seconds into it, consistent copies heard
-    bool     sendDue_ = false;    ///< the send moment came with no consistent copy heard
+    Trickle  trickle_;            ///< the definition's repeats, counted in seconds
+    Trickle  sharedTrickle_;      ///< the shared values' and the look's repeats, counted in 20 ms ticks, which a change to them restarts with no definition sent
+    bool     sendDue_ = false;    ///< the definition's send moment came with no consistent copy heard
+    bool     sharedDue_ = false;  ///< the shared values' send moment came likewise
     static constexpr uint8_t kStatusEverySec = 10;   ///< how often the status counts, which a page's read of the list shows sooner
-    static constexpr uint8_t kIntervalMax = 64;      ///< Trickle's longest interval, in seconds
+    static constexpr uint16_t kLongest = 64;         ///< the definition's longest Trickle interval, in seconds
+    static constexpr uint16_t kSharedFirst = 3;      ///< the first repeat of a change made here, 60 ms on: inside the 100 ms its members wait to apply it
+    static constexpr uint16_t kSharedFloor = 50;     ///< where a difference heard restarts the shared repeats, a second, so one that cannot heal costs a send a second
+    static constexpr uint16_t kSharedLongest = 3200; ///< their longest interval, 64 s
 };
 
 } // namespace mm

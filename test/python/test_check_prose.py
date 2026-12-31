@@ -86,3 +86,20 @@ def test_the_section_count_reads_a_page_whose_name_holds_spaces_and_skips_one_de
     (tmp_path / "docs" / "gone.md").unlink()   # deleted in the working tree, still in the index
     monkeypatch.setattr(c, "ROOT", tmp_path)
     assert [(f, rule) for f, rule, _, _ in c.section_rows()] == [("docs/a page.md", c.SECTION_RULE)]
+
+
+def test_every_kind_of_moonlive_script_is_read_as_the_shipped_prose_it_is():
+    import check_prose
+    kinds = {p.suffix for p in (ROOT / "moonlive").rglob("*.ml?")}
+    assert kinds >= {".mle", ".mll", ".mlm", ".mls", ".mlp"}   # the five the repository ships
+    assert all(k in check_prose.SUFFIXES for k in kinds)
+
+
+@pytest.mark.skipif(shutil.which("vale") is None, reason="vale is not installed")
+def test_a_changed_line_of_every_kind_of_moonlive_script_raises_the_prose_rules(monkeypatch):
+    import check_prose
+    monkeypatch.chdir(ROOT)   # Vale finds .vale.ini from where it runs
+    dash = "\u2014"          # built, so this file does not carry the dash it tests
+    for kind in (".mle", ".mll", ".mlm", ".mls", ".mlp"):
+        findings, _ = check_prose.vale_findings({"moonlive/effects/probe" + kind: [f"// A colour scheme {dash} an em-dash."]})
+        assert len(findings) >= 2, f"{kind}: a file kind with no section in .vale.ini reads as clean"

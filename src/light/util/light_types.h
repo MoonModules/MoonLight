@@ -51,6 +51,12 @@ private:
     static lengthType divAxis(lengthType a, lengthType d) { return d > 0 ? static_cast<lengthType>(a / d) : a; }
 };
 
+/// What every effect has in common, at the values a device starts them: the Effects card holds the ones in force and seats them, and an effect reads them there.
+struct EffectsCommon {
+    uint8_t tempo = 60;     ///< in beats a minute; 0 holds the effects still
+    uint8_t density = 50;   ///< the share of its lights an effect lights, in percent
+};
+
 /// A count of lights, and the index the mapping stores: wider with PSRAM, half the size without.
 using nrOfLightsType = std::conditional_t<platform::hasPsram, uint32_t, uint16_t>;
 

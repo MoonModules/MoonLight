@@ -117,7 +117,7 @@ public:
         if (!flock_.prepare(*this, width(), height(), channelsPerLight(), kAudioNoteKeys)) return;
         gridW_ = std::max<lengthType>(1, width());
         gridH_ = std::max<lengthType>(1, height());
-        rng_ = Random8{boids::kSeed};                      // every prepare starts the same flight
+        rng_ = Random{boids::kSeed};                      // every prepare starts the same flight
         for (uint8_t k = 0; k < kAudioNoteKeys; k++) {
             boids::seed(flock_.boids[k], rng_);
             keys_[k] = KeyState{0.0f, 0.0f, 0.0f, thirdOf(k), false};
@@ -240,7 +240,7 @@ private:
     float waitShare_ = 1.0f;                    ///< this flight's, or this hold's, share of `formEvery`, drawn once
     uint32_t cooledMs_ = 0;                     ///< when the heat last cooled
     boids::StepClock clock_;
-    Random8 rng_{boids::kSeed};
+    Random rng_{boids::kSeed};
 
     // --- Listening -------------------------------------------------------------------------------
 

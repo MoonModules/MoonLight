@@ -225,7 +225,7 @@ private:
 
     uint32_t generation_ = 0;
     uint32_t step_ = 0;           ///< ms timestamp gating the next step and the settle pause
-    Random8  rng_{0x6C0FFEE5u};
+    Random  rng_{0x6C0FFEE5u};
 
     bool     birthNumbers_[9]   = {};   ///< a dead cell with n live neighbors is born
     bool     surviveNumbers_[9] = {};   ///< a live cell with n live neighbors survives

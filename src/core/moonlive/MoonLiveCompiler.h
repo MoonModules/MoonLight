@@ -34,9 +34,6 @@ struct EntryPoint {
     RetType     ret = RetType::Void;
 };
 
-/// How many named functions one script may define.
-inline constexpr uint8_t kMaxEntryPoints = 8;
-
 /// Longest function name the engine keeps.
 inline constexpr uint8_t kMaxEntryName = 23;
 

@@ -22,6 +22,8 @@ enum class Addressing : uint8_t {
 
 /// The modes' names as a select shows them, indexed by `Addressing`.
 inline constexpr const char* kAddressingNames[] = {"unicast", "multicast", "multicast + broadcast", "broadcast"};
+/// One mode's name, for a service that offers a list of its own.
+constexpr const char* addressingName(Addressing mode) { return kAddressingNames[static_cast<uint8_t>(mode)]; }
 
 /// The limited broadcast address, which every device on the subnet receives.
 inline constexpr uint8_t kBroadcastAddress[4] = {255, 255, 255, 255};

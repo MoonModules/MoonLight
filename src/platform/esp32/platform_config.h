@@ -24,6 +24,7 @@
 
 #include <cstdint>
 
+#include "core/util/EthPresets.h"   // the wirings boards follow, whose rows the chip defaults name
 #include "platform/eth_config.h"   // EthPhyType, EthPinConfig
 
 // The only per-target definition of the RMT channel count since the SDK dropped its public macro.
@@ -193,15 +194,12 @@ constexpr bool ethPhyIsFixed = true;
 constexpr bool ethPhyIsFixed = false;
 #endif
 
-// Only `#if` can compile out a whole effect; the SDK defines the FPU capability only on chips that have one, so the C3 leaves it undefined.
+// Headroom for a per-pixel float algorithm, from the SDK's FPU capability, which the C3 leaves undefined. A macro, since only `#if` can compile out a whole effect.
 #if defined(SOC_CPU_HAS_FPU) && SOC_CPU_HAS_FPU
 #define MM_HEAVY_COMPUTE 1
 #else
 #define MM_HEAVY_COMPUTE 0
 #endif
-
-/// Headroom for a per-pixel float algorithm, from the SDK's FPU capability rather than a chip list.
-constexpr bool hasHeavyCompute = MM_HEAVY_COMPUTE;
 
 /// False: one MAC per chip, so a raw sender has nothing to choose and the control would do nothing.
 constexpr bool hasNamedNetInterfaces = false;
@@ -274,7 +272,12 @@ constexpr bool hasEthW5500 = false;
 #endif
 
 
-/// The per-chip default, so a board with no catalog entry still comes up on its usual wiring.
+/// A preset row as the pin config bring-up takes.
+constexpr EthPinConfig ethConfigOf(const eth::Preset& p) {
+    return {p.type, p.phyAddr, p.mdc, p.mdio, p.rst, p.rmiiClock, p.rmiiClockExtIn, p.miso, p.mosi, p.sck, p.cs, p.irq};
+}
+
+/// The per-chip default, so a board with no catalog entry still comes up on its usual wiring: the chip's row of the presets, read where they are listed.
 constexpr EthPinConfig ethConfigDefault =
 #ifdef CONFIG_ETH_USE_OPENETH
     // The emulator's MAC has no pins and no PHY to address, so every field is unset.
@@ -282,19 +285,13 @@ constexpr EthPinConfig ethConfigDefault =
                   /*rst*/ -1, /*rmiiClk*/ -1, /*extIn*/ false,
                   /*miso*/ -1, /*mosi*/ -1, /*sck*/ -1, /*cs*/ -1, /*irq*/ -1 };
 #else
-    isEsp32P4   ? EthPinConfig{ /*phyType*/ ethIp101, /*addr*/ 1, /*mdc*/ 31, /*mdio*/ 52,
-                                /*rst*/ 51, /*rmiiClk*/ 50, /*extIn*/ true,
-                                /*miso*/ -1, /*mosi*/ -1, /*sck*/ -1, /*cs*/ -1, /*irq*/ -1 }
-  : isEsp32S31  ? EthPinConfig{ /*phyType*/ ethYt8531, /*addr*/ -1, /*mdc*/ 5, /*mdio*/ 6,
-                                /*rst*/ 7, /*rmiiClk*/ -1, /*extIn*/ false,
-                                /*miso*/ -1, /*mosi*/ -1, /*sck*/ -1, /*cs*/ -1, /*irq*/ -1 }
+    isEsp32P4   ? ethConfigOf(eth::kPresets[eth::kP4Rmii])
+  : isEsp32S31  ? ethConfigOf(eth::kPresets[eth::kS31Rgmii])
+    // A W5500 module is wired by hand, so no preset names its pins.
   : isEsp32S3   ? EthPinConfig{ /*phyType*/ ethW5500, /*addr*/ 1, /*mdc*/ -1, /*mdio*/ -1,
                                 /*rst*/ -1, /*rmiiClk*/ -1, /*extIn*/ false,
                                 /*miso*/ -1, /*mosi*/ -1, /*sck*/ -1, /*cs*/ -1, /*irq*/ -1 }
-    // Stated rather than unset: an unset pin reads as free in the map, hiding a clash with an LED lane.
-              :   EthPinConfig{ /*phyType*/ ethLan8720, /*addr*/ 0, /*mdc*/ 23, /*mdio*/ 18,
-                                /*rst*/ 5, /*rmiiClk*/ 17, /*extIn*/ false,
-                                /*miso*/ -1, /*mosi*/ -1, /*sck*/ -1, /*cs*/ -1, /*irq*/ -1 };
+              :   ethConfigOf(eth::kPresets[eth::kClassicRmii]);   // stated pins: an unset one reads as free in the map, hiding a clash with an LED lane
 #endif  // CONFIG_ETH_USE_OPENETH
 
 /// True on every ESP32: the serial RPC channel is always there, so the listener always runs.

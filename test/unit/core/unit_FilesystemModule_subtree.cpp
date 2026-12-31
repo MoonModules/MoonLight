@@ -103,9 +103,9 @@ TEST_CASE("a stored document restores a tree that changed since it was captured"
     const std::string saved = serialize(t.layers);
 
     // The user changes the look: a different effect entirely.
-    auto* old = layer->replaceChildAt(0, mm::ModuleFactory::create("RainbowEffect"));
+    auto* old = layer->replaceChildAt(0, mm::ModuleFactory::create("GradientEffect"));
     if (old) { old->release(); mm::Scheduler::deleteTree(old); }
-    REQUIRE(std::strcmp(t.effectType(), "RainbowEffect") == 0);
+    REQUIRE(std::strcmp(t.effectType(), "GradientEffect") == 0);
 
     CHECK(applyStored(t, saved).ok);
     CHECK(std::strcmp(t.effectType(), "NoiseEffect") == 0);   // the captured look is back
@@ -224,11 +224,11 @@ TEST_CASE("a written config file applies to the running tree without a reboot") 
     std::string json = serialize(t.layers);
     const auto at = json.find("NoiseEffect");
     REQUIRE(at != std::string::npos);
-    json.replace(at, std::strlen("NoiseEffect"), "RainbowEffect");
+    json.replace(at, std::strlen("NoiseEffect"), "GradientEffect");
     REQUIRE(mm::platform::fsWriteAtomic("/.config/Effects.json", json.data(), json.size()));
 
     CHECK(t.fs->applyConfigFile("/.config/Effects.json"));
-    CHECK(std::strcmp(t.effectType(), "RainbowEffect") == 0);
+    CHECK(std::strcmp(t.effectType(), "GradientEffect") == 0);
 
     // Not config: a preset path and an unknown type leave the tree alone and say so.
     CHECK_FALSE(t.fs->applyConfigFile("/.config/presets/p1.json"));
@@ -322,13 +322,13 @@ TEST_CASE("a requested config apply lands on the next tick, not on the requestin
     t.add(layer, "NoiseEffect");
     std::string json = serialize(t.layers);
     const auto at = json.find("NoiseEffect");
-    json.replace(at, std::strlen("NoiseEffect"), "RainbowEffect");
+    json.replace(at, std::strlen("NoiseEffect"), "GradientEffect");
     REQUIRE(mm::platform::fsWriteAtomic("/.config/Effects.json", json.data(), json.size()));
 
     REQUIRE(t.fs->requestConfigApply("/.config/Effects.json"));
     CHECK(std::strcmp(t.effectType(), "NoiseEffect") == 0);   // nothing applied yet...
     t.fs->tick20ms();
-    CHECK(std::strcmp(t.effectType(), "RainbowEffect") == 0); // ...the tick applies it
+    CHECK(std::strcmp(t.effectType(), "GradientEffect") == 0); // ...the tick applies it
 
     // Not config: the same refusals as the synchronous entry.
     CHECK_FALSE(t.fs->requestConfigApply("/.config/presets/p1.json"));

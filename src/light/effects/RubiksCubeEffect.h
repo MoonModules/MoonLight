@@ -254,7 +254,7 @@ private:
     bool     doInit_ = true;                ///< request a fresh scramble
     rubiks::Turn turn_{};                   ///< the turn under way, or the last one
     bool     turning_ = false;              ///< a turn is under way, its slice drawn rotated
-    Random8  rng_{0x52554249u};             ///< fixed-seed, so the goldens reproduce
+    Random  rng_{0x52554249u};             ///< fixed-seed, so the goldens reproduce
 };
 
 } // namespace mm

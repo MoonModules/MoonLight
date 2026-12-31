@@ -93,7 +93,7 @@ public:
 
 private:
     ScratchBuffer<uint8_t> heat_{*this};   ///< one byte of heat per light on the z=0 plane
-    Random8 rng_{0xC0FFEEu};               ///< fixed-seed, so the goldens reproduce
+    Random rng_{0xC0FFEEu};               ///< fixed-seed, so the goldens reproduce
     /// One random byte, the shape the cooling and sparking want.
     uint8_t rand8() { return rng_.next8(); }
 };

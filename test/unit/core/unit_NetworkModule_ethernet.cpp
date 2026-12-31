@@ -5,7 +5,7 @@
 #include "doctest.h"
 #include "platform_config.h"   // EthPhyType, EthPinConfig, hasEthernet, ethConfigDefault
 #include "platform/platform_clock.h"   // setTestNowMs
-#include "platform/platform_net.h"   // setTestDeviceNetwork, setEthConfig, ethInit
+#include "platform/platform_net.h"   // setTestDeviceNetwork, ethInit
 #include "core/system/NetworkModule.h"
 #include "core/system/EthernetModule.h"
 #include "core/system/WiFiModule.h"
@@ -38,22 +38,18 @@ TEST_CASE("Host Ethernet seam is a safe no-op") {
     mm::platform::EthPinConfig w5500{ mm::platform::ethW5500, 1,
                                       -1, -1, -1, -1, false,
                                       /*miso*/ 5, /*mosi*/ 6, /*sck*/ 7, /*cs*/ 15, /*irq*/ 18 };
-    mm::platform::setEthConfig(w5500);
-    CHECK_FALSE(mm::platform::ethInit());
+    CHECK_FALSE(mm::platform::ethInit(w5500));
     CHECK_FALSE(mm::platform::ethConnected());
 
     mm::platform::EthPinConfig rmii{ mm::platform::ethLan8720, 0,
                                      -1, -1, /*rst*/ 5, /*clk*/ 17, false,
                                      -1, -1, -1, -1, -1 };
-    mm::platform::setEthConfig(rmii);
-    CHECK_FALSE(mm::platform::ethInit());
+    CHECK_FALSE(mm::platform::ethInit(rmii));
     CHECK_FALSE(mm::platform::ethConnected());
 
     mm::platform::ethStop();   // safe with the interface still down
     CHECK_FALSE(mm::platform::ethConnected());
 
-    // Restore the platform default so later tests inherit no shared eth-config state.
-    mm::platform::setEthConfig(mm::platform::ethConfigDefault);
     mm::platform::setTestDeviceNetwork(true);
 }
 

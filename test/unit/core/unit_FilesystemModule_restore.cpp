@@ -2,11 +2,12 @@
 /// What a saved document restores into a running tree: a value-dependent control, user modules among reordered or unknown siblings, a control that exists only after prepare(), a secret kept out of a shared document, and the flat format older builds wrote.
 
 #include "doctest.h"
+#include "core/util/JsonSink.h"   // the sink a state document is written through
 #include "core/system/FilesystemModule.h"
 #include "core/util/ModuleFactory.h"
 #include "core/module/Scheduler.h"
 #include "light/effects/NoiseEffect.h"
-#include "light/effects/RainbowEffect.h"
+#include "light/effects/GradientEffect.h"
 #include "light/modifiers/MultiplyModifier.h"
 #include "light/layers/Layer.h"
 #include "platform/platform_fs.h"   // fsSetRoot
@@ -88,16 +89,16 @@ TEST_CASE("FilesystemModule restores a user module recorded after reordered code
     const char* tmpRoot = temp.path.c_str();
 
     mm::ModuleFactory::registerType<mm::Layer>("Layer");
-    mm::ModuleFactory::registerType<mm::RainbowEffect>("RainbowEffect");
+    mm::ModuleFactory::registerType<mm::GradientEffect>("GradientEffect");
     mm::ModuleFactory::registerType<mm::NoiseEffect>("NoiseEffect");
     mm::ModuleFactory::registerType<mm::MultiplyModifier>("MultiplyModifier");
 
-    // Saved file: Noise(0), Rainbow(1), Multiply(2): two code-wired effects, then the user-added modifier; Rainbow carries a distinctive saved `speed` (137, default 20) to prove a reordered wired child restores its own controls.
+    // Saved file: Noise(0), Gradient(1), Multiply(2): two code-wired effects, then the user-added modifier; Gradient carries a distinctive saved `xRepeat` (5, default 1) to prove a reordered wired child restores its own controls.
     {
         std::ofstream f(std::string(tmpRoot) + "/.config/Layer.json");
         f << "{\"Layer\":{\"$patch\":\"replace\",\"channelsPerLight\":3,\"enabled\":true,"
              "\"Noise\":{\"type\":\"NoiseEffect\",\"enabled\":true},"
-             "\"Rainbow\":{\"type\":\"RainbowEffect\",\"speed\":137,\"enabled\":true},"
+             "\"Gradient\":{\"type\":\"GradientEffect\",\"xRepeat\":5,\"enabled\":true},"
              "\"Multiply\":{\"type\":\"MultiplyModifier\",\"enabled\":true}}}";
     }
 
@@ -106,13 +107,13 @@ TEST_CASE("FilesystemModule restores a user module recorded after reordered code
     fs->setTypeName("FilesystemModule");
     fs->setScheduler(&scheduler);
 
-    // Live boot tree: the two code-wired effects in the OPPOSITE order from the file, Rainbow(0), Noise(1), and NO user modifier yet (it is what the file must restore).
+    // Live boot tree: the two code-wired effects in the OPPOSITE order from the file, Gradient(0), Noise(1), and NO user modifier yet (it is what the file must restore).
     auto* layer = new mm::Layer();
     layer->setTypeName("Layer");
     layer->setName("Layer");
-    auto* rainbow = new mm::RainbowEffect(); rainbow->setTypeName("RainbowEffect"); rainbow->setName("Rainbow"); rainbow->markWiredByCode();
+    auto* gradient = new mm::GradientEffect(); gradient->setTypeName("GradientEffect"); gradient->setName("Gradient"); gradient->markWiredByCode();
     auto* noise   = new mm::NoiseEffect();   noise->setTypeName("NoiseEffect");     noise->setName("Noise");     noise->markWiredByCode();
-    layer->addChild(rainbow);     // live index 0 (file says index 1)
+    layer->addChild(gradient);     // live index 0 (file says index 1)
     layer->addChild(noise);       // live index 1 (file says index 0)
 
     scheduler.addModule(fs);
@@ -122,13 +123,13 @@ TEST_CASE("FilesystemModule restores a user module recorded after reordered code
     // After load: the user MultiplyModifier is restored (the BUG dropped it), both code-wired effects are kept, and the children stand in the saved order.
     REQUIRE(layer->childCount() == 3);
     CHECK(std::strcmp(layer->child(0)->typeName(), "NoiseEffect") == 0);
-    CHECK(std::strcmp(layer->child(1)->typeName(), "RainbowEffect") == 0);
+    CHECK(std::strcmp(layer->child(1)->typeName(), "GradientEffect") == 0);
     CHECK(std::strcmp(layer->child(2)->typeName(), "MultiplyModifier") == 0);
     CHECK(layer->child(0)->isWiredByCode() == true);
     CHECK(layer->child(1)->isWiredByCode() == true);
     CHECK(layer->child(2)->isWiredByCode() == false);
-    // The reordered code-wired Rainbow's OWN persisted control is restored, not just its presence (saved speed 137, not default 20).
-    CHECK(static_cast<mm::RainbowEffect*>(layer->child(1))->speed == 137);
+    // The reordered code-wired Gradient's OWN persisted control is restored along with its presence (saved xRepeat 5, where the default is 1).
+    CHECK(static_cast<mm::GradientEffect*>(layer->child(1))->xRepeat == 5);
 
     scheduler.release();
     std::filesystem::remove_all(tmpRoot);
@@ -141,14 +142,14 @@ TEST_CASE("FilesystemModule: an unknown entry before a wired child does not dupl
     const char* tmpRoot = temp.path.c_str();
 
     mm::ModuleFactory::registerType<mm::Layer>("Layer");
-    mm::ModuleFactory::registerType<mm::RainbowEffect>("RainbowEffect");
+    mm::ModuleFactory::registerType<mm::GradientEffect>("GradientEffect");
 
-    // Saved file: an UNKNOWN type first (GoneEffect never registers), then RainbowEffect. The live tree has ONE boot-wired RainbowEffect.
+    // Saved file: an UNKNOWN type first (GoneEffect is unregistered), then GradientEffect. The live tree has ONE boot-wired GradientEffect.
     {
         std::ofstream f(std::string(tmpRoot) + "/.config/Layer.json");
         f << "{\"Layer\":{\"$patch\":\"replace\",\"channelsPerLight\":3,\"enabled\":true,"
              "\"Gone\":{\"type\":\"GoneEffect\",\"enabled\":true},"
-             "\"Rainbow\":{\"type\":\"RainbowEffect\",\"speed\":91,\"enabled\":true}}}";
+             "\"Gradient\":{\"type\":\"GradientEffect\",\"xRepeat\":3,\"enabled\":true}}}";
     }
 
     mm::Scheduler scheduler;
@@ -158,21 +159,21 @@ TEST_CASE("FilesystemModule: an unknown entry before a wired child does not dupl
     auto* layer = new mm::Layer();
     layer->setTypeName("Layer");
     layer->setName("Layer");
-    auto* rainbow = new mm::RainbowEffect(); rainbow->setTypeName("RainbowEffect"); rainbow->setName("Rainbow"); rainbow->markWiredByCode();
-    layer->addChild(rainbow);       // the ONE boot-wired Rainbow at live index 0
+    auto* gradient = new mm::GradientEffect(); gradient->setTypeName("GradientEffect"); gradient->setName("Gradient"); gradient->markWiredByCode();
+    layer->addChild(gradient);       // the ONE boot-wired Gradient at live index 0
     scheduler.addModule(fs);
     scheduler.addModule(layer);
     scheduler.setup();
 
-    // EXACTLY ONE Rainbow, the unknown GoneEffect drops, and the Rainbow member restores the wired child's controls without spawning a second instance.
-    uint8_t rainbows = 0;
+    // EXACTLY ONE Gradient, the unknown GoneEffect drops, and the Gradient member restores the wired child's controls on that one instance.
+    uint8_t gradients = 0;
     for (uint8_t k = 0; k < layer->childCount(); k++)
-        if (std::strcmp(layer->child(k)->typeName(), "RainbowEffect") == 0) rainbows++;
-    CHECK(rainbows == 1);
+        if (std::strcmp(layer->child(k)->typeName(), "GradientEffect") == 0) gradients++;
+    CHECK(gradients == 1);
     CHECK(layer->childCount() == 1);
     // And the wired child's saved control was applied (not left at default).
     REQUIRE(layer->childCount() >= 1);
-    CHECK(static_cast<mm::RainbowEffect*>(layer->child(0))->speed == 91);
+    CHECK(static_cast<mm::GradientEffect*>(layer->child(0))->xRepeat == 3);
 
     scheduler.release();
     std::filesystem::remove_all(tmpRoot);
@@ -185,15 +186,15 @@ TEST_CASE("FilesystemModule restores a user-module reorder in the saved order") 
     const char* tmpRoot = temp.path.c_str();
 
     mm::ModuleFactory::registerType<mm::Layer>("Layer");
-    mm::ModuleFactory::registerType<mm::RainbowEffect>("RainbowEffect");
+    mm::ModuleFactory::registerType<mm::GradientEffect>("GradientEffect");
     mm::ModuleFactory::registerType<mm::NoiseEffect>("NoiseEffect");
 
-    // Saved file: the user reordered to Noise(0), Rainbow(1), neither is code-wired.
+    // Saved file: the user reordered to Noise(0), Gradient(1), both added by the user.
     {
         std::ofstream f(std::string(tmpRoot) + "/.config/Layer.json");
         f << "{\"Layer\":{\"$patch\":\"replace\",\"channelsPerLight\":3,\"enabled\":true,"
              "\"Noise\":{\"type\":\"NoiseEffect\",\"enabled\":true},"
-             "\"Rainbow\":{\"type\":\"RainbowEffect\",\"enabled\":true}}}";
+             "\"Gradient\":{\"type\":\"GradientEffect\",\"enabled\":true}}}";
     }
 
     mm::Scheduler scheduler;
@@ -211,7 +212,7 @@ TEST_CASE("FilesystemModule restores a user-module reorder in the saved order") 
     // The saved order is restored exactly.
     REQUIRE(layer->childCount() == 2);
     CHECK(std::strcmp(layer->child(0)->typeName(), "NoiseEffect") == 0);
-    CHECK(std::strcmp(layer->child(1)->typeName(), "RainbowEffect") == 0);
+    CHECK(std::strcmp(layer->child(1)->typeName(), "GradientEffect") == 0);
 
     scheduler.release();
     std::filesystem::remove_all(tmpRoot);
@@ -224,15 +225,15 @@ TEST_CASE("FilesystemModule skips an unknown type mid-list and keeps the user mo
     const char* tmpRoot = temp.path.c_str();
 
     mm::ModuleFactory::registerType<mm::Layer>("Layer");
-    mm::ModuleFactory::registerType<mm::RainbowEffect>("RainbowEffect");
+    mm::ModuleFactory::registerType<mm::GradientEffect>("GradientEffect");
     mm::ModuleFactory::registerType<mm::MultiplyModifier>("MultiplyModifier");
     // Deliberately do NOT register "GoneEffect", it stands in for a renamed/removed type (MoonI80Peripheral).
 
-    // Saved file: Rainbow(0), GoneEffect(1, unregistered), Multiply(2, a real user module AFTER the dead one).
+    // Saved file: Gradient(0), GoneEffect(1, unregistered), Multiply(2, a real user module AFTER the dead one).
     {
         std::ofstream f(std::string(tmpRoot) + "/.config/Layer.json");
         f << "{\"Layer\":{\"$patch\":\"replace\",\"channelsPerLight\":3,\"enabled\":true,"
-             "\"Rainbow\":{\"type\":\"RainbowEffect\",\"enabled\":true},"
+             "\"Gradient\":{\"type\":\"GradientEffect\",\"enabled\":true},"
              "\"Gone\":{\"type\":\"GoneEffect\",\"enabled\":true},"
              "\"Multiply\":{\"type\":\"MultiplyModifier\",\"enabled\":true}}}";
     }
@@ -248,9 +249,9 @@ TEST_CASE("FilesystemModule skips an unknown type mid-list and keeps the user mo
     scheduler.addModule(layer);
     scheduler.setup();
 
-    // The unknown GoneEffect is dropped; Rainbow AND the user's Multiply (recorded AFTER the dead entry) both survive, the whole point of the fix.
+    // The unknown GoneEffect is dropped; Gradient AND the user's Multiply (recorded AFTER the dead entry) both survive, the whole point of the fix.
     REQUIRE(layer->childCount() == 2);
-    CHECK(std::strcmp(layer->child(0)->typeName(), "RainbowEffect") == 0);
+    CHECK(std::strcmp(layer->child(0)->typeName(), "GradientEffect") == 0);
     CHECK(std::strcmp(layer->child(1)->typeName(), "MultiplyModifier") == 0);
 
     scheduler.release();
@@ -356,59 +357,3 @@ TEST_CASE("The device's own config file holds a secret, and a document written f
     std::filesystem::remove_all(root);
 }
 
-// Temporary, until the release after 2026-10-08: a device updated from a build that saved flat files keeps its config, as the boot load reads the flat file as a document, keeps a saved `$name` and saves the result as a document.
-TEST_CASE("A config file in the flat format older builds wrote loads at boot and is saved back as a document") {
-    TempRoot temp("flat_convert_test", /*withConfig=*/true);
-    const char* tmpRoot = temp.path.c_str();
-
-    mm::ModuleFactory::registerType<mm::Layer>("Layer");
-    mm::ModuleFactory::registerType<mm::RainbowEffect>("RainbowEffect");
-    mm::ModuleFactory::registerType<mm::NoiseEffect>("NoiseEffect");
-
-    {
-        std::ofstream f(std::string(tmpRoot) + "/.config/Layer.json");
-        f << R"({"channelsPerLight":3,"enabled":true,"0.type":"RainbowEffect","0.enabled":false,)"
-             R"("1.type":"NoiseEffect","1.$name":"Sky","1.scale":77,"1.enabled":true,)"
-             R"("2.type":"NoiseEffect","2.scale":5,"2.enabled":true,"3.type":"NoiseEffect","3.scale":6,"3.enabled":true})";
-    }
-
-    mm::Scheduler scheduler;
-    auto* fs = new mm::FilesystemModule();
-    fs->setTypeName("FilesystemModule");
-    fs->setScheduler(&scheduler);
-    // main.cpp wires a Rainbow under a name of its own, which the flat file never recorded.
-    auto* layer = new mm::Layer();
-    layer->setTypeName("Layer");
-    layer->setName("Layer");
-    auto* bow = new mm::RainbowEffect();
-    bow->setTypeName("RainbowEffect");
-    bow->setName("Bow");
-    layer->addChild(bow);
-    bow->markWiredByCode();
-    scheduler.addModule(fs);
-    scheduler.addModule(layer);
-    scheduler.setup();
-
-    REQUIRE(layer->childCount() == 4);
-    CHECK(layer->child(0) == bow);                      // the wired child, found rather than created twice
-    CHECK_FALSE(bow->enabled());                        // with the value the file held for it
-    CHECK(std::strcmp(layer->child(1)->name(), "Sky") == 0);
-    CHECK(static_cast<mm::NoiseEffect*>(layer->child(1))->scale == 77);
-    CHECK(std::strcmp(layer->child(2)->name(), "Noise") == 0);
-    CHECK(std::strcmp(layer->child(3)->name(), "Noise-2") == 0);   // siblings keep distinct names
-    CHECK(static_cast<mm::NoiseEffect*>(layer->child(3))->scale == 6);
-
-    fs->flush();   // the conversion marked it for saving
-    std::string saved;
-    {   // closed before the folder is removed: Windows refuses to delete an open file
-        std::ifstream f(std::string(tmpRoot) + "/.config/Layer.json");
-        saved.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
-    }
-    CHECK(saved.rfind("{\"Layer\":{", 0) == 0);
-    CHECK(saved.find("\"Bow\":{\"type\":\"RainbowEffect\"") != std::string::npos);
-    CHECK(saved.find("1.type") == std::string::npos);
-
-    scheduler.release();
-    std::filesystem::remove_all(tmpRoot);
-    mm::platform::fsSetRoot(".");
-}

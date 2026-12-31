@@ -21,7 +21,7 @@ Three non-obvious failures adding native-USB S3 support, all with the shape "sym
 
 ## An "Effect-role" module is not guaranteed to be an `EffectBase`
 
-DemoReel hosts a child effect and needs its `dimensions()` to extrude it. The first cut did `static_cast<EffectBase*>(current_)->dimensions()` each frame on the `MoonModule*` child, which **crashed** (SIGBUS in RTTI/vtable) when the eligible list included a test `EffectStub` that registers with `ModuleRole::Effect` but is a bare `MoonModule`. Two lessons: role is a registration property, not a type guarantee (a downcast keyed on role is UB); and the data was already available RTTI-free, the factory probes `dimensions()` at registration via `if constexpr` and stores it, so `ModuleFactory::typeDim(index)` gives it (ESP32 builds `-fno-rtti`, so `dynamic_cast` isn't even an option).
+DemoReel, an effect that hosted a child effect, needed the child's `dimensions()` to extrude it. The first cut did `static_cast<EffectBase*>(current_)->dimensions()` each frame on the `MoonModule*` child, which **crashed** (SIGBUS in RTTI/vtable) when the eligible list included a test `EffectStub` that registers with `ModuleRole::Effect` but is a bare `MoonModule`. Two lessons: role is a registration property, not a type guarantee (a downcast keyed on role is UB); and the data was already available RTTI-free, the factory probes `dimensions()` at registration via `if constexpr` and stores it, so `ModuleFactory::typeDim(index)` gives it (ESP32 builds `-fno-rtti`, so `dynamic_cast` isn't even an option).
 
 ## uint16 intermediate overflow blanks the display, and a status check doesn't prove the render works (MultiplyModifier)
 

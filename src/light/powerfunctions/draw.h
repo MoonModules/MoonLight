@@ -7,6 +7,7 @@
 #include "core/util/math16.h"       // isqrt: true-distance SDFs; halfLifeKeep: the decay weight
 #include "light/util/Palette.h"       // blend(RGB,RGB,amt): for blendPixel
 #include "light/powerfunctions/fonts.h"         // fonts::Font: bitmap glyph tables for draw::text
+#include "platform/noinline.h"     // MM_NOINLINE: fillBox is one shared copy
 
 #include <algorithm>             // std::reverse: in-place rotation for a wrapping scroll
 #include <cstring>               // std::memmove/memcpy/memset: the scroll's run moves
@@ -31,13 +32,17 @@
 ///
 /// ## Positions in a wall
 ///
-/// Every draw call takes the device's own grid, so an effect looping over its own lights keeps the loop the compiler proves in range, its bounds checks gone. A region effect computes its positions in the whole picture and converts each one once with `cv.local(p)`, which subtracts the device's place in the wall; a position off this device clips.
+/// A position handed to a draw call is one in the whole picture. The canvas subtracts its origin, the device's place in the wall, and clips what lands on another device, so an effect draws one picture and a wall's devices each show their part of it (sort-first parallel rendering: one scene, a viewport per device). On a device alone the origin is zero and the whole picture is its own grid.
+///
+/// An effect that visits only its own lights walks `cv.from()` to `cv.to()`, its part of the picture, and one that paints a plane or a slab hands `fillBox` the whole of it, clipped once.
+///
+/// The operations that take no position act on the device's own lights: `fade`, `decay`, `fill`, `blur`, `scroll`, and every call by index, which counts in buffer order. The ones that read the buffer back, the samplers and `advect`, read this device's lights alone, so their edge is the device's edge: an effect built on them stays mirrored.
 ///
 /// ## One loop over a device's lights
 ///
 /// An effect that colors each light by its position writes the color as a lambda and leaves the loop to `eachLight`: the buffer, the channels and the row stride are core's, and the effect reads like one formula.
 ///
-/// The position is in the whole picture, the canvas's origin added, so on a device of a wall the same code draws its part of the wall's picture (sort-first parallel rendering: each device renders the one scene through its own viewport). Only the device's own lights are visited, so the wall costs one add per axis, as a hand-written loop over the place in the wall does.
+/// The position is in the whole picture, as every draw call's is. Only the device's own lights are visited, so the wall costs one add per axis, as a hand-written loop over the place in the wall does.
 ///
 /// The lambda reads only its inputs, the canvas it fills being write-only to it, since the loop writes through a restrict pointer; an effect reading its neighbors' pixels stays mirrored.
 ///
@@ -71,28 +76,30 @@ struct Canvas {
     /// The extents a position-dependent effect scales by: the whole picture's, else this buffer's own.
     Coord3D extent() const { return whole.x ? whole : dims; }
 
-    /// Build from a Buffer + the layer's logical extents, applying the depth guard.
+    /// Build from a Buffer + the layer's logical extents, applying the depth guard and reading a negative extent as none.
     static Canvas of(Buffer& buf, lengthType w, lengthType h, lengthType d) {
         return Canvas{buf.data(), buf.bytes(),
-                      Coord3D{w, h, static_cast<lengthType>(d > 0 ? d : 1)},
+                      Coord3D{static_cast<lengthType>(w > 0 ? w : 0), static_cast<lengthType>(h > 0 ? h : 0), static_cast<lengthType>(d > 0 ? d : 1)},
                       buf.channelsPerLight()};
     }
 
-    /// A position in the whole picture as one in this buffer's own grid, which every draw call takes: @xref{positions-in-a-wall}.
-    Coord3D local(Coord3D p) const {
-        return {static_cast<lengthType>(p.x - origin.x), static_cast<lengthType>(p.y - origin.y), static_cast<lengthType>(p.z - origin.z)};
-    }
-    /// The same for a plane effect, its z the plane it draws, which the layer extrudes.
-    Coord3D local(lengthType x, lengthType y) const {
-        return {static_cast<lengthType>(x - origin.x), static_cast<lengthType>(y - origin.y), 0};
+    /// This device's part of the whole picture, its first position: where an effect visiting only its own lights starts.
+    Coord3D from() const { return origin; }
+    /// One past that part's last position on each axis.
+    Coord3D to() const {
+        return {static_cast<lengthType>(origin.x + dims.x), static_cast<lengthType>(origin.y + dims.y), static_cast<lengthType>(origin.z + dims.z)};
     }
 
-    /// Byte offset of a coordinate, or `bytes` when it is outside the grid.
-    size_t offsetOf(Coord3D p) const {
-        if (p.x < 0 || p.y < 0 || p.z < 0 || p.x >= dims.x || p.y >= dims.y || p.z >= dims.z) return bytes;
-        return (static_cast<size_t>(p.z) * dims.y * dims.x
-                + static_cast<size_t>(p.y) * dims.x + p.x) * cpl;
+    /// Byte offset of a position in this buffer's own grid, or `bytes` outside it.
+    size_t offsetOwn(int x, int y, int z) const {
+        // One unsigned compare an axis, a negative position wrapping past every extent; `of` keeps the extents themselves from going negative.
+        const unsigned ux = static_cast<unsigned>(x), uy = static_cast<unsigned>(y), uz = static_cast<unsigned>(z);
+        const unsigned w = static_cast<unsigned>(dims.x), h = static_cast<unsigned>(dims.y);
+        if (ux >= w || uy >= h || uz >= static_cast<unsigned>(dims.z)) return bytes;
+        return (static_cast<size_t>(uz) * h * w + static_cast<size_t>(uy) * w + ux) * cpl;
     }
+    /// Byte offset of a position in the whole picture, or `bytes` where this device holds no light: @xref{positions-in-a-wall}.
+    size_t offsetOf(Coord3D p) const { return offsetOwn(p.x - origin.x, p.y - origin.y, p.z - origin.z); }
     /// Byte offset of the light at `index` in buffer order, at or past `bytes` past the end, which the readers and writers clip; no divide per light.
     size_t offsetOf(size_t index) const { return cpl && index < bytes ? index * cpl : bytes; }
 };
@@ -131,6 +138,14 @@ inline void eachLightRows(uint8_t* __restrict out, const Canvas& cv, LightFn& fn
             if (cpl >= 3) out[2] = c.b;
         }
         if (++p.y == yEnd) { p.y = cv.origin.y; p.z++; }
+    }
+}
+/// One row of fillBox, written through a restrict pointer for the same reason.
+inline void fillRow(uint8_t* __restrict out, size_t lights, uint8_t cpl, RGB c) {
+    for (; lights; lights--, out += cpl) {
+        if (cpl >= 1) out[0] = c.r;
+        if (cpl >= 2) out[1] = c.g;
+        if (cpl >= 3) out[2] = c.b;
     }
 }
 }  // namespace detail
@@ -440,6 +455,28 @@ inline void blur(const Canvas& cv, uint8_t amt) {
 /// A straight line on a Canvas, sharing the Buffer form's Bresenham walker.
 inline void line(const Canvas& cv, Coord3D a, Coord3D b, RGB c, uint8_t shorten = 255) {
     detail::walkLine(a, b, shorten, [&](Coord3D p) { pixel(cv, p, c); });
+}
+
+/// A filled axis-aligned box from `a` to `b`, both included: a plane where one axis is a single light, a slab where it is a few. Clipped once to this device's part of the picture, so it costs the lights it lights.
+MM_NOINLINE inline void fillBox(const Canvas& cv, Coord3D a, Coord3D b, RGB c) {
+    // One shared copy: inlined three times it made Lines' tick 2.3 KB on a C3, against 0.9 KB with the call, and measurably slower there.
+    const Coord3D from = cv.from(), to = cv.to();
+    const auto lo = [](lengthType p, lengthType q, lengthType edge) { const lengthType m = p < q ? p : q; return m > edge ? m : edge; };
+    const auto hi = [](lengthType p, lengthType q, lengthType edge) { const lengthType m = p > q ? p : q; return m < edge ? m : static_cast<lengthType>(edge - 1); };
+    const lengthType x0 = lo(a.x, b.x, from.x), x1 = hi(a.x, b.x, to.x);
+    const lengthType y0 = lo(a.y, b.y, from.y), y1 = hi(a.y, b.y, to.y);
+    const lengthType z0 = lo(a.z, b.z, from.z), z1 = hi(a.z, b.z, to.z);
+    if (x0 > x1) return;   // off this device along x: no row to walk
+    // The clipped box lies on this device, so each row is checked against the buffer once and written through a restrict pointer, as eachLight's rows are.
+    const uint8_t cpl = cv.cpl;
+    const size_t lights = static_cast<size_t>(x1 - x0) + 1, rowBytes = lights * cpl;
+    const size_t stride = static_cast<size_t>(cv.dims.x) * cpl, plane = stride * static_cast<size_t>(cv.dims.y);
+    size_t first = static_cast<size_t>(z0 - from.z) * plane + static_cast<size_t>(y0 - from.y) * stride + static_cast<size_t>(x0 - from.x) * cpl;
+    for (lengthType z = z0; z <= z1; z++, first += plane) {
+        size_t off = first;
+        for (lengthType y = y0; y <= y1; y++, off += stride)
+            if (off + rowBytes <= cv.bytes) detail::fillRow(cv.data + off, lights, cpl, c);   // a box larger than its buffer keeps its whole rows
+    }
 }
 
 // --- Blob field (metaballs) --------------------------------------------------------------------
@@ -836,11 +873,11 @@ inline void splat(const Canvas& cv, pos_t x, pos_t y, RGB c) { splat(cv, x, y, 0
 
 // Wrapping rather than clamping, which is what makes a tunnel or a scroll seamless.
 
-/// Bilinear sample at a sub-pixel coordinate, wrapping at the grid edges.
+/// Bilinear sample at a sub-pixel coordinate, wrapping at this device's edges.
 inline RGB sampleWrap(const Canvas& cv, pos_t x, pos_t y, lengthType z = 0) {
     if (cv.dims.x <= 0 || cv.dims.y <= 0) return RGB{0, 0, 0};
-    // Floor to the containing pixel and keep the fraction for the blend.
-    const int32_t x0 = toPixel(x), y0 = toPixel(y);
+    // Floor to the containing pixel, in the device's own grid, and keep the fraction for the blend.
+    const int32_t x0 = toPixel(x) - cv.origin.x, y0 = toPixel(y) - cv.origin.y, zo = z - cv.origin.z;
     const uint8_t fx = static_cast<uint8_t>(x & (kSubOne - 1));
     const uint8_t fy = static_cast<uint8_t>(y & (kSubOne - 1));
     // Positive modulo: a negative coordinate wraps to the far edge rather than off the grid.
@@ -851,8 +888,8 @@ inline RGB sampleWrap(const Canvas& cv, pos_t x, pos_t y, lengthType z = 0) {
     const lengthType xa = wrap(x0, cv.dims.x), xb = wrap(x0 + 1, cv.dims.x);
     const lengthType ya = wrap(y0, cv.dims.y), yb = wrap(y0 + 1, cv.dims.y);
 
-    const RGB c00 = get(cv, {xa, ya, z}), c10 = get(cv, {xb, ya, z});
-    const RGB c01 = get(cv, {xa, yb, z}), c11 = get(cv, {xb, yb, z});
+    const RGB c00 = detail::readAt(cv, cv.offsetOwn(xa, ya, zo)), c10 = detail::readAt(cv, cv.offsetOwn(xb, ya, zo));
+    const RGB c01 = detail::readAt(cv, cv.offsetOwn(xa, yb, zo)), c11 = detail::readAt(cv, cv.offsetOwn(xb, yb, zo));
     const auto mix = [](uint8_t a, uint8_t b, uint8_t t) {
         return static_cast<uint8_t>(a + (((static_cast<int32_t>(b) - a) * t) >> 8));
     };
@@ -867,10 +904,10 @@ enum class Edge : uint8_t {
     Clamp,   ///< the edge pixel repeats: what a flow leaving the grid should smear against
 };
 
-/// Bilinear sample at a sub-pixel coordinate, holding the edge pixel outside the grid.
+/// Bilinear sample at a sub-pixel coordinate, holding this device's edge pixel outside it.
 inline RGB sampleClamp(const Canvas& cv, pos_t x, pos_t y, lengthType z = 0) {
     if (cv.dims.x <= 0 || cv.dims.y <= 0) return RGB{0, 0, 0};
-    const int32_t x0 = toPixel(x), y0 = toPixel(y);
+    const int32_t x0 = toPixel(x) - cv.origin.x, y0 = toPixel(y) - cv.origin.y, zo = z - cv.origin.z;
     const uint8_t fx = static_cast<uint8_t>(x & (kSubOne - 1));
     const uint8_t fy = static_cast<uint8_t>(y & (kSubOne - 1));
     const auto clamp = [](int32_t v, lengthType n) {
@@ -878,8 +915,8 @@ inline RGB sampleClamp(const Canvas& cv, pos_t x, pos_t y, lengthType z = 0) {
     };
     const lengthType xa = clamp(x0, cv.dims.x), xb = clamp(x0 + 1, cv.dims.x);
     const lengthType ya = clamp(y0, cv.dims.y), yb = clamp(y0 + 1, cv.dims.y);
-    const RGB c00 = get(cv, {xa, ya, z}), c10 = get(cv, {xb, ya, z});
-    const RGB c01 = get(cv, {xa, yb, z}), c11 = get(cv, {xb, yb, z});
+    const RGB c00 = detail::readAt(cv, cv.offsetOwn(xa, ya, zo)), c10 = detail::readAt(cv, cv.offsetOwn(xb, ya, zo));
+    const RGB c01 = detail::readAt(cv, cv.offsetOwn(xa, yb, zo)), c11 = detail::readAt(cv, cv.offsetOwn(xb, yb, zo));
     const auto mix = [](uint8_t a, uint8_t b, uint8_t tt) {
         return static_cast<uint8_t>(a + (((static_cast<int32_t>(b) - a) * tt) >> 8));
     };
@@ -898,9 +935,10 @@ template <typename Rule>
 inline void advect(const Canvas& dst, const Canvas& src, Rule&& rule, Edge edge = Edge::Wrap) {
     if (!dst.data || !src.data) return;
     if (dst.dims.x != src.dims.x || dst.dims.y != src.dims.y) return;   // two shapes, no meaning
-    for (lengthType z = 0; z < dst.dims.z; z++) {
-        for (lengthType y = 0; y < dst.dims.y; y++) {
-            for (lengthType x = 0; x < dst.dims.x; x++) {
+    const Coord3D from = dst.from(), to = dst.to();
+    for (lengthType z = from.z; z < to.z; z++) {
+        for (lengthType y = from.y; y < to.y; y++) {
+            for (lengthType x = from.x; x < to.x; x++) {
                 pos_t vx = 0, vy = 0;
                 rule(x, y, z, vx, vy);
                 // Backward: where what is here now came from, hence the subtraction.
@@ -1033,15 +1071,16 @@ inline uint8_t coverage(int32_t d, pos_t edge = kSubOne) {
 }
 
 
-/// Clip an SDF shape's bounding box to the canvas, so the walk covers only pixels that can be lit: @xref{why-the-box-is-clipped}.
+/// Clip an SDF shape's bounding box to this device's part of the picture, so the walk covers only pixels that can be lit: @xref{why-the-box-is-clipped}.
 inline void clipBox(const Canvas& cv, lengthType& x0, lengthType& x1,
                     lengthType& y0, lengthType& y1) {
     // An EMPTY canvas is stated at BOTH ends, because the callers walk `x0 <= x1` inclusively: @xref{why-the-box-is-clipped}.
     if (cv.dims.x <= 0 || cv.dims.y <= 0) { x0 = 0; x1 = -1; y0 = 0; y1 = -1; return; }
-    if (x0 < 0) x0 = 0;
-    if (y0 < 0) y0 = 0;
-    if (x1 > static_cast<lengthType>(cv.dims.x - 1)) x1 = static_cast<lengthType>(cv.dims.x - 1);
-    if (y1 > static_cast<lengthType>(cv.dims.y - 1)) y1 = static_cast<lengthType>(cv.dims.y - 1);
+    const Coord3D from = cv.from(), to = cv.to();
+    if (x0 < from.x) x0 = from.x;
+    if (y0 < from.y) y0 = from.y;
+    if (x1 > static_cast<lengthType>(to.x - 1)) x1 = static_cast<lengthType>(to.x - 1);
+    if (y1 > static_cast<lengthType>(to.y - 1)) y1 = static_cast<lengthType>(to.y - 1);
 }
 
 // --- Filled shapes with soft edges: the SDF forms, shading the boundary by coverage ---------------
@@ -1263,7 +1302,7 @@ inline void blit16(const Canvas& cv, const uint16_t* p, lengthType w, lengthType
                     uint8_t& st = carry ? carry[i + c] : dummy;
                     return quantize(p[i + c], carry ? Dither::Temporal : Dither::None, st, x, y, z);
                 };
-                pixel(cv, {x, y, z}, RGB{q(0), q(1), q(2)});
+                detail::writeAt(cv, cv.offsetOwn(x, y, z), RGB{q(0), q(1), q(2)});
             }
 }
 

@@ -54,6 +54,15 @@ void tick() {
 }
 ```
 
+A function that hands back a value returns one on every path, and the compiler refuses one that can reach its closing brace. An `if` returns for sure only when its `else` returns too, and a `for` may run zero passes, so an early `return` is followed by the answer for the remaining case:
+
+```
+RGB light() {
+  if (yPos == 0) { return RGB(255, 0, 0); }
+  return RGB(0, 0, 0);
+}
+```
+
 `string` names what comes back rather than introducing a string type: a script returns a literal, and building, joining or comparing text is out of scope.
 Text a script assembles, such as a temperature with its unit, lives in a [JSON document](#json-documents-in-a-service), which the host holds.
 
@@ -129,7 +138,31 @@ class RainEffect {
 
 `tags()` returns the emoji shown beside the script, so a row in the picker reads like a compiled effect's. The vocabulary is shared with the compiled modules: 🎶 reacts to frequency, ✨ particles, 🎯 aims moving heads. A script that declares none shows 📝, the mark of a scripted effect.
 
+One tag changes what a script does: 🧩, the SuperSync tag. On a wall of several devices a script carrying it draws its part of the wall's one picture: `width`, `height` and `depth` are the wall's along the axes the script draws, and a position handed to `setPaletteColor`, `line`, `circle`, `emit` or `emitTrail` is a position in the wall, which each device maps to its own lights. Along an axis the layer repeats the picture, `depth` for a 2D script and `width` as well for a 1D one, the size stays this device's own. A script without it shows its whole picture on every device. Tag a script whose picture depends on position and `t` alone; one that writes lights by index, or draws from `random16` in `tick()`, shows a different picture on each device.
+
 Both reach the picker before a factory script is downloaded, because the build extracts them from the source into the catalog. That copy is for display only: once a script is on the device, the compiled script is what decides.
+
+### A color for each light
+
+An effect whose picture is a formula defines `light()`: the host calls it once for each light, with the light's place in `xPos`, `yPos` and `zPos`, and its answer is that light's color. It is a fragment shader on the lights, the form a compiled effect reaches through `light()` too. `tick()` still runs once a frame, before the lights, for what a frame computes once.
+
+```
+class SweepEffect {
+  byte thickness = 2;
+  int level = 0;
+
+  void tick() { level = scale(beat(20, t), height); }   // once a frame
+
+  RGB light() {                                          // once a light
+    if (abs(yPos - level) < thickness) { return paletteRGB(yPos * 255 / height, 255); }
+    return RGB(0, 0, 0);
+  }
+}
+```
+
+A light is asked about itself alone, so such a script draws the same on a strip, a panel and a cube, and with the 🧩 tag it splits across a wall as it is. It is also the faster form: the host walks the lights and writes each answer, so one noise formula runs 6% faster as `light()` than as a loop in `tick()` on an ESP32-C3 and 15% faster on an ESP32-S3.
+
+Randomness follows the same rule. Inside `light()`, `random16(n)` answers by the light's place and a 20 ms tick of the fleet's clock: a light draws the same values on every device of a wall, a new set each tick, so a sparkle is one picture across them. `hash(a, b, c)` is the same draw with the key in the script's hands, `hash(xPos, yPos, t / 500)` a twinkle that holds for half a second.
 
 ## The six types
 
@@ -205,10 +238,10 @@ One vocabulary serves every role, so a name means the same thing in a layout, an
 | name | what it is |
 |---|---|
 | `t` | elapsed milliseconds, the clock an animation is written against |
-| `width`, `height`, `depth` | the logical grid |
-| `xPos`, `yPos`, `zPos` | the light being transformed, which a modifier is handed |
+| `width`, `height`, `depth` | the size of the script's picture: this device's grid, or, for a script carrying 🧩, the wall's along the axes it draws |
+| `xPos`, `yPos`, `zPos` | the light in hand: the one `light()` colors, or the one a modifier transforms |
 
-Each is a full 32-bit value, so a 768-wide wall reports 768 rather than the 255 a byte-wide slot once reported.
+Each is a full 32-bit value, so a 768-wide wall reports 768.
 A modifier handed a coordinate it cannot place passes it through untransformed.
 So a script always sees a value that means what it says.
 
@@ -241,8 +274,10 @@ Its `correctX` and `correctY` controls fit the picture to the viewing angle: `co
 | `beginPanel(cols, rows)` | Start a physical panel in row-major wiring order. Emit exactly `cols * rows` lights or gaps before the next panel or end of the layout. Coordinates can form a projection. Omit this call for automatic geometry detection. |
 | `nextPanel()` | mark that the lights since the previous marker form one physical panel (no-op on an empty run), for a layout |
 | `line(x1, y1, x2, y2, r, g, b)` | a straight segment, via the shared `draw::line` |
+| `line3(x1, y1, z1, x2, y2, z2, r, g, b)` | a straight segment between two points of a cube, the edge of a wireframe |
 | `circle(cx, cy, radius, thickness, r, g, b)` | a circle outline of a given stroke width, via the shared `draw::ring` |
-| `random16(n)` | a value in `[0, n)` |
+| `random16(n)` | a value in `[0, n)`: the next of this device's sequence in `tick()`, keyed on the light and the moment in `light()` |
+| `hash(a, b, c)` | `0..65535` from three numbers, the same on every device: a random value that belongs to a place or a moment |
 | `mod(a, b)` | the wrap a cyclic animation needs |
 | `abs(v)`, `min(a, b)`, `max(a, b)`, `clamp(v, lo, hi)` | magnitude, the smaller, the larger, and a value held between bounds; on whole or `fixed` values, the result following them |
 | `beat(bpm, t)` | a `0..65535` sawtooth at `bpm` |

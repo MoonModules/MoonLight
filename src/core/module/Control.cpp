@@ -99,9 +99,10 @@ void ControlList::addPassword(const char* name, char* var, uint8_t bufSize, bool
                            .max = bufSize, .validate = validate};
 }
 
-void ControlList::addReadOnly(const char* name, char* var, uint8_t bufSize) {
+void ControlList::addReadOnly(const char* name, const char* var, uint8_t bufSize) {
     if (!grow(name)) return;
-    controls_[count_++] = {var, name, 0, ControlType::ReadOnly, 0, bufSize};
+    // The one cast: the descriptor's pointer serves writable types too, and a read-only control is written by no path.
+    controls_[count_++] = {const_cast<char*>(var), name, 0, ControlType::ReadOnly, 0, bufSize};
 }
 
 void ControlList::addReadOnlyInt(const char* name, int8_t& var, const char* unit) {
@@ -210,6 +211,10 @@ void ControlList::setReceiversField(uint8_t i) {
 
 void ControlList::setHexField(uint8_t i) {
     if (i < count_) controls_[i].numberField = controls_[i].hex = true;
+}
+
+void ControlList::setColorField(uint8_t i) {
+    if (i < count_) controls_[i].numberField = controls_[i].color = true;
 }
 
 void ControlList::setUnit(uint8_t i, const char* unit) {
@@ -619,6 +624,35 @@ bool writeOptionsPiece(JsonSink& sink, const ControlDescriptor& c, ControlCursor
 // The same bytes as writeControlValue then writeControlMetadata, cut where a row or an option ends.
 bool writeControlPiece(JsonSink& sink, const ControlDescriptor& c, ControlCursor& at) {
     return c.type == ControlType::List ? writeListPiece(sink, c, at) : writeOptionsPiece(sink, c, at);
+}
+
+bool controlValueWide(const ControlDescriptor& c, int32_t& out) {
+    if (!c.ptr) return false;
+    switch (c.type) {
+        case ControlType::Bool:
+            out = *static_cast<const bool*>(c.ptr) ? 1 : 0;
+            return true;
+        case ControlType::Uint8:
+        case ControlType::Select:
+        case ControlType::Palette:
+            out = *static_cast<const uint8_t*>(c.ptr);
+            return true;
+        case ControlType::Uint16:
+            out = *static_cast<const uint16_t*>(c.ptr);
+            return true;
+        case ControlType::Int16:
+            out = *static_cast<const int16_t*>(c.ptr);
+            return true;
+        case ControlType::Int32:
+            out = *static_cast<const int32_t*>(c.ptr);
+            return true;
+        // A Pin is int8_t storage (ControlList::addPin), so it cannot share the Int32 case.
+        case ControlType::Pin:
+            out = *static_cast<const int8_t*>(c.ptr);
+            return true;
+        default:
+            return false;
+    }
 }
 
 ApplyResult applyControlValue(const ControlDescriptor& c,

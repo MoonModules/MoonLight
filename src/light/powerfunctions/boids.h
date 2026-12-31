@@ -5,7 +5,7 @@
 #include "core/util/AudioFrame.h"             // AudioFrame
 #include "core/util/ScratchBuffer.h"          // the boids and the trail an effect owns
 #include "core/util/color.h"                  // RGB
-#include "core/util/math8.h"                  // Random8
+#include "core/util/math16.h"                 // Random
 #include "light/powerfunctions/draw.h"        // Canvas, fade, blendPixel, pixel, get, bar
 #include "light/powerfunctions/particles.h"   // FrameTime
 #include "light/util/light_types.h"           // lengthType, and the platform's MM_HEAVY_COMPUTE
@@ -177,10 +177,10 @@ inline void move(Boid& b, float maxSpeed) {
 }
 
 /// A uniform draw from 0 up to 1.
-inline float uniform(Random8& rng) { return static_cast<float>(rng.next8()) / 256.0f; }
+inline float uniform(Random& rng) { return static_cast<float>(rng.next8()) / 256.0f; }
 
 /// A boid somewhere in the space, heading anywhere at half a boid's top speed.
-inline void seed(Boid& b, Random8& rng) {
+inline void seed(Boid& b, Random& rng) {
     b = Boid{};
     b.x = uniform(rng) * kSize;
     b.y = uniform(rng) * kSize;
@@ -190,7 +190,7 @@ inline void seed(Boid& b, Random8& rng) {
 }
 
 /// The wind: now and then, a push for one boid of `all`.
-inline void gust(std::span<Boid> all, Random8& rng) {
+inline void gust(std::span<Boid> all, Random& rng) {
     if (all.empty() || uniform(rng) >= kGustChance) return;
     Boid& b = all[rng.next8() % all.size()];
     b.ax += (uniform(rng) - 0.5f) * kGust;

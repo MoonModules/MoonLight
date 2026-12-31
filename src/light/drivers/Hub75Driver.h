@@ -173,7 +173,7 @@ public:
         }
 
         running_ = true;
-        prepareStatus();   // a rebuild before this prepare may have left the gains waiting for tables, which the status says too
+        prepareStatus();
     }
 
     /// Correct the frame into one 3-byte frame in the profile's order and hand it to the output.
@@ -252,7 +252,6 @@ private:
             setStatus(warn, Severity::Warning);
             return;
         }
-        if (gainsDropped_) { setStatus(kNoGainMemory, Severity::Warning); return; }
         showStatusLine(output_->describe());
     }
 

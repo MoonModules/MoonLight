@@ -58,22 +58,6 @@ TEST_CASE("math8: beatsin8 oscillates within [low,high]") {
     CHECK(hi - lo >= 100);                 // swept most of the range, so it genuinely oscillates
 }
 
-// Random8: a seeded PRNG, same seed gives the same sequence (determinism), and below(n) stays under n. Two different seeds diverge.
-TEST_CASE("math8: Random8 is deterministic per seed and below(n) is bounded") {
-    Random8 a(12345), b(12345);
-    bool identical = true;
-    for (int i = 0; i < 64; i++) if (a.next8() != b.next8()) identical = false;
-    CHECK(identical);                      // same seed → same stream
-
-    Random8 r(999);
-    for (int i = 0; i < 256; i++) CHECK(r.below(10) < 10);   // bounded
-
-    Random8 c(1), d(2);
-    bool diverged = false;
-    for (int i = 0; i < 16; i++) if (c.next8() != d.next8()) diverged = true;
-    CHECK(diverged);                       // different seeds → different streams
-}
-
 // atan2_8 / dist8: the geometry helpers moved here from color.h still behave.
 TEST_CASE("math8: atan2_8 and dist8 cover the basics") {
     CHECK(atan2_8(0, 100) == 0);           // +x axis = angle 0
@@ -83,7 +67,7 @@ TEST_CASE("math8: atan2_8 and dist8 cover the basics") {
     CHECK(dist8(10, 10) > 10);             // diagonal longer than one axis
 }
 
-// map8 rescales 0..255 onto [lo,hi] inclusively, the top of the input must REACH hi (FastLED's map8 == map(in,0,255,lo,hi)). Regression: an earlier scale8-based form left hi unreachable, so a one-step span (a bar height of 1) collapsed to 0, the bug GEQ3D's height mapping hit.
+// map8 rescales 0..255 onto [lo,hi] with both ends reachable, as FastLED's map8 does (map(in,0,255,lo,hi)), so a one-step span, a bar height of 1, reaches 1: GEQ3D's height mapping depends on it.
 TEST_CASE("math8: map8 reaches both range ends, including one-step spans") {
     CHECK(map8(0, 0, 255) == 0);           // input floor → range floor
     CHECK(map8(255, 0, 255) == 255);       // input top → range top (no wrap on the 256-span)

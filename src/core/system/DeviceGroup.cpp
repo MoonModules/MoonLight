@@ -84,7 +84,8 @@ void DeviceGroup::setup() {
     nameStamp_ = parseStamp(nameHlc_);
     if (Hlc* c = clock()) c->observe(nameStamp_.hlc);
     if (!groupName_[0] && name()) mm::formatTo(groupName_, sizeof(groupName_), "%s", name());
-    startInterval(1);   // a group heard from at boot is shared at once
+    trickle_.start(1, salt());   // a group heard from at boot is shared at once,
+    sharedTrickle_.start(kSharedFloor, salt());   // with what its members share
     if (id_[0]) return;
     makeId();
     mm::formatTo(groupName_, sizeof(groupName_), "%s", name() ? name() : "");
@@ -108,7 +109,7 @@ void DeviceGroup::makeId() {
 
 bool DeviceGroup::idTaken() const {
     const DevicesModule* discovery = DevicesModule::active();
-    if (discovery && discovery->groupDeleted(id_)) return true;
+    if (discovery && discovery->groupSync().deleted(id_)) return true;
     for (uint8_t i = 0; parent() && i < parent()->childCount(); i++) {
         const MoonModule* m = parent()->child(i);
         if (m != this && m->role() == ModuleRole::DeviceGroup && std::strcmp(static_cast<const DeviceGroup*>(m)->groupId(), id_) == 0) return true;
@@ -118,8 +119,7 @@ bool DeviceGroup::idTaken() const {
 
 void DeviceGroup::tick1s() MM_NONBLOCKING {
     // Trickle: send at the interval's send moment unless a consistent copy was heard, then double the interval.
-    if (++elapsed_ == sendAt_ && heard_ == 0) sendDue_ = true;
-    if (elapsed_ >= interval_) startInterval(interval_ < kIntervalMax ? static_cast<uint8_t>(interval_ * 2) : kIntervalMax);
+    sendDue_ |= trickle_.tick(kLongest, salt());
     if (++statusTick_ >= kStatusEverySec) { statusTick_ = 0; refreshStatus(); }
     MoonModule::tick1s();
 }
@@ -146,7 +146,7 @@ void DeviceGroup::refreshStatus() MM_NONBLOCKING {
     const DevicesModule* discovery = DevicesModule::active();
     ListRow missing = 0;
     const ListRow members = countMembers(discovery, missing);
-    const char* note = discovery ? discovery->sharedNote() : nullptr;   // the shared controls past their bound, or a look not fetched
+    const char* note = discovery ? discovery->groupSync().sharedNote() : nullptr;   // the shared controls past their bound, or a look not fetched
     const char* clock = parent() ? static_cast<const Devices*>(parent())->fleetClock().note() : nullptr;   // a group lives under Devices: whom the fleet clock follows
     formatStatus(members, missing, note, clock);
     setStatus(status_, missing || note ? Severity::Warning : Severity::Status);
@@ -206,9 +206,17 @@ void DeviceGroup::writeListRowSaved(JsonSink& sink, ListRow row) const {
 }
 
 void DeviceGroup::writeListRowDetail(JsonSink& sink, ListRow row) const {
-    if (visible(row) >= count_) { sink.append("{}"); return; }
-    // The pick starts unselected: an index into a list that moves as devices come and go goes stale within seconds.
-    sink.append("{\"fields\":[{\"name\":\"device\",\"type\":\"select\",\"optionsRef\":\"devices\",\"value\":-1}]}");
+    const ListRow at = visible(row);
+    if (at >= count_) { sink.append("{}"); return; }
+    // The pick shows the member's device: its place in the list this same document offers, and none while no device is picked or Discovery lists it no more.
+    long picked = -1;
+    if (const DevicesModule* discovery = DevicesModule::active()) {
+        uint8_t mac[6];
+        const char* name = nullptr;
+        for (uint32_t i = 0; picked < 0 && discovery->memberOption(i, mac, name); i++)
+            if (std::memcmp(mac, members_[at].mac, sizeof(mac)) == 0) picked = static_cast<long>(i);
+    }
+    sink.appendf("{\"fields\":[{\"name\":\"device\",\"type\":\"select\",\"optionsRef\":\"devices\",\"value\":%ld}]}", picked);
 }
 
 void DeviceGroup::writeListOptionSets(JsonSink& sink) const {
@@ -395,7 +403,7 @@ bool DeviceGroup::merge(osc::Reader& r, const char*& wantName) {
     }
     if (changed) markDirty();
     // Trickle: a copy that agrees counts toward silence; one that differs, before or after the merge, brings the interval back to 1 s.
-    if (senderDigest == digest() && !changed) { if (heard_ < 255) heard_++; }
+    if (senderDigest == digest() && !changed) trickle_.hearConsistent();
     else hearInconsistent();
     return changed;
 }
@@ -485,22 +493,31 @@ DeviceGroup::Member* DeviceGroup::findMac(const uint8_t mac[6]) {
 }
 
 void DeviceGroup::hearInconsistent() {
-    if (interval_ > 1) startInterval(1);   // RFC 6206 4.2 step 6: an inconsistency resets an interval above Imin
+    trickle_.hearInconsistent(1, salt());
+}
+
+void DeviceGroup::tick20ms() MM_NONBLOCKING {
+    sharedDue_ |= sharedTrickle_.tick(kSharedLongest, salt());
+    MoonModule::tick20ms();
+}
+
+void DeviceGroup::sharedChanged() {
+    static_assert(kSharedFirst * 20000 < DeviceGroupSync::kApplyLeadUs, "a change's first repeat goes out before its members apply it");
+    sharedTrickle_.start(kSharedFirst, salt());   // an event, as an edit is to the definition (RFC 6206 4.2)
+}
+
+void DeviceGroup::hearShared(bool consistent) {
+    if (consistent) sharedTrickle_.hearConsistent();
+    else sharedTrickle_.hearInconsistent(kSharedFloor, salt());
 }
 
 void DeviceGroup::edited() {
     markDirty();
-    startInterval(1);
+    trickle_.start(1, salt());
 }
 
-void DeviceGroup::startInterval(uint8_t seconds) {
-    interval_ = seconds;
-    elapsed_ = 0;
-    heard_ = 0;
-    // A moment in the second half, spread by the id and the clock so a group's members do not all send in the same second.
-    const uint8_t half = static_cast<uint8_t>(seconds / 2);
-    sendAt_ = static_cast<uint8_t>(half + 1 + (half ? (fnv1a(id_, std::strlen(id_)) ^ platform::millis()) % half : 0));
-    if (sendAt_ > seconds) sendAt_ = seconds;
+uint32_t DeviceGroup::salt() const {
+    return fnv1a(id_, std::strlen(id_)) ^ platform::millis();
 }
 
 Hlc* DeviceGroup::clock() {

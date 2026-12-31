@@ -57,12 +57,9 @@ public:
     ~Layer() override;
 
 
-    /// The blend modes, in option order, which kBlendModeOptions fixes so a persisted preset keeps its meaning.
-    enum BlendMode : uint8_t { kBlendAlpha, kBlendAdditive, kBlendMultiply, kBlendScreen, kBlendDarken, kBlendLighten,
-                               kBlendDifference, kBlendExclusion, kBlendModeCount };
-    /// How this layer combines with the layers below it.
+    /// How this layer combines with the layers below it: a choice from `kBlendNames`.
     /// @guide Multiply darkens what is beneath it, additive adds light, and alpha blends by opacity.
-    uint8_t blendMode = kBlendAdditive;
+    uint8_t blendMode = blendChoice(BlendOp::Additive);
     /// How strongly this layer shows, from invisible to full.
     uint8_t opacity = 255;
     /// Whether this layer shows in a composite: at opacity 0 it neither renders nor blends, so a show switches looks by opacity at no cost. The bottom layer lies over black, so it fades out like any other.
@@ -82,12 +79,8 @@ public:
     /// Publish the two composition controls the `Drivers` container reads.
     void defineControls() override;
 
-    /// The `BlendMap` op each `blendMode` selects, in BlendMode order so an index and its op cannot drift; class scope keeps the render path provably nonblocking.
-    static constexpr BlendOp kBlendOps[kBlendModeCount] = {BlendOp::Alpha, BlendOp::Additive, BlendOp::Multiply, BlendOp::Screen,
-                                                           BlendOp::Darken, BlendOp::Lighten, BlendOp::Difference,
-                                                           BlendOp::Exclusion};
     /// The `BlendMap` op this layer's `blendMode` selects, read by `Drivers`.
-    BlendOp blendOp() const { return blendMode < kBlendModeCount ? kBlendOps[blendMode] : BlendOp::Alpha; }
+    BlendOp blendOp() const { return blendOpOf(blendMode); }
 
     /// Point this layer at the shared `Layouts` describing the physical topology.
     void setLayouts(Layouts* lg) { layouts_ = lg; }
@@ -96,10 +89,8 @@ public:
     /// Set channels per light: 3 for RGB, 4 for RGBW, more for a fixture profile; zero is rejected so every effect can assume cpl >= 1.
     void setChannelsPerLight(uint8_t cpl) { if (cpl > 0) channelsPerLight_ = cpl; }
 
-    /// Set where this layer's fixtures keep their motion channels; every offset is absent by default, so setPan() is a no-op on a plain LED strip.
-    void setFixtureChannels(const FixtureChannels& fc) { fixture_ = fc; }
-    /// Where this layer's fixtures keep their motion channels.
-    const FixtureChannels& fixtureChannels() const { return fixture_; }
+    /// Where the rig's fixtures keep their motion channels, read where the Drivers card seats them; every offset is absent on a plain LED strip, which setPan() leaves as it is.
+    const FixtureChannels& fixtureChannels() const { return OutputCommon::current().fixture; }
 
     /// Cold path: size the box from the layouts, build the mapping, and clear the buffer.
     void prepare() override;
@@ -111,7 +102,7 @@ public:
     /// Apply the frame's fade, then tick each enabled effect into the layer's buffer.
     void tick() MM_NONBLOCKING override {
         // The serial phase belongs to whoever ticks: a layer container runs it before dispatch, and a layer ticked directly applies its own.
-        if (selfApplies_) { Palettes::applyRequest(); applyPending(); }
+        if (selfApplies_) applyPending();
         // Gated per child here because the layer iterates its own children, not through the Scheduler.
         const uint32_t local = platform::millis();
         elapsed_ = static_cast<uint32_t>(FleetTime::msAt(local));   // fleet time: devices side by side show one moment
@@ -146,9 +137,10 @@ public:
             if (!child(i)->enabled()) continue;
             auto* eff = static_cast<EffectBase*>(child(i));
             uint32_t start = platform::micros();
+            eff->drawn = eff->dimensions();
             eff->tick();
             // The effect writes only its own slice; the framework duplicates it across the rest.
-            extrude(eff->dimensions());
+            extrude(eff->drawn);
             bufferGen_++;   // this effect wrote the shared buffer; see bufferGen()
             addChildTimeUs(eff, platform::micros() - start);
         }
@@ -181,7 +173,7 @@ public:
         }
     }
 
-    /// The structural work last frame's tick decided on, applied before this frame renders: a modifier's rebuild, then each effect's own. Effects calls it on the render loop, one layer at a time.
+    /// The structural work last frame's tick decided on, applied before this frame renders: a modifier's rebuild. Effects calls it on the render loop, one layer at a time.
     void applyPending();
 
     /// Size the live-pass snapshot to the current buffer, or free it when nothing is live, so the render path only copies and never allocates.
@@ -347,7 +339,6 @@ private:
     Buffer buffer_;
     MappingLUT lut_;
     uint8_t channelsPerLight_ = 3;
-    FixtureChannels fixture_;
     bool lutSkipped_ = false;
     bool masksSlots_ = false;
     lengthType physicalWidth_ = 0;
@@ -454,6 +445,11 @@ inline draw::Canvas EffectBase::canvas() {
     if (footprint() == Footprint::Region && !l->projects()) {   // a mirrored effect draws its own lights as their own whole, wherever the device sits; a volume is its own whole
         cv.origin = l->origin();
         cv.whole = l->whole();
+        // An axis the effect leaves to the layer is extruded from this device's first slice, so along it the device's lights are their own whole: depth for a 2D effect, width as well for a 1D one.
+        const Dim dim = drawn;
+        const bool inWall = cv.whole.x != 0;   // a device alone has no wall, and its canvas reads its own size
+        if (inWall && dim != Dim::D3) { cv.origin.z = 0; cv.whole.z = box.z; }
+        if (inWall && dim == Dim::D1) { cv.origin.x = 0; cv.whole.x = box.x; }
     }
     return cv;
 }

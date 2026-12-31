@@ -302,7 +302,7 @@ bool spillToBudget(IrProgram& ir, const RegBudget& budget, uint8_t& slotsUsed) {
     };
 
     // The boundaries shift with every insertion, and removing this remap boot-loops an S3.
-    uint16_t newFnStart[kMaxIrEntries] = {};
+    uint16_t newFnStart[kMaxEntryPoints] = {};
 
     for (uint16_t i = 0; i < ir.count; i++) {
         // Where this function begins in the output, before anything is emitted for its first op.

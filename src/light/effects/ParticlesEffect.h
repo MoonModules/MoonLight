@@ -130,7 +130,7 @@ private:
     uint32_t stepCarry_ = 0;   ///< the motion's unspent remainder, so a slow speed still moves
     bool initialized_ = false; ///< so the particles seed once rather than on every rebuild
     ScratchBuffer<uint8_t> trail_{*this};   ///< the persistent z=0-plane trail
-    Random8 rng_{0xBADF00Du};               ///< the shared PRNG, fixed-seed for the goldens
+    Random rng_{0xBADF00Du};               ///< the shared PRNG, fixed-seed for the goldens
     /// One random byte, the shape the seeding below wants.
     uint8_t rand8() { return rng_.next8(); }
 

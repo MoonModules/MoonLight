@@ -180,7 +180,7 @@ TEST_CASE("draw: blur spreads in 2D and 3D and is safe at degenerate sizes") {
     }
 }
 
-// A glyph blits upright and unmirrored, so 'L' has its bar on the LEFT and its foot on the BOTTOM row: the column-bit and row-direction reads the DemoReel name overlay stands on.
+// A glyph blits upright and unmirrored, so 'L' has its bar on the LEFT and its foot on the BOTTOM row: the column-bit and row-direction reads the Text effect stands on.
 TEST_CASE("draw: glyph renders upright and un-mirrored (the 'L' probe)") {
     Buffer buf;
     const auto& f = fonts::kFont4x6;                 // 4x6: 'L' bar at col 1, foot on row 4
@@ -861,61 +861,6 @@ TEST_CASE("eachLight writes as many channels as a light has, up to three") {
     draw::eachLight(cv, [](Coord3D) { return RGB{7, 8, 9}; });
     CHECK(buf.data()[0] == 7);
     CHECK(buf.data()[1] == 7);
-}
-
-// --- Positions in a wall: a region effect converts with cv.local(p) -------------------------
-
-namespace {
-/// A 4x4 canvas placed at (16, 32) in a wall, its buffer cleared.
-struct PlacedCanvas {
-    Buffer buf;
-    draw::Canvas cv;
-    PlacedCanvas() {
-        buf.allocate(4 * 4, 3);
-        buf.clear();
-        cv = draw::Canvas::of(buf, 4, 4, 1);
-        cv.origin = {16, 32, 0};
-    }
-    RGB at(lengthType x, lengthType y) { return ::at(buf, {4, 4, 1}, x, y, 0); }
-    int lit() {
-        int n = 0;
-        for (lengthType y = 0; y < 4; y++)
-            for (lengthType x = 0; x < 4; x++) n += !isBlack(at(x, y));
-        return n;
-    }
-};
-}  // namespace
-
-TEST_CASE("a wall position converted with local lands on the device holding it, and one elsewhere clips") {
-    PlacedCanvas pc;
-    CHECK(pc.cv.local({17, 33, 0}) == Coord3D{1, 1, 0});   // the wall's (17, 33) is this device's (1, 1)
-    draw::pixel(pc.cv, pc.cv.local({17, 33, 0}), RGB{9, 8, 7});
-    CHECK(pc.at(1, 1).r == 9);
-    draw::pixel(pc.cv, pc.cv.local({1, 1, 0}), RGB{9, 8, 7});     // the wall's corner, on another device
-    draw::pixel(pc.cv, pc.cv.local({20, 33, 0}), RGB{9, 8, 7});   // one past this device's right edge
-    CHECK(pc.lit() == 1);
-}
-
-TEST_CASE("a line across the wall, its ends converted, draws only the part crossing this device") {
-    PlacedCanvas pc;
-    draw::line(pc.cv, pc.cv.local({0, 34, 0}), pc.cv.local({47, 34, 0}), RGB{5, 5, 5});
-    CHECK(pc.lit() == 4);
-    for (lengthType x = 0; x < 4; x++) CHECK(pc.at(x, 2).r == 5);
-}
-
-TEST_CASE("a filled circle straddling a device's edge, its center converted, lights only its own part") {
-    PlacedCanvas pc;
-    const Coord3D c = pc.cv.local({15, 33, 0});   // one light left of this device
-    draw::fillCircle(pc.cv, c.x, c.y, 2, RGB{3, 3, 3});
-    CHECK_FALSE(isBlack(pc.at(0, 1)));
-    CHECK(isBlack(pc.at(3, 1)));
-}
-
-TEST_CASE("on a device alone local changes nothing, its origin being zero") {
-    Buffer buf;
-    buf.allocate(4, 3);
-    const draw::Canvas cv = draw::Canvas::of(buf, 2, 2, 1);
-    CHECK(cv.local({1, 1, 0}) == Coord3D{1, 1, 0});
 }
 
 // A wall's device draws a stroke whose ends sit left of its grid, so a shortened end rounds the same at any offset: devices meeting at a seam agree on every light.

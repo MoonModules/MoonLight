@@ -12,7 +12,7 @@ function page(missing, failing = []) {
     const modules = [{ name: "Effects", controls: [] }, { name: "System", controls: [{ name: "missing scripts", value: missing }] }];
     const run = new Function("allModules", "mlDownloadScript",
         `let mlMissingBusy = false; const mlMissingTried = new Map();
-         ${fnSource("mlGroupForExt")} ${fnSource("downloadMissingScripts")} return downloadMissingScripts;`)(
+         ${fnSource("mlGroupForExt")} ${fnSource("mlGroupOf")} ${fnSource("downloadMissingScripts")} return downloadMissingScripts;`)(
         () => modules,
         async (name, group) => {
             downloads.push([name, group]);
@@ -44,4 +44,17 @@ test("a name that is not a script is left alone", async () => {
     const p = page("notes.txt|x.mle");
     await p.run();
     assert.deepEqual(p.downloads, [["x.mle", "effects"]]);
+});
+
+// One list of script extensions: every reader that tells a script from another file, or names one, goes through it.
+test("a script is told by its extension from one list, whatever the case, and named by what stands before it", () => {
+    const { mlGroupOf, scriptStem } = new Function(
+        `${fnSource("mlGroupForExt")} ${fnSource("mlGroupOf")} ${fnSource("scriptStem")} return { mlGroupOf, scriptStem };`)();
+    assert.deepEqual(["a.mle", "b.mll", "c.mlm", "d.mls", "e.mlp"].map(mlGroupOf), ["effects", "layouts", "modifiers", "services", "palettes"]);
+    assert.equal(mlGroupOf("/moonlive/Fire.MLE"), "effects");
+    assert.equal(mlGroupOf("notes.txt"), null);
+    assert.equal(mlGroupOf("README"), null);
+    assert.equal(scriptStem("sunset.mlp"), "sunset");
+    assert.equal(scriptStem("v1.2.mle"), "v1.2");
+    assert.equal(scriptStem("notes.txt"), "notes.txt");
 });

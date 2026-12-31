@@ -6,7 +6,7 @@
 #include "light/layouts/GridLayout.h"
 #include "light/layouts/GridBlacksLayout.h"
 #include "light/layouts/SphereLayout.h"
-#include "light/effects/RainbowEffect.h"
+#include "light/effects/GradientEffect.h"
 #include "light/modifiers/MultiplyModifier.h"
 #include "light/modifiers/RegionModifier.h"
 #include "wall_fixture.h"
@@ -249,7 +249,7 @@ TEST_CASE("Layer: an effect renders through a gapped GridBlacks layer") {
     g.width = 8; g.height = 4; g.depth = 1;
     g.blackStart = 3; g.blackCount = 2;
     LayerRig rig(&g);
-    mm::RainbowEffect fx;
+    mm::GradientEffect fx;
     rig.layer.addChild(&fx);
     rig.layer.applyState();
     REQUIRE(rig.layer.lut().hasLUT());

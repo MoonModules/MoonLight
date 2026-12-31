@@ -8,8 +8,6 @@ import { fmtBytes } from "./uikit.js";
 const SVG = "http://www.w3.org/2000/svg";
 const FLOW_W = 960, NODE_H = 46, GAP = 12, PAD = 24, BOX_PAD = 8, LABEL_H = 12, CHIP_H = 11, BAND_COLS = 6;
 const FLOW_BUDGET_US = 16667;   // 60 frames a second, until the device names its budget (plan step 4)
-export const LANES = ["render loop", "layer workers", "encode task", "system tasks"];
-export const MEMORY_TYPES = ["internal RAM", "PSRAM"];
 
 let relative = false;   // the selector: chips and bars in bytes and microseconds, or in shares
 const expanded = new Set();   // the top-level modules and cores opened into a band of their own
@@ -185,8 +183,8 @@ function drawHead(box, bars, nodes, redraw) {
     }
     const legend = html(head, "div", "flow-legend");
     const key = (cls, text) => { const k = html(legend, "span", "flow-key"); html(k, "i", cls); k.append(text); };
-    for (const b of bars) key(barColor(b), b.bar === "memory" ? b.name : LANES[b.lane]);
-    if (nodes.some(n => n.type === "task")) key("flow-chip-lane3", LANES[3]);
+    for (const b of bars) key(barColor(b), b.name);   // each bar by the name the device sends
+    if (nodes.some(n => n.type === "task")) key("flow-chip-lane3", "system tasks");
     if (nodes.some(n => n.bottleneck)) key("flow-key-bottleneck", "bottleneck");
 }
 

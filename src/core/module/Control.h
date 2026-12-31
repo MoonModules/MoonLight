@@ -178,6 +178,8 @@ struct ControlDescriptor {
     bool live : 1 = false;
     /// Whether a number field reads and writes hexadecimal, for a value its datasheet gives in hex, such as an I2C address.
     bool hex : 1 = false;
+    /// Whether a number is a color, 0xRRGGBB, which the UI offers as a color picker.
+    bool color : 1 = false;
     /// Whether a text holds an address or a list of receivers, so the UI names the boards it knows among them.
     bool receivers : 1 = false;
     /// Whether a text names a device-model catalog entry, so the UI links it to that entry and offers the catalog's defaults.
@@ -259,8 +261,8 @@ public:
     /// Bind a buffer holding a secret, which the API shows as a fixed mask rather than sending in clear, with an optional check on every write.
     void addPassword(const char* name, char* var, uint8_t bufSize = 32, bool (*validate)(const char*) = nullptr);
 
-    /// Bind a buffer the UI shows but never edits.
-    void addReadOnly(const char* name, char* var, uint8_t bufSize = 32);
+    /// Bind text the UI shows read-only: a buffer its module rewrites, or a constant read where it lies in flash.
+    void addReadOnly(const char* name, const char* var, uint8_t bufSize = 32);
 
     /// Bind a small signed telemetry value, shown with the unit suffix the caller owns.
     void addReadOnlyInt(const char* name, int8_t& var, const char* unit);
@@ -324,6 +326,9 @@ public:
 
     /// Render a numeric as a hexadecimal number input, as `0x18`.
     void setHexField(uint8_t i);
+
+    /// Render a numeric as a color picker: the value is 0xRRGGBB, one control for a color's three channels.
+    void setColorField(uint8_t i);
 
     /// Give a numeric its unit, a flash literal such as "ms", which the UI draws after the field: the name stays the quantity. A Select names its unit with addSelect.
     void setUnit(uint8_t i, const char* unit);
@@ -422,6 +427,9 @@ enum class ApplyPolicy : uint8_t {
     Strict,   ///< reject an out-of-range value (the HTTP API, which answers 400).
     Clamp,    ///< clamp to the nearest valid value (the persistence load, which tolerates stale saved values).
 };
+
+/// A control's value at its own width, in its own units, a toggle as 0 or 1; false for one that holds no number: text, a path, a password, a button.
+bool controlValueWide(const ControlDescriptor& c, int32_t& out);
 
 /// Parse one value from the enclosing object and apply it, leaving storage alone on failure.
 ApplyResult applyControlValue(const ControlDescriptor& c,

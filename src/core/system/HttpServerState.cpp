@@ -205,7 +205,6 @@ bool HttpServerModule::visitOwnLeaves(MoonModule* mod, Fn&& fn, uint16_t& next, 
         write(vs);
         fn(mod, fnv1a(path, std::strlen(path)), fnv1a(vs.data(), vs.size()), path, vs);
     };
-    static const char* sevStr[] = {"status", "warning", "error"};
     auto& ctrls = mod->controls();
     for (; next < kHeaderLeaves + ctrls.count(); next++) {
         if (stop()) return false;
@@ -227,7 +226,7 @@ bool HttpServerModule::visitOwnLeaves(MoonModule* mod, Fn&& fn, uint16_t& next, 
                 break;
             case 3:
                 std::snprintf(path, sizeof(path), "%s/@severity", mod->name());
-                leaf([&](JsonSink& s) { s.appendf("\"%s\"", sevStr[static_cast<int>(mod->severity())]); });
+                leaf([&](JsonSink& s) { s.appendf("\"%s\"", MoonModule::severityName(mod->severity())); });
                 break;
             default: {   // each control's value
                 auto& c = ctrls[static_cast<uint8_t>(next - kHeaderLeaves)];
@@ -558,14 +557,13 @@ void HttpServerModule::stepInto(JsonSink& sink, TreeCursor& c, MoonModule* mod) 
 }
 
 void HttpServerModule::writeStatus(JsonSink& sink, MoonModule* mod) {
-    // Only emit when the module has a status; severity strings are stable wire format ("status", "warning", "error"), documented in HttpServerModule.md.
+    // Only emit when the module has a status; the severity names are a stable wire format, MoonModule::kSeverityNames.
     const char* s = mod->status();
     if (!s) return;
-    static const char* sevStr[] = {"status", "warning", "error"};
     // writeJsonString emits its own quotes and escapes a `"` or `\` that a raw %s would turn into invalid JSON; severity is a fixed vocabulary and stays a plain %s.
     sink.append(",\"status\":");
     sink.writeJsonString(s);
-    sink.appendf(",\"severity\":\"%s\"", sevStr[static_cast<int>(mod->severity())]);
+    sink.appendf(",\"severity\":\"%s\"", MoonModule::severityName(mod->severity()));
 }
 
 void HttpServerModule::writeControl(JsonSink& sink, const ControlDescriptor& c) {
@@ -642,6 +640,7 @@ void HttpServerModule::writeControlTail(JsonSink& sink, const ControlDescriptor&
     if (c.minMode) sink.appendf(",\"minMode\":%u", static_cast<unsigned>(c.minMode));   // the mode the UI needs before it shows this
     if (c.numberField) sink.append(",\"numberField\":true");   // render a plain number input, not a slider
     if (c.hex) sink.append(",\"hex\":true");   // that number input reads and writes hexadecimal
+    if (c.color) sink.append(",\"color\":true");   // that number is a color, 0xRRGGBB, picked on a color picker
     if (c.receivers) writeKnownReceivers(sink, static_cast<const char*>(c.ptr));
     if (c.catalog) sink.append(",\"catalog\":true");   // a device-model catalog name: a link to its entry, and the catalog's defaults
     if (c.switchRow) sink.append(",\"switchRow\":true");

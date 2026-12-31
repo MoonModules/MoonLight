@@ -484,7 +484,7 @@ void applyStagedFirmware();   // platform_teensy_ota.cpp: a checked upload repla
 
 namespace {
 using qindesign::network::Ethernet;
-EthPinConfig g_ethConfig = ethConfigDefault;
+EthPinConfig g_ethConfig = ethConfigDefault;   // the pins the running interface holds, which ethOwnsPin answers from
 bool g_ethStarted = false;
 
 void copyIp(const IPAddress& from, uint8_t out[4]) {
@@ -499,10 +499,9 @@ bool ethOwnsPin(uint8_t gpio) {
 }
 }  // namespace
 
-void setEthConfig(const EthPinConfig& cfg) { g_ethConfig = cfg; }
-
 // Starts DHCP and returns at once; false when the build's interface does not answer.
-bool ethInit() {
+bool ethInit(const EthPinConfig& cfg) {
+    g_ethConfig = cfg;
     g_ethStarted = Ethernet.begin();
     std::printf("Ethernet: %s %s\n", mmEthernetIsW5500() ? "W5500" : "PHY",
                 g_ethStarted ? "found, DHCP started" : "not found, check the wiring");

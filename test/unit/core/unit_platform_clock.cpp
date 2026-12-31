@@ -1,7 +1,6 @@
 /// @module platform
 
-/// Pins the platform test-clock seam used by every time-dependent unit test.
-/// Production code never calls setTestNowMs; this contract is the only thing keeping the animation tests (LavaLamp, Metaballs, Checkerboard, Spiral) fast and deterministic instead of wall-clock-bound and flaky on a loaded CI box.
+/// Pins the platform test-clock seam every time-dependent unit test uses: `setTestNowMs`, called by tests alone, keeps the animation tests (Metaballs, Checkerboard, Spiral) fast and deterministic on a loaded CI box.
 
 #include "doctest.h"
 #include "platform/platform_clock.h"   // millis, setTestNowMs

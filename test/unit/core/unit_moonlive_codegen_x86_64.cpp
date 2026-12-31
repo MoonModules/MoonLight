@@ -1,6 +1,6 @@
 /// @module MoonLive
 
-/// The x86-64 (Windows + Linux + Intel macOS) host backend's emitted code, checked BYTE for BYTE on the development machine. Same intent as unit_moonlive_codegen_riscv.cpp and _xtensa.cpp: without this, an encoding bug is caught by an execution crash, and the only way back from a fault inside JIT-emitted bytes is a debugger session. A pinned expected-byte sequence per named instruction turns "the emitted code crashes" into "these three bytes are wrong".
+/// The x86-64 (Windows, Linux, Intel macOS) host backend's emitted code, checked byte for byte, as unit_moonlive_codegen_riscv.cpp and _xtensa.cpp do. A pinned byte sequence per named instruction turns "the emitted code crashes" into "these three bytes are wrong", where an encoding bug otherwise surfaces as a fault inside JIT-emitted bytes.
 ///
 /// Runs only on x86-64 hosts, where moonlive_asm_host.cpp's #elif branch builds HostAssembler as x86-64. An arm64 host builds that file's arm64 branch instead, checked by the RISC-V, Xtensa and host-arm64 suites.
 ///
@@ -26,9 +26,7 @@ namespace {
 using namespace mm::moonlive;
 
 #if defined(_WIN32)
-// Compare an assembler's emitted bytes to a known-good sequence, with a diff-friendly failure message. doctest's built-in equality on raw arrays reads badly; this one prints the exact byte index where the mismatch is, which is the datum a reader needs to find the encoder helper.
-//
-// INSIDE the _WIN32 guard, with the only tests that call it. A helper defined outside the guard its callers live in is unused on every other host, and GCC makes that an error under -Werror while clang stays silent, so it builds locally and breaks CI. unit_moonlive_ir.cpp carries the same note over `place` for the same reason; this file re-learned it from a red sanitizer run.
+// Compares emitted bytes to a known-good sequence and prints the index of the first mismatch. Inside the _WIN32 guard with its only callers: outside it the helper is unused on every other host, which GCC makes an error under -Werror.
 static void checkBytes(const HostAssembler& A, const uint8_t* want, size_t n) {
     REQUIRE_FALSE(A.overflowed());
     REQUIRE(A.size() == n);
@@ -39,24 +37,24 @@ static void checkBytes(const HostAssembler& A, const uint8_t* want, size_t n) {
 }
 #endif
 
-// The register-map decision this test file pins: R0..R4 = kArg0..kArg4, followed by nine general vregs. The exact machine registers behind each Reg differ by ABI (Win64 vs SysV), so the tests split two ways: those checking STRUCTURE (byte counts, opcodes, mod bits) hold for both and are unguarded, and those checking EXACT bytes name Win64's registers and are guarded.
-//
-// The guard wraps the WHOLE test case, not its body. A `#if` inside a TEST_CASE still registers the case on every other host, with nothing in it, and doctest counts an empty case as a pass, so the suite grows six green lines that assert nothing. Excluding the case is honest; an empty one that passes is the same false-green the `ctest --no-tests=error` fix exists to prevent.
-//
-// SysV's exact bytes are deliberately NOT pinned here. They would have to be hand-derived on a machine that cannot run them, which is how wrong goldens get written. The SysV path is not unguarded: CI is x86-64 Linux, so the whole MoonLive suite now executes against it, which is stronger evidence than a byte table nobody can check. What is lost is the "which encoder is wrong" precision on SysV alone; add a table here the first time a SysV-only bug appears.
+// R0..R4 are kArg0..kArg4, then nine general vregs; the machine registers behind them differ by ABI. Structure tests hold for both; exact-byte tests name Win64's registers, each whole case inside the guard, since an empty case counts as a pass.
 
 // ================================================================================================= movImm, mov r64, imm32 (sign-extended) =================================================================================================
 
-// retValue parks a script's `return` value where the ABI hands it back. STRUCTURAL, not exact bytes: which vreg holds rax differs between Win64 and SysV, and what must hold on both is that the destination IS rax. A wrong register here is silent: the host reads a plausible number.
-TEST_CASE("x86_64: retValue moves the value into rax, the return register") {
-    // R1 is never rax (rax is the LAST vreg by design, see the static_assert in the backend), so this always emits a real move rather than the elided self-copy.
-    HostAssembler a; a.retValue(R1); a.finalize();
+// retValue parks a script's `return` value in kArg0's register and the epilogue hands it to rax, past the exit's scratch loads. STRUCTURAL: that register differs between Win64 and SysV. A wrong one is silent: the host reads a plausible number.
+TEST_CASE("x86_64: retValue parks the value in kArg0's register, and the epilogue hands it to rax") {
+    HostAssembler a; a.retValue(R1); a.epilogue(); a.finalize();
     REQUIRE_FALSE(a.overflowed());
-    REQUIRE(a.size() == 3);                  // REX.W + 0x89 + ModRM
-    CHECK((a.bytes()[0] & 0xFBu) == 0x48u);  // REX.W set; the R bit varies with the source register
+    REQUIRE(a.size() > 6);
+    CHECK(a.bytes()[0] == 0x48u);            // REX.W alone: rcx, rdx, rsi and rdi need no extension bit
     CHECK(a.bytes()[1] == 0x89u);            // MOV r/m64, r64
-    // mod=11 (register direct) and rm=000 (rax): the destination is the return register.
-    CHECK((a.bytes()[2] & 0xC7u) == 0xC0u);
+    CHECK((a.bytes()[2] & 0xC0u) == 0xC0u);  // mod=11, register direct
+    const unsigned parked = a.bytes()[2] & 0x07u;   // rm: where the value waits
+    CHECK(parked != 0u);                     // outside rax, the pool's last register
+    // The epilogue's first instruction: mov rax, <that register>.
+    CHECK(a.bytes()[3] == 0x48u);
+    CHECK(a.bytes()[4] == 0x89u);
+    CHECK(unsigned(a.bytes()[5]) == (0xC0u | (parked << 3)));   // reg = the parked register, rm=000 (rax)
 }
 
 TEST_CASE("x86_64: movImm(R0, 42) is mov r64, 42 (sign-extended imm32)") {
@@ -167,12 +165,16 @@ TEST_CASE("x86_64: mulReg(R0, R0, R1) is REX.W + 0F AF /r (two-operand)") {
     CHECK(A.bytes()[2] == 0xAF);            // IMUL r64, r/m64
 }
 
-// ================================================================================================= store8, the pixel write. THE MOST HOT-PATH ENCODING; a bug here corrupts every rendered frame. =================================================================================================
+// ==== store8, the pixel write: the hottest encoding, where a bug corrupts every rendered frame ====
 
 #if defined(_WIN32)
 TEST_CASE("x86_64: store8(R0, R1, R2) is mov [R0+R1], R2_low8 with a SIB byte") {
     HostAssembler A;
-    // Win64: R0=RCX(1) base, R1=RDX(2) offset, R2=R8(8) value → REX.R (for R8) forced. Encoding: 44 88 04 11 44 = REX (W=0, R=1 for r8, X=0, B=0) 88 = MOV r/m8, r8 04 = ModR/M mod=00, reg=r8&7=0, rm=100 (=SIB indicator) 11 = SIB scale=00, index=rdx&7=010, base=rcx&7=001 → 00 010 001 = 0x11
+    // Win64: R0=RCX(1) base, R1=RDX(2) offset, R2=R8(8) value, so REX.R is forced. The encoding, 44 88 04 11:
+    // - 44: REX (W=0, R=1 for r8, X=0, B=0)
+    // - 88: MOV r/m8, r8
+    // - 04: ModR/M mod=00, reg=r8&7=0, rm=100 (SIB follows)
+    // - 11: SIB scale=00, index=rdx&7=010, base=rcx&7=001
     A.store8(R0, R1, R2);
     const uint8_t want[] = {0x44, 0x88, 0x04, 0x11};
     checkBytes(A, want, sizeof(want));
@@ -180,7 +182,7 @@ TEST_CASE("x86_64: store8(R0, R1, R2) is mov [R0+R1], R2_low8 with a SIB byte") 
 #endif
 
 TEST_CASE("x86_64: store8 with a byte-half register (val is R4/R12/etc.) always emits REX") {
-    // R4 on Win64 is RDI (7); its low byte without REX would encode as bh (a whole different reg). R12 on Win64 is RSI (6); without REX would encode as dh. This test would fail if store8's always-emit-REX guard were ever accidentally made conditional, see the store8 body for the reasoning behind the unconditional REX prefix.
+    // R4 on Win64 is RDI (7) and R12 is RSI (6): their low bytes need REX, or they encode as bh and dh, other registers. This fails if store8's REX prefix ever becomes conditional; the store8 body has the reasoning.
     HostAssembler A;
     A.store8(R0, R1, R7);       // R7 on Win64 = RBX (safe as bl even without REX)
     // Structural check: the SECOND byte (after REX) must be opcode 0x88, meaning the first is REX.
@@ -194,23 +196,30 @@ TEST_CASE("x86_64: store8 with a byte-half register (val is R4/R12/etc.) always 
 #if defined(_WIN32)
 TEST_CASE("x86_64: load8(R0, R4, 3) is a movzx r32, byte ptr [ctrls + 3] with disp32") {
     HostAssembler A;
-    // Win64: R0 = RCX (dst), R4 = RDI (ctrls base). No high-bit regs, so REX prefix is 0x40.
-    // Encoding: 40 0F B6 8F 03 00 00 00 40 = REX (always emitted by load8's helper, a leftover from the wider "always-emit"
-    //        pattern; harmless prefix, no correctness impact).
-    // 0F B6 = MOVZX r32, r/m8 8F = ModR/M mod=10 (disp32), reg=RCX(1), rm=RDI(7) → 10 001 111 = 0x8F 03 00 00 00 = disp32 = 3
+    // Win64: R0 = RCX (dst), R4 = RDI (ctrls base), no high-bit registers, so REX is 0x40. The encoding, 40 0F B6 8F 03 00 00 00:
+    // - 40: REX, which load8's helper always emits; a harmless prefix
+    // - 0F B6: MOVZX r32, r/m8
+    // - 8F: ModR/M mod=10 (disp32), reg=RCX(1), rm=RDI(7)
+    // - 03 00 00 00: disp32 = 3
     A.load8(R0, R4, 3);
     const uint8_t want[] = {0x40, 0x0F, 0xB6, 0x8F, 0x03, 0x00, 0x00, 0x00};
     checkBytes(A, want, sizeof(want));
 }
 #endif
 
-// ================================================================================================= Frame ops, prologue must balance with epilogue, or `ret` returns to a corrupted address and the caller's stack cookie fails ("STATUS_STACK_BUFFER_OVERRUN" = 0xC0000409 on Windows). =================================================================================================
+// ==== Frame ops: the prologue balances the epilogue, or `ret` returns to a corrupted address (STATUS_STACK_BUFFER_OVERRUN, 0xC0000409, on Windows) ====
 
 #if defined(_WIN32)
 TEST_CASE("x86_64: prologue(0) is push rbp; mov rbp,rsp; push nonvols; sub rsp,N; (Win64: load kArg4)") {
     HostAssembler A;
     A.prologue(0);
-    // Expected sequence (Win64): 55                         push rbp 48 89 E5                   mov rbp, rsp 53                         push rbx 57                         push rdi 56                         push rsi 41 54                      push r12 41 55                      push r13 41 56                      push r14 41 57                      push r15 48 81 EC XX XX XX XX       sub rsp, N (some multiple of 16 that lands rsp 16-aligned) 48 8B 7D 30                mov rdi, [rbp + 48]   ← load kArg4 (arg 5 from stack), disp8 Total: 1 + 3 + 3*1 + 4*2 + 7 + 4 = 26 bytes, then the 9-byte widening block = 35.
+    // The expected sequence on Win64, 26 bytes, then the 9-byte widening block makes 35:
+    // - 55: push rbp
+    // - 48 89 E5: mov rbp, rsp
+    // - 53, 57, 56: push rbx, rdi, rsi
+    // - 41 54, 41 55, 41 56, 41 57: push r12, r13, r14, r15
+    // - 48 81 EC XX XX XX XX: sub rsp, N (a multiple of 16 that lands rsp 16-aligned)
+    // - 48 8B 7D 30: mov rdi, [rbp + 48], which loads kArg4 (argument 5, from the stack) with a disp8
     REQUIRE_FALSE(A.overflowed());
     CHECK(A.bytes()[0] == 0x55);
     CHECK(A.bytes()[1] == 0x48); CHECK(A.bytes()[2] == 0x89); CHECK(A.bytes()[3] == 0xE5);
@@ -227,10 +236,10 @@ TEST_CASE("x86_64: prologue(0) is push rbp; mov rbp,rsp; push nonvols; sub rsp,N
     CHECK(A.bytes()[23] == 0x8B);
     CHECK(A.bytes()[24] == 0x7D);           // ModR/M mod=01 (disp8), reg=RDI(7), rm=RBP(5)
     CHECK(A.bytes()[25] == 0x30);           // disp8 = 48
-    // Widening block (9 bytes): mov edx,edx  (89 D2)
-    //                           movzx r8,r8b (4D 0F B6 C0)
-    //                           mov r9d,r9d  (45 89 C9)
-    // Zero-extends the narrow Win64 args before the shared lowering spills them 64-bit-wide; see the prologue body for the debugger investigation that found this.
+    // The widening block, 9 bytes, zero-extends the narrow Win64 args before the shared lowering spills them 64 bits wide; the prologue body has the investigation that found it.
+    // - 89 D2: mov edx, edx
+    // - 4D 0F B6 C0: movzx r8, r8b
+    // - 45 89 C9: mov r9d, r9d
     CHECK(A.bytes()[26] == 0x89); CHECK(A.bytes()[27] == 0xD2);
     CHECK(A.bytes()[28] == 0x4D); CHECK(A.bytes()[29] == 0x0F);
     CHECK(A.bytes()[30] == 0xB6); CHECK(A.bytes()[31] == 0xC0);
@@ -240,7 +249,7 @@ TEST_CASE("x86_64: prologue(0) is push rbp; mov rbp,rsp; push nonvols; sub rsp,N
 }
 #endif
 
-// ================================================================================================= Untested-but-critical paths: mulImm, branch fusion, load-idx, call() body. =================================================================================================
+// ==== mulImm, branch fusion, load-idx and the call() body ====
 
 TEST_CASE("x86_64: mulImm(R0, R1, 42) is imul r64, r/m64, imm32") {
     HostAssembler A;
@@ -279,7 +288,7 @@ TEST_CASE("x86_64: a signed comparison branches on the signed condition, so a ne
 }
 
 TEST_CASE("x86_64: the compare is 32 bits wide, the width a MoonLive value actually has") {
-    // Not REX.W. arm64 compares in `w` registers, so a 64-bit compare here would read a 32-bit negative (sitting in a 64-bit register as 0x00000000FFFFFFFF) as a large POSITIVE, and the two backends would run the same script differently the moment a comparison went signed.
+    // Not REX.W: arm64 compares in `w` registers, and a 64-bit compare here would read a 32-bit negative (0x00000000FFFFFFFF in a 64-bit register) as a large positive, so the two backends would run one script differently on a signed comparison.
     HostAssembler A;
     Label l = A.newLabel();
     A.branchGeS(R0, R1, l);
@@ -299,7 +308,11 @@ TEST_CASE("x86_64: branchNe emits cmp + jne (0F 85 rel32)") {
 #if defined(_WIN32)
 TEST_CASE("x86_64: load8Idx(R0, R1, R2) is movzx r32, byte ptr [base+index] with SIB") {
     HostAssembler A;
-    // Win64: R0=RCX (dst), R1=RDX (base), R2=R8 (index). r8 as the index needs REX.X. 42 = REX with X=1 0F B6 = MOVZX r32, r/m8 0C = ModR/M mod=00, reg=RCX(1), rm=100 (SIB follows) → 00 001 100 02 = SIB scale=0, index=r8&7=0, base=RDX(2)          → 00 000 010
+    // Win64: R0=RCX (dst), R1=RDX (base), R2=R8 (index); r8 as the index needs REX.X. The encoding, 42 0F B6 0C 02:
+    // - 42: REX with X=1
+    // - 0F B6: MOVZX r32, r/m8
+    // - 0C: ModR/M mod=00, reg=RCX(1), rm=100 (SIB follows)
+    // - 02: SIB scale=0, index=r8&7=0, base=RDX(2)
     A.load8Idx(R0, R1, R2);
     const uint8_t want[] = {0x42, 0x0F, 0xB6, 0x0C, 0x02};
     checkBytes(A, want, sizeof(want));
@@ -313,7 +326,7 @@ TEST_CASE("x86_64: call() emits at least 14 vreg saves + a movabs + call rax + 1
     A.call(R0, R1, R2, R3, reinterpret_cast<const void*>(0xDEADBEEFCAFEBABEULL));
     const size_t callLen = A.size() - before;
     REQUIRE_FALSE(A.overflowed());
-    // Structural size sanity for the push/pop shape: 14 pushes (~22 B) + shadow sub (4, Win64) + 3 arg loads (8 each) + movabs (10) + call rax (2) + shadow add (4) + mov eax,eax (2) + result store (8) + 14 pops (~22) ≈ 100 B. The bound is a tripwire: an encoding that saves the pool with rsp-relative movs instead lands near 270 B, which overflows script buffers the arm64 backend fits comfortably.
+    // A tripwire on the push/pop shape, about 100 bytes: 14 pushes, the Win64 shadow space, 3 arg loads, movabs, call rax, the result store and 14 pops. Saving the pool with rsp-relative movs lands near 270, past script buffers the arm64 backend fits.
     CHECK(callLen > 60);
     CHECK(callLen < 160);
     // The movabs sequence must contain 88 77 66 55 44 33 22 11 (little-endian of 0x11...88) somewhere.
@@ -335,9 +348,7 @@ TEST_CASE("x86_64: call() emits at least 14 vreg saves + a movabs + call rax + 1
 }
 
 TEST_CASE("x86_64: the epilogue pops exactly what the prologue pushed, in reverse") {
-    // A push/pop asymmetry returns through a stack that is off by a multiple of eight: the caller resumes at whatever that address holds, which presents as a crash nowhere near the JIT. Cheap to assert here and near-impossible to diagnose otherwise, so the test checks the property its name claims rather than that the two functions merely emitted something.
-    //
-    // push r64 = 50+r, pop r64 = 58+r, each optionally prefixed 41 (REX.B) for r8-r15. Scanning for those opcodes is enough: nothing else the frame code emits starts with 0x50-0x5F.
+    // A push/pop asymmetry returns through a stack off by a multiple of eight, a crash far from the JIT. push r64 is 50+r and pop r64 is 58+r, each optionally prefixed 41 (REX.B) for r8-r15, the frame code's only opcodes starting 0x50-0x5F.
     auto pushPopSeq = [](const uint8_t* p, size_t n, uint8_t base) {
         std::vector<uint8_t> regs;
         for (size_t i = 0; i < n; i++) {
@@ -377,7 +388,7 @@ TEST_CASE("x86_64: ret is a single 0xC3 byte") {
     CHECK(A.bytes()[0] == 0xC3);
 }
 
-// ================================================================================================= spillStore / spillLoad, frame-slot access via rbp with negative disp32 =================================================================================================
+// ==== spillStore / spillLoad: frame-slot access via rbp with a negative disp32 ====
 
 #if defined(_WIN32)
 TEST_CASE("x86_64: spillStore(R0, 0) writes to slot 0 through rbp with disp32") {
@@ -385,7 +396,7 @@ TEST_CASE("x86_64: spillStore(R0, 0) writes to slot 0 through rbp with disp32") 
     A.prologue(1);                            // slot 0 exists after prologue(1)
     const size_t after = A.size();
     A.spillStore(R0, 0);
-    // Slots ASCEND with the index (the arg-block contract, see slotOffsetFromRbp). Slot 0 sits at the bottom of the fixed slot region: -(kNonvolSaveBytes + 8 * kMaxSpillSlots). The 56 is the Win64 nonvolatile save area (rbx+rdi+rsi+r12..r15, 7x8), a property of this ABI, so it stays written out here. The SLOT COUNT is derived rather than written out, because it has already moved once (kTotalSlots went 21 to 37) and this Windows-only test was the only thing reading it, so it went stale unnoticed until the next Windows run.
+    // Slots ascend with the index (slotOffsetFromRbp): slot 0 sits at -(kNonvolSaveBytes + 8 * kMaxSpillSlots). The 56 is the Win64 nonvolatile save area (rbx, rdi, rsi, r12..r15), this ABI's own; the slot count is derived, having moved once unnoticed.
     constexpr int32_t kNonvolSaveBytes = 56;
     constexpr int32_t kSlot0Disp = -(kNonvolSaveBytes + 8 * int32_t(HostAssembler::kMaxSpillSlots));
     const uint32_t disp = uint32_t(kSlot0Disp);
@@ -401,7 +412,7 @@ TEST_CASE("x86_64: spillStore(R0, 0) writes to slot 0 through rbp with disp32") 
 }
 #endif
 
-// ================================================================================================= Branches, patchBranches is where rel32 fixups get resolved. =================================================================================================
+// ==== Branches: patchBranches resolves the rel32 fixups ====
 
 TEST_CASE("x86_64: bind + branchIfZero(R0, L) patches to the correct rel32 after finalize") {
     HostAssembler A;
@@ -433,7 +444,7 @@ TEST_CASE("x86_64: callLabel(L) patches to rel32 target - (site + 5)") {
         if (A.bytes()[i] == 0xE8) { callAt = i; break; }
     }
     REQUIRE(callAt != size_t(-1));
-    // Bind the label after the call and finalize. rel is measured from the END of the E8 instruction to the label, so it counts whatever callLabel emits AFTER the call: the pool restore that delivers a script function's return value. Asserting rel == 0 pinned the old shape, where the call was the last thing emitted.
+    // Bind the label after the call and finalize. rel is measured from the end of the E8 instruction to the label, so it counts what callLabel emits after the call: the pool restore that delivers a script function's return value.
     const size_t afterCall = callAt + 5;
     A.bind(l);
     A.finalize();
@@ -444,7 +455,7 @@ TEST_CASE("x86_64: callLabel(L) patches to rel32 target - (site + 5)") {
     CHECK(rel > 0);        // the restore is emitted between the call and the label
 }
 
-// ================================================================================================= End-to-end compile smoke: a script-to-script call, so callLabel, the per-function prologues and the parked-argument contract are all exercised together. Compile-only here; that the callee actually reaches the buffer and the controls is pinned by unit_moonlive_compiler's "a function the script calls can light pixels...", which EXECUTES it. =================================================================================================
+// ==== End-to-end compile smoke: a script-to-script call exercises callLabel, the per-function prologues and the parked-argument contract together; unit_moonlive_compiler executes it ====
 
 TEST_CASE("x86_64: two sequential call-bearing loops stay under the density bound") {
     // The exact shape of unit_moonlive_compiler's "sequential loops reuse a name" case, the densest ordinary script the hand-sized test buffers hold on arm64, so it serves as this backend's density canary.
@@ -459,7 +470,7 @@ TEST_CASE("x86_64: two sequential call-bearing loops stay under the density boun
                                           nullptr, mm::moonlive::lowerToBytes);
     INFO("error: ", std::string(r.error ? r.error : "(none)"), "  len=", r.len);
     CHECK(r.ok);
-    // The density canary: measured 584 bytes with the push/pop call(), disp8 memory forms, and imm8 add/sub. The bound is headroom over that measurement, not a target, it exists to catch a size regression of the class that made the first-cut call() ~270 bytes and pushed ordinary two-call scripts past every hand-sized test buffer.
+    // The density canary: 584 bytes measured with the push/pop call(), disp8 memory forms and imm8 add/sub. The bound is headroom over that, there to catch a size regression like the first-cut call() at about 270 bytes.
     CHECK(r.len <= 768);
 }
 
@@ -481,12 +492,7 @@ TEST_CASE("x86_64: a class with a script-to-script call compiles") {
     CHECK(r.entryCount == 2);
 }
 
-// The Q16.16 multiply. The sequence must survive d aliasing a or b, AND must not borrow any register the allocator can hand out.
-//
-// Two earlier versions failed that second rule: the first borrowed rax (vreg R13), the second r10/r11, which are R5/R6, the FIRST temps the allocator assigns, so it was strictly worse.
-// Both produced a silently wrong number: `pop` restoring a stale value over the result when d aliased the scratch, or a source destroyed before it was read. The intermediate now lives on the STACK and only rax is touched, saved and restored around the whole sequence.
-//
-// Bytes verified against clang's assembly of the same instruction sequence.
+// The Q16.16 multiply survives d aliasing a or b and borrows no register the allocator hands out: the intermediate lives on the stack and only rax is touched, saved and restored around the sequence. Bytes verified against clang's assembly.
 TEST_CASE("x86_64: mulhi borrows no allocatable register") {
     HostAssembler a; a.mulhi(R0, R1, R2); a.finalize();
     const uint8_t* b = a.bytes();

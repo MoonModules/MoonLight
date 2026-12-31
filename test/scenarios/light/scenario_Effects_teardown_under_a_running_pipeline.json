@@ -52,7 +52,7 @@
         "Effects": {
           "Layer": {
             "FX": {
-              "type": "RainbowEffect"
+              "type": "GradientEffect"
             }
           }
         }
@@ -147,7 +147,7 @@
     },
     {
       "name": "add-consumer",
-      "description": "And a consumer of it, under the same layer the rainbow renders into, so two effects composite while a producer feeds one of them.",
+      "description": "And a consumer of it, under the same layer Gradient renders into, so two effects composite while a producer feeds one of them.",
       "op": "apply_state",
       "document": {
         "Effects": {
@@ -452,7 +452,7 @@
         "Effects": {
           "Layer": {
             "FXOwn": {
-              "type": "RainbowEffect"
+              "type": "GradientEffect"
             }
           }
         }
@@ -571,7 +571,7 @@
         "Effects": {
           "Layer": {
             "FX2": {
-              "type": "RainbowEffect"
+              "type": "GradientEffect"
             }
           }
         }
@@ -667,8 +667,8 @@
       "description": "And the new effect answers, which is what makes the rebuild a rebuild rather than an empty slot.",
       "op": "expect_control",
       "id": "FX2",
-      "key": "speed",
-      "equals": 20
+      "key": "xRepeat",
+      "equals": 1
     },
     {
       "name": "add-a-second-driver",

@@ -8,6 +8,7 @@
 /// That routing is what these pin: a script reaches the same channels a compiled effect writes, and does nothing on a light with no motion channels, so one script runs on a moving head and on a plain strip.
 
 #include "doctest.h"
+#include "scoped_output.h"   // the Drivers card's record, for a test with no Drivers container
 #include "unit/source_tree.h"
 #include <cstring>
 #include <filesystem>
@@ -64,6 +65,7 @@ struct HeadRig {
     Layer layer;
     MoonLiveEffect effect;
     FixtureChannels fc;
+    ScopedOutput output;   ///< the Drivers card's record, where the layer reads its fixture slots
 
     explicit HeadRig(bool withMotion = true, int heads = 4) {
         grid.width = 1; grid.height = heads; grid.depth = 1;
@@ -73,7 +75,7 @@ struct HeadRig {
             layer.setChannelsPerLight(6);                  // RGBW + pan + tilt
             fc.pan  = FixtureChannels::kMotionBase;
             fc.tilt = FixtureChannels::kMotionBase + 1;
-            layer.setFixtureChannels(fc);
+            output.values.fixture = fc;
         } else {
             layer.setChannelsPerLight(3);                  // a plain RGB strip: no motion at all
         }

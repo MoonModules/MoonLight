@@ -12,9 +12,7 @@
 #include <thread>
 #include <vector>
 
-// MoonLive Stage 1a: the load-bearing slice, emit a fixed-color fill as native code, place it in executable memory, and call it over a buffer.
-// These tests run the WHOLE path in-process on the host backend (the host ISA's emit + platform::allocExec/ writeExec + a real call), so they prove emit → exec → call → buffer-write works off hardware.
-// The Xtensa backend is validated by the live S3 run, not here.
+// MoonLive Stage 1a, the load-bearing slice: a fixed-color fill emitted as native code, placed in executable memory and called over a buffer, the whole path in-process on the host backend. The Xtensa backend is validated by the live S3 run.
 
 using namespace mm;
 
@@ -135,13 +133,11 @@ TEST_CASE("platform allocExec returns usable executable memory, freeExec release
 
 #if MM_MOONLIVE_HAS_HOST_JIT
 
-// STAGE 1 CONTROLS, engine-level arena behavior.
-// These pin the load-bearing decision: the control-values arena is owned by the engine, has a STABLE address across a recompile (grows only), seeds new slots from their declared default, preserves a slot's live value across a source edit that keeps the control, and is released by free().
-// The codegen/live-read is pinned in unit_moonlive_ir; this is the engine's ownership + lifecycle contract.
+// Stage 1 controls, the engine's ownership and lifecycle contract: the arena keeps a stable address across a recompile, seeds new slots from their default, keeps a kept control's live value across an edit, and free() releases it.
 static moonlive::BuiltinTable kCtrlTable = moonlive::lightBuiltins();
 static moonlive::SysVarTable kSys = moonlive::modifierSysVars();
 
-// A loop counter and its limit are live ACROSS a call whenever the body calls anything, which is most real effects. The assembler's contract says it preserves what has to survive; this runs the loop and counts, so a backend that clobbered either would show up as a short or runaway loop rather than as an argument about which registers are caller-saved.
+// A loop counter and its limit are live across a call whenever the body calls anything, which is most real effects. This runs the loop and counts, so a backend that clobbered either shows as a short or runaway loop.
 #if MM_MOONLIVE_HAS_HOST_JIT
 TEST_CASE("a loop counter survives a call in the body") {
     moonlive::MoonLive eng;
@@ -158,9 +154,7 @@ TEST_CASE("a loop counter survives a call in the body") {
 }
 #endif
 
-// `t` is an argument register, not an arena byte, so unlike a control it can be CLOBBERED by a callee under the ABI.
-// Every animated script that calls anything reads it after a call, so this runs a script that does exactly that and checks the value that comes out is the one passed in.
-// (The arm64 backend saves x3 for this reason; the comment there is not evidence, this is.)
+// `t` is an argument register, so a callee may clobber it under the ABI, and every animated script reads it after a call. This runs such a script and checks the value read is the one passed in; the arm64 backend saves x3 for it.
 #if MM_MOONLIVE_HAS_HOST_JIT
 TEST_CASE("elapsed time survives a call that happens before it is read") {
     moonlive::MoonLive eng;
@@ -174,11 +168,7 @@ TEST_CASE("elapsed time survives a call that happens before it is read") {
 }
 #endif
 
-// The card says how big the compiled program is, and warns only when a budget is nearly gone.
-//
-// Size, because nothing could answer "how big is my script": the card's memory figure is the word-rounded ALLOCATION, which says nothing about the program.
-// One budget, not five, and only past half full.
-// A script can hit ten ceilings, but five are derived from code size or nesting and a number the author cannot act on is noise.
+// The card reports the compiled program's size, since its memory figure is the word-rounded allocation, and warns on one budget only past half full: five of a script's ten ceilings derive from code size or nesting, numbers an author cannot act on.
 TEST_CASE("a compiled script reports its size, and its tightest budget only when it is filling up") {
     moonlive::MoonLive eng;
     char buf[48] = {};
@@ -215,11 +205,7 @@ TEST_CASE("a compiled script reports its size, and its tightest budget only when
     eng.free();
 }
 
-// A FAILED recompile drops the declared controls rather than leaving them named "".
-//
-// The editor loop pushes broken text constantly: that is what editing is.
-// A control's `name` is a pointer the UI dereferences on every /api/state, and it points into the engine's string pool, so a pool cleared while the records survived left every card named "" and unmatched by both name-keyed persistence and `POST /api/control`.
-// The user's own sliders came unbound from a typo.
+// A failed recompile drops the declared controls. A control's `name` points into the engine's string pool, so a pool cleared under surviving records left every card named "", unmatched by persistence and `POST /api/control`: sliders unbound by a typo.
 TEST_CASE("a broken script drops its controls instead of blanking their names") {
     moonlive::MoonLive eng;
     REQUIRE(eng.compile("class T {\n"
@@ -259,10 +245,7 @@ TEST_CASE("MoonLive controls: declaredControls + controlSlot seeded from the def
     CHECK(eng.controlSlot(moonlive::kArenaBytes) == nullptr);   // out of range → nullptr (robust)
 }
 
-// A declared range is an arbitrary expression, so a script can write min > max.
-// The write path tests `v < min || v > max`, which is true of EVERY value when the range is inverted.
-// The slider would appear and then silently refuse everything the user does to it.
-// Refusing the declaration instead leaves the control absent, which is visible, the same stance a range past the declared width already takes.
+// A declared range is an expression, so a script can write min > max, and the write path's `v < min || v > max` is then true of every value: a slider that refuses everything. Refusing the declaration leaves the control absent, which is visible.
 TEST_CASE("a control declared with min above max is refused, not published as unsettable") {
     moonlive::MoonLive eng;
     REQUIRE(eng.compile("class T {\n"
@@ -300,10 +283,7 @@ TEST_CASE("MoonLive controls: arena address is STABLE across a recompile and the
     CHECK(*eng.controlSlot(4) == 200);                   // hue seeded from its default, one slot on
 }
 
-// A member keeps its live value across a recompile because its name and offset still match.
-// But EDITING ITS TYPE OR LENGTH makes it a different member at the same address, and its new bytes have never held anything.
-// A widened uint8->uint16 would keep the old program's byte as the new value's high half, and a grown array would keep stale elements past the old end.
-// Both read back as numbers the script never wrote.
+// A member keeps its live value across a recompile while its name and offset match. Editing its type or length makes it a different member at the same address: a widened one would keep the old byte inside its new value, a grown array stale elements.
 TEST_CASE("MoonLive controls: widening or growing a member reseeds its whole extent") {
     moonlive::MoonLive eng;
 
@@ -315,9 +295,7 @@ TEST_CASE("MoonLive controls: widening or growing a member reseeds its whole ext
                         kCtrlTable, kSys));
     const uint8_t* wide = eng.controlSlot(0);
     REQUIRE(wide != nullptr);
-    // 900 = 0x0384, little-endian across both bytes.
-    // The high byte proves the extent was reseeded.
-    // It would be 0 if only the low byte were written, and the low byte would be 0xEE if the member had been treated as unchanged.
+    // 900 = 0x0384, little-endian across both bytes. The high byte proves the extent was reseeded: it would be 0 had only the low byte been written, and the low byte 0xEE had the member been treated as unchanged.
     CHECK(wide[0] == 0x84);
     CHECK(wide[1] == 0x03);
 
@@ -350,9 +328,7 @@ TEST_CASE("MoonLive controls: free() releases the arena (no stale slot after rel
     CHECK(*eng.controlSlot(0) == 5);                     // re-seeded from default
 }
 
-// line(x1, y1, x2, y2, r, g, b), the SEVEN-argument builtin and the widest call a script makes.
-// This is the behavioral pin for the args-array call ABI at an arity past the register file.
-// All seven values must arrive intact, in order, through the same staging every backend uses.
+// line(x1, y1, x2, y2, r, g, b) is a seven-argument builtin: the behavioral pin for the args-array call ABI past the register file. All seven values arrive intact and in order through the staging every backend uses.
 TEST_CASE("MoonLive line() draws a horizontal segment through the installed canvas") {
     moonlive::MoonLive eng;
     REQUIRE(eng.compile("class L { void tick() { line(1, 0, 3, 0, 10, 20, 200); } }", kCtrlTable, kSys));
@@ -382,10 +358,7 @@ TEST_CASE("MoonLive line() without a canvas draws nothing") {
     for (uint8_t v : buf) CHECK(v == 0xAB);
 }
 
-// A binding that installs nothing (a modifier) must not consume one of the two per-thread slots just by RUNNING a script that draws.
-// Slots are claimed on install and released on detach, so a claim taken on the READ path is never given back.
-// Two such threads exhaust the table, and from then on every install silently fails: the render thread's line() goes dark with nothing to see but a stopped drawing.
-// Two threads is the smallest case that shows it, because a single thread re-uses the slot it already leaked.
+// A modifier's binding leaves the two per-thread slots alone when its script draws: a slot claimed on the read path stays claimed, and two such threads exhaust the table, and then every install fails and line() goes dark.
 TEST_CASE("a script that draws with nothing installed does not consume a per-thread slot") {
     // A std::string, not mmScript's thread-local buffer. The two threads below read this, and handing them a pointer into the MAIN thread's buffer is the kind of sharing this very test exists to catch.
     const std::string kDraws = mmScript("line(0, 0, 4, 0, 255, 255, 255);");
@@ -411,23 +384,27 @@ TEST_CASE("a script that draws with nothing installed does not consume a per-thr
     for (int i = 0; i < 5; i++) CHECK(canvasBuf[i*3] == 255);   // the install took effect
 }
 
-// Script arithmetic is unsigned, so a coordinate that went "negative" arrives as a huge value. The builtin clamps endpoints to the canvas, which keeps the draw instant and on-grid instead of sending the line walker on a billions-of-steps march (robustness: any input, degrade visibly, never stall the render thread).
-TEST_CASE("MoonLive line() clamps out-of-range endpoints to the canvas edge") {
-    moonlive::MoonLive eng;
-    // x2 = 0 - 1 wraps to the full unsigned word; the clamp pins it to the last column.
-    REQUIRE(eng.compile(mmScript("line(0, 0, 0 - 1, 0, 7, 8, 9);"), kCtrlTable, kSys));
-    std::vector<uint8_t> buf(4 * 3, 0xAB);
-    moonlive::setDrawCanvas(draw::Canvas{buf.data(), buf.size(), Coord3D{4, 1, 1}, 3});
-    eng.run(buf.data(), 4, 3, 0);
-    moonlive::setDrawCanvas({});
-    for (int i = 0; i < 4; i++) CHECK(buf[i*3 + 0] == 7);   // the whole row drawn, promptly
+// A script's numbers are signed and arrive as unsigned words. The builtin reads an endpoint back signed and clamps it into the canvas, where the raw word would send the line walker on a march of billions of steps.
+TEST_CASE("MoonLive line() clamps an endpoint outside the canvas to the edge on its own side") {
+    const auto row = [](const char* call) {
+        moonlive::MoonLive eng;
+        REQUIRE(eng.compile(mmScript(call), kCtrlTable, kSys));
+        std::vector<uint8_t> buf(4 * 3, 0xAB);
+        moonlive::setDrawCanvas(draw::Canvas{buf.data(), buf.size(), Coord3D{4, 1, 1}, 3});
+        eng.run(buf.data(), 4, 3, 0);
+        moonlive::setDrawCanvas({});
+        return buf;
+    };
+    // x2 = 0 - 1 lies before the near edge, so the line ends where it starts, at the first column.
+    const auto before = row("line(0, 0, 0 - 1, 0, 7, 8, 9);");
+    CHECK(before[0] == 7);
+    for (int i = 1; i < 4; i++) CHECK(before[i*3] == 0xAB);
+    // x2 = 99 lies past the far edge, so the line runs the whole row.
+    const auto past = row("line(0, 0, 99, 0, 7, 8, 9);");
+    for (int i = 0; i < 4; i++) CHECK(past[i*3] == 7);
 }
 
-// ENTRY POINTS DISPATCH: a script with two functions runs the one that was ASKED for.
-//
-// This is the case a symbol table exists for, and the one that fails silently when it is wrong.
-// Both functions compile, both are callable, and running the wrong one just draws the wrong thing.
-// The two write different colors to different pixels, so which ran is visible in the buffer.
+// Entry points dispatch: a script with two functions runs the one asked for, the case a symbol table exists for and one that fails silently. The two write different colors to different pixels, so which ran is visible in the buffer.
 TEST_CASE("a script runs the entry point the host asked for, not whichever came first") {
     moonlive::MoonLive eng;
     REQUIRE(eng.compile("class TwoFns {\n"
@@ -458,9 +435,7 @@ TEST_CASE("asking for an entry point a script does not define runs nothing") {
     for (uint8_t v : buf) CHECK(v == 0xAB);      // untouched
 }
 
-// A NAME IS A MOMENT, not a role.
-// One class may define several entry points, and the host calls whichever the moment calls for: `tick` when a frame renders, `modifyLogical` when a coordinate is folded.
-// That is what lets an effect also fold coordinates without any feature being added for it, and it is why nothing validates which names a class defines.
+// A name is a moment: a class may define several entry points and the host calls the one the moment needs, `tick` for a frame, `modifyLogical` for a folded coordinate. So an effect can also fold coordinates, and its names go unvalidated.
 TEST_CASE("one class can serve several moments, and each is called on its own") {
     moonlive::MoonLive eng;
     REQUIRE(eng.compile("class Both {\n"
@@ -475,9 +450,7 @@ TEST_CASE("one class can serve several moments, and each is called on its own") 
     eng.run(buf.data(), 1, 3, 0, "tick");
     CHECK(buf[0] == 7);
 
-    // The fold moment sends its coordinate to the SINK, not into the buffer.
-    // A coordinate on a wall wider than 255 does not fit in a byte, so setXYZ is a full-width call rather than the three-byte store it used to be.
-    // Nothing here reaches the buffer above.
+    // The fold moment sends its coordinate to the sink: a coordinate on a wall wider than 255 exceeds a byte, so setXYZ is a full-width call and the buffer above stays as it was.
     static uint32_t got[3];
     got[0] = got[1] = got[2] = 0;
     mm::moonlive::setCoordSink([](void*, uint32_t x, uint32_t y, uint32_t z) {
@@ -511,9 +484,7 @@ TEST_CASE("calling a function no one declared is a compile error") {
 }
 
 
-// A member could be declared and read but never WRITTEN: `x = expr;` was reachable only inside a for header.
-// That made every member a constant, so the whole class of effects that carry state forward (fire, trails, decay) was inexpressible.
-// This is the statement that makes a member state.
+// `x = expr;` as a statement is what makes a member state: reachable only inside a for header, every member was a constant, and the effects that carry state forward (fire, trails, decay) were inexpressible.
 TEST_CASE("a member written by one tick is read by the next") {
     moonlive::MoonLive eng;
     REQUIRE(eng.compile("class T {\n"
@@ -582,10 +553,7 @@ TEST_CASE("assigning to an undeclared name is refused") {
 }
 
 
-// Every comparison, at, above and below the boundary.
-// Six operators lower onto TWO branch ops by swapping operands and negating the sense, so an off-by-one in that mapping is invisible except at the boundary itself.
-// `a < b` and `a <= b` differ on exactly one input.
-// The table is the proof.
+// Every comparison at, above and below the boundary: six operators lower onto two branch ops by swapping operands and negating the sense, so an off-by-one in that mapping shows only at the boundary, where `a < b` and `a <= b` differ on one input.
 TEST_CASE("if: every comparison is exact at its boundary") {
     struct Case { const char* op; uint8_t lit; uint8_t expect[3]; };  // probe a = 4, 5, 6 against 5
     const Case cases[] = {
@@ -685,7 +653,7 @@ TEST_CASE("== is one token, not two assignments") {
     eng.free();
 }
 
-// A member's arena offset is a BYTE CURSOR, not its declaration index, and every SCALAR advances it by a whole 4-byte slot whatever the member's type. Pinned because everything downstream keys on the offset: the bindings cache arena slot pointers, persistence uses it, and addControl passes it by reference.
+// A member's arena offset is a byte cursor, and every scalar advances it by a whole 4-byte slot whatever its type. Everything downstream keys on the offset: the bindings cache slot pointers, persistence uses it, addControl passes it by reference.
 TEST_CASE("member offsets advance by a whole slot in declaration order") {
     moonlive::MoonLive eng;
     REQUIRE(eng.compile("class T {\n"
@@ -715,11 +683,9 @@ TEST_CASE("member offsets advance by a whole slot in declaration order") {
     eng.free();
 }
 
-// The arena's byte budget and the record count are now two different limits, and a script can exhaust either one first. Asking for more member data than the arena holds is a compile error with a message about the arena, rather than a member silently landing on top of another one.
+// The arena's byte budget and the record count are two limits, and a script can exhaust either first. More member data than the arena holds is a compile error that names the arena, where a member would otherwise land on top of another.
 TEST_CASE("a class declaring more member data than the arena holds is refused") {
-    // The record limit (kMaxCtrls) is reached long before the byte limit when every member is a byte, so the BYTE limit is provoked with arrays.
-    // Two of them exceed kCtrlBytes together while staying well inside the record count.
-    // Sized from the constants so raising either one cannot silently turn this into a test of the other limit.
+    // With byte members the record limit (kMaxCtrls) comes before the byte limit, so two arrays provoke the byte limit: together past kCtrlBytes, well inside the record count, and sized from the constants so raising either keeps this test on its limit.
     char src[512];
     std::snprintf(src, sizeof(src),
                   "class T { byte a[%d]; byte b[%d]; void tick() { a[0] = 1; } }",
@@ -748,10 +714,7 @@ TEST_CASE("a class holds kMaxCtrls members, and one more is refused by name") {
     refused.free();
 }
 
-// A uint16_t member holds a value a byte cannot.
-// This is the correctness wall on a 256-wide wall.
-// Every arena slot was 8-bit, so a coordinate clamped at 255 and a modifier could not walk a light off a large grid.
-// The round trip is what matters: seeded wide, read wide, written wide.
+// A uint16_t member holds a value a byte cannot, the correctness wall on a 256-wide wall: with 8-bit slots a coordinate clamped at 255 and a modifier could not walk a light off a large grid. The round trip matters: seeded wide, read wide, written wide.
 TEST_CASE("an int member holds a value above 255") {
     moonlive::MoonLive eng;
     REQUIRE(eng.compile("class T {\n"
@@ -769,7 +732,7 @@ TEST_CASE("an int member holds a value above 255") {
     eng.free();
 }
 
-// The high byte must survive being stored and reloaded. A store that wrote only the low half would pass the test above on the first tick and lose the value on the second, so the boundary at 256 is checked directly: 255 -> 256 is exactly where a byte member wraps to 0 and a halfword does not.
+// The high byte survives a store and a reload. A store of only the low half would pass the test above on the first tick and lose the value on the second, so 255 -> 256 is checked directly: there a byte member wraps to 0 and a halfword holds.
 TEST_CASE("an int member crosses the 255 boundary without wrapping") {
     moonlive::MoonLive eng;
     REQUIRE(eng.compile("class T {\n"
@@ -782,9 +745,7 @@ TEST_CASE("an int member crosses the 255 boundary without wrapping") {
     eng.free();
 }
 
-// EVERY scalar takes a whole 4-byte slot, whatever its type.
-// A byte does not pack in beside its neighbor, so a mixed declaration order costs the same as a uniform one and no member ever straddles a boundary.
-// That uniformity is what removed the per-width alignment rule this replaces, where a wide member had to skip to an even byte because two backends scale a halfword load's immediate and cannot encode an odd offset at all.
+// Every scalar takes a whole 4-byte slot whatever its type, so a mixed declaration order costs what a uniform one does and no member straddles a boundary. It replaces the per-width alignment rule, where a wide member skipped to an even byte.
 TEST_CASE("every scalar member takes a whole slot whatever its type") {
     moonlive::MoonLive eng;
     REQUIRE(eng.compile("class T {\n"
@@ -807,9 +768,7 @@ TEST_CASE("every scalar member takes a whole slot whatever its type") {
     eng.free();
 }
 
-// A control no longer declares a width to keep in step with its member.
-// ONE call surfaces any member and reads the widget from the member's own type, so the pair that could disagree is gone.
-// What survives is the range check, a range past what the member's type holds is refused rather than truncated, because a slider whose top silently wraps is worse than one that never appears.
+// One call surfaces any member and reads the widget from the member's own type, so a control declares no width that could disagree. The range check stays: a range past what the type holds is refused, since a wrapping top is worse than an absent slider.
 TEST_CASE("a control takes any scalar member, but not a range its type cannot hold") {
     moonlive::MoonLive eng;
     // An int member surfaces with a range no byte could hold.
@@ -847,9 +806,7 @@ TEST_CASE("a control takes any scalar member, but not a range its type cannot ho
     eng2.free();
 }
 
-// The point of an `int` member.
-// A script exposes a value a byte cannot hold, a dwell time, a 0..1000 scale, as ONE control, instead of packing it into two byte sliders.
-// The declaration reaches the binding with its full range intact, and the live value spans the member's whole slot.
+// The point of an `int` member: a script exposes a value a byte cannot hold, a dwell time or a 0..1000 scale, as one control. The declaration reaches the binding with its full range, and the live value spans the member's whole slot.
 TEST_CASE("an int member is published as a control spanning its full range") {
     moonlive::MoonLive eng;
     REQUIRE(eng.compile("class T {\n"
@@ -880,15 +837,10 @@ TEST_CASE("an int member is published as a control spanning its full range") {
     CHECK((slot[0] | (slot[1] << 8)) == 1000);
     eng.free();
 
-    // NOT ASSERTED HERE: that a LIVE EDIT is picked up, writing the slot and running again.
-    // On the host backend a second run() of an already-compiled program still renders the old value even though the arena holds the new one.
-    // That is an open bug (docs/backlog § Host backend: a control-arena write is not seen by a second run()), NOT a property to pin.
-    // The assertion belongs with the fix, or it would encode the bug.
-    //
-    // The initial READ is fine, here and everywhere: what looked like a broken read was run() being called without an entry name, which starts at the block start, `defineControls`, not `tick`. a wide control is hardware-verified on both ISAs (S3 and S31 drive ember's `cycle` to 2000 and back).
+    // Left out here: a live edit picked up by a second run(). On the host backend a second run() of a compiled program renders the old value though the arena holds the new one, an open defect whose assertion belongs with its fix. The first read is sound.
 }
 
-// A range the MEMBER'S TYPE cannot hold is refused rather than truncated, so a slider's top can never silently wrap to a small number. An int member takes any 32-bit range; a byte member does not, and the declaration is dropped rather than published with a top it cannot reach.
+// A range the member's type cannot hold is refused, which keeps a slider's top from wrapping to a small number. An int member takes any 32-bit range; a byte member's declaration past its type is dropped.
 TEST_CASE("a control range past its type is refused, not truncated") {
     moonlive::MoonLive eng;
     // An int member reaches 70000 quite legitimately: the control is published.
@@ -966,10 +918,7 @@ TEST_CASE("array contents survive from one tick to the next") {
     eng.free();
 }
 
-// THE SAFETY CASE.
-// A script computes an index from live control values, so out of range is an ordinary run-time state, not a defect.
-// It must not write outside the member: the system variables and the recursion depth counter share the arena, so a stray write would corrupt the engine rather than the picture.
-// The index is clamped to the last element, which degrades visibly (the last light repeats) and never crashes.
+// The safety case: a script computes an index from live controls, so out of range is an ordinary run-time state. The index clamps to the last element (the last light repeats), since the system variables and the recursion depth counter share the arena.
 TEST_CASE("an out-of-range array index is clamped, not written past the end") {
     moonlive::MoonLive eng;
     REQUIRE(eng.compile("class T {\n"
@@ -1070,15 +1019,9 @@ TEST_CASE("an array larger than the arena is refused at compile time") {
 }
 
 
-// setXYZ takes THREE arguments, not four.
-// The op it lowers to writes three bytes at `index * stride` and still takes that index, exactly as setRGB does: what changed is only the syntax.
-// A modifier is handed ONE coordinate per call and can write nothing but slot 0, so an explicit index was a constant every author typed and none could explain. setRGB keeps its index because an effect picks a pixel out of a whole buffer, where the index is the whole point.
+// setXYZ takes three arguments: its op still writes three bytes at `index * stride`, but a modifier gets one coordinate per call and writes slot 0 alone, so the index left the syntax. setRGB keeps its index: an effect picks a pixel out of a buffer.
 namespace {
-/// The three values a script's setXYZ produced, captured from the coordinate sink.
-///
-/// setXYZ became a full-width CALL when a coordinate outgrew a byte, so it no longer writes into the run buffer.
-/// A test that wants what the script computed reads it here.
-/// Static because the sink takes a plain function pointer.
+/// The three values a script's setXYZ produced, captured from the coordinate sink, since setXYZ is a full-width call that leaves the run buffer alone; static because the sink takes a plain function pointer.
 uint32_t gXyz[3];
 void captureXyz(void*, uint32_t x, uint32_t y, uint32_t z) { gXyz[0] = x; gXyz[1] = y; gXyz[2] = z; }
 struct XyzProbe {
@@ -1118,10 +1061,7 @@ TEST_CASE("setRGB still names the light it writes") {
 }
 
 
-// A wide member's INITIALIZER must survive to the arena.
-// It was cast to a byte on the way in, so `uint16_t phase = 1000;` started at 232 (1000 & 0xff).
-// Every existing test observed through setRGB, which truncates to a byte, and the error is always a multiple of 256: invisible.
-// Observed here through a COMPARISON instead, which the byte channel cannot hide.
+// A wide member's initializer reaches the arena whole: cast to a byte on the way in, `uint16_t phase = 1000;` started at 232. setRGB truncates to a byte and the error is a multiple of 256, so this observes it through a comparison.
 TEST_CASE("an int member starts at the value it was initialized to") {
     moonlive::MoonLive eng;
     REQUIRE(eng.compile("class T {\n"
@@ -1173,7 +1113,7 @@ TEST_CASE("polar builtins answer angle and distance from a center") {
     eng2.free();
 }
 
-// smoothstep is what turns a DISTANCE into LIGHT: a shape's edge stops being jaggy and becomes a falloff whose width the script chooses. The failure that matters is not the curve, which shader.h already pins, but the unsigned boundary: a script writes `smoothstep(0, w, w - d)` and `w - d` WRAPS the moment d passes w, so a missing re-center reads a huge positive where a small negative was meant, and the shape renders inverted-and-solid.
+// smoothstep turns a distance into light, an edge with a chosen falloff. What fails is the unsigned boundary: in `smoothstep(0, w, w - d)` the `w - d` wraps once d passes w, and the re-center keeps the shape from rendering inverted and solid.
 TEST_CASE("a shape's outside stays dark once the distance passes its edge") {
     moonlive::MoonLive eng;
     // Sweep the distance from inside the edge to well outside it, one light each.
@@ -1211,17 +1151,10 @@ TEST_CASE("smoothstep is a soft ramp rather than a hard threshold") {
     CHECK(px[0] == 0);                          // and the ramp starts dark
 }
 
-// uv is the mapping a shader starts from: centered on the grid and normalized on the SHORT side, biased at 32768 the way sin/cos already are.
-// Its guarantee is that one unit of uv is the same number of PIXELS on both axes, so a shape written as a distance comes out round.
-// Skipping it is why a design stretches on a non-square panel.
-// With a raw `x - width / 2`, one x-unit and one y-unit differ, and a circle drawn on a 32x8 grid arrives 4:1 wide.
+// uv is the mapping a shader starts from: centered on the grid, normalized on the short side, biased at 32768 as sin/cos are, so one unit is the same number of pixels on both axes. With a raw `x - width / 2` a circle on a 32x8 grid arrives 4:1 wide.
 TEST_CASE("a circle drawn through uv stays circular on a wide panel") {
     moonlive::MoonLive eng;
-    // Light every cell within a fixed uv radius of the center, on a grid four times wider than it is tall.
-    // The lit region must be as tall as it is wide, in PIXELS.
-    //
-    // uv is Q16.16 and polarR takes whole numbers, so the coordinate is scaled UP before the conversion.
-    // ToInt() alone discards the fraction, which on this grid rounds every cell to the same handful of integers and lights the lot.
+    // Light every cell within a fixed uv radius of the center on a 4:1 grid; the lit region is as tall as it is wide, in pixels. uv is Q16.16 and polarR takes whole numbers, so the coordinate is scaled up first: ToInt() alone drops the fraction.
     REQUIRE(eng.compile("class T { void tick() {"
                         "  for (int y = 0; y < 8; y = y + 1) {"
                         "    for (int x = 0; x < 32; x = x + 1) {"
@@ -1272,15 +1205,10 @@ TEST_CASE("blending two shapes with smin produces one surface, not two") {
     CHECK(px[7 * 3] == 0);
 }
 
-// draw::smin widens to 64 bits precisely so a large blend radius cannot WRAP.
-// A wrap makes smin return a value larger than both inputs, which inverts the blend rather than lengthening it.
-// Note smin legitimately goes BELOW both inputs as k grows.
-// That is the merge, not an error, so the property to pin is the ordering against a plain union, not a floor.
+// draw::smin widens to 64 bits so a large blend radius cannot wrap: a wrap returns more than both inputs, inverting the blend. smin rightly goes below both inputs as k grows, the merge itself, so the pin is the ordering against a plain union.
 TEST_CASE("a longer blend never reads as less merged than a short one") {
     moonlive::MoonLive eng;
-    // The same pair of distances at three blend radii, the last large enough that draw::smin's intermediate would overflow a 32-bit multiply if it had not widened to 64.
-    // Each must merge at least as hard as the one before it, and the widest must still be a real merge rather than a wrapped value.
-    // A wrap makes smin return MORE than both inputs, which inverts the blend the control exists to produce.
+    // One pair of distances at three blend radii, the last large enough to overflow a 32-bit multiply, which is why draw::smin widens to 64 bits. Each merges at least as hard as the one before, and the widest is still a real merge.
     REQUIRE(eng.compile("class T { void tick() {"
                         "  setRGB(0, 0, 0, 0);"
                         "  setXYZ(smin(300, 500, 0), smin(300, 500, 400), smin(300, 500, 60000));"
@@ -1295,7 +1223,7 @@ TEST_CASE("a longer blend never reads as less merged than a short one") {
     CHECK(static_cast<int32_t>(gXyz[2]) == -14600);   // k = 60000: still merging further below
 }
 
-// fade(amt) is the trail primitive: an effect that fades rather than clears leaves a decaying tail behind what it draws. It goes to the LAYER, which collects every request and applies the gentlest once per frame, so what a script can observe here is that the request ARRIVES and carries the amount, not that pixels changed (Layer::tick does that, and Layer owns that test).
+// fade(amt) is the trail primitive: an effect that fades leaves a decaying tail. It goes to the layer, which applies the gentlest request once per frame, so a script's test observes that the request arrives with its amount; Layer owns the pixel test.
 TEST_CASE("a script asks its layer to fade, and the amount arrives") {
     static uint16_t asked = 0;
     static uint8_t lastAmt = 0;
@@ -1337,9 +1265,7 @@ TEST_CASE("fading from a script with no layer does nothing") {
     CHECK(px[0] == 7);                            // the run completed, the fade was simply ignored
 }
 
-// A script's values are UNSIGNED 32-bit, and `65535 * 65535` is an expression it can write.
-// Read back as a signed int that is a large NEGATIVE number, so a coordinate far off the right of the grid used to clamp to the LEFT edge, having overflowed a signed multiply on the way.
-// A coordinate past the edge must saturate at the edge it passed.
+// A script's values are unsigned 32-bit, and `65535 * 65535` is an expression it can write. Read back signed that is a large negative, so a coordinate far off the right once clamped to the left edge. A coordinate past an edge saturates at that edge.
 TEST_CASE("a coordinate far outside the grid saturates at that edge, not the opposite one") {
     moonlive::MoonLive eng;
     // Compared rather than scaled: uv is signed now, and scale() takes the unsigned 0..65535 that beat() produces, so reading a coordinate through it would test the wrong thing.

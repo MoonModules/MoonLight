@@ -7,7 +7,7 @@
   },
   "also": [
     "MoonLivePalette",
-    "RainbowEffect"
+    "GradientEffect"
   ],
   "description": "A palette written as a MoonLive script, end to end: the file lands on the device, the picker offers it by name, it compiles and puts its own control on the Drivers card, every effect samples what it computes each frame, and a control turned on the card reaches the script. The scenario removes its file afterwards, so the device's picker is left as it was found.",
   "top": [
@@ -59,7 +59,7 @@
         "Effects": {
           "Layer": {
             "FX": {
-              "type": "RainbowEffect"
+              "type": "GradientEffect"
             }
           }
         }

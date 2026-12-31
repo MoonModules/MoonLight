@@ -12,8 +12,6 @@
 ///
 /// `findKey` matches a whole key anywhere, the first one in the file; a child's key is read among that child's own members, the child found by its `type`.
 ///
-/// Until the release after 2026-10-08 it also reads the flat format older builds wrote (`"0.key":` beside `"0.type":`), since MoonBase can boot before the app has converted the file.
-///
 /// Depends on nothing but the standard C headers and `hex.h`, which is what lets the small image include it.
 
 #include <cstddef>
@@ -26,12 +24,12 @@
 
 namespace mm::configscrape {
 
-/// The value after the first `"key":` in the file, or the flat format's `"0.key":`, or null when the key is absent.
+/// The value after the first `"key":` in the file, or null when the key is absent.
 inline const char* findKey(const char* json, const char* key) {
     if (!json || !key || !key[0]) return nullptr;
     const size_t k = std::strlen(key);
     for (const char* p = std::strstr(json, key); p; p = std::strstr(p + 1, key)) {
-        if (p != json && (p[-1] == '"' || p[-1] == '.') && p[k] == '"' && p[k + 1] == ':') return p + k + 2;
+        if (p != json && p[-1] == '"' && p[k] == '"' && p[k + 1] == ':') return p + k + 2;
     }
     return nullptr;
 }
@@ -140,27 +138,6 @@ inline void findBool(const char* json, const char* key, bool* out) {
     if (std::strncmp(v, "false", 5) == 0) *out = false;
 }
 
-/// The flat format's `"N.key":` beside a `"N.type":` found at `typeKey`, into `want`; false when it does not fit or the type has no index prefix.
-inline bool flatChildKey(const char* json, const char* typeKey, const char* key, char* want, size_t wantLen) {
-    const char* q = typeKey;
-    while (q > json && q[-1] != '"') q--;
-    const size_t pl = static_cast<size_t>(typeKey - q), kl = std::strlen(key);
-    if (pl == 0 || pl + kl + 4 > wantLen) return false;
-    want[0] = '"';
-    std::memcpy(want + 1, q, pl);
-    std::memcpy(want + 1 + pl, key, kl);
-    std::memcpy(want + 1 + pl + kl, "\":", 3);   // with the terminator
-    return true;
-}
-
-/// The flat format's value of `key` beside the `"N.type":` found at `typeKey`, or null.
-inline const char* flatChildValue(const char* json, const char* typeKey, const char* key) {
-    char want[64];
-    if (!flatChildKey(json, typeKey, key, want, sizeof(want))) return nullptr;
-    const char* at = std::strstr(json, want);
-    return at ? at + std::strlen(want) : nullptr;
-}
-
 /// The value of a key of the child whose type is `childType`, read among that child's own members, or null when either is absent.
 inline const char* findChildValue(const char* json, const char* childType, const char* key) {
     if (!json || !childType || !key) return nullptr;
@@ -168,9 +145,9 @@ inline const char* findChildValue(const char* json, const char* childType, const
     for (const char* p = std::strstr(json, "type\":\""); p; p = std::strstr(p + 1, "type\":\"")) {
         const char* name = p + 7;
         if (std::strncmp(name, childType, tl) != 0 || name[tl] != '"') continue;
-        // A quoted `"type"` is a document member; a list row's `type` names no child, holds no such key, and the search goes on.
-        const char* v = (p > json && p[-1] == '"') ? memberValue(name + tl + 1, key) : flatChildValue(json, p, key);
-        if (v) return v;
+        if (p == json || p[-1] != '"') continue;   // a member named `type`, whole
+        // A list row's `type` names no child and holds no such key, so the search goes on.
+        if (const char* v = memberValue(name + tl + 1, key)) return v;
     }
     return nullptr;
 }

@@ -590,7 +590,7 @@ TEST_CASE("PanelCardDriver lights only the lights its current budget carries, an
     setUp(driver, source, wall, 64);
     driver.setMaxCurrentForTest(40);   // the panels' chips idle per chip, so 40 mA carries 16 lights at a tenth of a panel pixel's 24 mA
     driver.applyState();
-    driver.rampBrightness(255);   // the level the container pushes, which the limit caps
+    driver.rampBrightness();   // the level the container pushes, which the limit caps
     REQUIRE(driver.litLights() == 16);
     std::memset(source.data(), 255, 64 * 3);
     const uint8_t* row = tickOneRow(driver);

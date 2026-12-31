@@ -14,12 +14,12 @@ namespace mm {
 /// A wired effect on a real layer, the way the module tree builds one.
 struct ScriptScene {
     Layouts layouts;          ///< the layout container the layer reads
-    GridLayout grid;          ///< a w x h x 1 grid
+    GridLayout grid;          ///< a w x h x d grid
     Layer layer;              ///< the layer the effect draws on
     MoonLiveEffect effect;    ///< the scripted effect under test
-    /// Wire a grid of `w` by `h` lights, the effect on its layer.
-    ScriptScene(int w = 16, int h = 16) {
-        grid.width = w; grid.height = h; grid.depth = 1;
+    /// Wire a grid of `w` by `h` lights, `d` deep, the effect on its layer.
+    ScriptScene(int w = 16, int h = 16, int d = 1) {
+        grid.width = w; grid.height = h; grid.depth = d;
         layouts.addChild(&grid);
         layer.setLayouts(&layouts);
         layer.setChannelsPerLight(3);

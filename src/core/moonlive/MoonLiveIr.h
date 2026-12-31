@@ -153,8 +153,8 @@ constexpr uint8_t hostArgSlot(VReg v) {
 /// Total frame slots a backend must address: the allocator range plus the parked host arguments.
 static constexpr uint8_t kTotalSlots = kMaxLocals + kHostArgSlots;
 
-/// Named functions one program may define; mirrors kMaxEntryPoints, since the two are filled from the same parse.
-static constexpr uint8_t kMaxIrEntries = 8;
+/// How many named functions one script may define, for the parser, the IR and the compiled program alike.
+inline constexpr uint8_t kMaxEntryPoints = 8;
 
 
 /// Max control-name length including the NUL; longer names are rejected, so none collide.
@@ -174,9 +174,9 @@ struct IrProgram {
     uint8_t  localSlots = 0;
 
     /// Where each named function's code starts, filled in as the lowering walks the ops; the parser records the index and the lowering fills the byte, as a linker does.
-    uint16_t fnIrStart[kMaxIrEntries] = {};
+    uint16_t fnIrStart[kMaxEntryPoints] = {};
     /// The byte each named function starts at, which the lowering fills.
-    uint16_t fnOffset[kMaxIrEntries]  = {};
+    uint16_t fnOffset[kMaxEntryPoints]  = {};
     /// How many named functions the program defines.
     uint8_t  fnCount = 0;
 
@@ -237,7 +237,7 @@ struct IrProgram {
         uint8_t ls = localSlots; localSlots = o.localSlots; o.localSlots = ls;
         // The function table moves with the ops: stale boundaries opened a frame two ops early.
         uint8_t fc = fnCount; fnCount = o.fnCount; o.fnCount = fc;
-        for (uint8_t f = 0; f < kMaxIrEntries; f++) {
+        for (uint8_t f = 0; f < kMaxEntryPoints; f++) {
             uint16_t s = fnIrStart[f]; fnIrStart[f] = o.fnIrStart[f]; o.fnIrStart[f] = s;
             uint16_t b = fnOffset[f];  fnOffset[f]  = o.fnOffset[f];  o.fnOffset[f]  = b;
         }

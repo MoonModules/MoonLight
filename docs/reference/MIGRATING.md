@@ -2,7 +2,7 @@
 
 The log of **breaking changes**, what changed between versions, and the action to take.
 
-The firmware ships **no migration code**, with three temporary exceptions: it moves 6.0's network settings onto the Ethernet and WiFi cards at the first boot (see the WiFi entry) and converts config files from before they were state documents (see that entry), since a device that loses its config cannot be reached to fix anything else, and it moves each preset's pad out of the preset's file (see the pads entry), since a pad lost is a show rearranged by hand.
+The firmware ships **no migration code**, with one temporary exception: it moves each preset's pad out of the preset's file (see the pads entry), since a pad lost is a show rearranged by hand.
 Its persistence layer is robust by default: an absent key keeps the control's default, a stale value clamps to the new bounds, and an unknown key is ignored.
 That absorbs almost all schema drift, and the rare change a robust reader *cannot* absorb is **documented here instead of migrated**.
 
@@ -15,7 +15,7 @@ The bundle carries the WiFi credentials, so the device comes back on your networ
 For a device still on old firmware (no Backup button yet), the [installer page](https://moonmodules.org/MoonLight/install/) offers the same backup as a bookmarklet.
 
 **From v9.0.0, an upgrade goes one major release at a time.** A device or a backup reaches vX.0.0 from v(X-1).0.0, so a device on v7 or older updates to v8.0.0 before it moves on to v9, and a backup from v7 or older is restored on v8.0.0 first.
-v9.0.0 drops the network settings move, the config file conversion and the migrate.js entries older than v8.0.0; v10.0.0 drops the pad move, which a v8 file reaching v9 still needs.
+v8.1.0 drops the network settings move and the config file conversion; v9.0.0 drops the migrate.js entries older than v8.0.0; v10.0.0 drops the pad move, which a v8 file reaching v9 still needs.
 
 **Read this when upgrading a device that already holds persisted state.** Entries are newest first. Each says what changed and what to do; most need nothing at all, because the lost value re-populates on next use.
 
@@ -34,11 +34,94 @@ v9.0.0 drops the network settings move, the config file conversion and the migra
 
 ## v8.1.0
 
+### Rainbow is Gradient on the diagonal
+
+**Action: *re-add a module*: add a Gradient where a Rainbow ran, or restore a backup through the File Manager, which brings it back that way. Set the Effects card's `tempo` to 8 times Rainbow's `speed`, 255 at most.**
+
+Gradient spreads the palette across the picture, and its `xRepeat` and `yRepeat` at 1 run it on the diagonal, as Rainbow did; `zRepeat` at 0 gives a cube the same picture in every layer, and `minRGB` at 0 keeps a palette's dark entries. A restored Rainbow comes back with those four.
+Its `speed` goes: a turn took Rainbow one beat of its `speed`, and takes Gradient 8 beats of the Effects card's `tempo`, so Rainbow's 20 is a tempo of 160, and a `speed` above 31 turns slower at the tempo's top of 255.
+The colors travel the other way, and a panel shows the palette twice from corner to corner where Rainbow showed it once.
+On a wall of devices Gradient spreads one palette across the whole wall, where each device drew its own Rainbow.
+
+### DemoReel is a playlist's tag item
+
+**Action: *re-add a module*. A saved DemoReel effect is gone from its layer: add a playlist item with the tag `all effects`.**
+
+The playlist plays every effect in turn, each alone on one layer at its defaults for the item's seconds, with the playlist's transitions, its shuffle and its device group, where DemoReel ran them inside one effect on one device. The name it drew over the effect and the palette it picked per effect go with it: the playlist shows what plays, and the palette is the Drivers card's.
+
+### A script function returns its value on every path
+
+**Action: *update a file*: a script of your own whose `int`, `string`, `RGB` or `Coord3D` function can reach its closing brace gets a `return` there.**
+
+The compiler refuses such a script with `this function must return a value on every path`, shown on its card. It compiled before, and the path with no `return` answered with whatever the call before it left: on a `light()` the previous light's color. Every script in the library returns on every path.
+
+### A v6.0.0 device updates through v8.0.0
+
+**Action: *none* on a device on v7.0.0 or later. A device on v6.0.0 installs v8.0.0 first, then this release, or is backed up before the update and restored after it.**
+
+Every conversion of an older config has one home, the browser: a backup restored through the File Manager is converted to this release, whatever release saved it.
+The firmware reads each config file as the state document it is, so the two steps v7.0.0 and v8.0.0 ran at their first boot are gone: reading v6.0.0's flat files, and moving its network settings onto the Ethernet and WiFi cards.
+A device updated straight from v6.0.0 to this release starts from its defaults and opens its access point.
+
+### A pin's warning and Art-Net read by their one name
+
+**Action: *update a file*: a script that matches a pin row's `severity` on `warn`, or the stream protocol on the name `ArtNet`, uses `warning` and `Art-Net`.**
+
+A row of the Pins card names its severity as a module's status does, `warning` or `error`. Network Send and Network Receive list their protocols as Art-Net, E1.31 and DDP, the names a status line and a network flow show. A saved protocol is stored by its place in the list and stays as it was.
+
+### A playlist steps its whole group, and an item may play a tag
+
+**Action: *none*. Update the members of a group in one go, and play a playlist on one of them.**
+
+A playlist's step reaches the device's groups as the look it is, with the transition drawn on the device playing it, and stays unsaved on every member. One member plays a playlist for its group, where each member ran its own before. A saved effects preset applied on one member comes in on the others by the same transition. The look message carries that transition, so a member on an older build and a newer one refuse each other's looks until both are updated; their shared controls keep working.
+
+A playlist item names a preset or a `tag`. With a tag it steps through every effect carrying it, each alone on one layer at its defaults for the item's seconds; `all effects` plays every effect. A playlist holds up to 255 items, where it held 64, and its memory follows the items it holds.
+
+### A device group shares every effect control
+
+**Action: *none*.**
+
+The members of a device group follow a change to any number, switch or choice an effects preset may set: an effect's, a modifier's or a layer's control, and the Effects and Drivers cards' own, such as the tempo, the density, the brightness and the palette. A text stays on its device, and an expert control tunes one board and stays on it. A change counts wherever it is made, on a card, a desk, the API or a script, and at its full width, so a color or a temperature travels whole. Before, only a value a Control slot drove was shared, and only as far as its byte reached. A change that WiFi drops is sent again within 60 ms.
+
+### Noise follows the tempo and the density, and counts its scale across the picture
+
+**Action: *re-set a control*: set Noise's `scale`, and the `tempo` and `density` on the Effects card.**
+
+Noise is a reference effect: a wall of devices shows one field, and it runs alike on a single light, a strip, a panel and a cube. `scale` counts the blobs across the picture's longest side, where it counted the lights a blob spans, so one setting looks alike on every size and a saved value reads differently: 4, the default, shows four blobs, and fewer on a strip too short to give each blob two lights. `bpm` retires: the Effects card's `tempo` moves the field, one blob a beat, and 0 holds it still. The card's `density` is the share of the lights lit: 100% lights every light, as before, and lower leaves islands with soft edges, 10% a tenth of the lights. The lights lit run through the whole palette, from its first color at an island's edge to its last at the core, where the middle of the palette showed most.
+
+### One tempo and one density for every effect
+
+**Action: *re-set a control*: set `tempo` and `density` on the Effects card.**
+
+The effects have one `tempo`, in beats a minute, and one `density`, the share of its lights an effect lights, in percent. They are on the Effects card alone, as the palette is on the Drivers card, and are the device's own state, so a preset leaves them as they are and they stay when the effect changes. Twinkle, Lissajous, Gradient and Noise follow them, each saying what a beat moves: Twinkle a twinkle in 2 beats, Lissajous a lap in 4, Gradient a turn of the palette in 8, Noise a blob in 1. A saved Twinkle `bpm` or `density` and a saved Lissajous `length` or `speed` retire: set the two on the Effects card, where Twinkle's `density` of 128 is 50%.
+
+Encoders 2 and 3 drive the two wherever those slots are unassigned, on a device that saved its Control card before as well. A slot with a default returns to it when cleared: fader 1, switch 1 and encoders 1 to 3 can be pointed elsewhere, and an empty one drives its default.
+
+### Solid is one color, and Gradient spreads the palette
+
+**Action: *re-set a control*: pick Solid's `color` and its `colorMode` again, and add a Gradient where Solid spread the palette.**
+
+One `color` control replaces `red`, `green` and `blue`, so a saved Solid starts on the default color. `white` and `brightness` retire: a driver's `whiteMode` sets the white LED from the color, and the layer's `opacity` dims it. The mode list reads Color, White, Palette avg: White fills with a color temperature, and `minRGB` filters the average.
+
+The former Palette, Palette rows and Palette cols modes are the Gradient effect, with `randomColors` and `minRGB` on its card. `xRepeat`, `yRepeat` and `zRepeat` say how often the palette repeats across each axis: all three start at 1, the palette on the diagonal, `yRepeat` 1 with the other two at 0 is the former Palette rows, `xRepeat` 1 with `yRepeat` at 0 Palette cols, and `zRepeat` runs through the depth. The Effects card's `tempo` turns the palette through the lights, 0 holding it still, and on a wall of devices the palette spreads across the whole wall.
+
+### Two white LEDs share a color by its warmth
+
+**Action: *re-set a control*: set `whiteMode` to Min on a driver that should keep the brighter, paler look; set `whiteTemperature` and `warmWhiteTemperature` where the LEDs differ from 6,500 K and 2,700 K.**
+
+`whiteMode` starts on Accurate, where it started on Min: the white LED takes its part off red, green and blue, so a color stays as the effect drew it. That part is taken from the light each LED emits, after brightness and the curve, so on the CIE and gamma curves a light with a white LED shows a color as a light with red, green and blue alone shows it. A driver still on the default changes with it. A driver holds the color temperature of each white LED its fixture profile carries. A profile with a cold and a warm white, RGBCCT among them, lit both alike; now a cold white goes to the cold LED, a warm white to the warm one and a color between them to both. A profile with only a warm white takes its part out of red, green and blue under Accurate, as a cold white does. An RGBW strip at 6,500 K splits a color between its LEDs as it did. One already on Accurate shows what it showed on the linear curve, and on the CIE and gamma curves a mixed color shifts, since its white part is now taken after the curve: check the colors of a tuned show.
+
+### LavaLamp is Metaballs' lava mode
+
+**Action: *re-add a module*: add a Metaballs with `mode` lava where a LavaLamp ran, or restore a backup through the File Manager, which brings it back that way.**
+
+Metaballs draws the lamp: `mode` lava runs up to three blobs on the lamp's slow rising orbits and reads the field as the palette index. `bpm`, `radius` and `intensity` carry over; the lamp's own values are `bpm` 8, `radius` 36 and `intensity` 200. Metaballs' gain is `intensity` + 1 of 256 where the lamp's was `intensity` of 256, one step, below what the eye sees.
+
 ### Random and StarSky are Twinkle
 
 **Action: *re-add a module*: add a Twinkle where a Random or a StarSky ran, or restore a backup through the File Manager, which brings each back as a Twinkle in its mode.**
 
-Twinkle merges both: `mode` random is Random's look, and twinklefox with `floor` 40 is StarSky's. Random's `fade` and StarSky's `star_fill_ratio`, `usePalette` and `speed` retire; set `density` and `bpm` instead. A night sky is twinklefox, a low `bpm`, `density` near 10, `floor` near 40, the Starlight palette on the Drivers card, and a Rotate modifier. Twinkle is the effect a fresh device starts with.
+Twinkle merges both: `mode` random is Random's look, and twinklefox with `floor` 40 is StarSky's. Random's `fade` and StarSky's `star_fill_ratio`, `usePalette` and `speed` retire; set the Effects card's `density` and `tempo` instead. A night sky is twinklefox, a low `tempo`, `density` near 4%, `floor` near 40, the Starlight palette on the Drivers card, and a Rotate modifier. Twinkle is the effect a fresh device starts with, in `mode` colortwinkles, the first of the list; random is the last. A `mode` is saved as its place in the list, so a saved Twinkle shows another curve now: pick its `mode` again.
 
 ### The Rubik's cube solves order 3 by the beginner's method
 
@@ -48,9 +131,9 @@ With `randomTurning` off, a 3 x 3 x 3 cube scrambles and then solves itself by t
 
 ### Lissajous runs a comet along its curve
 
-**Action: *re-set a control*: set `length` and `xFrequency`.**
+**Action: *re-set a control*: set the Effects card's `density` and Lissajous's `xFrequency`.**
 
-`length` replaces `fadeRate`: it sets how much of the curve is lit behind the head, from a dot to the whole figure. `xFrequency` runs 1 to 8 beside the new `yFrequency` and `zFrequency`, so a saved value above 8 clamps to 8, the old default of 64 among them: every saved Lissajous holds its `xFrequency`.
+The Effects card's `density` replaces `fadeRate`: it sets how much of the curve is lit behind the head, from a dot to the whole figure, and the Effects card's `tempo` replaces `speed`. `xFrequency` runs 1 to 8 beside the new `yFrequency` and `zFrequency`, so a saved value above 8 clamps to 8, the old default of 64 among them: every saved Lissajous holds its `xFrequency`.
 
 ### The live palettes number one higher
 
@@ -76,7 +159,7 @@ The FSEQ Player's own playlist, `shuffle`, `loopMode`, `crossfade` and the previ
 
 Pi 5 PIO drops `latchBlank`. The driver ignores the old key. If you used it, start with that many clocks in `blankBefore` and 0 in `blankAfter`. Retune on the panel because the encoder now scales every bit plane. Both controls default to 0 and accept 0–16, and a change applies on the next frame.
 
-Check `maxWhite` after upgrading. The current budget now counts [blanked duty](hardware/hub75-panels.md#power), including the Pi outputs' lit time even at 0/0. A current-limited panel may run brighter.
+Check the driver's status after upgrading. The current budget now counts [blanked duty](hardware/hub75-panels.md#power), including the Pi outputs' lit time even at 0/0. A current-limited panel may run brighter.
 
 ### A preset's pad lives in the Control module's file
 
@@ -89,6 +172,12 @@ A preset file holds the document alone; which pad holds which preset, by name, a
 **Action: *update a file* on a Docker volume made before this release: give it to the new user once, `docker run --rm -v moonlight-data:/data busybox chown -R 65534:65534 /data` (the volume's name as `docker volume ls` shows it). A new volume is ready as it is.**
 
 The image runs MoonLight as `nobody`, uid 65534, rather than root, so the machine's D-Bus, mounted for mDNS, sees an unprivileged caller with an account on the machine, which the system bus requires. A volume made by an older image belongs to root, and the program then keeps its config in memory alone: the log reads `FilesystemModule: cannot use /data/MoonLight/.config, persistence disabled`.
+
+### A custom C++ effect draws at positions in its picture
+
+**Action: *update a file*, for out-of-tree C++ effects that call `Canvas::local()`.**
+
+A `draw::` call that takes a position takes one in the effect's picture, and the canvas maps it to this device's lights, so `Canvas::local()` retires: pass the position itself where `cv.local(p)` went. On a device alone the picture is its own grid, and a position means what it did. A call that takes a light's index, such as `draw::get(cv, i)`, counts this device's lights as before.
 
 ## v8.0.0
 
@@ -132,7 +221,7 @@ A screen applies its own gamma, so an LED curve on top darkens every mid-tone a 
 
 **Action: *re-set a control*. On a driver whose lights at full white pass 2 A, brightness stops rising at the level 2 A carries, and one past the floor lights only its first lights, until `maxCurrent` is set to its supply's rating, or to 0 for no limit.**
 
-Each LED driver's card carries `maxCurrent` (mA, the supply's rating less the board's own draw; a device model sets it for a board sold with its supply) and, in expert mode, `lightCurrent` (one light at full white: 42 mA, a WS2812's measured draw; 24 mA on HUB75 and panel cards, a panel pixel's measured peak; a card saved on a 7.1.0 development build keeps the value it saved). The driver pays the lights' idle draw first, about 1 mA each, and the brightness that fills what is left is the ceiling: below it the slider acts as with no budget, which is brighter than before where the old budget scaled every level, above it brightness holds, and `maxWhite` and the status show that share and level. Network outputs and panel cards start at 0, no budget, since their receivers and panels take their own supply; setting `maxCurrent` budgets them too. At 0 the limit is off, with no work per frame, and the card shows `maxCurrent` alone: `lightCurrent` and `maxWhite` appear once a budget is set. Below a tenth of full white it lights the first lights in wire order, as many as the budget carries, and its status names the count; a budget at or below the lights' idle draw shows an error: the idle draw alone passes it, so fewer lights on the output or a supply rated for their idle draw ends it. A HUB75 panel counts one row in its scan for the duty its drive lights, and a panel card the scan of the layout's panels. Screens, streams, Hue, PWM lights and DMX heads carry no budget, a head being a fixture profile with motion or a dimmer channel, whose own supply is sized for every channel at full.
+Each LED driver's card carries `maxCurrent` (mA, the supply's rating less the board's own draw; a device model sets it for a board sold with its supply) and, in expert mode, `lightCurrent` (one light at full white: 42 mA, a WS2812's measured draw; 24 mA on HUB75 and panel cards, a panel pixel's measured peak; a card saved on a 7.1.0 development build keeps the value it saved). The driver pays the lights' idle draw first, about 1 mA each, and the brightness that fills what is left is the ceiling: below it the slider acts as with no budget, which is brighter than before where the old budget scaled every level, above it brightness holds, and the status names that level. Network outputs and panel cards start at 0, no budget, since their receivers and panels take their own supply; setting `maxCurrent` budgets them too. At 0 the limit is off, with no work per frame, and the card shows `maxCurrent` alone: `lightCurrent` appears once a budget is set. Below a tenth of full white it lights the first lights in wire order, as many as the budget carries, and its status names the count; a budget at or below the lights' idle draw shows an error: the idle draw alone passes it, so fewer lights on the output or a supply rated for their idle draw ends it. A HUB75 panel counts one row in its scan for the duty its drive lights, and a panel card the scan of the layout's panels. Screens, streams, Hue, PWM lights and DMX heads carry no budget, a head being a fixture profile with motion or a dimmer channel, whose own supply is sized for every channel at full.
 
 ### The preview's positions travel in chunks, as real 16-bit coordinates
 

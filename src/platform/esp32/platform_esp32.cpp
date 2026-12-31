@@ -766,11 +766,6 @@ static void ethEventHandler(void* /*arg*/, esp_event_base_t base,
     }
 }
 
-// The runtime pin and PHY config, seeded with the per-chip default so an unprovisioned board comes up on its historical pins. The module overrides it before init; the driver is a per-chip build choice, this only selects pins.
-static EthPinConfig ethConfig_ = ethConfigDefault;
-
-void setEthConfig(const EthPinConfig& cfg) { ethConfig_ = cfg; }
-
 // The internal-controller path, only on chips that have one. Both interface kinds share the constructor and the driver and event tail, differing in clock and data pins, so one compile-time-branched function serves both.
 #ifdef CONFIG_ETH_USE_ESP32_EMAC
 
@@ -815,7 +810,7 @@ static esp_err_t ethYt8531BoardInit(esp_eth_handle_t eth_handle) {
 }
 #endif  // CONFIG_IDF_TARGET_ESP32S31
 
-static bool ethInitEmac() {
+static bool ethInitEmac(const EthPinConfig& cfg) {
     esp_netif_config_t netif_cfg = ESP_NETIF_DEFAULT_ETH();
     ethNetif_ = esp_netif_new(&netif_cfg);
 
@@ -847,17 +842,17 @@ static bool ethInitEmac() {
     };
 #else
     emac_config.clock_config.rmii.clock_mode =
-        ethConfig_.rmiiClockExtIn ? EMAC_CLK_EXT_IN : EMAC_CLK_OUT;
+        cfg.rmiiClockExtIn ? EMAC_CLK_EXT_IN : EMAC_CLK_OUT;
     emac_config.clock_config.rmii.clock_gpio =
-        static_cast<gpio_num_t>(ethConfig_.rmiiClockGpio);
+        static_cast<gpio_num_t>(cfg.rmiiClockGpio);
     // The data pins are left at the macro's defaults: fixed in silicon on one chip, and already the board wiring on the other, which the proven build relied on.
 #endif
-    if (ethConfig_.mdcGpio >= 0)  emac_config.smi_gpio.mdc_num  = ethConfig_.mdcGpio;
-    if (ethConfig_.mdioGpio >= 0) emac_config.smi_gpio.mdio_num = ethConfig_.mdioGpio;
+    if (cfg.mdcGpio >= 0)  emac_config.smi_gpio.mdc_num  = cfg.mdcGpio;
+    if (cfg.mdioGpio >= 0) emac_config.smi_gpio.mdio_num = cfg.mdioGpio;
 
     eth_phy_config_t phy_config = ETH_PHY_DEFAULT_CONFIG();
-    phy_config.phy_addr = ethConfig_.phyAddr;
-    phy_config.reset_gpio_num = ethConfig_.rstGpio;
+    phy_config.phy_addr = cfg.phyAddr;
+    phy_config.reset_gpio_num = cfg.rstGpio;
 
     // Unwind whatever was created on any failure. A clean release lets a broken PHY or cable degrade to the WiFi/AP cascade instead of leaking the netif and drivers.
     auto fail = [&](const char* what, esp_eth_mac_t* m, esp_eth_phy_t* p) -> bool {
@@ -873,7 +868,7 @@ static bool ethInitEmac() {
     // One PHY constructor is a managed component while the generic one stays in the core, and its symbol is declared only on the chip that uses it. So the runtime branch below is wrapped to match, or another build would fail to compile an undeclared call.
     esp_eth_phy_t* phy;
 #ifdef CONFIG_IDF_TARGET_ESP32P4
-    if (ethConfig_.phyType == ethIp101) phy = esp_eth_phy_new_ip101(&phy_config);
+    if (cfg.phyType == ethIp101) phy = esp_eth_phy_new_ip101(&phy_config);
     else                                phy = esp_eth_phy_new_generic(&phy_config);
 #else
     // LAN8720 (classic RMII) and YT8531 (S31 RGMII) are both IEEE-802.3-standard-register PHYs → the generic ctor drives both; no PHY-specific managed component needed.
@@ -929,9 +924,9 @@ static bool ethInitEmac() {
 
 // The external controller path, only where its driver is enabled and no internal one exists. Its pins come from the runtime config, which such a board must set. Any failure, including no module, returns false so the cascade reaches the radio.
 #ifdef MM_ETH_W5500
-static bool ethInitSpi() {
-    if (ethConfig_.spiMiso < 0 || ethConfig_.spiMosi < 0 ||
-        ethConfig_.spiSck < 0 || ethConfig_.spiCs < 0) {
+static bool ethInitSpi(const EthPinConfig& cfg) {
+    if (cfg.spiMiso < 0 || cfg.spiMosi < 0 ||
+        cfg.spiSck < 0 || cfg.spiCs < 0) {
         ESP_LOGW(NET_TAG, "W5500 selected but SPI pins unset, skipping (set them in deviceModels.json)");
         return false;
     }
@@ -939,9 +934,9 @@ static bool ethInitSpi() {
     ethNetif_ = esp_netif_new(&netif_cfg);
 
     spi_bus_config_t buscfg = {};
-    buscfg.miso_io_num = ethConfig_.spiMiso;
-    buscfg.mosi_io_num = ethConfig_.spiMosi;
-    buscfg.sclk_io_num = ethConfig_.spiSck;
+    buscfg.miso_io_num = cfg.spiMiso;
+    buscfg.mosi_io_num = cfg.spiMosi;
+    buscfg.sclk_io_num = cfg.spiSck;
     buscfg.quadwp_io_num = -1;
     buscfg.quadhd_io_num = -1;
     constexpr spi_host_device_t kSpiHost = SPI2_HOST;
@@ -954,12 +949,12 @@ static bool ethInitSpi() {
     spi_device_interface_config_t devcfg = {};
     devcfg.mode = 0;
     devcfg.clock_speed_hz = 20 * 1000 * 1000;   // 20 MHz, W5500 spec ceiling for stable SPI
-    devcfg.spics_io_num = ethConfig_.spiCs;
+    devcfg.spics_io_num = cfg.spiCs;
     devcfg.queue_size = 20;
 
     eth_w5500_config_t w5500_config = ETH_W5500_DEFAULT_CONFIG(kSpiHost, &devcfg);
-    w5500_config.int_gpio_num = ethConfig_.spiIrq;   // wired INT pin (interrupt), or -1 for polling
-    if (ethConfig_.spiIrq >= 0) {
+    w5500_config.int_gpio_num = cfg.spiIrq;   // wired INT pin (interrupt), or -1 for polling
+    if (cfg.spiIrq >= 0) {
         // Interrupt-driven RX: the W5500 driver registers via gpio_isr_handler_add(), which needs the per-pin ISR service installed first. ESP_ERR_INVALID_STATE means another driver installed it, which is fine.
         esp_err_t isr = gpio_install_isr_service(0);
         if (isr != ESP_OK && isr != ESP_ERR_INVALID_STATE) {
@@ -973,8 +968,8 @@ static bool ethInitSpi() {
 
     eth_mac_config_t mac_config = ETH_MAC_DEFAULT_CONFIG();
     eth_phy_config_t phy_config = ETH_PHY_DEFAULT_CONFIG();
-    phy_config.phy_addr = ethConfig_.phyAddr;
-    phy_config.reset_gpio_num = ethConfig_.rstGpio;   // -1 if the module self-resets
+    phy_config.phy_addr = cfg.phyAddr;
+    phy_config.reset_gpio_num = cfg.rstGpio;   // -1 if the module self-resets
 
     esp_eth_mac_t* mac = esp_eth_mac_new_w5500(&w5500_config, &mac_config);
     esp_eth_phy_t* phy = esp_eth_phy_new_w5500(&phy_config);
@@ -1112,13 +1107,13 @@ static bool ethInitOpeneth() {
 }
 #endif  // CONFIG_ETH_USE_OPENETH
 
-bool ethInit() {
+bool ethInit(const EthPinConfig& cfg) {
     NetHeapScope measured;   // what this call takes or gives back counts as the network's
     ensureNetifInit();
     // Dispatch on the board's PHY type at run time. Each path returns false on any failure, including none present or a PHY whose driver is not in this firmware. The module then cascades to the radio without grabbing pins or hanging.
-    switch (ethConfig_.phyType) {
+    switch (cfg.phyType) {
 #ifdef MM_ETH_W5500
-        case ethW5500:   return ethInitSpi();
+        case ethW5500:   return ethInitSpi(cfg);
 #endif
 #ifdef CONFIG_ETH_USE_OPENETH
         case ethOpeneth: return ethInitOpeneth();
@@ -1126,7 +1121,7 @@ bool ethInit() {
 #ifdef CONFIG_ETH_USE_ESP32_EMAC
         case ethLan8720:
         case ethIp101:                   // RMII PHYs (classic ESP32, P4)
-        case ethYt8531:  return ethInitEmac();   // RGMII PHY (S31); ethInitEmac's RGMII block is #ifdef'd to the S31 chip
+        case ethYt8531:  return ethInitEmac(cfg);   // RGMII PHY (S31); ethInitEmac's RGMII block is #ifdef'd to the S31 chip
 #endif
         default:         return false;   // ethNone, or a PHY this firmware can't drive
     }
@@ -1221,9 +1216,8 @@ uint16_t ethLinkSpeedMbps() MM_NONBLOCKING {
 
 #else // MM_NO_ETH: no EMAC support (chip-side, or the sdkconfig fragment was not layered). These stubs match the host no-eth behavior, so the cascade falls straight to WiFi or AP.
 
-void setEthConfig(const EthPinConfig&)  {}
 void ethStop()                          {}
-bool ethInit()                          { return false; }
+bool ethInit(const EthPinConfig&)       { return false; }
 bool ethLinkUp() MM_NONBLOCKING                        { return false; }
 bool ethConnected() MM_NONBLOCKING                     { return false; }
 void ethGetIPv4(uint8_t out[4]) MM_NONBLOCKING         { out[0] = out[1] = out[2] = out[3] = 0; }

@@ -11,6 +11,8 @@
 #include "core/util/math16.h"
 
 #include <algorithm>
+#include <functional>
+#include <utility>
 #include <cmath>
 #include <cstdlib>
 #include <numbers>
@@ -469,4 +471,93 @@ TEST_CASE("halving twice as often dims at the same rate, so framerate cannot cha
     CHECK(std::llabs(static_cast<int64_t>(fast) - static_cast<int64_t>(slow)) <= 256);
     CHECK(fast > 36000);      // 2^-0.8 is 0.574, so ~37600
     CHECK(fast < 39000);
+}
+
+TEST_CASE("Random's nth draw is a function of its seed and n, so a sequence is a count and nothing else") {
+    Random r(12345);
+    for (uint32_t n = 0; n < 64; n++) CHECK(r.next16() == Random::at(12345, n));
+}
+
+TEST_CASE("Random's draws spread evenly over a byte and a draw says nothing about the next") {
+    Random r(0x1234ABCDu);
+    constexpr int kDraws = 65536;
+    int count[256] = {};
+    double sum = 0, sumSq = 0, sumNext = 0;
+    uint8_t prev = r.next8();
+    for (int i = 0; i < kDraws; i++) {
+        const uint8_t v = r.next8();
+        count[v]++;
+        sum += v; sumSq += double(v) * v; sumNext += double(prev) * v;
+        prev = v;
+    }
+    double chi = 0;
+    for (int c : count) chi += (c - kDraws / 256.0) * (c - kDraws / 256.0) / (kDraws / 256.0);
+    CHECK(chi < 330);   // 255 expected for a uniform byte; 330 is over three standard deviations out
+    const double mean = sum / kDraws, var = sumSq / kDraws - mean * mean;
+    const double lag = (sumNext / kDraws - mean * mean) / var;
+    CHECK(lag < 0.02);
+    CHECK(lag > -0.02);
+}
+
+namespace {
+
+/// The share of 128 x 128 pairs of draws whose low bytes differ by one of the 8 commonest values: 3 to 5% when the two draws are independent.
+template <typename Pair>
+double commonShare(Pair pair) {
+    int seen[256] = {};
+    for (uint32_t x = 0; x < 128; x++)
+        for (uint32_t y = 0; y < 128; y++) {
+            const auto [first, second] = pair(x, y);
+            seen[static_cast<uint8_t>(second - first)]++;
+        }
+    std::sort(seen, seen + 256, std::greater<int>());
+    int common = 0;
+    for (int i = 0; i < 8; i++) common += seen[i];
+    return common / (128.0 * 128.0);
+}
+
+}  // namespace
+
+TEST_CASE("The draws of keys one apart are independent, in each position of hashInt and under Random's seed") {
+    using Draws = std::pair<uint16_t, uint16_t>;
+    // One scramble round gave 18% for the third key and 34% for the seed: neighbors in a cube's depth, and a counter used as a salt.
+    CHECK(commonShare([](uint32_t x, uint32_t y) { return Draws{hashInt(x, y), hashInt(x + 1, y)}; }) < 0.06);
+    CHECK(commonShare([](uint32_t x, uint32_t y) { return Draws{hashInt(x, y), hashInt(x, y + 1)}; }) < 0.06);
+    CHECK(commonShare([](uint32_t x, uint32_t y) { return Draws{hashInt(x, y, 3), hashInt(x, y, 4)}; }) < 0.06);
+    CHECK(commonShare([](uint32_t x, uint32_t y) { return Draws{hashInt(x, y, 0, 5), hashInt(x, y, 0, 6)}; }) < 0.06);
+    CHECK(commonShare([](uint32_t x, uint32_t y) { return Draws{Random::at(1000, x * 128 + y), Random::at(1001, x * 128 + y)}; }) < 0.06);
+}
+
+TEST_CASE("Random repeats under one seed, differs under another and starts again when seeded") {
+    Random a(12345), b(12345), c(1), d(2);
+    bool same = true, apart = false;
+    for (int i = 0; i < 64; i++) {
+        if (a.next8() != b.next8()) same = false;
+        if (c.next8() != d.next8()) apart = true;
+    }
+    CHECK(same);
+    CHECK(apart);
+    const uint16_t first = Random(7).next16();
+    Random again(99);
+    again.next16();
+    again.seed(7);
+    CHECK(again.next16() == first);
+}
+
+TEST_CASE("Random's bounded draws stay inside their bounds and reach both ends") {
+    Random r(999);
+    bool low = false, high = false;
+    for (int i = 0; i < 1024; i++) {
+        const uint8_t v = r.below(10);
+        CHECK(v < 10);
+        if (v == 0) low = true;
+        if (v == 9) high = true;
+        const uint8_t w = r.below(20, 30);
+        CHECK(w >= 20);
+        CHECK(w < 30);
+    }
+    CHECK(low);
+    CHECK(high);
+    CHECK(r.below(0) == 0);          // no range, no draw to scale
+    CHECK(r.below(30, 20) == 30);    // an empty range answers its start
 }

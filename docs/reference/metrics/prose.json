@@ -1,11 +1,11 @@
 {
- "(total)": 5715,
- "MoonLight.EmDash": 779,
- "MoonLight.Negation": 4258,
+ "(total)": 5609,
+ "MoonLight.EmDash": 761,
+ "MoonLight.Negation": 4183,
  "MoonLight.SectionLength": 24,
  "MoonLight.SelfReference": 14,
  "MoonLight.Spelling": 34,
- "MoonLight.Temporal": 133,
+ "MoonLight.Temporal": 128,
  "MoonLight.VagueClose": 22,
- "MoonLight.Weasel": 451
+ "MoonLight.Weasel": 443
 }

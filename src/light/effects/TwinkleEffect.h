@@ -8,9 +8,9 @@ namespace mm {
 /// Lights twinkle on their own clocks in palette colors: sparkles, a twinkling field or a night sky, on any layout.
 /// @card TwinkleEffect.gif
 ///
-/// Each light twinkles on its own clock, and each cycle the twinkles land on other lights. A mode is the curve over a cycle: random flashes and fades fast, twinklefox swells and fades, twinklecat snaps on and fades slowly, colortwinkles rises and falls evenly.
+/// Each light twinkles on its own clock, and each cycle the twinkles land on other lights. A mode is the curve over a cycle: colortwinkles rises and falls evenly, twinklefox swells and fades, twinklecat snaps on and fades slowly, random flashes and fades fast.
 ///
-/// `density` is the share of lights that twinkle in a cycle, and `floor` the glow of as many fixed lights. A night sky: twinklefox, a low `bpm`, `density` near 10, `floor` near 40, the Starlight palette, and a Rotate modifier to turn it.
+/// The Effects card's `density` is the share of lights that twinkle in a cycle, and `floor` the glow of as many fixed lights; the card's `tempo` paces them, a light of the base rate twinkling once in 2 beats. A night sky: twinklefox, a low `tempo`, `density` near 4%, `floor` near 40, the Starlight palette, and a Rotate modifier to turn it.
 ///
 /// @attribution Mark Kriegsman, Limpkin
 ///
@@ -18,7 +18,7 @@ namespace mm {
 ///
 /// ## A light's twinkle is a function of its place and the time
 ///
-/// Hashes of the light's position decide whether it glows at the floor, its palette color, its rate (8/8 to 23/8 of `bpm`, as TwinkleFox draws it) and its start; with the cycle's count, whether it twinkles in this cycle, as TwinkleFox's twinkles move.
+/// Hashes of the light's position decide whether it glows at the floor, its palette color, its rate (8/8 to 23/8 of `tempo`, as TwinkleFox draws it) and its start; with the cycle's count, whether it twinkles in this cycle, as TwinkleFox's twinkles move.
 ///
 /// So the effect holds no state, reads no neighbor, and a sparse layout shows the same lights as a dense one; a light keeps its color.
 ///
@@ -29,29 +29,23 @@ public:
     const char* tags() const override { return "💫🖌️🧩⭐"; }
 
     /// The brightness curves over a light's cycle.
-    enum Mode : uint8_t { kRandom, kTwinklefox, kTwinklecat, kColortwinkles, kModeCount };
+    enum Mode : uint8_t { kColortwinkles, kTwinklefox, kTwinklecat, kRandom, kModeCount };
 
     /// The curve over each light's cycle.
-    uint8_t mode = kRandom;
-    /// Twinkles per minute, before each light's own rate.
-    uint8_t bpm = 30;
-    /// The share of lights that twinkle each cycle and glow at the floor.
-    uint8_t density = 128;
+    uint8_t mode = kColortwinkles;
     /// The glow of the fixed lights between their twinkles.
     uint8_t floor = 0;
 
-    /// Publish the curve, the rate, the share and the floor.
+    /// Publish the curve and the floor.
     void defineControls() override {
-        static constexpr const char* kModes[] = {"random", "twinklefox", "twinklecat", "colortwinkles"};
+        static constexpr const char* kModes[] = {"colortwinkles", "twinklefox", "twinklecat", "random"};
         controls_.addSelect("mode", mode, kModes, kModeCount);
-        controls_.addControl("bpm", bpm, 1, 255);
-        controls_.addControl("density", density, 0, 255);
         controls_.addControl("floor", floor, 0, 255);
     }
 
     /// What every light of a frame reads.
     struct Frame {
-        uint32_t clock;        ///< fleet time at `bpm`, 2^21 a beat, so a light of rate 8 runs one cycle (2^24) a beat; wrapping
+        uint32_t clock;        ///< fleet time at `tempo`, 2^20 a beat, so a light of rate 8 runs one cycle (2^24) in 2 beats; wrapping
         uint8_t mode;          ///< the curve
         uint8_t density;       ///< the share that twinkles
         uint8_t floor;         ///< the brightness between twinkles
@@ -60,9 +54,9 @@ public:
 
     /// Take the clock from fleet time, once a frame.
     Frame frame() MM_NONBLOCKING {
-        clock_.advanceTo(elapsed(), bpm);
+        clock_.advanceTo(elapsed(), tempo());
         // Kept modulo 2^32, which a light's rate multiplies exactly, so a cycle runs on across the wrap.
-        return Frame{clock_.phase(1u << 21), mode, density, floor, Palettes::active()};
+        return Frame{clock_.phase(1u << 20), mode, densityShare(density()), floor, Palettes::active()};
     }
 
     /// One light's color: its glow, where it is in its cycle, whether it twinkles in this one, and the brighter of the two: @xref{a-lights-twinkle-is-a-function-of-its-place-and-the-time}.
@@ -95,7 +89,7 @@ public:
     }
 
 private:
-    BeatPhase clock_;   ///< fleet time times `bpm`
+    BeatPhase clock_;   ///< fleet time times `tempo`
 };
 
 } // namespace mm

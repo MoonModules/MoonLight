@@ -10,7 +10,7 @@ namespace mm {
 /// A comet runs along a Lissajous curve through the picture: a swinging dot on a single light, a sweeping bar on a strip, a snake on a panel, a knot through a cube.
 /// @card LissajousEffect.gif
 ///
-/// Three oscillators, one per axis, trace the curve; the figure turns slowly as their phases drift. `length` is the share of the curve lit behind the head, from a dot up to the whole figure, its trail fading and its colors running along the palette.
+/// Three oscillators, one per axis, trace the curve; the figure turns slowly as their phases drift. The Effects card's `density` is the share of the curve lit behind the head, from a dot up to the whole figure, its trail fading and its colors running along the palette, and the card's `tempo` runs the head: a lap of the curve in 4 beats.
 ///
 /// @attribution Andrew Tuline
 ///
@@ -38,18 +38,12 @@ public:
     uint8_t yFrequency = 2;
     /// The z oscillator's frequency, the knot's depth on a cube.
     uint8_t zFrequency = 1;
-    /// How much of the curve is lit behind the head, a dot up to the figure.
-    uint8_t length = 128;
-    /// How fast the head runs and the figure turns.
-    uint8_t speed = 128;
 
-    /// Publish the three frequencies, the lit length and the speed.
+    /// Publish the three frequencies.
     void defineControls() override {
         controls_.addControl("xFrequency", xFrequency, 1, kMaxFrequency);
         controls_.addControl("yFrequency", yFrequency, 1, kMaxFrequency);
         controls_.addControl("zFrequency", zFrequency, 1, kMaxFrequency);
-        controls_.addControl("length", length, 0, 255);
-        controls_.addControl("speed", speed, 0, 255);
     }
 
     /// A frequency sets how many chords a row can hold, so it sizes the table again.
@@ -102,8 +96,8 @@ public:
 
     /// Place the head and the phases on fleet time, pick the axis to solve, and compute each row's chords, once a frame.
     Frame frame() MM_NONBLOCKING {
-        clock_.advanceTo(elapsed(), speed);
-        const uint32_t lap = clock_.phase(1u << 13);   // a lap of the curve in 8 beats
+        clock_.advanceTo(elapsed(), tempo());
+        const uint32_t lap = clock_.phase(1u << 14);   // a lap of the curve in 4 beats
         const Coord3D& w = whole();
         const int32_t size[3] = {w.x, w.y, w.z};
         const uint8_t freq[3] = {xFrequency, yFrequency, zFrequency};
@@ -115,7 +109,7 @@ public:
         f.u = f.solve == 0 ? 1 : 0;
         f.v = f.solve == 2 ? 1 : 2;
         f.head = static_cast<uint16_t>(lap);
-        f.span = static_cast<uint16_t>(length * 256u + 255u);
+        f.span = static_cast<uint16_t>(densityShare(density()) * 256u + 255u);
         f.shift = static_cast<uint8_t>(elapsed() / 100);
         f.pal = Palettes::active();
         fillChords(f);
@@ -271,7 +265,7 @@ private:
         return c.g1 - ((c.g1 - c.g0) * static_cast<uint32_t>(leave)) / 1024u;
     }
 
-    BeatPhase clock_;                          ///< fleet time times `speed`
+    BeatPhase clock_;                          ///< fleet time times `tempo`
     ScratchBuffer<Chord> chords_{*this};       ///< every row's chords, this frame
     ScratchBuffer<uint32_t> rowStart_{*this};  ///< where each row's chords start
     int32_t rows_ = 0;                         ///< the rows `prepare()` sized the table for, 0 for none

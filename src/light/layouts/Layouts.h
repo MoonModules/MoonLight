@@ -52,7 +52,7 @@ namespace mm {
 /// ## A device in two groups
 ///
 /// The wall is the box around the places of every member of every group the device holds, so a device in two placed groups draws against both groups' box, and a member of one of them against its group's box alone: two overlapping groups with SuperSync on draw against two walls.
-class Layouts : public MoonModule {
+class Layouts : public MoonModule, public WallMember {
 public:
     /// The tag the UI shows for this container.
     const char* tags() const override { return "💫"; }
@@ -106,26 +106,25 @@ public:
     /// Use `devices` for this device's place and its groups' wall, a test's; prepare finds the device's own otherwise.
     void useDevices(Devices* devices) { devices_ = devices; }
 
-    /// Publish this device's place and take the wall its groups make, once a second as the group sync derives it: @xref{a-device-in-two-groups}.
-    void tick1s() MM_NONBLOCKING override {
-        MoonModule::tick1s();
-        if (!devices_) return;
-        devices_->setPlace(superSync ? WallPlace{positionX, positionY, positionZ, static_cast<uint16_t>(own_.x),
-                                                 static_cast<uint16_t>(own_.y), static_cast<uint16_t>(own_.z)}
-                                     : WallPlace{});
-        wall_ = superSync ? devices_->wall() : WallPlace{};
+    /// This device's place in its groups' wall, its size from its layouts, which the group sync reads here: @xref{a-device-in-two-groups}.
+    WallPlace place() const MM_NONBLOCKING override {
+        if (!superSync) return {};
+        return {positionX, positionY, positionZ, static_cast<uint16_t>(own_.x), static_cast<uint16_t>(own_.y), static_cast<uint16_t>(own_.z)};
     }
+    /// The wall this device's groups make, read where the group sync derives it, unplaced outside a wall.
+    WallPlace wall() const MM_NONBLOCKING { return superSync && devices_ ? devices_->wall() : WallPlace{}; }
 
     /// This device's corner in the wall, from the wall's own corner, zero outside a wall.
     Coord3D origin() const {
-        if (!wall_.placed()) return {0, 0, 0};
-        return {static_cast<lengthType>(positionX - wall_.x), static_cast<lengthType>(positionY - wall_.y),
-                static_cast<lengthType>(positionZ - wall_.z)};
+        const WallPlace w = wall();
+        if (!w.placed()) return {0, 0, 0};
+        return {static_cast<lengthType>(positionX - w.x), static_cast<lengthType>(positionY - w.y), static_cast<lengthType>(positionZ - w.z)};
     }
     /// The wall's extents, all zero outside a wall.
     Coord3D whole() const {
-        if (!wall_.placed()) return {0, 0, 0};
-        return {static_cast<lengthType>(wall_.w), static_cast<lengthType>(wall_.h), static_cast<lengthType>(wall_.d)};
+        const WallPlace w = wall();
+        if (!w.placed()) return {0, 0, 0};
+        return {static_cast<lengthType>(w.w), static_cast<lengthType>(w.h), static_cast<lengthType>(w.d)};
     }
 
     /// The lights safe mode places, since a layout too large for memory crashes the device at every boot.
@@ -209,6 +208,7 @@ public:
     /// Report the light count, physical bounding box, and per-panel geometry on rebuild, an empty setup flagging a warning: @xref{the-status-line}.
     void prepare() override {
         findDevices();
+        placeSeat_.claim();
         const nrOfLightsType lights = totalLightCount();
         // One placeLights pass measures both the bounding box and every panel's light span and grid geometry.
         PanelRecorder rec(panels_);
@@ -267,8 +267,8 @@ private:
     /// Backing store for the status line, which `setStatus` borrows rather than copies.
     char statusBuf_[64] = {};   ///< the widest line, a 10-digit count, three 5-digit sides and the safe-mode mark, is 59
     Coord3D own_{0, 0, 0};             ///< this device's own box, from the last prepare
-    Devices* devices_ = nullptr;       ///< where this device's place goes and its groups' wall comes from
-    WallPlace wall_;                   ///< the wall as last derived, unplaced outside one
+    Devices* devices_ = nullptr;       ///< where its groups' wall is read
+    ActiveInstance<WallMember> placeSeat_{*this};   ///< where core reads this device's place
     ScratchBuffer<LayoutPanel> panels_{*this};   ///< recorded panels from the last prepare, freed on release
     size_t panelCount_ = 0;            ///< valid entries in panels_
     bool panelRecordComplete_ = true; ///< whether all panels fit in the buffer

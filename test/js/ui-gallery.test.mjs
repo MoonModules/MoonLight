@@ -10,7 +10,9 @@ import { src, fnSource } from "./app-source.mjs";
 const tryNowHandler = () => src.slice(src.indexOf('button("try now"'), src.indexOf("now.title", src.indexOf('button("try now"')));
 
 const g = new Function(`
-    const GALLERY_SCRIPT_EXT = [".mle", ".mll", ".mlm", ".mls", ".mlp"];
+    ${fnSource("mlGroupForExt")}
+    ${fnSource("mlGroupOf")}
+    ${fnSource("presetNameFrom")}
     ${fnSource("galleryAppliesUnasked")}
     ${fnSource("galleryScriptsOf")}
     ${fnSource("galleryFileName")}
@@ -50,10 +52,10 @@ test("a preset names the scripts it needs as control values", () => {
 test("a preset brings the scripts the device lacks: the gallery's copy first, else the one the firmware ships", async () => {
     const wrote = [], downloaded = [];
     const fetchScripts = new Function("deviceScriptNames", "galleryFetch", "writeDeviceFile", "mlFetchCatalog", "mlDownloadScript", `
-        const GALLERY_SCRIPT_EXT = [".mle", ".mll", ".mlm", ".mls", ".mlp"];
         ${fnSource("galleryScriptsOf")}
         ${fnSource("galleryFileName")}
         ${fnSource("mlGroupForExt")}
+        ${fnSource("mlGroupOf")}
         return ${fnSource("galleryFetchScripts")}`)(
         async () => new Set(["fluid.mle"]),
         async (file) => `text of ${file}`,
@@ -226,6 +228,7 @@ const installer = (rows, { moveOk = true, lists = false, readFails = false, adop
     const tick = () => new Promise(r => setTimeout(r, 0));
     const install = new Function("deviceScriptNames", "galleryFetchScripts", "writeDeviceFile", "moduleControl", "presetModuleName", "listMoveRow", `
         ${fnSource("galleryFileName")}
+        ${fnSource("presetNameFrom")}
         ${fnSource("galleryPresetName")}
         ${fnSource("galleryFreePad")}
         ${fnSource("galleryPlace")}

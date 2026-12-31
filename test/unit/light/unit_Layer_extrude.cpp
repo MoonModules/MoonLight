@@ -1,5 +1,5 @@
 /// @module Layer
-/// @also RainbowEffect, NoiseEffect, PlasmaEffect, SpiralEffect, FireEffect, ParticlesEffect
+/// @also NoiseEffect, PlasmaEffect, SpiralEffect, FireEffect, ParticlesEffect
 
 #include "doctest.h"
 
@@ -9,7 +9,6 @@
 #include "light/layers/Layer.h"
 #include "light/layouts/GridLayout.h"
 #include "unit/light/effect_grid_sweep.h"   // OneEffectLayer: the layer the status shows on
-#include "light/effects/RainbowEffect.h"
 #include "light/effects/NoiseEffect.h"
 #include "light/effects/PlasmaEffect.h"
 #include "light/effects/SpiralEffect.h"
@@ -17,41 +16,6 @@
 #include "light/effects/ParticlesEffect.h"
 
 // Layer::extrude spreads a D2 effect's z=0 slice and a D1 effect's x=0 column across the axes they leave; the other way, a D3 effect on a 2D or 1D layer fills exactly that layer.
-
-// A D2 effect (Rainbow) on a 3D layer writes z=0 once; Layer::extrude copies that slice across every z>0, slices are byte-identical.
-// @covers rule:moonlight#dimensionality
-TEST_CASE("D2 effect on 3D grid: z-slices are identical (Layer::extrude)") {
-    mm::Layouts layouts;
-    mm::GridLayout grid;
-    grid.width = 8;
-    grid.height = 8;
-    grid.depth = 4;
-    layouts.addChild(&grid);
-
-    mm::Layer layer;
-    layer.setLayouts(&layouts);
-    layer.setChannelsPerLight(3);
-
-    // Rainbow opts into D2, it writes only z=0 and trusts extrude to fill z. (The framework default is D3; D2 is the opt-in promise.)
-    mm::RainbowEffect rainbow;
-    layer.addChild(&rainbow);
-
-    layer.applyState();
-    layer.tick();
-
-    auto* data = layer.buffer().data();
-    const size_t sliceBytes = static_cast<size_t>(grid.width) * grid.height * 3;
-    REQUIRE(layer.buffer().bytes() == sliceBytes * grid.depth);
-
-    // Every z>0 slice must byte-equal z=0, proves extrude copied the plane.
-    for (mm::lengthType z = 1; z < grid.depth; z++) {
-        const uint8_t* z0 = data;
-        const uint8_t* zn = data + z * sliceBytes;
-        for (size_t i = 0; i < sliceBytes; i++) {
-            REQUIRE(zn[i] == z0[i]);
-        }
-    }
-}
 
 // A D1 stub writing a gradient down the x=0 column alone, which extrude spreads across x and then z: the framework's contract, pinned apart from any production D1 effect.
 class D1StubEffect : public mm::EffectBase {
@@ -222,7 +186,7 @@ TEST_CASE("D3 effect on 1D layer: PlasmaEffect produces a valid 1D strip") {
 }
 
 // --- D2 effects on 3D layers: extrude must fill z ---------------------------
-// A D2 effect's z>0 slices come from extrude: z=0 written and every slice filled, on one stateless effect (Checkerboard) and two stateful ones (Fire, Particles).
+// A D2 effect's z>0 slices come from extrude: z=0 written and every slice filled, on one stateless effect (Spiral) and two stateful ones (Fire, Particles).
 
 template<typename EffectT>
 static void check_d2_on_3d(const char* tag) {

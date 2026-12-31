@@ -282,7 +282,7 @@ TEST_CASE("NetworkReceiveEffect: a second receiver in one device listens for DDP
     mm::platform::setTestNowMs(1000);
     Rig first;    // all protocols, DDP on 4048
     Rig second;   // its first prepare fails every bind, the first holding the ports, and shows the bind error
-    second.fx.protocol = mm::NetworkReceiveEffect::kProtoDdp;
+    second.fx.protocol = mm::NetworkReceiveEffect::only(mm::kProtoDdp);
     second.fx.ddpPort = 4049;
     second.fx.prepare();   // a control change prepares again: it binds 4049 alone and clears the error
     REQUIRE(first.fx.status() == nullptr);    // binds succeeded on both
@@ -315,10 +315,10 @@ TEST_CASE("NetworkReceiveEffect: ddp_port shows only while the receiver listens 
     mm::NetworkReceiveEffect fx;
     fx.defineControls();
     CHECK(mm::isVisible(fx, "ddp_port"));   // all, the default
-    fx.protocol = mm::NetworkReceiveEffect::kProtoArtNet;
+    fx.protocol = mm::NetworkReceiveEffect::only(mm::kProtoArtNet);
     fx.rebuildControls();
     CHECK(mm::isHidden(fx, "ddp_port"));
-    fx.protocol = mm::NetworkReceiveEffect::kProtoDdp;
+    fx.protocol = mm::NetworkReceiveEffect::only(mm::kProtoDdp);
     fx.rebuildControls();
     CHECK(mm::isVisible(fx, "ddp_port"));
 }

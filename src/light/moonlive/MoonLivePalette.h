@@ -53,6 +53,10 @@ public:
     void setScript(const char* name) { script_.setName(name); }
     /// The script file this palette runs.
     const char* scriptName() const { return script_.name(); }
+    /// The name buffer the Drivers card's `paletteScript` control binds to, the one copy of the name.
+    char* scriptBuffer() { return script_.buffer(); }
+    /// How many bytes that buffer holds.
+    size_t scriptBufferSize() const { return script_.bufferSize(); }
 
     /// Note a changed file, so the next prepare reads the script again when the path may hold it.
     void fileChanged(const char* path) { script_.fileChanged(path); }

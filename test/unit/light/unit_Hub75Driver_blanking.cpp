@@ -138,7 +138,7 @@ TEST_CASE("HUB75 prices the first lit step and the last affordable brightness on
     CHECK(std::string(d.status()).find("at 25%") != std::string::npos);
     d.setMaxCurrentForTest(98);
     d.prepare();
-    d.rampBrightness(255);
+    d.rampBrightness();
     CHECK(d.effectiveBrightness() == 159);
     CHECK(share(159) * 24 * 1024 / 16 <= 98);
     CHECK(share(160) * 24 * 1024 / 16 > 98);
@@ -154,7 +154,7 @@ TEST_CASE("HUB75 accepts the last affordable level at exact pulse costs") {
     auto ceiling = [&](int budget) {
         d.setMaxCurrentForTest(budget);
         d.prepare();
-        d.rampBrightness(255);
+        d.rampBrightness();
         return d.effectiveBrightness();
     };
     d.bitDepth = 5;

@@ -1,6 +1,6 @@
 /// @module LissajousEffect
 
-/// A comet on a Lissajous curve, one algorithm on every layout: a thin unbroken line on a panel, one sweeping bar on a strip, a lit single light, a thin knot in a cube, a dot at length 0 and the whole figure at 255.
+/// A comet on a Lissajous curve, one algorithm on every layout: a thin unbroken line on a panel, one sweeping bar on a strip, a lit single light, a thin knot in a cube, a dot at a density of 0 and the whole figure at 100%.
 
 #include "doctest.h"
 #include "golden_frame.h"
@@ -11,6 +11,7 @@
 #include <vector>
 
 using mm::golden::LayerFixture;
+using mm::golden::ScopedEffectsCommon;
 using mm::golden::ScopedTestClock;
 using mm::LissajousEffect;
 
@@ -83,11 +84,13 @@ void lissajousOn(LayerFixture& fx, Set set) {
 
 }  // namespace
 
-TEST_CASE("Lissajous on a panel draws a thin unbroken line, the whole figure at length 255") {
+TEST_CASE("Lissajous on a panel draws a thin unbroken line, the whole figure at a density of 100%") {
+    ScopedEffectsCommon common;
     ScopedTestClock clock(1000);
     for (const uint32_t t : {1000u, 7300u, 25000u}) {
         LayerFixture fx(32, 32);
-        lissajousOn(fx, [](LissajousEffect& e) { e.length = 255; });
+        common.values.density = 100;
+        lissajousOn(fx, [](LissajousEffect&) {});
         const std::vector<bool> lit = litAt(fx, t);
         CAPTURE(t);
         CHECK(count(lit) > 60);     // a closed 3:2 figure across 32 x 32 runs well over a hundred lights
@@ -96,13 +99,15 @@ TEST_CASE("Lissajous on a panel draws a thin unbroken line, the whole figure at 
     }
 }
 
-TEST_CASE("Lissajous lights its length's share of the curve: a dot at 0, more at 128, most at 255") {
+TEST_CASE("Lissajous lights the density's share of the curve: a dot at 0, more at 50%, most at 100%") {
+    ScopedEffectsCommon common;
     ScopedTestClock clock(1000);
     size_t lit[3];
-    const uint8_t lengths[3] = {0, 128, 255};
+    const uint8_t densities[3] = {0, 50, 100};
     for (int i = 0; i < 3; i++) {
         LayerFixture fx(32, 32);
-        lissajousOn(fx, [&](LissajousEffect& e) { e.length = lengths[i]; });
+        common.values.density = densities[i];
+        lissajousOn(fx, [](LissajousEffect&) {});
         lit[i] = count(litAt(fx, 3000));
     }
     CHECK(lit[0] >= 1);
@@ -112,10 +117,12 @@ TEST_CASE("Lissajous lights its length's share of the curve: a dot at 0, more at
 }
 
 TEST_CASE("Lissajous on a strip lights one sweeping bar, not the whole strip") {
+    ScopedEffectsCommon common;
     ScopedTestClock clock(1000);
     for (const uint32_t t : {1000u, 4000u, 9000u}) {
         LayerFixture fx(1, 64);   // a strip runs along y
-        lissajousOn(fx, [](LissajousEffect& e) { e.length = 16; });
+        common.values.density = 6;
+        lissajousOn(fx, [](LissajousEffect&) {});
         const std::vector<bool> lit = litAt(fx, t);
         CAPTURE(t);
         CHECK(count(lit) >= 1);
@@ -125,16 +132,20 @@ TEST_CASE("Lissajous on a strip lights one sweeping bar, not the whole strip") {
 }
 
 TEST_CASE("Lissajous on a single light lights it, the curve passing through its one cell always") {
+    ScopedEffectsCommon common;
     ScopedTestClock clock(1000);
     LayerFixture fx(1, 1);
-    lissajousOn(fx, [](LissajousEffect& e) { e.length = 0; });
+    common.values.density = 0;
+    lissajousOn(fx, [](LissajousEffect&) {});
     CHECK(count(litAt(fx, 2000)) == 1);
 }
 
 TEST_CASE("Lissajous in a cube draws a thin unbroken knot through the volume") {
+    ScopedEffectsCommon common;
     ScopedTestClock clock(1000);
     LayerFixture fx(16, 16, 16);
-    lissajousOn(fx, [](LissajousEffect& e) { e.length = 255; });
+    common.values.density = 100;
+    lissajousOn(fx, [](LissajousEffect&) {});
     const std::vector<bool> lit = litAt(fx, 5000);
     CHECK(count(lit) > 40);
     CHECK(count(lit) < 4096 / 10);   // a line through the volume, under a tenth of the voxels
@@ -152,9 +163,11 @@ TEST_CASE("Lissajous on a 0x0x0 grid renders nothing and does not crash") {
 }
 
 TEST_CASE("Lissajous at a high frequency ratio keeps its line unbroken and reaches every edge") {
+    ScopedEffectsCommon common;
     ScopedTestClock clock(1000);
     LayerFixture fx(32, 32);
-    lissajousOn(fx, [](LissajousEffect& e) { e.length = 255; e.xFrequency = 8; e.yFrequency = 1; });
+    common.values.density = 100;
+    lissajousOn(fx, [](LissajousEffect& e) { e.xFrequency = 8; e.yFrequency = 1; });
     const std::vector<bool> lit = litAt(fx, 4000);
     CHECK(groups(lit, 32, 32, 1) == 1);
     CHECK(anyLit(lit, 32, 32, [](int x, int, int) { return x == 0; }));
@@ -164,9 +177,11 @@ TEST_CASE("Lissajous at a high frequency ratio keeps its line unbroken and reach
 }
 
 TEST_CASE("Lissajous in a cube with a fast z keeps its knot unbroken through the volume") {
+    ScopedEffectsCommon common;
     ScopedTestClock clock(1000);
     LayerFixture fx(16, 16, 16);
-    lissajousOn(fx, [](LissajousEffect& e) { e.length = 255; e.zFrequency = 8; });
+    common.values.density = 100;
+    lissajousOn(fx, [](LissajousEffect& e) { e.zFrequency = 8; });
     const std::vector<bool> lit = litAt(fx, 4000);
     CHECK(groups(lit, 16, 16, 16) == 1);
     CHECK(anyLit(lit, 16, 16, [](int, int, int z) { return z == 0; }));
@@ -198,10 +213,11 @@ TEST_CASE("Lissajous draws the same picture when memory refuses its chord table,
 }
 
 TEST_CASE("Lissajous colors a light left of the picture as its first row, reading no row before the table") {
+    ScopedEffectsCommon common;
     ScopedTestClock clock(1000);
     LayerFixture fx(16, 16);
     LissajousEffect& e = fx.own<LissajousEffect>();
-    e.length = 255;
+    common.values.density = 100;
     fx.add(e);
     fx.tickAt(2000);
     const LissajousEffect::Frame f = e.frame();

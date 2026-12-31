@@ -941,7 +941,7 @@ body.help-hidden .control-row.has-help { margin-bottom: 6px; }
 .list-summary:hover { background: color-mix(in srgb, var(--accent) 12%, transparent); }
 .list-self { box-shadow: inset 3px 0 0 var(--accent); }   /* this device, marked */
 /* Generic per-row severity marker — a colored left edge + a faint row tint, driven by a `severity`
-   field ("error"/"warn", set in app.js's rowSeverityClass). Same left-edge idiom as .list-self, in
+   field ("error"/"warning", set in app.js's rowSeverityClass). Same left-edge idiom as .list-self, in
    the same red/yellow palette as the age dots. Not pins-specific: any ListSource emitting `severity`
    gets it. PinsModule is the first user (a claim on a reserved/strap/input-only GPIO). */
 .list-severity-warn  { box-shadow: inset 3px 0 0 var(--yellow); background: color-mix(in srgb, var(--yellow) 8%, transparent); }
@@ -1420,6 +1420,55 @@ body.help-hidden .control-row.has-help { margin-bottom: 6px; }
     flex: 0 1 auto;
 }
 .control-row input[type="number"].control-sized { text-align: right; }
+/* A color control: the palette control's trigger with a swatch and the color's hex, over a panel that opens inside the card with the wheel, the value slider and the hex field. */
+.color-control { flex: 1; min-width: 0; }
+.color-panel {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    margin-top: 4px;
+    padding: 10px;
+    background: var(--bg-1);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+}
+.color-panel[hidden] { display: none; }
+.color-wheel {
+    width: 180px;
+    max-width: 100%;
+    aspect-ratio: 1;
+    border-radius: 50%;
+    border: 1px solid var(--border);
+    cursor: crosshair;
+    touch-action: none;   /* a drag picks a color rather than scrolling the page */
+}
+/* The panel stacks the slider and the field row, so each takes its own height and the panel's width. */
+.color-panel input[type="range"],
+.color-fields {
+    flex: 0 0 auto;
+    align-self: stretch;
+}
+.color-fields { display: flex; gap: 8px; }
+.color-pipette {
+    display: flex;
+    align-items: center;
+    background: var(--bg-0);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    color: var(--fg);
+    padding: 4px 8px;
+    cursor: pointer;
+}
+.color-pipette:hover { color: var(--accent); }
+/* The system's color picker, opened by the pipette where the browser has no EyeDropper: kept in the page so it can open, and out of sight. */
+.color-system {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    opacity: 0;
+    pointer-events: none;
+}
 /* A numeric's unit, right after its field, quieter than the value. */
 .control-unit {
     min-width: 2.5em;   /* the widest unit, dBm or kHz in capitals: a slider row keeps the slot empty, so its slider is as long as one with a unit */
@@ -2311,18 +2360,6 @@ button.fileedit-pick:disabled { opacity: 0.6; cursor: default; }
 .control-encoder:has(.encoder-input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
 .knob.knob-turning { cursor: grabbing; }
 .knob:hover .knob-track { stroke: color-mix(in srgb, var(--fg) 40%, transparent); }
-
-/* Surface demo sweep (REMOVABLE): the chasing pad during the power-on sweep. Delete with the
-   startSurfaceDemo block in app.js. */
-.list-pad-demo {
-    background:
-        linear-gradient(to bottom,
-            color-mix(in srgb, var(--pad-tint) 70%, transparent),
-            color-mix(in srgb, var(--pad-tint) 40%, transparent));
-    box-shadow:
-        inset 0 1px 0 color-mix(in srgb, #fff 40%, transparent),
-        0 0 12px color-mix(in srgb, var(--pad-tint) 55%, transparent);
-}
 
 /* Full-screen firmware-update overlay (MoonBase cycle): opened before the device reboots so the
    user sees one continuous "updating" experience across reboot -> install -> reboot. */

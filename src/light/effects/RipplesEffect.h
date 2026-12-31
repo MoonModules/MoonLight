@@ -33,11 +33,8 @@ public:
     /// Light one pixel per floor column, at the height its wave phase gives.
     void tick() MM_NONBLOCKING override {
         uint8_t* buf = buffer();
-        const lengthType w = width();
-        const lengthType h = height();
-        const lengthType d = depth();
         const uint8_t cpl = channelsPerLight();
-        // The surface spans the whole picture: its center and its height are the wall's, and each column converts to this device's own grid.
+        // The surface spans the whole picture: its center and its height are the wall's, and the canvas clips each column's light to this device's part.
         const draw::Canvas cv = canvas();
         const Coord3D whole = cv.extent();
 
@@ -49,37 +46,27 @@ public:
                                      * std::sqrt(static_cast<float>(whole.y));
         if (rippleInterval < 0.01f) return;
 
-        // The animation phase, which a higher speed advances faster.
-        const float timeInterval = static_cast<float>(elapsed())
-                                  / (100.0f - static_cast<float>(speed)) / 6.4f;
+        // The phase, one turn every 2π · 6.4 · (100 - speed) ms, as a 32-bit fraction of a turn that wraps where fleet time does: days of milliseconds as a float leave the phase no bits, and their sine is the slowest on a chip with no FPU.
+        constexpr float kTurn = 6.2831853f, kWrap = 4294967296.0f;
+        const uint32_t turnsPerMs = static_cast<uint32_t>(kWrap / (kTurn * 6.4f * (100.0f - static_cast<float>(speed))));
+        const float timeInterval = static_cast<float>(elapsed() * turnsPerMs) * (kTurn / kWrap);
 
         const float cx = static_cast<float>(whole.x - 1) / 2.0f;
         const float cz = static_cast<float>(whole.z - 1) / 2.0f;
-        const nrOfLightsType wh = static_cast<nrOfLightsType>(w) * h;
         const Palette& pal = *Palettes::active();
         const uint32_t hueBase = elapsed() / 50u;
 
-        for (lengthType z = 0; z < d; z++) {
-            for (lengthType x = 0; x < w; x++) {
-                const lengthType wx = static_cast<lengthType>(x + cv.origin.x), wz = static_cast<lengthType>(z + cv.origin.z);
+        const Coord3D from = cv.from(), to = cv.to();
+        for (lengthType wz = from.z; wz < to.z; wz++) {   // this device's columns of the picture's floor
+            for (lengthType wx = from.x; wx < to.x; wx++) {
                 const float dx = static_cast<float>(wx) - cx;
                 const float dz = static_cast<float>(wz) - cz;
                 // The distance from the floor's center, scaled to the height.
                 const float dist = std::sqrt(dx * dx + dz * dz) / 9.899495f * static_cast<float>(whole.y);
                 const float phase = dist / rippleInterval + timeInterval;
                 const lengthType wy = static_cast<lengthType>(std::floor(static_cast<float>(whole.y) / 2.0f * (1.0f + std::sin(phase))));
-                const lengthType y = cv.local({wx, wy, wz}).y;
-                if (y < 0 || y >= h) continue;
-
                 // Already a wheel index, so it reads straight as a palette index.
-                const RGB c = colorFromPalette(pal, static_cast<uint8_t>(hueBase + static_cast<uint32_t>(wx) * 3u + static_cast<uint32_t>(wz) * 7u), 255);
-
-                // The buffer's own row-major layout.
-                const nrOfLightsType idx = static_cast<nrOfLightsType>(z) * wh + static_cast<nrOfLightsType>(y) * w + x;
-                uint8_t* px = buf + static_cast<size_t>(idx) * cpl;
-                if (cpl >= 1) px[0] = c.r;
-                if (cpl >= 2) px[1] = c.g;
-                if (cpl >= 3) px[2] = c.b;
+                draw::pixel(cv, {wx, wy, wz}, colorFromPalette(pal, static_cast<uint8_t>(hueBase + static_cast<uint32_t>(wx) * 3u + static_cast<uint32_t>(wz) * 7u), 255));
             }
         }
     }

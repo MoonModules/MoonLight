@@ -29,11 +29,16 @@ export const FILE_RENAMES = {
 // Old module type value (any "type" / "N.type" key) → new type. `set` writes a control the
 // merge made explicit when its value is deterministic; `review` flags what a map cannot decide.
 export const TYPE_RENAMES = {
+    // Rainbow is Gradient on the diagonal: the palette once across x and y, the same through the depth, and every entry however dark; a turn took Rainbow one beat of its speed, Gradient 8 beats of the tempo.
+    "RainbowEffect": { type: "GradientEffect", date: "2026-12-30", set: { "xRepeat": 1, "yRepeat": 1, "zRepeat": 0, "minRGB": 0 },
+                       review: "set the Effects card's tempo to 8 times Rainbow's speed, 255 at most: Gradient turns once in 8 beats" },
+    // LavaLamp is Metaballs' lava mode on its three blobs; its bpm, radius and intensity carry over by name, the gain one step of 256 higher than the lamp's.
+    "LavaLampEffect": { type: "MetaballsEffect", date: "2026-12-29", set: { "mode": "lava", "count": 3 } },
     // Random and StarSky folded into Twinkle, whose modes are the curves over a light's cycle and whose density and floor replace their own controls.
     "RandomEffect": { type: "TwinkleEffect", date: "2026-12-23", set: { "mode": "random" },
-                      review: "set density and bpm: Random's fade has no equivalent" },
+                      review: "set density and tempo on the Effects card: Random's fade has no equivalent" },
     "StarSkyEffect": { type: "TwinkleEffect", date: "2026-12-23", set: { "mode": "twinklefox", "floor": 40 },
-                       review: "a night sky: density near 10, a low bpm and the Starlight palette" },
+                       review: "a night sky: on the Effects card a density near 4% and a low tempo, and the Starlight palette" },
     // Every service is named for its role, so OSC takes the Service suffix its siblings carry.
     "OscModule": { type: "OscService", date: "2026-10-15" },
     // The scanner became the board's I2C bus, which every device on it shares; its sda and scl carry over.
@@ -44,11 +49,11 @@ export const TYPE_RENAMES = {
     "PacmanEffect": { type: "MoonManEffect", date: "2026-11-17" },
     "SpaceInvadersEffect": { type: "MoonInvadersEffect", date: "2026-11-17" },
     "Layers": { type: "Effects", date: "2026-08-08" },
-    // Noise2D folded into Noise, which is Dim::D3 and renders the same field on a panel. `scale`
-    // carries; Noise2D's `speed` (a 0..15 divisor) has no equivalent, because Noise takes its rate
-    // from `bpm` on the shared beat clock rather than a per-effect divisor.
+    // Noise2D folded into Noise, which renders the same field on a panel. Noise2D's `speed` (a 0..15
+    // divisor) and its `scale` in lights have no equivalent: Noise takes its rate from the Effects
+    // card's `tempo` and counts its `scale` in blobs across the picture.
     "Noise2DEffect": { type: "NoiseEffect", date: "2026-09-05",
-                       review: "set bpm: Noise2D's speed (0..15) has no equivalent on the beat clock" },
+                       review: "set the Effects card's tempo and Noise's scale: Noise2D's speed and scale have no equivalent" },
     // Infrared was rebuilt around learned-code ROWS, so the single-target controls it used to
     // carry (`code on/off`, `code brightness up`, ...) have no equivalent: the codes themselves
     // are gone and the remote has to be re-learned. The module carries over, which is what stops
@@ -161,13 +166,24 @@ export const CONTROL_RENAMES = {
 
 // A control removed on purpose → why, scoped like the renames. Its stored value is dropped, since nothing carries it.
 export const CONTROL_RETIREMENTS = {
-    // Random's and StarSky's own controls, which Twinkle's density, bpm and floor replace.
-    "fade": { date: "2026-12-23", onTypes: ["TwinkleEffect"], detail: "density and bpm set the sparkle now" },
+    // Random's and StarSky's own controls, which the Effects card's density and tempo and Twinkle's floor replace; `speed` is Rainbow's too, restored as a Gradient.
+    "fade": { date: "2026-12-23", onTypes: ["TwinkleEffect"], detail: "the Effects card's density and tempo set the sparkle now" },
     "star_fill_ratio": { date: "2026-12-23", onTypes: ["TwinkleEffect"], detail: "now density, the share of lights that twinkle" },
     "usePalette": { date: "2026-12-23", onTypes: ["TwinkleEffect"], detail: "Twinkle always reads the palette: pick Starlight for white stars" },
-    "speed": { date: "2026-12-23", onTypes: ["TwinkleEffect"], detail: "now bpm, twinkles per minute" },
-    // Lissajous colors each light from its place on the curve, so its trail is the length behind the head rather than a fade.
-    "fadeRate": { date: "2026-12-23", onTypes: ["LissajousEffect"], detail: "now length, the share of the curve lit behind the head" },
+    "speed": { date: "2026-12-23", onTypes: ["TwinkleEffect", "LissajousEffect", "GradientEffect"], detail: "now tempo, on the Effects card" },
+    // The tempo and the density are the Effects card's, one value for every effect, so Twinkle's own go, and Noise's `bpm`.
+    "bpm": { date: "2026-12-30", onTypes: ["TwinkleEffect", "NoiseEffect"], detail: "now tempo, on the Effects card" },
+    "density": { date: "2026-12-30", onTypes: ["TwinkleEffect"], detail: "now density on the Effects card, in percent: 128 was 50%" },
+    // Solid's color is one control on a color picker, a layer holds no white channel, its opacity dims it, and Gradient spreads the palette.
+    "red": { date: "2026-12-29", onTypes: ["SolidEffect"], detail: "now color, one control: pick it again" },
+    "green": { date: "2026-12-29", onTypes: ["SolidEffect"], detail: "now color, one control: pick it again" },
+    "blue": { date: "2026-12-29", onTypes: ["SolidEffect"], detail: "now color, one control: pick it again" },
+    "white": { date: "2026-12-29", onTypes: ["SolidEffect"], detail: "the driver's whiteMode sets the white LED from the color" },
+    "brightness": { date: "2026-12-29", onTypes: ["SolidEffect"], detail: "the layer's opacity dims it" },
+    "randomColors": { date: "2026-12-30", onTypes: ["SolidEffect"], detail: "now on Gradient, which spreads the palette" },
+    // Lissajous colors each light from its place on the curve, so its trail is the share of the curve behind the head, the Effects card's density, where it was a fade.
+    "fadeRate": { date: "2026-12-23", onTypes: ["LissajousEffect"], detail: "now density, the share of the curve lit behind the head" },
+    "length": { date: "2026-12-29", onTypes: ["LissajousEffect"], detail: "now density, on the Effects card" },
     // HUB75 derives panel size and chain length from the layout (nextPanel()); only parallel lanes stay on Pi.
     "rows": { date: "2026-12-02", onTypes: HUB75_DRIVER, detail: "the layout owns panel height now" },
     "cols": { date: "2026-12-02", onTypes: HUB75_DRIVER, detail: "the layout owns panel width now" },
@@ -184,6 +200,8 @@ export const CONTROL_RETIREMENTS = {
 export const TYPE_RETIREMENTS = {
     // MIGRATING: the Tasks card is MoonShine's System tasks band.
     "TasksModule": { date: "2026-11-27", detail: "the Tasks card is MoonShine's System tasks band" },
+    // MIGRATING: a playlist item with the tag `all effects` plays every effect in turn.
+    "DemoReelEffect": { date: "2026-12-30", detail: "a playlist item with the tag all effects plays every effect in turn" },
 };
 
 // Old control VALUE → new, keyed by the control's (post-rename) name. Same honesty levels:

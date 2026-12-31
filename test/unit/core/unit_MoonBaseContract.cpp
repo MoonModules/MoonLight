@@ -151,18 +151,6 @@ TEST_CASE("the config scraper reads a child's key by the child's type, among its
     CHECK(value("EthernetModule").empty());
 }
 
-// Temporary, until the release after 2026-10-08: MoonBase can boot before the app has converted its flat file, so the flat form still reads.
-TEST_CASE("the config scraper still reads the flat format older builds wrote") {
-    const char* json = R"({"0.type":"EthernetModule","0.ethType":3,"0.ipSettings":1,"0.ip":"10.0.0.5","2.type":"AccessPointModule","2.password":"ap-pass"})";
-    int t = 0;
-    mm::configscrape::findInt(json, "ethType", &t);
-    CHECK(t == 3);
-    const char* ap = mm::configscrape::findChildValue(json, "AccessPointModule", "password");
-    REQUIRE(ap != nullptr);
-    CHECK(std::strncmp(ap, "\"ap-pass\"", 9) == 0);
-    CHECK(mm::configscrape::findChildIp(json, "EthernetModule").ip[3] == 5);
-}
-
 // A row's addressing is its own: one saved without a static address never reads the next row's, and one the app would refuse is not used.
 TEST_CASE("the config scraper reads each interface's IP settings, by the app's rule") {
     const char* json = R"({"Network":{"Ethernet":{"type":"EthernetModule","ipSettings":1,"ip":"10.0.0.5","subnet":"255.255.255.0"},)"
@@ -245,7 +233,7 @@ TEST_CASE("the two boot images serve the OTA routes under the same names, and an
                   "the radio chip upload must be on the streaming allowlist");
     CHECK(app.find("no radio chip on this device") != std::string::npos);
     CHECK(firmware.find("\"WiFi coproc\"") != std::string::npos);
-    CHECK(ui.find("\"WiFi coproc\": \"coprocessor\"") != std::string::npos);
+    CHECK(ui.find("coprocessor: { label: \"WiFi coproc\"") != std::string::npos);   // the tab's name, which the card reads its kind from
     CHECK_MESSAGE(read("src/core/system/FirmwareUpdateModule.h").find("addSelect(\"image\"") != std::string::npos,
                   "the module must publish that control");
 

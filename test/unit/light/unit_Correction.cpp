@@ -1,6 +1,7 @@
 /// @module Correction
 
 #include "doctest.h"
+#include "scoped_output.h"   // the Drivers card's record, for a test with no Drivers container
 #include "light/effects/MovingHeadEffect.h"
 #include "light/layers/Layer.h"
 #include "light/layouts/GridLayout.h"
@@ -98,6 +99,7 @@ TEST_CASE("Correction BGR preset: full reverse") {
 // RGBW preset adds a fourth white channel derived as min(R, G, B) per pixel.
 TEST_CASE("Correction RGBW preset: 4 channels, white = min(r,g,b)") {
     Correction c;
+    c.whiteMode = mm::WhiteMode::Min;   // the white on top of the color, the mode this pins
     c.curve = Correction::Curve::Linear;   // these pin roles and white math, not the curve
     mm::rebuildFromPreset(c, 255, mm::PresetOrder::RGBW);
     CHECK(c.outChannels == 4);
@@ -114,6 +116,7 @@ TEST_CASE("Correction RGBW preset: 4 channels, white = min(r,g,b)") {
 // GRBW preset combines the GRB reorder with the W derivation (G, R, B, W=min).
 TEST_CASE("Correction GRBW preset: reordered RGB + white") {
     Correction c;
+    c.whiteMode = mm::WhiteMode::Min;   // the white on top of the color, the mode this pins
     c.curve = Correction::Curve::Linear;   // these pin roles and white math, not the curve
     mm::rebuildFromPreset(c, 255, mm::PresetOrder::GRBW);
     CHECK(c.outChannels == 4);
@@ -130,6 +133,7 @@ TEST_CASE("Correction GRBW preset: reordered RGB + white") {
 TEST_CASE("Correction: brightness applied BEFORE white derivation") {
     // White must be min of the *scaled* channels, not the raw ones.
     Correction c;
+    c.whiteMode = mm::WhiteMode::Min;   // the white on top of the color, the mode this pins
     c.curve = Correction::Curve::Linear;   // these pin roles and white math, not the curve
     mm::rebuildFromPreset(c, 128, mm::PresetOrder::RGBW);  // half brightness
     const uint8_t src[3] = {100, 200, 60};  // scaled: 50, 100, 30 → min = 30
@@ -192,6 +196,7 @@ using mm::ChannelRole;
 // A Custom wiring is described by a channel-role array; rebuild() derives the color offsets from it. Here: white first, then B, G, R, a 4-channel arbitrary order that no curated preset names, proving the role array reaches any wiring.
 TEST_CASE("Correction roles array: arbitrary Custom wiring derives correct offsets") {
     Correction c;
+    c.whiteMode = mm::WhiteMode::Min;   // the white on top of the color, the mode this pins
     c.curve = Correction::Curve::Linear;   // these pin roles and white math, not the curve
     const ChannelRole roles[4] = {ChannelRole::White, ChannelRole::Blue,
                                   ChannelRole::Green, ChannelRole::Red};
@@ -252,6 +257,7 @@ TEST_CASE("Correction roles array: non-color role reserves a channel apply() ski
 // WarmWhite, Yellow and UV derive from RGB under the same whiteMode as White, so every channel of a fixture lights: WW ≈ min(RGB), Yellow ≈ min(R,G), UV ≈ max(0, B-max(R,G)), approximations until a per-emitter model.
 TEST_CASE("Correction: WarmWhite/Yellow/UV synthesised from RGB via whiteMode") {
     Correction c;
+    c.whiteMode = mm::WhiteMode::Min;   // the white on top of the color, the mode this pins
     c.curve = Correction::Curve::Linear;   // these pin roles and white math, not the curve
     const ChannelRole roles[6] = {ChannelRole::Red, ChannelRole::Green, ChannelRole::Blue,
                                   ChannelRole::WarmWhite, ChannelRole::Yellow, ChannelRole::UV};
@@ -323,6 +329,7 @@ TEST_CASE("A preset's master dimmer channel is driven, so the fixture actually l
     const R roles[] = {R::Pan, R::None, R::Tilt, R::None, R::None, R::Dimmer,
                        R::None, R::Red, R::Green, R::Blue, R::White};
     mm::Correction c;
+    c.whiteMode = mm::WhiteMode::Min;   // the white on top of the color, the mode this pins
     c.curve = mm::Correction::Curve::Linear;   // the dimmer channel is the subject, not the curve
     c.rebuild(255, roles, 11);
 
@@ -376,6 +383,50 @@ TEST_CASE("Motion channels pass through to the fixture, unscaled by brightness")
     CHECK(out[c.offRed] > 0);
 }
 
+// A rig powered off past its hold keeps its heads where they stand: the Drivers card's hold, read per light, keeps the aim off the wire while the color still goes out.
+TEST_CASE("A held rig's aim stays off the wire while its color goes out") {
+    using R = mm::ChannelRole;
+    const R roles[] = {R::Pan, R::None, R::Tilt, R::None, R::None, R::Dimmer, R::None, R::Red, R::Green, R::Blue, R::White};
+    mm::Correction c;
+    c.rebuild(255, roles, 11);
+    uint8_t light[11] = {};
+    light[0] = 255;
+    light[mm::FixtureChannels::kMotionBase + 0] = 200;   // pan
+    light[mm::FixtureChannels::kMotionBase + 1] = 30;    // tilt
+    uint8_t out[11] = {};
+    out[c.offPan] = 77;   // where the heads stand
+    out[c.offTilt] = 88;
+
+    mm::ScopedOutput output;
+    output.values.motionHeld = true;
+    c.apply(light, out, 11);
+    CHECK(out[c.offPan] == 77);
+    CHECK(out[c.offTilt] == 88);
+    CHECK(out[c.offRed] == 255);
+
+    output.values.motionHeld = false;
+    c.apply(light, out, 11);
+    CHECK(out[c.offPan] == 200);
+    CHECK(out[c.offTilt] == 30);
+}
+
+// The fixture slots have one home, the Drivers card's record, so every layer reads the same ones: a layer fading out of a crossfade as well as the one fading in.
+TEST_CASE("Every layer reads the fixture slots the Drivers card seats") {
+    mm::Layer incoming, outgoing;
+    CHECK_FALSE(incoming.fixtureChannels().movable());   // no Drivers card: a rig with no motion
+    {
+        mm::FixtureChannels fc;
+        fc.pan = mm::FixtureChannels::kMotionBase;
+        fc.tilt = mm::FixtureChannels::kMotionBase + 1;
+        mm::ScopedOutput output(255, fc);
+        for (const mm::Layer* layer : {&incoming, &outgoing}) {
+            CHECK(layer->fixtureChannels().pan == mm::FixtureChannels::kMotionBase);
+            CHECK(layer->fixtureChannels().tilt == mm::FixtureChannels::kMotionBase + 1);
+        }
+    }
+    CHECK_FALSE(outgoing.fixtureChannels().movable());   // the record gone, the slots with it
+}
+
 // A fixture with no motion channels must not pay for motion support: the flag is what keeps the hot path a single branch instead of a five-slot scan for every light of every frame.
 TEST_CASE("A plain RGB fixture reports no motion channels") {
     using R = mm::ChannelRole;
@@ -425,7 +476,7 @@ TEST_CASE("Each moving-head formation aims the rig differently") {
     mm::FixtureChannels fc;
     fc.pan = mm::FixtureChannels::kMotionBase;
     fc.tilt = mm::FixtureChannels::kMotionBase + 1;
-    layer.setFixtureChannels(fc);
+    mm::ScopedOutput output(255, fc);
 
     mm::MovingHeadEffect fx;
     layer.addChild(&fx);
@@ -522,7 +573,7 @@ TEST_CASE("Brightness scales before the curve, so black stays black and the top 
 }
 
 // The white emitters derive in linear light and curve on the way out, so min() and the Accurate subtraction remove exactly the light the white LED adds back.
-TEST_CASE("RGBW white is derived in linear light, then curved once") {
+TEST_CASE("RGBW white is taken out of the emitted light, so a curve leaves the color as a plain strip emits it") {
     Correction c;
     mm::rebuildFromPreset(c, 255, mm::PresetOrder::RGBW);
     c.curve = Correction::Curve::Cie;
@@ -533,16 +584,18 @@ TEST_CASE("RGBW white is derived in linear light, then curved once") {
     uint8_t out[4] = {};
     c.apply(src, out, 3);
 
-    // white = min(200,150,100) = 100 in LINEAR light, then curved.
+    // What a plain RGB strip emits for this color, each channel curved once.
     Correction ref;
     mm::rebuildFromPreset(ref, 255, mm::PresetOrder::RGB);
     ref.curve = Correction::Curve::Cie;
     ref.rebuildBrightness(255);
+    // The white LED carries the smallest of the three emitted values, and red, green and blue what is left of theirs.
     CHECK(out[3] == ref.briLut[100]);
-    // and RGB carry the remainder (200-100, 150-100, 0), each curved.
-    CHECK(out[0] == ref.briLut[100]);
-    CHECK(out[1] == ref.briLut[50]);
-    CHECK(out[2] == ref.briLut[0]);
+    CHECK(out[0] == ref.briLut[200] - ref.briLut[100]);
+    CHECK(out[1] == ref.briLut[150] - ref.briLut[100]);
+    CHECK(out[2] == 0);
+    // Split before the curve, red would be curve(100): far less light than the color holds.
+    CHECK(out[0] > ref.briLut[100]);
 }
 
 namespace {
@@ -587,7 +640,7 @@ TEST_CASE("At low brightness a 16-bit channel keeps every level the 8-bit table 
     CHECK(wide.size() == 256);
 }
 
-// White is derived in linear light as on an 8-bit strip, then written to 16 bits like the colors.
+// White is taken out of the emitted light as on an 8-bit strip, at 16 bits like the colors.
 TEST_CASE("A 16-bit RGBW strip derives its white and writes it to 16 bits") {
     Correction c;
     std::vector<uint16_t> table(256);
@@ -642,24 +695,9 @@ TEST_CASE("Dimmer fine is driven wide open with its coarse byte") {
     CHECK((out[0] == 255 && out[1] == 255));
 }
 
-// The gain lives on the fixture profile, since a cast is a property of the LED type; a driver allocates these tables only for a profile that carries one.
-namespace {
-struct Gained {
-    uint8_t lut[mm::Correction::kGainRows * 256] = {};
-    uint16_t lut16[mm::Correction::kGainRows * 256] = {};
-    /// Wire the tables a driver would own, then fill them through the production rebuild.
-    void wire(Correction& c) {
-        c.gainLut = lut;
-        c.gainLut16 = lut16;
-    }
-};
-}  // namespace
-
 // An LED's three emitters are not equally efficient, so a neutral triple can render with a cast. The profile's gain pulls one die down to meet the others, at the output rather than in every effect.
 TEST_CASE("Correction gain: one channel's gain leaves the others untouched") {
     Correction c;
-    Gained g;
-    g.wire(c);
     c.gainGreen = 128;
     mm::rebuildFromPreset(c, 255, mm::PresetOrder::RGB);
     const uint8_t src[3] = {200, 200, 200};   // the triple a green-cast strip renders wrong
@@ -673,8 +711,7 @@ TEST_CASE("Correction gain: one channel's gain leaves the others untouched") {
 // A white phosphor is separate hardware, so an RGB gain must say nothing about it.
 TEST_CASE("Correction gain: an RGB gain does not reach the white die") {
     Correction c;
-    Gained g;
-    g.wire(c);
+    c.whiteMode = mm::WhiteMode::Min;   // the white on top of the color, the mode this pins
     c.gainBlue = 128;
     mm::rebuildFromPreset(c, 255, mm::PresetOrder::RGBW);
     const uint8_t src[3] = {200, 200, 200};
@@ -689,12 +726,10 @@ TEST_CASE("Correction gain: an RGB gain does not reach the white die") {
 // The gain lands on emitted light, after the curve, so its value means what it says at any curve.
 TEST_CASE("Correction gain: the curve and the gain compose to the gain's own ratio") {
     Correction c;
-    Gained g;
-    g.wire(c);
     c.gainBlue = 128;
     mm::rebuildFromPreset(c, 255, mm::PresetOrder::RGB);
     c.curve = Correction::Curve::Gamma22;
-    c.rebuildBrightness(255);   // the same offsets, the tables refilled through the curve
+    c.rebuildBrightness(255);   // the same offsets, the table refilled through the curve
     const uint8_t src[3] = {200, 200, 200};
     uint8_t out[3] = {};
     c.apply(src, out, 3);
@@ -702,9 +737,10 @@ TEST_CASE("Correction gain: the curve and the gain compose to the gain's own rat
     CHECK(out[2] == 75);    // blue: that light at 128/255 of it, not an index pulled down before the curve
 }
 
-// Every built-in profile carries no gain, so it allocates nothing and every channel reads the one curve.
-TEST_CASE("Correction gain: a profile with no gain wants no tables") {
+// Every built-in profile carries no gain, so every channel is the curve's value as it stands.
+TEST_CASE("Correction gain: a profile with no gain writes the curve alone") {
     Correction c;
+    c.whiteMode = mm::WhiteMode::Min;   // the white on top of the color, the mode this pins
     mm::rebuildFromPreset(c, 255, mm::PresetOrder::RGBW);
     CHECK_FALSE(c.wantsGains());
     const uint8_t src[3] = {200, 160, 120};
@@ -726,8 +762,6 @@ TEST_CASE("Correction gainWhite: gains the white die without touching RGB") {
     full.apply(src, a, 3);
 
     Correction half;
-    Gained g;
-    g.wire(half);
     half.gainWhite = 128;
     mm::rebuildFromPreset(half, 255, mm::PresetOrder::RGBW);
     uint8_t b[4] = {};
@@ -741,8 +775,7 @@ TEST_CASE("Correction gainWhite: gains the white die without touching RGB") {
 // A die asked for nothing goes out, rather than resting on the floor that keeps a fade from snapping off.
 TEST_CASE("Correction gainWhite: zero puts the white die out") {
     Correction c;
-    Gained g;
-    g.wire(c);
+    c.whiteMode = mm::WhiteMode::Min;   // the white on top of the color, the mode this pins
     c.gainWhite = 0;
     mm::rebuildFromPreset(c, 255, mm::PresetOrder::RGBW);
     const uint8_t src[3] = {200, 160, 120};
@@ -752,11 +785,9 @@ TEST_CASE("Correction gainWhite: zero puts the white die out") {
     CHECK(out[0] == 200);   // and the trio is untouched
 }
 
-// A driver resolving a profile assigns a Correction whole, and a test does the same, so a gained one must carry no pointer into the object it came from.
-TEST_CASE("Correction gain: a copied correction reads its own tables") {
+// A driver resolving a profile assigns a Correction whole, and a test does the same, so the gain travels with the copy.
+TEST_CASE("Correction gain: a copied correction keeps its gain") {
     Correction built;
-    Gained g;
-    g.wire(built);
     built.gainGreen = 128;
     mm::rebuildFromPreset(built, 255, mm::PresetOrder::RGB);
 
@@ -765,8 +796,79 @@ TEST_CASE("Correction gain: a copied correction reads its own tables") {
     uint8_t out[3] = {};
     copy.apply(src, out, 3);
     CHECK(out[0] == 200);
-    CHECK(out[1] == 100);   // the gain survives the copy, read through the copy's own curve
+    CHECK(out[1] == 100);   // the gain survives the copy
     CHECK(out[2] == 200);
+}
+
+// A gain is one multiply per channel, so a gained strip leaves the plain path, and a lit channel under a gain stays lit: a fade-out keeps its color to the last step.
+TEST_CASE("Correction gain: a gained strip leaves the plain path and a dim channel stays lit") {
+    Correction c;
+    c.curve = Correction::Curve::Linear;
+    c.gainGreen = 100;
+    mm::rebuildFromPreset(c, 255, mm::PresetOrder::RGB);
+    CHECK_FALSE(c.plainRgb);
+    const uint8_t src[3] = {1, 1, 0};
+    uint8_t out[3] = {};
+    c.apply(src, out, 3);
+    CHECK(out[0] == 1);
+    CHECK(out[1] == 1);   // 100/255 of 1 rounds to 0, and stays 1
+    CHECK(out[2] == 0);   // dark stays dark
+}
+
+// A driver gives a gained profile a lookup of the multiply, so a gain costs a read per channel; a light gets the same bytes either way.
+TEST_CASE("Correction gain: the lookup gives every light the bytes the multiply gives") {
+    for (const mm::PresetOrder order : {mm::PresetOrder::GRB, mm::PresetOrder::RGBW}) {
+        Correction multiplied, looked;
+        uint8_t lut[Correction::kGainRows * 256] = {};
+        looked.gainLut = lut;
+        for (Correction* c : {&multiplied, &looked}) {
+            c->gainRed = 201;
+            c->gainGreen = 64;
+            c->gainBlue = 1;
+            c->gainWhite = 130;
+            mm::rebuildFromPreset(*c, 180, order);   // the default CIE curve and Accurate
+        }
+        CHECK_FALSE(looked.plainRgb);
+        for (int v = 0; v < 256; v++) {
+            const uint8_t src[3] = {static_cast<uint8_t>(v), static_cast<uint8_t>(255 - v), static_cast<uint8_t>(v / 2 + 60)};
+            uint8_t a[4] = {}, b[4] = {};
+            multiplied.apply(src, a, 3);
+            looked.apply(src, b, 3);
+            CAPTURE(v);
+            CHECK((a[0] == b[0] && a[1] == b[1] && a[2] == b[2] && a[3] == b[3]));
+        }
+    }
+}
+
+// A 16-bit channel is gained at its own width, so it keeps the levels 16 bits are for.
+TEST_CASE("Correction gain: a 16-bit channel is gained at 16 bits") {
+    Correction c;
+    std::vector<uint16_t> table(256);
+    c.lut16 = table.data();
+    c.curve = Correction::Curve::Linear;
+    c.gainRed = 128;
+    c.rebuild(255, kRGB16, 6);
+    const uint8_t src[3] = {201, 201, 0};
+    uint8_t out[6] = {};
+    c.apply(src, out, 3);
+    CHECK(out[0] * 256 + out[1] == (201 * 257 * 128 + 127) / 255);   // 25,930: between two 8-bit levels
+    CHECK(out[2] * 256 + out[3] == 201 * 257);
+}
+
+// The gain lands after the white is taken out, on what each LED emits: a white strip whose blue is gained down keeps its white LED and its red and green as they were.
+TEST_CASE("Correction gain: under Accurate the gain lands on what is left for each LED") {
+    Correction c;
+    c.curve = Correction::Curve::Linear;
+    c.whiteMode = mm::WhiteMode::Accurate;
+    c.gainBlue = 128;
+    mm::rebuildFromPreset(c, 255, mm::PresetOrder::RGBW);
+    const uint8_t src[3] = {100, 150, 250};
+    uint8_t out[4] = {};
+    c.apply(src, out, 3);
+    CHECK(out[3] == 100);   // the white LED, ungained
+    CHECK(out[0] == 0);
+    CHECK(out[1] == 50);
+    CHECK(out[2] == 75);    // 150 left for blue, at 128/255
 }
 
 TEST_CASE("Correction flags a rebuild that moves, drops or adds a role, and no other") {
@@ -791,4 +893,16 @@ TEST_CASE("Correction flags a rebuild that moves, drops or adds a role, and no o
     c.layoutChanged = false;
     c.rebuild(255, rgbw, 4);
     CHECK_FALSE(c.layoutChanged);   // the same layout again
+}
+
+// The encoder may run on another core, so a driver fills a new lookup before the correction names it: a table is never read half filled.
+TEST_CASE("Correction gain: a lookup is filled before it is published") {
+    Correction c;
+    c.gainRed = 128;
+    mm::rebuildFromPreset(c, 255, mm::PresetOrder::RGB);
+    uint8_t lut[Correction::kGainRows * 256] = {};
+    c.fillGains(lut);
+    CHECK(c.gainLut == nullptr);   // filling publishes none
+    CHECK(lut[255] == 128);        // red's row: full scale under half gain
+    CHECK(lut[256 + 255] == 255);  // green's row, at unity
 }

@@ -81,6 +81,7 @@ add_executable(mm_tests
     unit/core/unit_ControlModule_rename.cpp
     unit/core/unit_PlaylistModule.cpp
     unit/core/unit_PlaylistModule_transitions.cpp
+    unit/core/unit_PlaylistModule_tags.cpp
     unit/core/unit_PresetPrefetch.cpp
     unit/core/unit_FilesystemModule_subtree.cpp
     unit/core/unit_FirmwareUpdateModule.cpp
@@ -131,7 +132,6 @@ add_executable(mm_tests
     unit/core/unit_WledNetworks.cpp
     unit/core/unit_Mdns.cpp
     unit/core/unit_EsphomeOta.cpp
-    unit/core/unit_NetworkModule_legacy.cpp
     unit/core/unit_IpSettings.cpp
     unit/core/unit_NetworkModule.cpp
     unit/core/unit_NetworkModule_ethernet.cpp
@@ -155,6 +155,7 @@ add_executable(mm_tests
     unit/core/unit_NameResolver.cpp
     unit/core/unit_GroupReceivers.cpp
     unit/core/unit_SharedControls.cpp
+    unit/core/unit_SharedLooks.cpp
     unit/core/unit_OscService.cpp
     unit/core/unit_Scheduler_prepareScope.cpp
     unit/core/unit_Scheduler_unique_names.cpp
@@ -222,6 +223,7 @@ add_executable(mm_tests
     unit/light/unit_WaterfallEffect.cpp
     unit/light/unit_GridBlacksLayout.cpp
     unit/light/unit_LayoutComposition.cpp
+    unit/light/unit_GradientEffect.cpp
     unit/light/unit_LissajousEffect.cpp
     unit/light/unit_MirrorModifier.cpp
     unit/light/unit_NoiseMeterEffect.cpp
@@ -238,7 +240,6 @@ add_executable(mm_tests
     unit/light/unit_TetrixEffect.cpp
     unit/light/unit_TwinkleEffect.cpp
     unit/light/unit_TransposeModifier.cpp
-    unit/light/unit_DemoReelEffect.cpp
     unit/light/unit_TextEffect.cpp
     unit/light/unit_Coord3D.cpp
     unit/light/unit_effects_render.cpp
@@ -267,6 +268,7 @@ add_executable(mm_tests
     unit/light/unit_SineEffect.cpp
     unit/light/unit_DistortionWavesEffect.cpp
     unit/light/unit_Correction.cpp
+    unit/light/unit_Correction_whites.cpp
     unit/light/unit_MovingHeadEffect.cpp
     unit/light/unit_FixedPointEffect.cpp
     unit/light/unit_Drivers_container.cpp
@@ -331,7 +333,6 @@ add_executable(mm_tests
     unit/light/unit_PlasmaEffect.cpp
     unit/light/unit_PreviewDriver.cpp
     unit/light/unit_PreviewDriver_lists.cpp
-    unit/light/unit_RainbowEffect.cpp
     unit/light/unit_NetworkReceiveEffect.cpp
     unit/light/unit_NetworkReceiveEffect_protocols.cpp
     unit/light/unit_I80Peripheral.cpp
@@ -456,6 +457,12 @@ target_compile_definitions(mm_scenarios PRIVATE MM_REPO_ROOT="${CMAKE_SOURCE_DIR
 add_executable(mm_bench bench/bench_kernels.cpp)
 target_include_directories(mm_bench PRIVATE ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(mm_bench PRIVATE mm_core mm_platform)
+
+# Effect sweep: each effect and script through six sizes against the hard checks of a reference effect. A report,
+# not a test: moondeck/check/bench_effects.py runs it in parallel and writes the table.
+add_executable(mm_effects bench/bench_effects.cpp)
+target_include_directories(mm_effects PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(mm_effects PRIVATE mm_module_types mm_light mm_core mm_platform)
 
 # Tempo harness: decoded audio through AudioService's block analysis, one line per frame. A report,
 # not a test: moondeck/check/bench_tempo.py pipes files through it and scores the tempo.

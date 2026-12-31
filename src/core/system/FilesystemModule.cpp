@@ -244,10 +244,7 @@ void FilesystemModule::loadSubtree(Scheduler& s, MoonModule* m) {
     if (!pathFor(m, path, sizeof(path))) return;
     char* buf = readWholeFile(path);
     if (!buf) return;
-    // Temporary, see MIGRATING: a file in the flat format of builds before 2026-10-08 is read as the document it describes, and saved as one.
-    JsonSink converted;
-    const bool flat = flatToStateDocument(buf, *m, converted);
-    const StateDocumentResult r = applyStateDocument(s, flat ? converted.data() : buf, StateSource::Boot);
+    const StateDocumentResult r = applyStateDocument(s, buf, StateSource::Boot);
     if (!r.ok) std::printf("FilesystemModule: %s not loaded: %s\n", path, r.error);
     // The board leaves migration to MIGRATING: the first module it drops is named until the next boot, and the entry says per release whether its settings are worth a backup, which only the file before the next save holds. Allocated only then.
     constexpr size_t kSkippedLen = 192;   // the 64-byte path, the reason and the hint
@@ -256,10 +253,6 @@ void FilesystemModule::loadSubtree(Scheduler& s, MoonModule* m) {
         skipSeen_ = true;
         skippedStr_ = static_cast<char*>(platform::alloc(kSkippedLen));
         if (skippedStr_) std::snprintf(skippedStr_, kSkippedLen, "%s skipped at boot: %s; MIGRATING says what to do, before anything is saved", r.where, r.error);
-    }
-    if (flat && r.ok) {
-        std::printf("FilesystemModule: %s converted to a state document\n", path);
-        m->markDirty();
     }
     platform::free(buf);
 }
@@ -295,10 +288,8 @@ bool FilesystemModule::applyConfigFile(const char* path) {
     if (idx < 0) return false;
     char* buf = readWholeFile(path);
     if (!buf) return false;
-    // Applied as a stored file: lenient where this build differs, with the lifecycle, the prepare and the save a running tree needs; a flat file converted as the boot load converts it, so the save after keeps its values.
-    JsonSink converted;
-    const bool flat = flatToStateDocument(buf, *scheduler_->module(static_cast<uint8_t>(idx)), converted);
-    const StateDocumentResult r = applyStateDocument(*scheduler_, flat ? converted.data() : buf, StateSource::Stored);
+    // Applied as a stored file: lenient where this build differs, with the lifecycle, the prepare and the save a running tree needs.
+    const StateDocumentResult r = applyStateDocument(*scheduler_, buf, StateSource::Stored);
     platform::free(buf);
     if (!r.ok) std::printf("FilesystemModule: %s not applied: %s\n", path, r.error);
     // Saved again from what the module now runs, so a password written as the mask, or a value the device refused, leaves the file as the next boot needs it.

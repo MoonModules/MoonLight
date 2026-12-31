@@ -34,6 +34,15 @@ Plan of 2026-11-23, a Feature, for discussion. **Goal: a 1080p screen at full fr
 5. ⏳ **A first catalog**: a handful of effects as shaders (plasma, noise, a tunnel), side by side with their CPU versions on the R3S, and the shader page in the docs.
 6. ⏳ **One window for every desktop (added 2026-11-24).** The HDMI output shows through a window on Windows and macOS, each in its own platform code, and straight through the kernel on a Linux console; a Linux machine running a desktop has neither, since the desktop holds the display. The surface step 2 opens on a desktop is a window on all three, so the HDMI output takes that one: a Linux desktop gets its picture, with the same second-display rule and `ownScreen` switch, and the two window implementations of `platform_host_hdmi.cpp` and `platform_host_hdmi_mac.mm` come out.
 
+## Dependencies
+
+Noted 2026-12-28. No other plan waits for this one, and step 1's spike and step 6's window stand alone.
+
+- **[The effect set](Plan-20261129%20-%20The%20effect%20set.md) gives the interface of steps 2, 3 and 5.** Its `light()` effect, a color from a light's position and time, is a fragment shader's shape, so the catalog of step 5 is its `light()` effects. A shader effect is a region effect: its uniforms carry the canvas's origin and whole extent (step 1 of [Core light](Plan-20261229%20-%20Core%20light,%20one%20picture%20on%20every%20light.md)) and the fleet time, so a screen in a SuperSync wall shows its part. Its counter-based random (Core light's step 3) needs the same hash in GLSL, integer operations OpenGL ES 3.0 has and 2.0 lacks.
+- **A script compiled to GLSL**, the open question below, presumes step 5 of [Core light](Plan-20261229%20-%20Core%20light,%20one%20picture%20on%20every%20light.md), `light()` for scripts: a script written as one function per light is the one that can compile.
+- **A hollow layer**, [Layers that hold only their lights](Plan-20261229%20-%20Core%20light,%20one%20picture%20on%20every%20light.md#layers-that-hold-only-their-lights), hands a shader a list of positions where a full layer hands it a rectangle: step 3's shader effect reads a light's position from a texture there.
+- **Reading the previous frame**, the open question below, is a neighbor read: in a wall it needs Halo or Whole, [Core light](Plan-20261229%20-%20Core%20light,%20one%20picture%20on%20every%20light.md)'s step 11.
+
 ## Open questions
 
 - The API: OpenGL ES through EGL and ANGLE is the widest reach today; Vulkan or WebGPU (wgpu-native) are the newer textbooks and heavier to start with.

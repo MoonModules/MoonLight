@@ -1,18 +1,17 @@
 /// @module Layer
-/// @also RainbowEffect, NoiseEffect, PlasmaEffect, SpiralEffect, MetaballsEffect, RingsEffect, RipplesEffect, LavaLampEffect, FireEffect, ParticlesEffect, GameOfLifeEffect, GEQ3DEffect, PaintBrushEffect
+/// @also GradientEffect, NoiseEffect, PlasmaEffect, SpiralEffect, MetaballsEffect, RingsEffect, RipplesEffect, FireEffect, ParticlesEffect, GameOfLifeEffect, GEQ3DEffect, PaintBrushEffect
 
 #include "doctest.h"
 #include "light/layers/Layer.h"
 #include "light/layouts/Layouts.h"
 #include "light/layouts/GridLayout.h"
-#include "light/effects/RainbowEffect.h"
+#include "light/effects/GradientEffect.h"
 #include "light/effects/NoiseEffect.h"
 #include "light/effects/PlasmaEffect.h"
 #include "light/effects/SpiralEffect.h"
 #include "light/effects/MetaballsEffect.h"
 #include "light/effects/RingsEffect.h"
 #include "light/effects/RipplesEffect.h"
-#include "light/effects/LavaLampEffect.h"
 #include "light/effects/FireEffect.h"
 #include "light/effects/ParticlesEffect.h"
 #include "light/effects/GameOfLifeEffect.h"
@@ -62,8 +61,8 @@ public:
 
 // Each per-effect case runs the same probe: build a Layer over an empty Layouts (no children → 0 lights), then prepare() + tick(). The assertion is "no crash, no div-by-zero, no OOB write" plus dims == 0.
 
-// Rainbow on 0,0,0 grid: no crash.
-TEST_CASE("RainbowEffect on 0,0,0 grid")     { run_with_empty_layout<mm::RainbowEffect>(); }
+// Gradient on 0,0,0 grid: no crash.
+TEST_CASE("GradientEffect on 0,0,0 grid")     { run_with_empty_layout<mm::GradientEffect>(); }
 // Noise on 0,0,0 grid: no crash.
 TEST_CASE("NoiseEffect on 0,0,0 grid")       { run_with_empty_layout<mm::NoiseEffect>(); }
 // Plasma on 0,0,0 grid: no crash.
@@ -76,8 +75,6 @@ TEST_CASE("MetaballsEffect on 0,0,0 grid")   { run_with_empty_layout<mm::Metabal
 TEST_CASE("RingsEffect on 0,0,0 grid")       { run_with_empty_layout<mm::RingsEffect>(); }
 // Ripples on 0,0,0 grid: no crash.
 TEST_CASE("RipplesEffect on 0,0,0 grid")     { run_with_empty_layout<mm::RipplesEffect>(); }
-// LavaLamp on 0,0,0 grid: no crash.
-TEST_CASE("LavaLampEffect on 0,0,0 grid")    { run_with_empty_layout<mm::LavaLampEffect>(); }
 // Fire on 0,0,0 grid: no heat buffer allocated, no crash.
 TEST_CASE("FireEffect on 0,0,0 grid")        { run_with_empty_layout<mm::FireEffect>(); }
 // Particles on 0,0,0 grid: no trail buffer allocated, no crash.

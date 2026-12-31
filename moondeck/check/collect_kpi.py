@@ -55,8 +55,8 @@ BUILD_DIR = ROOT / "build" / _HOST
 # Anchor: 100,000 µs at 128x128 on an ESP32-S3 over Ethernet, which is 10 FPS
 # with the default NoiseEffect workload. The number is a measurement rather than
 # a scenario's promise: no scenario carries it as a contract, so raising this
-# floor means re-measuring on hardware. The historic 18 FPS reference
-# (RainbowEffect) is higher because Rainbow is cheaper than Noise; reaching 18
+# floor means re-measuring on hardware. The historic 18 FPS reference was
+# taken on a cheaper effect; reaching 18
 # FPS on Noise needs algorithmic work on the effect (the Xtensa has no FPU, so
 # the simplex float math dominates).
 MIN_ESP32_FPS_LED_PRODUCT = 10 * 16384  # 163840

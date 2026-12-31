@@ -15,6 +15,7 @@
 #include "light/layers/Effects.h"
 #include "light/layouts/GridLayout.h"
 #include "light/layouts/Layouts.h"
+#include "light/modifiers/ModifierBase.h"
 #include "platform/platform_clock.h"   // setTestNowMs
 #include "platform/platform_heap.h"    // setTestAllocRefusedFrom
 
@@ -65,7 +66,7 @@ struct Fade {
         auto* layer = new mm::Layer();
         layer->setChannelsPerLight(3);
         auto* fx = new mm::SolidEffect();
-        fx->red = r; fx->green = g; fx->blue = b;
+        fx->color = (r << 16) | (g << 8) | b;
         fx->minRGB = 0;
         layer->addChild(fx);
         effects.addChild(layer);
@@ -233,28 +234,29 @@ TEST_CASE("Effects ends a fade under way when the next one starts: the look it w
 }
 
 namespace {
-/// Counts the structural work the layer asks of it each frame, as Demo Reel swaps its effect there.
-struct Pending : mm::EffectBase {
-    int applied = 0;
-    void applyPending() override { applied++; }
-    void tick() MM_NONBLOCKING override {}
+/// Asks for a rebuild every frame and counts the folds each rebuild makes.
+struct Rebuilds : mm::ModifierBase {
+    mutable int folds = 0;
+    bool modifyLogical(mm::Coord3D&) const override { folds++; return true; }
+    bool consumeNeedsRebuild() override { return true; }
 };
 }  // namespace
 
-TEST_CASE("A look fading out keeps its structural work running: its effects' pending changes apply each frame") {
+TEST_CASE("A look fading out keeps its structural work running: a rebuild its modifier asks for is applied") {
     Fade f;
     auto* layer = new mm::Layer();
     layer->setChannelsPerLight(3);
-    auto* fx = new Pending();
-    layer->addChild(fx);
+    auto* rebuilds = new Rebuilds();
+    layer->addChild(rebuilds);
     f.effects.addChild(layer);
     f.prepare();
     REQUIRE(f.effects.holdOutgoing({mm::Transition::Crossfade, 1000}));
     f.look(0, 200, 0);
     f.prepare();
-    const int before = fx->applied;
-    f.frame();
-    CHECK(fx->applied == before + 1);
+    const int before = rebuilds->folds;
+    f.frame();   // the modifier asks
+    f.frame();   // the rebuild is applied before this frame renders
+    CHECK(rebuilds->folds > before);
 }
 
 TEST_CASE("A crossfade keeps a moving look held aside rendering: bouncing balls fade out over a black look") {
@@ -400,13 +402,13 @@ TEST_CASE("A new look rebuilds Effects and re-binds Drivers alone: the rest of t
     drivers->setEffects(effects);
     for (mm::MoonModule* m : {static_cast<mm::MoonModule*>(other), static_cast<mm::MoonModule*>(layouts), static_cast<mm::MoonModule*>(effects), static_cast<mm::MoonModule*>(drivers)}) scheduler.addModule(m);
     scheduler.setup();
-    const char* look = R"({"Effects":{"$patch":"replace","enabled":true,"Layer":{"type":"Layer","$patch":"replace","enabled":true,"Solid":{"type":"SolidEffect","red":200,"enabled":true}}}})";
+    const char* look = R"({"Effects":{"$patch":"replace","enabled":true,"Layer":{"type":"Layer","$patch":"replace","enabled":true,"Solid":{"type":"SolidEffect","color":13107200,"enabled":true}}}})";
     REQUIRE(mm::applyStateDocument(scheduler, look).ok);
     scheduler.prepareTree();
     other->prepares = 0;
     driver->prepares = 0;
 
-    const char* next = R"({"Effects":{"$patch":"replace","enabled":true,"Layer":{"type":"Layer","$patch":"replace","enabled":true,"Solid":{"type":"SolidEffect","green":200,"enabled":true}}}})";
+    const char* next = R"({"Effects":{"$patch":"replace","enabled":true,"Layer":{"type":"Layer","$patch":"replace","enabled":true,"Solid":{"type":"SolidEffect","color":51200,"enabled":true}}}})";
     REQUIRE(mm::applyStateDocument(scheduler, next).ok);
     scheduler.prepareRequested();
     CHECK(other->prepares == 0);    // the rest of the tree stays as it is

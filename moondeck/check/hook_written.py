@@ -142,12 +142,11 @@ def cpp(path: Path) -> list[str]:
 
 
 def file_checks(paths: list[Path]) -> list[str]:
-    """check_docgen's and check_code's per-file findings for these files, through each check's own `--files`, the rules' one home."""
-    docgen = [p for p in paths if _rel(p).startswith(("src/", "test/", "docs/")) and p.suffix in (".h", ".cpp", ".md")]
-    code = [p for p in docgen if _rel(p).startswith(("src/", "test/")) and p.suffix != ".md"]
+    """check_docgen's and check_code's per-file findings for these files, through each check's own `--files`: the rules' one home, and
+    the one home of which files a check covers, so every file goes to both and each reads the ones it owns."""
     out = []
-    for check, named in (("check_docgen.py", docgen), ("check_code.py", code)):
-        r = _run(["uv", "run", str(HERE / check), "--files", *map(str, named)], cwd=REPO) if named else None
+    for check in ("check_docgen.py", "check_code.py"):
+        r = _run(["uv", "run", str(HERE / check), "--files", *map(str, paths)], cwd=REPO) if paths else None
         if r and r.returncode and r.stderr.strip():   # findings go to stdout; a nonzero exit with stderr text is the check failing, so its files are checked again
             UNFINISHED.append(f"{check} (failed: {r.stderr.strip().splitlines()[-1][:120]})")
         if r and r.stdout.strip():

@@ -6,7 +6,7 @@
 
 namespace mm {
 
-/// The semver: `library.json`'s, or the release pipeline's `MM_VERSION`, `<next>-dev.<N>` on the moving `latest` channel.
+/// The semver: `library.json`'s or a release's `MM_VERSION`, `<next>-dev.<N>` on latest.
 extern const char* const kVersion;
 /// When it was built, for a human rather than for identity.
 extern const char* const kBuildDate;

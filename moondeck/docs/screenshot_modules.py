@@ -14,12 +14,12 @@ Also captures MoonDeck tab screenshots and the web installer page, and
 inserts them into the appropriate docs files.
 
 Saves to (by domain/type, mirroring src):
-  docs/assets/light/effects/<TypeName>.png/.gif   — effect card + preview
-  docs/assets/light/{modifiers,layouts,drivers}/  — other light modules
-  docs/assets/core/<TypeName>.png                 — core modules
+  docs/assets/light/effects/<TypeName>.png/.gif   : effect card + preview
+  docs/assets/light/{modifiers,layouts,drivers}/  : other light modules
+  docs/assets/core/<TypeName>.png                 : core modules
   docs/assets/ui/ui_overview.png                  : MoonLight full-page screenshot
   docs/assets/ui/moondeck_{host,esp32,live}.png    : MoonDeck tabs
-  docs/assets/ui/installer.png                    — web installer page
+  docs/assets/ui/installer.png                    : web installer page
 
 Usage:
     # one effect, raw (no modifier), with its GIF, overwriting:
@@ -34,25 +34,25 @@ Preview quality:
                    standard, the detail a 2D effect's look needs. 0 leaves the grid
                    as it is. The grid goes back to its size when the run ends.
 
-Prerequisites (one-time, machine-local — NOT in the repo or the venv):
+Prerequisites (one-time, machine-local, NOT in the repo or the venv):
     1. ffmpeg on PATH                       brew install ffmpeg
     2. Playwright's chromium browser:
          uv run --with playwright playwright install chromium
-       NOTE: plain `uv run playwright …` FAILS — playwright isn't a project
+       NOTE: plain `uv run playwright …` FAILS: playwright isn't a project
        dependency, it's an inline (PEP 723) dep of THIS script, so the browser
        install needs `--with playwright`. On macOS the browser lands in
        ~/Library/Caches/ms-playwright/ (not ~/.cache/). It survives venv rebuilds
-       and repo transfers — if it's "missing" it was simply never installed here.
+       and repo transfers: if it's "missing" it was simply never installed here.
 
 Running server: the script captures against whatever is on --host (default
 :8080). Start ONE fresh server:  uv run moondeck/build/build_host.py && ./build/<host>/MoonLight
-(or via MoonDeck's Host tab — same per-host build dir, so they share the binary). GOTCHA: a leftover binary on :8080 captures the WRONG
+(or via MoonDeck's Host tab: same per-host build dir, so they share the binary). GOTCHA: a leftover binary on :8080 captures the WRONG
 images silently, e.g. a `build/macos/MoonLight` from a MoonDeck run still bound
 to the port serves the OLD code, so a renamed/changed effect screenshots as its
 previous version no matter how often you rebuild. The script now prints a STALE
-SERVER warning when the running types don't match src/main.cpp; if you see it,
+SERVER warning when the running types don't match src/module_types.cpp; if you see it,
 `pkill -f MoonLight` and start exactly one server. GIFs need --gif (PNG-only
-otherwise). Always eyeball the output PNG — the card title + controls should
+otherwise). Always eyeball the output PNG: the card title + controls should
 match the effect you captured.
 """
 
@@ -156,13 +156,9 @@ def asset_dir_for(type_name: str) -> Path:
 MAX_NAME = 15
 
 
-def capture_name(type_name: str) -> str:
-    """The name a capture gives a module: its type without the role suffix, as the UI names one, cut to what the device accepts."""
-    for suffix in ("Effect", "Modifier", "Layout", "Driver", "Service", "Module"):
-        if type_name.endswith(suffix) and len(type_name) > len(suffix):
-            type_name = type_name[: -len(suffix)]
-            break
-    return type_name[:MAX_NAME]
+def capture_name(type_name: str, display_names: dict[str, str]) -> str:
+    """The name a capture gives a module: the display name the device publishes for its type in /api/types, cut to what the device accepts."""
+    return display_names.get(type_name, type_name)[:MAX_NAME]
 
 MODULES = [
     # Layouts
@@ -172,7 +168,6 @@ MODULES = [
     # so the capture shows what a script buys that a C++ class does not.
     ("MoonLiveLayout",      "Layouts",  {"script": "rose.mll"}, True),
     # Effects
-    ("RainbowEffect",       "Layer",    {}, True),
     ("NoiseEffect",         "Layer",    {}, True),
     # The generative-fields showcases: each is Dim::D3, so the preview shows a volume.
     ("AuroraEffect",        "Layer",    {}, True),
@@ -193,10 +188,9 @@ MODULES = [
     ("CheckerboardEffect",  "Layer",    {}, True),
     ("RingsEffect",         "Layer",    {}, True),
     ("RipplesEffect",       "Layer",    {}, True),
-    ("LavaLampEffect",      "Layer",    {}, True),
     ("SpiralEffect",        "Layer",    {}, True),
     ("GameOfLifeEffect",    "Layer",    {}, True),
-    # Modifiers — added as children of Layer
+    # Modifiers: added as children of Layer
     ("MultiplyModifier",    "Layer",    {}, True),
     ("CheckerboardModifier","Layer",    {}, True),
     # Drivers
@@ -217,17 +211,17 @@ MODULES = [
 
 # A modifier reshapes what an effect draws, so it has nothing to show on an empty Layer: it
 # photographs as a dark panel. Every modifier capture therefore lays this effect down first and
-# removes it again afterwards. Rainbow is the bed because a modifier is only visible as a BREAK in
-# something regular: its smooth gradient fills every light, so a fold, a rotation or a transpose
+# removes it again afterwards. Gradient is the bed because a modifier is only visible as a BREAK in
+# something regular: the palette it spreads fills every light, so a fold, a rotation or a transpose
 # shows as an obvious seam. A noise field fills the panel too but is already irregular, which hides
 # the transform the card is meant to show.
-BED_EFFECT = "RainbowEffect"
+BED_EFFECT = "GradientEffect"
 
 # Container types that exist in the pipeline but are not added via REST
 CONTAINERS = ["Layouts", "Effects", "Drivers"]
 
 # Core modules: always present in the pipeline, never added/deleted via REST.
-# Each entry: type_name — the module's type string as reported by /api/types.
+# Each entry: type_name, the module's type string as reported by /api/types.
 # The screenshot navigates to the module by its live name from /api/state.
 CORE_MODULES = [
     "FilesystemModule",
@@ -297,7 +291,7 @@ CORE_NAV_ROOT = {
     "I2cBusModule": "SystemModule",
 }
 # FileManagerModule, FirmwareUpdateModule, SystemModule, NetworkModule are top-level
-# (scheduler.addModule in main.cpp) — NOT listed here, so they capture as standalone cards.
+# (scheduler.addModule in main.cpp), NOT listed here, so they capture as standalone cards.
 
 # ---------------------------------------------------------------------------
 # Extra shots: MoonDeck tabs + web installer
@@ -309,7 +303,7 @@ CORE_NAV_ROOT = {
 #   anchor_text:   text of the line/heading after which to insert (or "")
 # ---------------------------------------------------------------------------
 class _ExtrasOnlyDone(Exception):
-    """Internal sentinel — raised inside the main capture try-block to bail
+    """Internal sentinel: raised inside the main capture try-block to bail
     out cleanly after the EXTRA_SHOTS loop when --extras-only is set."""
 
 
@@ -357,7 +351,7 @@ GIF_OUTPUT_FPS  = 10     # frames per second in output GIF
 # ---------------------------------------------------------------------------
 
 def _get(url: str, **kwargs) -> requests.Response:
-    """GET with retries — the embedded server resets connections under load."""
+    """GET with retries: the embedded server resets connections under load."""
     for attempt in range(4):
         try:
             return requests.get(url, **kwargs)
@@ -633,13 +627,17 @@ def restore_default_layout(host: str, snap: dict) -> bool:
         return False
 
 
-def get_types(host: str) -> set[str]:
+def get_types(host: str) -> dict[str, str]:
+    """The module types the device offers, each with the display name it publishes."""
     r = _get(f"http://{host}/api/types", timeout=5)
     if not r.ok:
-        return set()
-    data = r.json()
-    types = data.get("types", data) if isinstance(data, dict) else data
-    return {t["name"] if isinstance(t, dict) else t for t in types}
+        return {}
+    return {t["name"]: t.get("displayName", t["name"]) for t in r.json().get("types", [])}
+
+
+def types_for_run(host: str, extras_only: bool) -> dict[str, str]:
+    """The device's types for a run that captures modules, which names each by them; the extras alone read no device, so they run with none up."""
+    return {} if extras_only else get_types(host)
 
 
 def source_registered_types() -> set[str]:
@@ -659,24 +657,27 @@ def source_registered_types() -> set[str]:
         text = registry.read_text()
     except OSError:
         return set()
-    # registerType<mm::FooEffect>("FooEffect", "...") — capture the quoted name.
-    return set(re.findall(r'registerType<[^>]+>\(\s*"([^"]+)"', text))
+    # registerType<mm::FooEffect>("FooEffect", "..."): capture the quoted name.
+    registered = set(re.findall(r'registerType<[^>]+>\(\s*"([^"]+)"', text))
+    # A type behind `if constexpr (mm::platform::hasX)` exists only where the platform has X, so its absence is no sign of age.
+    gated = set(re.findall(r'if constexpr[^\n]*?\)\s*mm::ModuleFactory::registerType<[^>]+>\(\s*"([^"]+)"', text))
+    return registered - gated
 
 
 def check_server_freshness(host: str) -> None:
     """Warn loudly if the running server looks like a stale binary.
 
-    Compares the server's registered types against what src/main.cpp registers.
+    Compares the server's registered types against what src/module_types.cpp registers on every platform.
     The classic failure (seen 2026-06): a leftover `build/macos/MoonLight` from a
     MoonDeck run was still bound to :8080, so captures showed the PRE-rename effect
     no matter how many times the dev binary was rebuilt. A missing type is the
-    tell — surface it with the fix instead of silently capturing wrong images.
+    tell: surface it with the fix instead of silently capturing wrong images.
     """
     src = source_registered_types()
     if not src:
-        return  # couldn't parse main.cpp — skip rather than false-alarm
+        return  # couldn't parse module_types.cpp: skip rather than false-alarm
     server = get_types(host)
-    missing = sorted(src - server)
+    missing = sorted(src - server.keys())
     if missing:
         print(f"  ⚠️  STALE SERVER: {host} is missing {len(missing)} type(s) the "
               f"source registers: {', '.join(missing[:6])}"
@@ -769,7 +770,7 @@ def find_core_module_names(host: str) -> dict[str, str]:
 def _load_page(page: Page, host: str) -> None:
     """Reload the UI and wait for it to settle.
 
-    Retries on socket errors — the embedded server can momentarily drop
+    Retries on socket errors: the embedded server can momentarily drop
     connections when hammered with rapid reloads.
     """
     url = f"http://{host}/"
@@ -991,14 +992,14 @@ def main() -> int:
     nav_roots: dict[str, str] = {}
     container_names: dict[str, str] = {}
     core_names: dict[str, str] = {}
+    server_types = types_for_run(args.host, args.extras_only)
     if not args.extras_only:
-        server_types = get_types(args.host)
         if server_types:
             print(f"Server reports {len(server_types)} module types.")
         # Catch a stale / wrong server binary before capturing anything against it.
         check_server_freshness(args.host)
 
-        # Catch the MODULES list drifting from registered types — a registered
+        # Catch the MODULES list drifting from registered types: a registered
         # effect/modifier with no list entry is silently never captured (how
         # GameOfLife/MultiplyModifier/CheckerboardModifier went imageless).
         listed = {t for t, *_ in MODULES}
@@ -1021,7 +1022,7 @@ def main() -> int:
             MODULES.extend((t, "Layouts" if "Layout" in t else "Layer", {}, True)
                            for t in uncaptured)
             print(f"  + {len(uncaptured)} registered effect/modifier/layout(s) added from the "
-                  f"types registered in src/main.cpp (--all-registered)")
+                  f"types registered in src/module_types.cpp (--all-registered)")
         elif uncaptured:
             print(f"  ⚠️  {len(uncaptured)} registered effect/modifier/layout(s) are NOT in this "
                   f"script's MODULES list, so they get no screenshot: {', '.join(uncaptured)}")
@@ -1113,7 +1114,7 @@ def main() -> int:
                         print("  skip ui_overview (already captured)")
                         skipped.append(("ui_overview", "already exists"))
                 # When the filter excludes ui_overview, print nothing and
-                # don't pollute the skipped count — same shape as the
+                # don't pollute the skipped count: same shape as the
                 # filtered loop below this block.
 
             # --- Extra shots: MoonDeck tabs + installer ---
@@ -1165,7 +1166,7 @@ def main() -> int:
                     continue
                 cname = core_names.get(type_name, "")
                 if not cname:
-                    print(f"  skip {type_name} (not in state — ESP32-only?)")
+                    print(f"  skip {type_name} (not in state: ESP32-only?)")
                     skipped.append((type_name, "not in state"))
                     continue
                 out_path = asset_dir_for(type_name) / f"{type_name}.png"
@@ -1176,7 +1177,7 @@ def main() -> int:
                 print(f"  {type_name} …", end=" ", flush=True)
                 # A top-level module is its own nav root (screenshot_container navs + cards by the
                 # same name). A CHILD module (Mqtt/Improv under Network, Discovery under Devices) has no nav entry of
-                # its own — nav to its parent root, then screenshot the child's own card by name.
+                # its own: nav to its parent root, then screenshot the child's own card by name.
                 parent_type = CORE_NAV_ROOT.get(type_name)
                 if parent_type:
                     nav_name = core_names.get(parent_type, "")   # live name of the nav root (e.g. "Network")
@@ -1205,7 +1206,7 @@ def main() -> int:
 
                 parent_id = parents.get(parent_type)
                 nav_root = nav_roots.get(parent_type, "")
-                req_id = capture_name(type_name)
+                req_id = capture_name(type_name, server_types)
                 print(f"  {type_name} …", end=" ", flush=True)
 
                 # The bed effect, removed again below, so the pipeline holds exactly one effect
@@ -1334,13 +1335,13 @@ def main() -> int:
     print(f"Captured : {len(captured)} PNGs, {len(gif_captured)} GIFs")
     print(f"Skipped  : {len(skipped)}")
     print(f"Failed   : {len(failed)}")
-    # GIFs are PNG-only by default — remind when an effect/modifier capture ran
+    # GIFs are PNG-only by default: remind when an effect/modifier capture ran
     # without --gif, since "0 GIFs" on an effect run usually means the flag was
     # forgotten, not that nothing animates.
     if not args.gif and not args.extras_only and any(
             (not filt or filt in t.lower()) and want_gif
             for t, _, _, want_gif in MODULES):
-        print("\nNote: GIFs were NOT captured — re-run with --gif to also record "
+        print("\nNote: GIFs were NOT captured: re-run with --gif to also record "
               "animated previews for effects/modifiers.")
     if failed:
         print("\nFailed:")

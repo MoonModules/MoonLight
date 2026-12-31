@@ -78,3 +78,21 @@ TEST_CASE("scale8 is constexpr") {
     constexpr auto v = mm::scale8(255, 128);
     static_assert(v == 128);
 }
+
+// A color temperature reads as the blackbody's color: a table entry exactly, a blend between two entries, and the nearest end outside the table.
+TEST_CASE("kelvinToRgb gives a blackbody's color, warm low and cold high") {
+    const auto same = [](mm::RGB c, uint8_t r, uint8_t g, uint8_t b) { return c.r == r && c.g == g && c.b == b; };
+    CHECK(same(mm::kelvinToRgb(3000), 255, 180, 107));
+    CHECK(same(mm::kelvinToRgb(6500), 255, 249, 253));
+    CHECK(same(mm::kelvinToRgb(2750), 255, 170, 89));     // halfway between 2,500 K (255, 161, 72) and 3,000 K
+    CHECK(same(mm::kelvinToRgb(0), 255, 56, 0));          // below the table: its warm end
+    CHECK(same(mm::kelvinToRgb(65535), 204, 219, 255));   // above the table: its cold end
+    // Blue only rises with the temperature and red only falls, across the whole table.
+    mm::RGB last = mm::kelvinToRgb(mm::kKelvinMin);
+    for (uint32_t k = mm::kKelvinMin; k <= mm::kKelvinMax; k += 10) {
+        const mm::RGB c = mm::kelvinToRgb(static_cast<uint16_t>(k));
+        CHECK(c.b >= last.b);
+        CHECK(c.r <= last.r);
+        last = c;
+    }
+}

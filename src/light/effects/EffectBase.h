@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/module/MoonModule.h"
+#include "core/util/ActiveInstance.h"   // the seat the Effects card's tempo and density are read at
 #include "light/util/light_types.h" // lengthType, nrOfLightsType, Dim
 
 #include <cstdint>
@@ -21,9 +22,13 @@ class Layer; // forward declaration, defined in light/layers/Layer.h and include
 ///
 /// ## Writing an effect
 ///
-/// Derive from EffectBase and include this one file, the whole surface an effect may use. A scripted MoonLive effect gets the same one, and an effect needing more adds one include. EffectBase holds no state of its own: its accessors forward to the parent Layer, so an effect never caches a `Layer*` or the extents. `DriverBase` does the same for drivers.
+/// Derive from EffectBase and include this one file, the whole surface an effect may use. A scripted MoonLive effect gets the same one, and an effect needing more adds one include. EffectBase holds no picture state of its own: its accessors forward to the parent Layer, the one holder of the extents. `DriverBase` does the same for drivers.
 ///
 /// ## Animation
+///
+/// An effect that moves follows the Effects card's `tempo()` and says what a beat moves; one that lights a share of its lights follows the card's `density()`. Both are shown on that card alone, as the palette is on the Drivers card, so an effect's own card holds what only that effect has, and both are read where the card seats them, one value with no copy.
+///
+/// A reference effect's card says which of the two it follows, on its status line.
 ///
 /// Speed controls use BPM, so 60 BPM is one beat a second, and animation follows `elapsed()` rather than a frame count, so speed holds at any frame rate. Multiply a time offset by the panel dimension, or a large display looks sluggish.
 ///
@@ -46,9 +51,6 @@ public:
     /// Copy that wiring-order frame into the output, all of it when `force` says the output holds something else.
     virtual void copyWiringFrame(uint8_t* /*out*/, size_t /*bytes*/, bool /*force*/) {}
 
-    /// Structural work this effect's tick decided on, run on the render loop before the next frame renders: create, destroy and reparent belong to a serial phase, so they wait for the render loop.
-    virtual void applyPending() {}
-
     /// The parent, always a Layer, defined in Layer.h once Layer is complete.
     Layer* layer() const;
 
@@ -69,6 +71,18 @@ public:
     /// This frame's length in local milliseconds, 0 on the first: the step for anything integrated frame by frame, which a fleet-clock step leaves alone.
     uint32_t frameMs() const MM_NONBLOCKING;
 
+    /// The Effects card's tempo in beats a minute, which an effect that moves follows; 0 holds it still. The read is noted, so the card says it follows.
+    uint8_t tempo() MM_NONBLOCKING { follows_ |= kFollowsTempo; return common().tempo; }
+    /// The Effects card's density in percent, the share of its lights an effect lights; noted as `tempo()` is.
+    uint8_t density() MM_NONBLOCKING { follows_ |= kFollowsDensity; return common().density; }
+    /// What the seated Effects card holds for every effect, and the starting values where no card is seated.
+    static EffectsCommon common() MM_NONBLOCKING {
+        const EffectsCommon* c = ActiveInstance<EffectsCommon>::active();
+        return c ? *c : EffectsCommon{};
+    }
+    /// A density in percent as a share of 255, rounded: 0 at 0, 128 at 50, 255 at 100.
+    static constexpr uint8_t densityShare(uint8_t percent) { return static_cast<uint8_t>((static_cast<uint32_t>(percent > 100 ? 100 : percent) * 255u + 50u) / 100u); }
+
     /// How much of a wall of several devices this effect computes: mirrored draws this device's lights as their own whole picture, region draws them as their part of the wall's one picture.
     enum class Footprint : uint8_t { Mirrored, Region };
     /// This effect's footprint, mirrored unless its split-equals-whole test shows its parts make the whole.
@@ -76,6 +90,8 @@ public:
 
     /// The layer's surface as one value, placed in the wall for a region effect, read once a frame since extents can change between ticks.
     mm::draw::Canvas canvas();
+    /// `dimensions()` as the layer read it before this frame's tick, which `canvas()` shapes a region picture by: a stored value keeps `canvas()` a call the compiler verifies as nonblocking.
+    Dim drawn = Dim::D3;
 
     /// Aim a fixture, a no-op on an absent channel, and never scaled by brightness.
     void setPan(nrOfLightsType index, uint8_t value);
@@ -93,6 +109,24 @@ public:
 
     /// True when the lights carry a gobo or rotate channel, which plenty of moving heads lack.
     bool hasBeam() const;
+
+protected:
+    /// Start a frame's note of what it follows.
+    void followsNone() MM_NONBLOCKING { follows_ = 0; }
+    /// Say on the card which of the Effects card's two this frame read, where the status line is free or holds this note, as read from the card: a line cleared underneath comes back, and an effect's own stays.
+    void showFollows() MM_NONBLOCKING {
+        uint8_t shown = 0;
+        while (shown < kFollowLineCount && status() != kFollowLines[shown]) shown++;
+        if (shown == kFollowLineCount || shown == follows_) return;
+        if (follows_) setStatus(kFollowLines[follows_]);
+        else clearStatus();
+    }
+
+private:
+    static constexpr uint8_t kFollowsTempo = 1, kFollowsDensity = 2;
+    static constexpr uint8_t kFollowLineCount = 4;
+    static constexpr const char* kFollowLines[kFollowLineCount] = {nullptr, "follows tempo", "follows density", "follows tempo and density"};   ///< by the two bits above
+    uint8_t follows_ = 0;        ///< which of the Effects card's two this frame read
 };
 
 } // namespace mm

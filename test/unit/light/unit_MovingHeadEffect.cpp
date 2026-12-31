@@ -1,6 +1,7 @@
 /// @module MovingHeadEffect
 
 #include "doctest.h"
+#include "scoped_output.h"   // the Drivers card's record, for a test with no Drivers container
 #include "light/util/FixtureChannels.h"
 #include "light/effects/MovingHeadEffect.h"
 #include "light/layouts/GridLayout.h"
@@ -40,7 +41,7 @@ std::vector<std::pair<uint8_t, uint8_t>> aimsAfterTicks(mm::Layer& layer, int fr
 
 }  // namespace
 
-// The bug this pins: a 2D truss where every fixture in a row moved identically. The effect used to declare Dim::D1, so the Layer EXTRUDED its single column across x and every row was a copy of head 0. A rig is not a gradient: each head has its own place in the formation, on a 1 x N chain, a 2D truss and a 3D array alike. Found on the bench 2026-08-29.
+// The bug this pins: a 2D truss whose rows all moved as head 0, since the effect declared Dim::D1 and the layer extruded its one column across x. Each head has its own place in the formation, on a chain, a truss and a 3D array (bench, 2026-08-29).
 TEST_CASE("every fixture in a 2D rig gets its own aim, not a copy of its row's first head") {
     mm::Layouts layouts;
     mm::GridLayout grid;
@@ -52,7 +53,7 @@ TEST_CASE("every fixture in a 2D rig gets its own aim, not a copy of its row's f
     mm::Layer layer;
     layer.setLayouts(&layouts);
     layer.setChannelsPerLight(kChannels);
-    layer.setFixtureChannels(motionRig());
+    mm::ScopedOutput output(255, motionRig());
 
     mm::MovingHeadEffect heads;
     heads.formation = mm::MovingHeadEffect::kChase;   // a traveling wave: every head differs
@@ -87,7 +88,7 @@ TEST_CASE("a 3D rig varies through depth instead of repeating each slice") {
     mm::Layer layer;
     layer.setLayouts(&layouts);
     layer.setChannelsPerLight(kChannels);
-    layer.setFixtureChannels(motionRig());
+    mm::ScopedOutput output(255, motionRig());
 
     mm::MovingHeadEffect heads;
     heads.formation = mm::MovingHeadEffect::kChase;
@@ -114,10 +115,10 @@ TEST_CASE("a 1 x N fixture chain still varies head by head") {
     mm::Layer layer;
     layer.setLayouts(&layouts);
     layer.setChannelsPerLight(kChannels);
-    layer.setFixtureChannels(motionRig());
+    mm::ScopedOutput output(255, motionRig());
 
     mm::MovingHeadEffect heads;
-    // Chase, not mirror. Mirror's halves differ only by sweep DIRECTION, which multiplies a sine of the elapsed time, and `elapsed()` is 0 across a host tick loop (no wall clock passes): every head then sits exactly at center and the formation is unobservable here. Chase separates its heads by static phase offset, so it is the formation a host test can see. What matters for the reported bug is the same either way: the aim varies ACROSS the rig.
+    // Chase, since mirror's halves differ only by sweep direction, a factor on a sine of `elapsed()`, which stays 0 across a host tick loop: every head sits at center. Chase separates its heads by a static phase, which a host test sees.
     heads.formation = mm::MovingHeadEffect::kChase;
     heads.panCenter = 128;
     layer.addChild(&heads);
@@ -134,11 +135,11 @@ TEST_CASE("a 1 x N fixture chain still varies head by head") {
 
 // --- the beam wheels ---------------------------------------------------------------------------
 //
-// A head's gobo and rotate channels were reachable by the PRESET model (FixtureChannels carries all five motion roles, Drivers assigns their slots and Correction reads them back) but by no EFFECT: EffectBase exposed setPan/setTilt/setZoom and nothing else, so the two wheels were plumbed end to end with nobody able to write them. Ported from MoonLight's MovingHeads effects, which drive both.
+// A head's gobo and rotate were reachable by the preset model, which carries all five motion roles, and by no effect: EffectBase had setPan, setTilt and setZoom alone. Ported from MoonLight's MovingHeads effects, which drive both wheels.
 
 namespace {
 
-// A head with the beam wheels as well as aim: RGBW + pan + tilt + rotate + gobo, in the packing order FixtureChannels::forEachMotionSlot defines (pan, tilt, zoom, rotate, gobo), with zoom absent, which is what makes this a good test: the slots must close up around the missing role.
+// A head with the beam wheels as well as aim: RGBW, pan, tilt, rotate and gobo, in forEachMotionSlot's packing order. Zoom is absent, so the slots must close up around the missing role.
 constexpr uint8_t kBeamChannels = mm::FixtureChannels::kMotionBase + 4;
 
 mm::FixtureChannels beamRig() {
@@ -163,7 +164,7 @@ TEST_CASE("a head's gobo and rotate carry the values the effect asks for") {
     mm::Layer layer;
     layer.setLayouts(&layouts);
     layer.setChannelsPerLight(kBeamChannels);
-    layer.setFixtureChannels(beamRig());
+    mm::ScopedOutput output(255, beamRig());
 
     mm::MovingHeadEffect heads;
     heads.gobo = 96;
@@ -182,7 +183,7 @@ TEST_CASE("a head's gobo and rotate carry the values the effect asks for") {
     }
 }
 
-// The orthogonality the whole role model rests on: the same effect on a fixture WITHOUT the wheels writes no beam bytes rather than scribbling on whatever channel happens to sit there. A rig of plain pan/tilt heads has its own meaning for the bytes past tilt, and a stray gobo write would land on one of them.
+// The same effect on a fixture with no wheels writes no beam bytes: a rig of plain pan and tilt heads has its own meaning for the bytes past tilt, and a stray gobo write would land on one of them.
 TEST_CASE("a head with no gobo channel is not written past its own channels") {
     mm::Layouts layouts;
     mm::GridLayout grid;
@@ -194,7 +195,7 @@ TEST_CASE("a head with no gobo channel is not written past its own channels") {
     mm::Layer layer;
     layer.setLayouts(&layouts);
     layer.setChannelsPerLight(kBeamChannels);   // room for four motion bytes
-    layer.setFixtureChannels(motionRig());      // but the fixture declares only pan + tilt
+    mm::ScopedOutput output(255, motionRig());      // but the fixture declares only pan + tilt
 
     mm::MovingHeadEffect heads;
     heads.gobo = 96;

@@ -420,17 +420,22 @@ TEST_CASE("a separable mode through a LUT matches the one without") {
     CHECK(dst.data()[0] == blendOne(mm::BlendOp::Multiply, 128, 200));
 }
 
-// The layer's option list and the op it selects are two tables, so each option is checked to reach its own mode.
-TEST_CASE("each layer blendMode option selects its own blend op") {
-    const mm::BlendOp want[] = {mm::BlendOp::Alpha, mm::BlendOp::Additive, mm::BlendOp::Multiply, mm::BlendOp::Screen,
-                                mm::BlendOp::Darken, mm::BlendOp::Lighten, mm::BlendOp::Difference, mm::BlendOp::Exclusion};
-    static_assert(sizeof(want) / sizeof(want[0]) == mm::Layer::kBlendModeCount, "one expectation per mode");
+// A layer's choice is saved by its place in the list, so each name is pinned to its place and to the op it picks.
+TEST_CASE("each layer blendMode option picks the op its name says, at a fixed place in the list") {
+    const struct { mm::BlendOp op; const char* name; } want[] = {
+        {mm::BlendOp::Alpha, "alpha"}, {mm::BlendOp::Additive, "additive"}, {mm::BlendOp::Multiply, "multiply"}, {mm::BlendOp::Screen, "screen"},
+        {mm::BlendOp::Darken, "darken"}, {mm::BlendOp::Lighten, "lighten"}, {mm::BlendOp::Difference, "difference"}, {mm::BlendOp::Exclusion, "exclusion"}};
+    static_assert(sizeof(want) / sizeof(want[0]) == mm::kBlendChoices, "one expectation per choice");
     mm::Layer layer;
-    for (uint8_t m = 0; m < mm::Layer::kBlendModeCount; m++) {
+    for (uint8_t m = 0; m < mm::kBlendChoices; m++) {
         layer.blendMode = m;
         CAPTURE(static_cast<int>(m));
-        CHECK(layer.blendOp() == want[m]);
+        CHECK(layer.blendOp() == want[m].op);
+        CHECK(std::strcmp(mm::kBlendNames[m], want[m].name) == 0);
+        CHECK(mm::blendChoice(want[m].op) == m);
     }
+    layer.blendMode = mm::kBlendChoices;   // a choice past the list
+    CHECK(layer.blendOp() == mm::BlendOp::Alpha);
 }
 
 // The rounded product keeps exclusion inside 0 to 255 and within one step of its formula, for every pair, as its comment claims.

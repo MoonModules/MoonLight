@@ -182,7 +182,7 @@ private:
 
     ScratchBuffer<Tetris> drops_{*this};   ///< one drop per X column
     ScratchBuffer<uint8_t> stackCol_{*this};   ///< each landed row's palette index, column by column
-    Random8        rng_;
+    Random        rng_;
 
     particles::FrameTime fallTime_{40};   ///< the reference rate
     float frameScale_ = 1.0f;             ///< this frame's share of a reference frame

@@ -60,7 +60,7 @@ Two consequences that make your life easy:
 
 ## Your first effect: a moving rainbow
 
-Here is a complete, real effect: a diagonal rainbow that scrolls over time. Read it once, then we'll walk through it.
+Here is a complete effect: a diagonal rainbow that scrolls over time. Read it once, then we'll walk through it.
 
 ```cpp
 #pragma once
@@ -70,7 +70,7 @@ Here is a complete, real effect: a diagonal rainbow that scrolls over time. Read
 namespace mm {
 
 /// Palette-cycling diagonal rainbow.
-class RainbowEffect : public EffectBase {
+class MyRainbowEffect : public EffectBase {
 public:
     // A control the user can drag in the UI. Plain member variable.
     uint8_t speed = 20;   // in BPM: one hue cycle every 3 seconds
@@ -165,8 +165,8 @@ The division of labor: **read a value → just use it in `tick()`; a cheap side-
 One line in `src/module_types.cpp` makes your effect appear in the "add effect" list:
 
 ```cpp
-mm::ModuleFactory::registerType<mm::RainbowEffect>(
-    "RainbowEffect", "light/effects.md#rainbow");
+mm::ModuleFactory::registerType<mm::MyRainbowEffect>(
+    "MyRainbowEffect", "light/effects.md#myrainbow");
 ```
 
 The second argument is the doc anchor the help's Docs link opens: point it at your effect's entry in the effects catalog page.
@@ -180,7 +180,7 @@ Two comment styles, two jobs:
 
 ```cpp
 /// Palette-cycling diagonal rainbow.       ← shows in the help + on hover
-class RainbowEffect : public EffectBase {
+class MyRainbowEffect : public EffectBase {
 public:
     /// Hue cycles per minute.   ← the control's help in the app
     uint8_t speed = 20;
@@ -244,10 +244,10 @@ The element type can be anything, a `uint8_t` heat value, a packed cell plane, o
 
 ## Test your module
 
-Every module ships with a **unit test**: a short file that pins what it does, so a later change that breaks it fails the build instead of the show. It's a house rule (`ctest` must pass before work is done), and it's less work than it sounds: for an effect, a test builds a small grid, runs a frame, and checks the buffer got painted. The real `RainbowEffect` test is about ten lines of substance:
+Every module ships with a **unit test**: a short file that pins what it does, so a later change that breaks it fails the build instead of the show. It's a house rule (`ctest` must pass before work is done), and it's less work than it sounds: for an effect, a test builds a small grid, runs a frame, and checks the buffer got painted. Its test is about ten lines of substance:
 
 ```cpp
-TEST_CASE("RainbowEffect writes non-zero RGB data to buffer") {
+TEST_CASE("MyRainbowEffect writes non-zero RGB data to buffer") {
     // …wire a 4×4 Layer with the effect (a few lines of setup)…
     layer.applyState();
     layer.tick();                       // render one frame
@@ -322,6 +322,6 @@ You get all of that "release the pin on disable" behavior by implementing the sa
 - **The effects catalog:** [docs/moonmodules/light/effects.md](../moonmodules/light/effects.md): every shipped effect, with screenshots and controls. The best source of copy-and-tweak starting points.
 - **The architecture doc:** [docs/explanation/architecture/index.md](../explanation/architecture/index.md), the render pipeline (Layouts → Effects → Layer → Effect/Modifier → Drivers) and the hot-path rules (why we avoid heap and floats inside `tick()`).
 - **Coding standards:** [docs/contributing/coding-standards.md](../contributing/coding-standards.md): the house style (header-only light modules, `constexpr`, naming) so your module reads like the rest.
-- **The real modules:** the smallest ones make the best teachers: `RainbowEffect` (a clean loop), `GameOfLifeEffect` (the memory lifecycle), `GridLayout` (`placeLights`).
+- **The real modules:** the smallest ones make the best teachers: `SineEffect` (a clean loop), `GameOfLifeEffect` (the memory lifecycle), `GridLayout` (`placeLights`).
 
 The recurring lesson across all of them: **keep your module about what it does.** Declare your controls, draw or transform in the hook, allocate-in-`prepare`/free-in-`release` if you hold memory, and let the core decide when any of it runs. That discipline is what keeps a large, multi-platform light engine understandable one small module at a time.

@@ -145,10 +145,7 @@ constexpr uint8_t renderThreads = 8;
 /// False: a host has no Ethernet to fix, so nothing overrides a catalog-supplied PHY type.
 constexpr bool ethPhyIsFixed = false;
 
-/// Headroom for a per-pixel float algorithm, which a host CPU has to spare.
-constexpr bool hasHeavyCompute = true;
-
-// A whole effect can be compiled out only by `#if`, which a constexpr cannot drive; keep the two in step.
+// Headroom for a per-pixel float algorithm, which a host CPU has to spare. A macro, since only `#if` can compile out a whole effect.
 #define MM_HEAVY_COMPUTE 1
 /// False: no SPI-Ethernet driver here, which the live-reconfigure path gates on.
 constexpr bool hasEthW5500 = false;

@@ -104,8 +104,8 @@ public:
     /// The active Layer, which is null when none is wired, so a driver must tolerate that.
     Layer* layer() const { return layer_; }
 
-    /// Rebuild this driver's correction, baking global times local brightness into one LUT, so the hot path stays one lookup per channel.
-    void rebuildCorrection(uint8_t globalBrightness);
+    /// Rebuild this driver's correction, baking the Drivers card's level times its own brightness into one LUT, so the hot path stays one lookup per channel.
+    void rebuildCorrection();
 
     /// Rebuild the correction when one of its own correction controls changed.
     void onControlChanged(const char* name) override;
@@ -128,7 +128,7 @@ public:
     /// Global times local brightness, as last rebuilt, for a driver that dims by time.
     uint8_t effectiveBrightness() const { return effectiveBrightness_; }
     /// Rebake only the brightness table for a level that moves every tick, the soft start, leaving the resolved profile as it is.
-    void rampBrightness(uint8_t globalBrightness) MM_NONBLOCKING { correction_.rebuildBrightness(adoptBrightness(globalBrightness)); }
+    void rampBrightness() MM_NONBLOCKING { correction_.rebuildBrightness(adoptBrightness()); }
 
     /// Whether this driver's lights draw a current worth a budget: every LED output, and no screen, stream or smart-light bridge.
     virtual bool limitsCurrent() const { return drivesLights(); }
@@ -167,11 +167,6 @@ public:
 
     /// The resolved correction, read-only, since the driver owns and rebuilds it.
     const Correction& correction() const { return correction_; }
-
-    /// Park or release this driver's motion; the one correction field a container sets, as everything else is derived and would be overwritten.
-    void setMotionHeld(bool held) { correction_.motionHeld = held; }
-    /// Whether this driver's motion is currently parked.
-    bool motionHeld() const { return correction_.motionHeld; }
 
     /// The profile a new driver of this type starts on, by name, or null for none.
     const char* defaultFixtureName() const { return defaultFixture_; }
@@ -268,26 +263,30 @@ protected:
     /// Say the kept frame is another block now, so the next tick zeroes it.
     void frameReplaced() { correction_.layoutChanged = true; }
     ScratchBuffer<uint16_t> lut16_{*this};   // the correction's 16-bit table, allocated the first time it is wanted
-    ScratchBuffer<uint8_t> gainLut_{*this};    // the gained tables, only for a profile whose LED type carries a gain
-    ScratchBuffer<uint16_t> gainLut16_{*this};   // the same to 16 bits, only where a channel is read wide
+    ScratchBuffer<uint8_t> gainLut_{*this};   // the gain lookup of a gained profile, the first time one is picked
     uint32_t profileId_ = 0;          // stable id into the FixtureProfiles library (0 → resolve to default)
     /// The fixture profile applied per light, for channel order and white.
     /// @guide A reorder or a reboot keeps it. After renaming the profile, re-pick it: the next reboot falls back to the default.
     uint8_t fixtureSel_ = 0;
-    /// How the white channel is derived, shown when the profile carries one.
-    uint8_t whiteMode_ = static_cast<uint8_t>(WhiteMode::Min);
+    /// The white LED: off, added on top (paler), or carrying the color's white part.
+    /// @guide Accurate moves the part of a color the white LED can show onto it, by its temperature below, so the color looks the same. A warm and a cold white LED share that part by the color's warmth.
+    uint8_t whiteMode_ = static_cast<uint8_t>(WhiteMode::Accurate);
+    /// The white LED's color temperature: 6,500 K cold, 4,000 neutral, 2,700 warm.
+    uint16_t whiteTemperature_ = WhiteDie::kNeutralKelvin;
+    /// The warm white LED's color temperature, where the profile carries two.
+    uint16_t warmWhiteTemperature_ = 2700;
     /// This driver's dim, multiplied with the global brightness.
     uint8_t localBrightness_ = 255;
     /// How brightness maps to output: CIE 1931, a gamma, or linear.
     uint8_t curveSel_ = 0;
     static constexpr uint8_t kCurveCount = 4;
+    static constexpr const char* kNoLibrary[1] = {"(none)"};   // the selector before the profile library is up
     static constexpr const char* kCurveOptions[kCurveCount] = {
         "CIE 1931",        // perceptual, the standard
         "gamma 2.2",       // the DISPLAY convention (sRGB's effective exponent)
         "gamma 2.8",       // the STAGE convention: emulates a tungsten dimmer's feel
         "linear"           // no curve: for a downstream device that corrects its own output
     };
-    uint8_t lastGlobalBrightness_ = 0;  // last global brightness the container pushed (for self-rebuilds)
     uint8_t laidOutChannels_ = 0xFF;    // the channel count outChannelsChanged last saw, none yet
     uint8_t effectiveBrightness_ = 255; // global times local, for a driver that dims by time
     const char* defaultFixture_ = nullptr;   // the profile a new driver of this type starts on, by name
@@ -300,25 +299,14 @@ protected:
     /// Set this driver's default curve, from its constructor.
     void setDefaultCurve(Correction::Curve c) { curveSel_ = static_cast<uint8_t>(c); }
 
-    /// Give the correction the gained tables its profile asks for, and take them back when it asks for none; true when one is new, which the rebuild before could not fill.
-    bool resolveGainTables();
-
-    /// Warn while a gain the profile asks for has no table to live in, so the strip shows ungained light visibly rather than silently; the next rebuild retries the allocation.
-    void showGainShortage();
-
-    /// Size one gained table to whether it is wanted, true when this call allocated it.
-    template <typename T>
-    static bool fitGainTable(ScratchBuffer<T>& table, bool wanted) {
-        const bool fresh = wanted && !table;
-        if (fresh) table.resize(Correction::kGainRows * 256);
-        if (!wanted) table.resize(0);
-        return fresh;
-    }
+    /// Give a gained profile its lookup, kept until release as the 16-bit table is; with no memory for it the gain stays a multiply, the same light slower.
+    void resolveGainLookup();
 
     /// Whether `name` is one of the correction controls, for a driver's own prepare test.
     static bool isCorrectionControl(const char* name) {
         return std::strcmp(name, "fixture") == 0 || std::strcmp(name, "localBrightness") == 0
-            || std::strcmp(name, "whiteMode") == 0 || std::strcmp(name, "curve") == 0;
+            || std::strcmp(name, "whiteMode") == 0 || std::strcmp(name, "curve") == 0
+            || std::strcmp(name, "whiteTemperature") == 0 || std::strcmp(name, "warmWhiteTemperature") == 0;
     }
     /// Whether `name` is one of the current limit's controls.
     static bool isCurrentControl(const char* name) {
@@ -332,8 +320,6 @@ protected:
     uint16_t lightCurrent_ = 42;
     /// A HUB75 pixel's draw while its row is lit, measured on a 64x64 1/32-scan indoor panel: 1.04 A at full white, 33% duty.
     static constexpr uint16_t kPanelLightCurrent = 24;
-    /// The share of full white the limit allows, in percent, shown on the card.
-    int8_t maxWhite_ = 100;
 
     /// Show the driver's healthy `line`: the current limit's warning or error takes its place when the budget lights fewer lights, and while only the ceiling holds brightness, the line ends with it.
     void showStatusLine(const char* line) MM_NONBLOCKING;
@@ -348,14 +334,13 @@ private:
     /// Add the two window controls, which defineControls places after the correction block.
     void addWindowControls();
 
-    /// The level the global brightness and this driver's own make together.
-    uint8_t levelFor(uint8_t globalBrightness) const MM_NONBLOCKING { return static_cast<uint8_t>((globalBrightness * localBrightness_) / 255); }
-    /// Take the global level, remembered for self-triggered rebuilds, and answer the level the table bakes.
-    uint8_t adoptBrightness(uint8_t globalBrightness) MM_NONBLOCKING {
-        lastGlobalBrightness_ = globalBrightness;
+    /// The level the Drivers card's brightness in force and this driver's own make together.
+    uint8_t level() const MM_NONBLOCKING { return static_cast<uint8_t>((OutputCommon::current().level * localBrightness_) / 255); }
+    /// Answer the level the table bakes, noting the level a driver that dims by time shows.
+    uint8_t adoptBrightness() MM_NONBLOCKING {
         // A driver that dims by on-time keeps full values in its table, so the colors keep every level, and holds its time under the current limit's ceiling.
         const bool byTime = dimsByTime();
-        const uint8_t level = levelFor(globalBrightness);
+        const uint8_t level = this->level();
         effectiveBrightness_ = byTime ? std::min(level, brightnessCeiling()) : level;   // one store, since the encode task reads it
         return byTime ? 255 : level;
     }
@@ -373,11 +358,6 @@ private:
     float limit_ = 1.0f;   ///< the share of full white the limit allows
     nrOfLightsType limitLights_ = 0;   ///< the lights the limit was last applied for, which a fixture change re-applies it to
     bool budgeted_ = true;   ///< whether the fixture was budgeted when the limit was last applied
-
-    /// Borrowed pointers into the library's own name storage, which outlives the control list.
-    const char* fixtureOptions_[FixtureProfilesModule::kMaxProfiles] = {};
-    uint8_t fixtureOptionCount_ = 0;
-    void buildFixtureOptions();
 
     /// Settle which profile the driver references: the row picked, else the type's default.
     void reconcileProfile(const FixtureProfilesModule& lib, uint8_t n);
@@ -413,9 +393,6 @@ protected:
     /// The status verdicts this driver set; each is cleared only when the status still shows the one this driver set.
     const char* configErr_ = nullptr;
     const char* configWarn_ = nullptr;
-    /// The warning while a profile's gains have no table, which the driving line yields to.
-    static constexpr const char* kNoGainMemory = "out of memory for the color balance, gains off";
-    bool gainsDropped_ = false;
     /// The two status lines a driver formats, its own and the current limit's, kFailBufLen bytes each in one block taken on first use; the module's release frees it.
     ScratchBuffer<char> lines_{*this};
     /// The status buffer size: the widest verdict is the current limit's floor line, 111 bytes at its widest numbers.

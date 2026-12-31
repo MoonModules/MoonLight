@@ -30,7 +30,11 @@ inline constexpr Preset kPresets[] = {
     {"Custom",                  0, -1, -1, -1, -1, -1, false, -1, -1, -1, -1, -1, true},
 };
 inline constexpr uint8_t kPresetCount = sizeof(kPresets) / sizeof(kPresets[0]);   ///< the rows of kPresets
+inline constexpr uint8_t kClassicRmii = 0;   ///< the classic ESP32's row, its chip default
 inline constexpr uint8_t kP4Rmii = 2;   ///< the P4's row: the one preset a P4 is offered, so its default
+inline constexpr uint8_t kS31Rgmii = 3;   ///< the S31's row, its chip default
+static_assert(kPresets[kClassicRmii].type == 1, "kClassicRmii names the LAN8720 row");
 static_assert(kPresets[kP4Rmii].type == 2, "kP4Rmii names the IP101 row");
+static_assert(kPresets[kS31Rgmii].type == 4, "kS31Rgmii names the YT8531 row");
 
 }  // namespace mm::eth

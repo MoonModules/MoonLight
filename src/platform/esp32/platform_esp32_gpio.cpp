@@ -10,7 +10,7 @@
 ///
 /// Whether a pin is a boot strap or belongs to the flash or external memory has no query, being board and datasheet knowledge, so a small per-chip table carries it.
 ///
-/// That table mirrors the hardware reference page, which is its one documented source, and the two are kept in step.
+/// The hardware reference page shows that table from this file, so each pin is stated here alone.
 ///
 /// ## Two lists per chip, one of them conditional
 ///
@@ -92,50 +92,70 @@ namespace mm::platform {
 
 namespace {
 
-// The per-chip strap and reserved pins, from the hardware reference page: @xref{two-lists-per-chip-one-of-them-conditional|what each list means}. Both helpers are plain linear scans over tiny fixed arrays.
+// The per-chip strap and reserved pins: @xref{two-lists-per-chip-one-of-them-conditional|what each list means}. The lookup is a linear scan over a tiny fixed array.
 bool inList(uint8_t gpio, const uint8_t* list, size_t n) {
     for (size_t i = 0; i < n; i++) if (list[i] == gpio) return true;
     return false;
 }
 
+// Each chip's lists sit between snippet markers: the hardware reference page shows these lines themselves, so a pin is stated here alone.
 #if defined(CONFIG_IDF_TARGET_ESP32)
-// Classic ESP32 in a plain module (WROOM / WROVER, a D0WD die): flash 6-11 always; 16/17 are the extra flash/PSRAM bus on WROVER modules only.
+// --8<-- [start:pins-esp32]
+// A plain module (WROOM or WROVER, a D0WD die): the SPI flash holds 6-11 always; 16 and 17 are the PSRAM bus on a WROVER and free on a WROOM.
 constexpr uint8_t kReserved[]        = {6, 7, 8, 9, 10, 11};
 constexpr uint8_t kReservedIfPsram[] = {16, 17};
+// Boot straps: usable, but a wrong level at reset changes the boot mode, and 12 picks the flash voltage, the dangerous one. Leave them undriven during boot.
 constexpr uint8_t kStrap[]           = {0, 2, 5, 12, 15};
-// The package is read from the chip's own fuses at runtime: @xref{the-package-is-read-at-runtime-not-from-the-build|why, and what an unbonded pad costs}.
+// A system-in-package part, told by the chip's fuses, replaces the plain module's reserved list with its own: the PICO-V3-02 has no pad for four more pins, and 7 and 8 are free on it.
 constexpr uint8_t kReservedPicoV302[] = {6, 9, 10, 11};
 constexpr uint8_t kAbsentPicoV302[]   = {16, 17, 18, 23};
 constexpr uint8_t kReservedPicoD4[]   = {6, 7, 8, 9, 10, 11, 16, 17};
-
-/// The eFuse package id, read once (it cannot change after boot).
-uint32_t packageId() {
-    static const uint32_t pkg = esp_efuse_get_pkg_ver();
-    return pkg;
-}
+// --8<-- [end:pins-esp32]
 #elif defined(CONFIG_IDF_TARGET_ESP32S3)
-// The octal bus reserves 33-37 in an octal image only (a quad build keeps them for one board's panel lines); debug and serial pins stay ordinary pins, so they are left out.
+// --8<-- [start:pins-esp32s3]
+// The SPI flash holds 26-32 always. An octal image (an R8 module such as the N16R8) gives 33-37 to the PSRAM bus; a quad or PSRAM-less build keeps them as pins.
 constexpr uint8_t kReserved[]        = {26, 27, 28, 29, 30, 31, 32};
 #if CONFIG_SPIRAM_MODE_OCT
 constexpr uint8_t kReservedIfPsram[] = {33, 34, 35, 36, 37};
 #else
 constexpr uint8_t kReservedIfPsram[] = {};
 #endif
+// Boot straps, 3 choosing the JTAG source: leave them undriven at reset.
 constexpr uint8_t kStrap[]           = {0, 3, 45, 46};
+// --8<-- [end:pins-esp32s3]
+#elif defined(CONFIG_IDF_TARGET_ESP32C3)
+// --8<-- [start:pins-esp32c3]
+// The SPI flash holds 12-17, in the package on a C3FH4. Boot straps: 2, 8 and 9, the last being the boot button on most boards.
+constexpr uint8_t kReserved[]        = {12, 13, 14, 15, 16, 17};
+constexpr uint8_t kReservedIfPsram[] = {};
+constexpr uint8_t kStrap[]           = {2, 8, 9};
+// --8<-- [end:pins-esp32c3]
 #elif defined(CONFIG_IDF_TARGET_ESP32P4)
-// ESP32-P4: flash/PSRAM are module-internal (the SDK's valid-GPIO query already excludes the bonded ones on a given package); straps 34-38.
+// --8<-- [start:pins-esp32p4]
+// Flash and PSRAM are inside the module, and the SDK's valid-pin query leaves out the ones a package bonds to them. Boot straps: 34-38.
 constexpr uint8_t kReserved[]        = {};
 constexpr uint8_t kReservedIfPsram[] = {};
 constexpr uint8_t kStrap[]           = {34, 35, 36, 37, 38};
+// --8<-- [end:pins-esp32p4]
 #elif defined(CONFIG_IDF_TARGET_ESP32S31)
-// ESP32-S31: flash/PSRAM module-internal (SDK query excludes them). Board-wired peripheral pins (RGMII/codec/SD) are a per-board concern the catalog owns, not a chip strap/reserved fact.
+// --8<-- [start:pins-esp32s31]
+// Flash and PSRAM are inside the module, left out by the SDK's valid-pin query. The pins a board wires (Ethernet, codec, SD) belong to the board's catalog entry.
 constexpr uint8_t kReserved[]        = {};
 constexpr uint8_t kReservedIfPsram[] = {};
 constexpr uint8_t kStrap[]           = {};
+// --8<-- [end:pins-esp32s31]
 #else
 constexpr uint8_t kReserved[]        = {};
 constexpr uint8_t kReservedIfPsram[] = {};
 constexpr uint8_t kStrap[]           = {};
+#endif
+
+#if defined(CONFIG_IDF_TARGET_ESP32)
+/// The eFuse package id, read once (it cannot change after boot): @xref{the-package-is-read-at-runtime-not-from-the-build|why, and what an unbonded pad costs}.
+uint32_t packageId() {
+    static const uint32_t pkg = esp_efuse_get_pkg_ver();
+    return pkg;
+}
 #endif
 
 // Queried once and cached: PSRAM presence cannot change after boot. The heap-caps total for the SPIRAM region is the cheap read, 0 meaning none (the heap component is always linked, unlike esp_psram, see the include note).

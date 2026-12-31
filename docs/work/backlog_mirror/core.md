@@ -22,6 +22,16 @@ Kind: Restructure · [Card](https://github.com/users/MoonModules/projects/5?pane
 
 Stopping the preset read-ahead (`PresetPrefetch::stop`, src/core/system/PresetPrefetch.cpp) on a low-memory signal or a Control disable waits for a read already in flight, so one frame can stall for the rest of one preset read (at most 32 KB). Make the frame-boundary stop two-phase: `stopSoon()` clears running_ and returns false until the worker exits, and `stopReadAhead` asks again at the next frame boundary; `release` and the destructor keep the blocking stop. About 12 lines in PresetPrefetch.h/.cpp and ControlModule.h. Test in unit_PresetPrefetch.cpp: a stop asked for while it reads returns at once and completes after the read. From the CodeRabbit review of PR #301 (2026-12-23).
 
+### A Control slot scales its byte across its target's range
+
+Kind: Feature · [Card](https://github.com/users/MoonModules/projects/5?pane=issue&itemId=364016520)
+
+A Control slot holds a byte (0 to 255) and writes it as its target's value, clamped into the target's range. So automap gives a slot only to a toggle, a select, or a number whose range a byte holds, and leaves the rest off the desk: a white temperature of 1,000 to 10,000 K, a signed repeat count, a color.
+
+The feature: a slot scales its byte across its target's range, so a fader's full travel covers 1,000 to 10,000 K and its middle sits at a signed control's zero. Then `ControlModule::autoBank` gives every number a slot, and the test "automap gives a slot to a number a byte holds, and none to a color, a wider range or a signed one" changes with it.
+
+What it touches: `driveSurface` and the read back to the surfaces (the value shown on a ring or a motor fader has to be the scaled one, both ways), a hand-assigned slot on a wide control (which clamps today), group sync and presets that store a slot's byte, and the step size: 256 steps across 9,000 K is 35 K a step, fine for a fader, and an encoder's relative ticks could step finer. A color needs three slots or a hue mapping, which is its own decision.
+
 ## Drivers
 
 ### The encode worker is parked before a control change or a prepare reallocates a driver's buffers (2026-11-05)

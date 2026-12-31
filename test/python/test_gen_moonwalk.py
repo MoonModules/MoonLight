@@ -324,12 +324,12 @@ def test_a_call_names_an_operation_of_the_rest_api_or_it_is_refused(tmp_path):
     with pytest.raises(ValueError, match="calls no operation of the REST API: setControls"):
         gen_moonwalk.build(stage(tmp_path, CALL % "{operation: setControls}"))
     with pytest.raises(ValueError, match="getModule takes no parameter module"):
-        gen_moonwalk.build(stage(tmp_path, CALL % "{operation: getModule, params: {module: Rainbow}}"))
+        gen_moonwalk.build(stage(tmp_path, CALL % "{operation: getModule, params: {module: Gradient}}"))
 
 
 def test_a_call_gets_its_method_its_path_with_the_parameters_filled_in_and_its_entry_on_the_rest_api_page(tmp_path):
-    step = gen_moonwalk.build(stage(tmp_path, CALL % "{operation: getModule, params: {name: Rainbow}}"))["processes"]["a"]["steps"][0]
-    assert (step["when"]["call"]["method"], step["when"]["call"]["path"]) == ("GET", "/api/modules/Rainbow")
+    step = gen_moonwalk.build(stage(tmp_path, CALL % "{operation: getModule, params: {name: Gradient}}"))["processes"]["a"]["steps"][0]
+    assert (step["when"]["call"]["method"], step["when"]["call"]["path"]) == ("GET", "/api/modules/Gradient")
     assert step["url"] == "reference/api.html#operation/getModule"
     query = gen_moonwalk.build(stage(tmp_path, CALL % "{operation: readFile, params: {path: /moonlive/hello.mle}}"))["processes"]["a"]["steps"][0]
     assert gen_moonwalk.command_of(query) == "curl 'http://<device>/api/file?path=/moonlive/hello.mle'"   # a query parameter rides after the path
@@ -455,8 +455,8 @@ def derived_steps(tmp_path, *steps):
 
 
 def test_an_add_step_derives_that_its_module_exists(tmp_path):
-    s = derived_steps(tmp_path, "{id: s, say: Add a Rainbow., when: {add: {module: Effects, type: RainbowEffect}}}")["s"]
-    assert s["then"] == [{"module": "RainbowEffect", "exists": True}]
+    s = derived_steps(tmp_path, "{id: s, say: Add a Gradient., when: {add: {module: Effects, type: GradientEffect}}}")["s"]
+    assert s["then"] == [{"module": "GradientEffect", "exists": True}]
 
 
 def test_a_set_step_derives_that_its_control_equals_the_value(tmp_path):
@@ -471,7 +471,7 @@ def test_a_written_then_is_kept(tmp_path):
 
 def test_a_call_derives_nothing_since_its_result_is_not_in_its_action(tmp_path):
     steps = derived_steps(tmp_path,
-                          "{id: add, say: Add one., when: {call: {operation: addModule, body: '{\"type\":\"RainbowEffect\",\"parent_id\":\"Layer\"}'}}}",
+                          "{id: add, say: Add one., when: {call: {operation: addModule, body: '{\"type\":\"GradientEffect\",\"parent_id\":\"Layer\"}'}}}",
                           "{id: set, say: Set one., when: {call: {operation: setControl, body: '{\"module\":\"Drivers\",\"control\":\"brightness\",\"value\":20}'}}}")
     assert "then" not in steps["add"] and "then" not in steps["set"]
 

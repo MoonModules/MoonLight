@@ -10,7 +10,7 @@ const model = {
     processes: {
         install: { actor: "user", steps: [] },
         grid: { actor: "user", dependsOn: ["install"], steps: [{ id: "w", then: [{ module: "GridLayout", control: "width", equals: 16 }] }] },
-        effect: { actor: "user", dependsOn: ["grid"], steps: [{ id: "a", then: [{ module: "RainbowEffect", exists: true }] }] },
+        effect: { actor: "user", dependsOn: ["grid"], steps: [{ id: "a", then: [{ module: "GradientEffect", exists: true }] }] },
         "status-only": { actor: "contributor", steps: [{ id: "s", then: [{ status: 200 }] }] },
     },
 };
@@ -32,7 +32,7 @@ test("one expectation that does not hold leaves the process to do", () => {
 });
 
 test("a module that exists is an expectation the state answers", () => {
-    assert.equal(doneOnDevice(model, device(16, [{ name: "Rainbow", type: "RainbowEffect" }])).has("effect"), true);
+    assert.equal(doneOnDevice(model, device(16, [{ name: "Gradient", type: "GradientEffect" }])).has("effect"), true);
 });
 
 test("a process the state cannot answer is never done by the device, only by the reader's mark", () => {
@@ -162,7 +162,7 @@ test("a duration rounds before it splits into minutes, so it never reads 60 seco
 });
 
 test("a condition reads as the words a reader checks the device against", () => {
-    assert.equal(conditionText([{ module: "RainbowEffect", exists: true }]), "a RainbowEffect module exists");
+    assert.equal(conditionText([{ module: "GradientEffect", exists: true }]), "a GradientEffect module exists");
     assert.equal(conditionText([{ module: "Drivers", control: "brightness", minimum: 1, maximum: 20 }]), "Drivers brightness is 1 to 20");
     assert.equal(conditionText([{ module: "Drivers", control: "brightness", maximum: 20 }, { module: "MidiService", control: "share", equals: true }]), "Drivers brightness is at most 20 and MidiService share is true");
     assert.equal(conditionText([{ status: 200 }]), "");   // what the state cannot answer has no words

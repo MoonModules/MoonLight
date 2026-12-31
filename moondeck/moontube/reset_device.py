@@ -39,6 +39,9 @@ BOOT_CHILDREN = {
     "Services": ["AudioService"],
 }
 
+# A boot module only some devices carry (module_types.cpp wires an SdCardService where the board has a card slot): kept where the device wired it, added nowhere.
+BOOT_WHERE_FITTED = {"Services": ["SdCardService"]}
+
 # A boot module a clip addresses by name, so a saved state that renamed it is a leftover too: the layers clip finds its Layer by that name, and a layer called Sky is none.
 BOOT_NAMES = {"Layer": "Layer"}
 
@@ -230,7 +233,7 @@ def reset(host: str) -> int:
         for child in list(node.get("children") or []):
             t, n = child.get("type"), child.get("name")
             # One of each boot type is kept; a duplicate of it is still a leftover.
-            if t in keep_types and t not in seen and BOOT_NAMES.get(t, n) == n:
+            if t in keep_types + BOOT_WHERE_FITTED.get(container, []) and t not in seen and BOOT_NAMES.get(t, n) == n:
                 seen.append(t)
                 continue
             if _delete(host, n):

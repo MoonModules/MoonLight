@@ -1,7 +1,7 @@
 #pragma once
 
 #include "core/util/math16.h"      // BeatPhase: the chomp / shuffle clock
-#include "core/util/math8.h"       // Random8: fixed-seed spawn variation, golden-reproducible
+#include "core/util/math16.h"      // Random: fixed-seed spawn variation, golden-reproducible
 #include "light/effects/AudioEffectBase.h"   // the analysis, while this effect reads it
 #include "light/effects/ArcadeArt.h"         // moonart:: and invart::, MoonMan and the invaders he meets
 #include "light/powerfunctions/particles.h"  // Pool: the movable-things kernel the cast rides
@@ -192,7 +192,7 @@ private:
     ScratchBuffer<uint8_t> kind_{*this};    ///< each slot's role
     particles::FrameTime time_;             ///< the movement clock
     BeatPhase chomp_;                       ///< the shared chomp and shuffle clock
-    Random8 rng_;                           ///< fixed-seed, so the goldens reproduce
+    Random rng_;                           ///< fixed-seed, so the goldens reproduce
 };
 
 }  // namespace mm

@@ -29,7 +29,7 @@ namespace mm {
 ///
 /// ## Color balance
 ///
-/// A batch whose white looks tinted gets a profile of its own with the strong die pulled down: green at 220 takes a green cast out. The gain applies after the curve, so 128 is half the light, and every driver on that profile follows.
+/// A batch whose white looks tinted gets a profile of its own with the strong die pulled down: green at 220 takes a green cast out. The gain applies last, to the light each LED emits, so 128 is half the light, and every driver on that profile follows.
 ///
 /// ## Which profile a chip takes
 ///
@@ -69,7 +69,9 @@ public:
 
     /// How many profiles the library holds, for a driver building its profile selector.
     uint8_t profileCount() const { return count_; }
-    /// The name of profile row `i`, for a driver building its selector.
+    /// Every row's name, the options of each driver's profile selector: the one list, read where it lives.
+    const char* const* names() const { return names_; }
+    /// The name of profile row `i`.
     const char* nameAt(uint8_t i) const { return i < count_ ? profiles_[i].name : ""; }
     /// The stable id of profile row `i`, which is what a driver stores.
     uint32_t idAt(uint8_t i) const { return i < count_ ? profiles_[i].id : 0; }
@@ -85,6 +87,16 @@ public:
             return r == ChannelRole::White || r == ChannelRole::WarmWhite
                 || r == ChannelRole::WhiteFine || r == ChannelRole::WarmWhiteFine;
         });
+    }
+
+    /// Whether the profile carries the white die, at either precision: the one a driver's `whiteTemperature` describes.
+    bool profileHasColdWhite(uint32_t id) const {
+        return profileHasRole(id, [](ChannelRole r) { return r == ChannelRole::White || r == ChannelRole::WhiteFine; });
+    }
+
+    /// Whether the profile carries the warm white die, at either precision: the one a driver's `warmWhiteTemperature` describes.
+    bool profileHasWarmWhite(uint32_t id) const {
+        return profileHasRole(id, [](ChannelRole r) { return r == ChannelRole::WarmWhite || r == ChannelRole::WarmWhiteFine; });
     }
 
     /// Whether the profile carries a channel the white mode would synthesize; any channel apply() synthesizes from RGB counts, since one control governs them all.
@@ -127,7 +139,10 @@ public:
     }
 
     /// Claim the singleton seat at construction, before any driver builds its selector, since a driver resolves the library while building its own controls.
-    FixtureProfilesModule() { seat_.claim(); }
+    FixtureProfilesModule() {
+        seat_.claim();
+        for (uint8_t i = 0; i < kMaxProfiles; i++) names_[i] = profiles_[i].name;
+    }
     /// Free the role pool, which lives as long as the library rather than between prepare and release.
     ~FixtureProfilesModule() override { platform::free(pool_); }
 
@@ -328,6 +343,7 @@ private:
 
     static_assert(kMaxProfiles * 255 <= 0xFFFF, "a full library's role pool must fit the 16-bit pool offsets");
     Profile   profiles_[kMaxProfiles] = {};
+    const char* names_[kMaxProfiles];   // row i's name storage, set once: a row's place in memory stays as rows come and go
     uint8_t  count_ = 0;
     uint32_t nextId_ = 1;
     /// The role bytes of every profile, packed in profile order; configuration like the rows, so it survives release() where a ScratchBuffer would be freed with every profile's wiring.
@@ -365,7 +381,7 @@ private:
         return field[0] == 'c' && field[1] == 'h' && field[2] >= '0' && field[2] <= '9';
     }
 
-    /// Whether this profile carries a gain, which is what decides whether a driver allocates the gained tables.
+    /// Whether this profile carries a gain, which its row then lists.
     static bool hasGain(const Profile& p) {
         return p.gainRed != 255 || p.gainGreen != 255 || p.gainBlue != 255 || p.gainWhite != 255;
     }

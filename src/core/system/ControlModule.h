@@ -11,7 +11,7 @@
 #include "core/system/FilesystemModule.h"   // readWholeFile: a preset read through one open
 #include "core/system/PresetPrefetch.h"   // the next look read ahead, off the render loop
 #include "core/util/JsonUtil.h"
-#include "core/util/InputMapping.h"   // kTargetTypeMaxNumber: the bank sizes an input row may name
+#include "core/util/ModuleFactory.h"   // defaultNameOf: the name an effect applied at its defaults takes
 #include "platform/platform_clock.h"   // millis, micros
 #include "platform/platform_heap.h"   // free, alloc
 #include "platform/platform_fs.h"   // fsMkdir, fsRemove, fsList
@@ -32,9 +32,9 @@ namespace mm {
 ///
 /// ## The surface
 ///
-/// Each switch, encoder and fader drives any control you assign: 🔗 in the card's header turns on assign mode, where a tap on one picks what it drives, since a double-click would also move the fader.
+/// Each switch, encoder and fader drives the control you assign: 🔗 in the header turns on assign mode, where a tap picks what it drives.
 ///
-/// From the second slot on, an unassigned slot follows the effect enabled last.
+/// Unassigned, the first slots are on, brightness, palette, tempo and density; the rest follow the effect enabled last: its toggles, choices and numbers up to 255.
 ///
 /// ## Presets
 ///
@@ -92,11 +92,11 @@ public:
     /// Temporary until v10.0.0 (see MIGRATING): the pad an older preset file names at its root, read once at scan, moved into this module's file and dropped from the preset's.
     static constexpr const char* kSlotKey = "$slot";
     /// The surface is a fixed grid, so a pad has a POSITION rather than a place in a list:
-    static constexpr uint8_t kGridCols = 8;
+    static constexpr uint8_t kGridCols = kSurfaceGridCols;
     /// How many rows the pad grid has.
-    static constexpr uint8_t kGridRows = 8;
+    static constexpr uint8_t kGridRows = kSurfaceGridRows;
     /// How many presets the grid holds, which is every cell.
-    static constexpr uint8_t kMaxPresets = kGridCols * kGridRows;
+    static constexpr uint8_t kMaxPresets = surfaceBankSize(SurfaceControl::Pad);
     /// The longest preset name, which becomes a file name.
     static constexpr uint8_t kMaxNameLen = 32;
     /// What each surface control drives, as "Module.control", empty when unassigned.
@@ -128,14 +128,12 @@ public:
     static_assert(sizeof(kActiveNames) / sizeof(kActiveNames[0]) == kCaptureCount, "kActiveNames and kCapturable are index-aligned");
 
     /// How many faders the bank shows.
-    static constexpr uint8_t kFaderCount = 8;
+    static constexpr uint8_t kFaderCount = surfaceBankSize(SurfaceControl::Fader);
     /// A row of rotary encoders above the pads, mirroring where both the X-Touch and the QCon put.
-    static constexpr uint8_t kEncoderCount = 8;
+    static constexpr uint8_t kEncoderCount = surfaceBankSize(SurfaceControl::Encoder);
 
     /// The switch row.
-    static constexpr uint8_t kSwitchCount = 8;
-    static_assert(kTargetTypeMaxNumber[1] == kSwitchCount && kTargetTypeMaxNumber[2] == kEncoderCount
-                  && kTargetTypeMaxNumber[3] == kFaderCount, "an input row names exactly the surface's banks");
+    static constexpr uint8_t kSwitchCount = surfaceBankSize(SurfaceControl::Switch);
     /// The slots a surface moves, switches first, then faders, then encoders.
     static constexpr uint8_t kSlotCount = kSwitchCount + kFaderCount + kEncoderCount;
     /// Every value one surface can be sent: the slots, then the preset pads.
@@ -557,6 +555,36 @@ public:
         return false;
     }
 
+    /// Apply effect type `typeName` at its defaults as a live look, alone on one layer, coming in by `transition` and going to this device's groups: what a playlist's tag item steps through.
+    bool applyEffectLook(const char* typeName, const LookTransition& transition = {}) {
+        const char* shown = ModuleFactory::defaultNameOf(typeName);
+        if (!shown) return false;
+        Applying a;
+        std::snprintf(a.name, sizeof(a.name), "%s", shown);   // copied at once: the display name sits in a shared buffer
+        a.roles = 1u << kEffectsRole;
+        a.look = a.replacesLook = true;
+        a.source = StateSource::Live;
+        a.readAtUs = platform::micros();
+        // The look player writes its own part, since the tree an effect plays in is the light domain's to know.
+        char body[192];
+        const int at = mm::formatTo(body, sizeof(body), "{\"%s\":", kCapturable[kEffectsRole]);
+        const LookPlayer* player = LookPlayer::active();
+        if (!player || !player->writeEffectLook(body + at, sizeof(body) - static_cast<size_t>(at) - 1, a.name, typeName)) return false;
+        std::strcat(body, "}");
+        return applyDocument(a, body, transition);
+    }
+
+    /// Apply a look's document, the look playing going out by `t`: stepped aside first, a change by hand saved before a live step replaces it, and put back when the apply fails. The one apply a preset here and a group's look share.
+    static StateDocumentResult applyLook(Scheduler& sched, const char* text, StateSource source, const LookTransition& t) {
+        const bool fades = t.style != Transition::Cut && t.fadeMs > 0;
+        if (fades && source == StateSource::Live) MoonModule::saveWaiting();
+        LookPlayer* player = fades ? LookPlayer::active() : nullptr;
+        const bool held = player && player->holdOutgoing(t);   // the look playing steps aside, to fade out while this one comes in
+        const StateDocumentResult r = applyStateDocument(sched, text, source);
+        if (!r.ok && held) player->restoreOutgoing();
+        return r;
+    }
+
     /// Read the look `name` ahead, off the render loop, so applying it next takes it from memory: @xref{reading-a-look-ahead}. Any other preset, or none, is left out.
     void readAhead(const char* name) {
         if (!effectivelyEnabled()) return;   // a disabled Control holds no task; the apply reads its file
@@ -661,17 +689,17 @@ public:
 
     /// A fader drives its target through Scheduler::setControl, the same domain-neutral primitive.
     const char* surfaceTarget(uint8_t index) const {
-        return index < kFaderCount ? pickTarget(faderTargets_[index], index, autoFaders_) : nullptr;
+        return index < kFaderCount ? pickTarget(assigned(1, index), index, autoFaders_) : nullptr;
     }
 
     /// What a switch drives, as "Module.control", or null when it drives nothing yet.
     const char* switchTarget(uint8_t index) const {
-        return index < kSwitchCount ? pickTarget(switchTargets_[index], index, autoSwitches_) : nullptr;
+        return index < kSwitchCount ? pickTarget(assigned(0, index), index, autoSwitches_) : nullptr;
     }
 
     /// What an encoder drives, as "Module.control", or null when it drives nothing yet.
     const char* encoderTarget(uint8_t index) const {
-        return index < kEncoderCount ? pickTarget(encoderTargets_[index], index, autoEncoders_) : nullptr;
+        return index < kEncoderCount ? pickTarget(assigned(2, index), index, autoEncoders_) : nullptr;
     }
 
     /// The effect the surface follows: the one enabled last, so switching a look on brings its controls to the desk, or else the first one running.
@@ -689,11 +717,16 @@ public:
         char (*banks[3])[kTargetLen] = {autoSwitches_, autoFaders_, autoEncoders_};
         uint8_t next[3] = {};
         bool changed = false;
+        // Whether bank `b` has a slot left that nobody assigned by hand, stepping over the ones somebody did.
+        const auto freeSlot = [&](int b) {
+            while (next[b] < kAutoSlots && assigned(static_cast<uint8_t>(b), next[b] + 1)[0]) changed |= setAuto(banks[b][next[b]++], nullptr, nullptr);
+            return next[b] < kAutoSlots;
+        };
         if (MoonModule* focus = focusedEffect()) {
             const ControlList& cs = focus->controls();
             for (uint8_t i = 0; i < cs.count(); i++) {
-                const int b = autoBank(cs[i], next[1] < kAutoSlots);
-                if (b >= 0 && next[b] < kAutoSlots) changed |= setAuto(banks[b][next[b]++], focus, cs[i].name);
+                const int b = autoBank(cs[i], freeSlot(1));
+                if (b >= 0 && freeSlot(b)) changed |= setAuto(banks[b][next[b]++], focus, cs[i].name);
             }
         }
         for (uint8_t b = 0; b < 3; b++)
@@ -716,14 +749,17 @@ public:
     /// A binding names its module, so a rename rewrites every binding that named the old one, and the card saves them; one the new name makes too long says so.
     void onModuleRenamed(const char* from, const char* to) override {
         uint8_t moved = 0, tooLong = 0;
-        auto follow = [&](char* t) {
-            const Retarget r = retarget(t, from, to);
-            moved += r == Retarget::Moved;
-            tooLong += r == Retarget::TooLong;
-        };
-        for (auto& t : switchTargets_) follow(t);
-        for (auto& t : encoderTargets_) follow(t);
-        for (auto& t : faderTargets_) follow(t);
+        char (*hand[3])[kTargetLen] = {switchTargets_, faderTargets_, encoderTargets_};
+        for (uint8_t b = 0; b < 3; b++)
+            for (uint8_t i = 0; i <= kAutoSlots; i++) {
+                char* t = hand[b][i];
+                const bool own = t[0];
+                if (!own) std::snprintf(t, kTargetLen, "%s", assigned(b, i));   // a default names its module too, written down where the rename moves it
+                const Retarget r = retarget(t, from, to);
+                if (!own && r != Retarget::Moved) t[0] = 0;
+                moved += r == Retarget::Moved;
+                tooLong += r == Retarget::TooLong;
+            }
         if (moved) markDirty();
         if (tooLong) setStatusf(Severity::Warning, "%u binding(s) to %s no longer fit after its rename: assign them again", tooLong, to);
     }
@@ -1368,6 +1404,51 @@ private:
         return true;
     }
 
+    /// What is being applied: its name, the roles it sets, whether it is a look and replaces the one playing, where it comes from and when its read began.
+    struct Applying {
+        char name[kMaxNameLen] = {};
+        uint8_t roles = 0;
+        bool look = false;
+        bool replacesLook = false;
+        StateSource source = StateSource::Request;
+        uint32_t readAtUs = 0;
+    };
+
+    /// Apply the document `body` as `a` says: by `transition` when it replaces the look playing, then the status, the pads and the surfaces, a look's document and transition handed to them for the group.
+    bool applyDocument(const Applying& a, const char* body, const LookTransition& transition) {
+        auto* sched = Scheduler::instance();
+        if (!sched) return false;
+        transitionRng_.seed(transitionRng_.next16() ^ static_cast<uint32_t>(platform::micros()));   // a fresh draw each apply
+        // Drawn here, once, so the group's members come in by the same style; a look that leaves the one playing in place is a cut.
+        const LookTransition way = a.replacesLook ? drawn(transition, transitionRng_) : LookTransition{};
+        const uint32_t applyAt = platform::micros();
+        const StateDocumentResult r = applyLook(*sched, body, a.source, way);
+        if (!r.ok) {
+            setStatusf(Severity::Error, "%s: %s%s%s", a.name, r.error, r.where[0] ? " at " : "", r.where);
+            return false;
+        }
+        const uint32_t prepareAt = platform::micros();
+        sched->prepareRequested();   // the subtrees the look changed, as the document asked
+        const uint32_t doneAt = platform::micros();
+        reportApplied(a.name, {doneAt - a.readAtUs, applyAt - a.readAtUs, prepareAt - applyAt, doneAt - prepareAt});
+        const bool live = a.source == StateSource::Live;
+        // A live look lights its pad and stays out of the file; a saved apply holds each role it sets, the others keeping their holders.
+        if (live) {
+            if (a.roles & (1u << kEffectsRole)) std::snprintf(liveLook_, sizeof(liveLook_), "%s", a.name);
+        } else {
+            if (a.roles & (1u << kEffectsRole)) liveLook_[0] = '\0';
+            for (uint8_t i = 0; i < kCaptureCount; i++)
+                if (a.roles & (1u << i)) std::snprintf(current_[i], sizeof(current_[i]), "%s", a.name);
+            markDirty();   // the active presets are this module's file, so the pads light the same after a reboot
+        }
+        padsRevision_++;
+        // Only a look leaves the board, the rule Home Assistant follows, a playlist's live step among them. @xref{a-device-group}
+        const AppliedLook sent{body, way, live};
+        for (uint8_t s = 0; s < surfaceCount_; s++) surfaces_[s]->presetApplied(a.name, a.look ? &sent : nullptr);
+        writeStrip("applied %s", a.name);
+        return true;
+    }
+
     /// The status after an apply: its total and its read, apply and prepare parts, in milliseconds to a tenth so a computer's sub-millisecond parts read too.
     void reportApplied(const char* presetName, const uint32_t (&partUs)[4]) {
         char partMs[4][12];
@@ -1376,60 +1457,31 @@ private:
         setStatusf(Severity::Status, "applied %s in %s ms: read %s, apply %s, prepare %s", presetName, partMs[0], partMs[1], partMs[2], partMs[3]);
     }
 
-    /// Apply a preset's document; a look goes to this device's groups too and comes in by `transition`, a live one unsaved and here alone: @xref{a-transition-between-looks}.
+    /// Apply a preset's document; a look goes to this device's groups too and comes in by `transition`, a live one unsaved: @xref{a-transition-between-looks}.
     bool applyPreset(const char* requested, StateSource source = StateSource::Request, const LookTransition& transition = {}) {
-        auto* sched = Scheduler::instance();
-        if (!sched) return false;
         const Preset* p = presetNamed(requested);
         if (p && p->older) {
             setStatusf(Severity::Warning, "%s predates presets as documents: Restore a backup to convert it", requested);
             return false;
         }
+        Applying a;
         // Copied before the apply: a document that writes this module's presets list re-sorts presets_, which `requested` and `p` may point into.
-        char presetName[kMaxNameLen];
-        std::snprintf(presetName, sizeof(presetName), "%s", requested);
-        const uint8_t roles = p ? p->roles : 0;
-        const bool lookOnly = p && isLookOnly(static_cast<uint8_t>(p - presets_));
-        const bool fades = lookOnly && p->replacesLook && transition.style != Transition::Cut && transition.fadeMs > 0;
+        std::snprintf(a.name, sizeof(a.name), "%s", requested);
+        a.roles = p ? p->roles : 0;
+        a.look = p && isLookOnly(static_cast<uint8_t>(p - presets_));
+        a.replacesLook = a.look && p->replacesLook;
+        a.source = source;
         char path[128];
-        pathFor(presetName, path, sizeof(path));
+        pathFor(a.name, path, sizeof(path));
         // Each part timed, so the status names where an apply spends its time: reading the file, changing the tree, rebuilding it.
-        const uint32_t readAt = platform::micros();
+        a.readAtUs = platform::micros();
         char* body = prefetch_.take(path);   // read ahead while the look before played
         if (body && prefetchRevision_ != presetsRevision_) { platform::free(body); body = nullptr; }   // a preset saved, renamed or deleted since
         if (!body) body = readFile(path);
-        if (!body) { setStatusf(Severity::Error, "could not read %s", presetName); return false; }
-        if (fades && source == StateSource::Live) MoonModule::saveWaiting();   // a change by hand to the look playing saves before it steps aside, as the apply saves it otherwise
-        transitionRng_.seed(transitionRng_.next16() ^ static_cast<uint32_t>(platform::micros()));   // a fresh draw each apply
-        LookPlayer* player = fades ? LookPlayer::active() : nullptr;
-        const bool held = player && player->holdOutgoing(drawn(transition, transitionRng_));   // the look playing steps aside, to fade out while this one comes in
-        const uint32_t applyAt = platform::micros();
-        const StateDocumentResult r = applyStateDocument(*sched, body, source);
+        if (!body) { setStatusf(Severity::Error, "could not read %s", a.name); return false; }
+        const bool ok = applyDocument(a, body, transition);
         platform::free(body);
-        if (!r.ok) {
-            if (held) player->restoreOutgoing();
-            setStatusf(Severity::Error, "%s: %s%s%s", presetName, r.error, r.where[0] ? " at " : "", r.where);
-            return false;
-        }
-        const uint32_t prepareAt = platform::micros();
-        sched->prepareRequested();   // the subtrees the look changed, as the document asked
-        const uint32_t doneAt = platform::micros();
-        reportApplied(presetName, {doneAt - readAt, applyAt - readAt, prepareAt - applyAt, doneAt - prepareAt});
-        // A live look lights its pad and stays out of the file; a saved apply holds each role it sets, the others keeping their holders.
-        if (source == StateSource::Live) {
-            if (roles & (1u << kEffectsRole)) std::snprintf(liveLook_, sizeof(liveLook_), "%s", presetName);
-        } else {
-            if (roles & (1u << kEffectsRole)) liveLook_[0] = '\0';
-            for (uint8_t i = 0; i < kCaptureCount; i++)
-                if (roles & (1u << i)) std::snprintf(current_[i], sizeof(current_[i]), "%s", presetName);
-            markDirty();   // the active presets are this module's file, so the pads light the same after a reboot
-        }
-        padsRevision_++;
-        // Only a look leaves the board, the rule Home Assistant follows, and only a saved one: a live step stays on this device. @xref{a-device-group}
-        if (lookOnly && source != StateSource::Live)
-            for (uint8_t s = 0; s < surfaceCount_; s++) surfaces_[s]->lookApplied(presetName);
-        writeStrip("applied %s", presetName);
-        return true;
+        return ok;
     }
 
     bool renamePreset(const char* from, const char* to) {
@@ -1596,9 +1648,12 @@ private:
     /// The control NAMES for those assignments ("fader1Target"), built once and borrowed by the control descriptors.
     static constexpr uint8_t kTargetNameLen = 20;
     char targetNames_[kSwitchCount + kEncoderCount + kFaderCount][kTargetNameLen] = {};
-    char faderTargets_[kFaderCount][kTargetLen]     = {"Drivers.brightness"};
-    char switchTargets_[kSwitchCount][kTargetLen]   = {"Drivers.on"};
-    char encoderTargets_[kEncoderCount][kTargetLen] = {"Drivers.palette"};
+    char faderTargets_[kFaderCount][kTargetLen]     = {};
+    char switchTargets_[kSwitchCount][kTargetLen]   = {};
+    char encoderTargets_[kEncoderCount][kTargetLen] = {};
+    /// What a slot drives until somebody assigns it, per bank in automap's order: switches, faders, encoders.
+    static constexpr uint8_t kDefaultSlots = 3;
+    static constexpr const char* kDefaultTargets[3][kDefaultSlots] = {{"Drivers.on"}, {"Drivers.brightness"}, {"Drivers.palette", "Effects.tempo", "Effects.density"}};
     /// The slots of each bank automap fills: all but the first.
     static constexpr uint8_t kAutoSlots = 7;
     static_assert(kSwitchCount == kAutoSlots + 1 && kFaderCount == kAutoSlots + 1 && kEncoderCount == kAutoSlots + 1, "automap leaves the first slot of each bank");
@@ -1606,19 +1661,28 @@ private:
     char autoFaders_[kAutoSlots][kTargetLen]   = {};   ///< fader 2 onward
     char autoEncoders_[kAutoSlots][kTargetLen] = {};   ///< encoder 2 onward
 
-    /// A hand-assigned target wins, then automap's, which starts at the second slot.
+    /// What slot `index` of bank `b` is assigned to: an empty assignment reads as the slot's default, so clearing a slot returns it there and a default added later reaches a card saved before it.
+    const char* assigned(uint8_t b, uint8_t index) const {
+        const char (*hand[3])[kTargetLen] = {switchTargets_, faderTargets_, encoderTargets_};
+        const char* own = hand[b][index];
+        return !own[0] && index < kDefaultSlots && kDefaultTargets[b][index] ? kDefaultTargets[b][index] : own;
+    }
+
+    /// An assigned target wins, then automap's, which starts at the second slot.
     static const char* pickTarget(const char* hand, uint8_t index, const char (*autoTargets)[kTargetLen]) {
         if (hand[0]) return hand;
         return index > 0 && autoTargets[index - 1][0] ? autoTargets[index - 1] : nullptr;
     }
 
-    /// The bank automap gives a control: switches (0) for a toggle, faders (1) for a number while one is free, encoders (2) for the rest, -1 for none.
+    /// The bank automap gives a control: switches (0) for a toggle, faders (1) for a number a byte holds while one is free, encoders (2) for the rest, -1 for none, a color and a wider range among them.
     static int autoBank(const ControlDescriptor& c, bool faderFree) {
-        if (c.hidden || c.readonly) return -1;
+        if (c.hidden || c.readonly || c.color) return -1;
         if (c.type == ControlType::Bool) return 0;
         const bool number = c.type == ControlType::Uint8 || c.type == ControlType::Uint16
                          || c.type == ControlType::Int16 || c.type == ControlType::Int32;
-        if (number) return faderFree ? 1 : 2;
+        int lo = 0, hi = 0;
+        rangeOf(c, lo, hi);
+        if (number) return lo < 0 || hi > 255 ? -1 : faderFree ? 1 : 2;
         return c.type == ControlType::Select ? 2 : -1;
     }
 
@@ -1658,7 +1722,7 @@ private:
     uint32_t displayRevision_ = 1;   ///< bumped by every change to the display line
     uint32_t displayMirrored_ = 0;   ///< the displayRevision_ surfaces were last sent
     uint32_t nextId_ = 0;
-    Random8 transitionRng_;   ///< draws a random transition
+    Random transitionRng_;   ///< draws a random transition
     uint8_t padTransition_ = static_cast<uint8_t>(Transition::Cut);   ///< how a pad's look comes in
     uint8_t padFade_ = 2;                                            ///< seconds a pad's transition takes
     /// The name the next save gives its preset.

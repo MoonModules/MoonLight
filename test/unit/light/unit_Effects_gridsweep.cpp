@@ -17,7 +17,7 @@ using namespace mm::sweep;
 
 // One TEST_CASE over every effect keeps failure output readable: a broken effect names itself and its grid. 1 and 2 channels matter because an effect assuming RGB writes past its light or declines to render, and the fixture stays black.
 TEST_CASE("every effect renders at any channel count") {
-    // The active palette is process-wide and DemoReelEffect reassigns it, which changes what every later effect paints (WaveEffect drew black at cpl=1, where only red is visible); this guard restores it afterwards.
+    // The active palette is process-wide, and the one this sweep selects changes what every later test paints; this guard restores it afterwards.
     struct RestorePalette {
         mm::Palette palette = *mm::Palettes::active();
         ~RestorePalette() { mm::Palettes::setActiveDirect(palette); }
@@ -31,14 +31,14 @@ TEST_CASE("every effect renders at any channel count") {
             const std::string effectName(name);
             CAPTURE(effectName);
             CAPTURE(cpl);
-            // Per effect: DemoReelEffect reassigns the global palette mid-loop, and a red-free color in a red-only buffer makes WaveEffect look blank.
+            // Per effect, so one that sets the global palette leaves the next its known one: a red-free color in a red-only buffer makes WaveEffect look blank.
             mm::Palettes::setActive(0);
             mm::MoonModule* fx = make();
             REQUIRE_MESSAGE(fx != nullptr, "could not construct " << effectName);
             const GridCase g{8, 8, 1, "8x8x1"};
             const bool wrote = runEffectOnGrid(effectName, fx, g, cpl);
             // Effects that always paint every pixel must do so at ANY channel count. The rest (audio-reactive, sparse, or input-driven) legitimately render black here, so they are checked for holding together only.
-            if (effectName == "SolidEffect" || effectName == "RainbowEffect" ||
+            if (effectName == "SolidEffect" || effectName == "GradientEffect" ||
                 effectName == "WaveEffect"  || effectName == "PlasmaEffect")
                 CHECK_MESSAGE(wrote, effectName << " drew nothing at cpl=" << int(cpl));
             delete fx;

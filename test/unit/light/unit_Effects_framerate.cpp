@@ -74,9 +74,7 @@ double meanLit(Make make, int fps, int seconds, bool withAudio = false) {
 TEST_CASE("every effect behaves the same at any framerate") {
     // Two pieces of process-wide state go back, or this sweep corrupts every later test: found when they moved all 23 golden hashes at once, which reads like a rendering regression.
     //   - the test clock, restored per measurement below;
-    //   - the active palette, which DemoReelEffect reassigns (`Palettes::setActive`) when its
-    //     randomPalette control fires. Every effect reads that global, so a changed palette
-    //     re-colors every later golden.
+    //   - the active palette, which every effect reads, so one changed here re-colors every later golden.
     struct RestoreGlobals {
         Palette palette = *Palettes::active();
         ~RestoreGlobals() { platform::setTestNowMs(0); Palettes::setActiveDirect(palette); }

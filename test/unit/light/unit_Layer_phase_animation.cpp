@@ -1,5 +1,5 @@
 /// @module Layer
-/// @also MetaballsEffect, SpiralEffect, LavaLampEffect, TrailsEffect
+/// @also MetaballsEffect, SpiralEffect, TrailsEffect
 
 #include "doctest.h"
 #include "light/layers/Effects.h"
@@ -8,7 +8,6 @@
 #include "light/layouts/GridLayout.h"
 #include "light/effects/MetaballsEffect.h"
 #include "light/effects/SpiralEffect.h"
-#include "light/effects/LavaLampEffect.h"
 #include "light/effects/NoiseEffect.h"
 #include "light/effects/TrailsEffect.h"
 #include "core/util/ClockSync.h"   // FleetTime: a fleet clock stepping under a running layer
@@ -64,11 +63,6 @@ TEST_CASE("MetaballsEffect animates over a 100ms gap (host dt ≈ 0..1ms)") {
 // SpiralEffect advances at host speed (the spiral rotates across 100ms).
 TEST_CASE("SpiralEffect animates over a 100ms gap") {
     CHECK(animates_over_ms<mm::SpiralEffect>(100));
-}
-
-// LavaLamp animates across 100ms (blobs move).
-TEST_CASE("LavaLampEffect animates over a 100ms gap") {
-    CHECK(animates_over_ms<mm::LavaLampEffect>(100));
 }
 
 // An effect swapped for another mid-run, as HttpServerModule's replace does, leaves the new one animating.

@@ -61,7 +61,7 @@ private:
             uint8_t gpio;         ///< the physical GPIO, which keys the row
             char owner[16];       ///< the owning module's name, copied since a delete frees the module and the UI serializes right after one
             char role[14];        ///< the derived role, per claim so lanes do not collapse
-            const char* severity; ///< a static label, or null when the claim is safe
+            const char* severity; ///< its severity by name, or null when the claim is safe
             const char* reason;   ///< why it is flagged, shown when the row expands
             platform::GpioLiveState live;  ///< direction, level and drive, sampled per refresh
         };
@@ -88,7 +88,7 @@ private:
                 while (j < count_ && claims_[j].gpio == claims_[i].gpio) j++;
                 if (j - i >= 2)   // a run of >= 2 claims on the same GPIO
                     for (uint8_t k = i; k < j; k++) {
-                        claims_[k].severity = "error";
+                        claims_[k].severity = severityName(Severity::Error);
                         claims_[k].reason = "claimed by 2+ controls: only one can drive this pin";
                     }
                 i = j;
@@ -242,11 +242,11 @@ private:
         /// Grade one claim against the pin's capability, setting its severity and its reason: reserved or invalid is an error, a driven role on a USB serial pin or a strap a warning.
         static void gradeClaim(Claim& c, bool isOutput) {
             const platform::GpioCapability cap = platform::gpioCapability(c.gpio);
-            if (!cap.validGpio)      { c.severity = "error"; c.reason = "invalid GPIO: not a pin on this chip"; return; }
-            if (cap.reserved)        { c.severity = "error"; c.reason = "reserved for flash / PSRAM"; return; }
-            if (isOutput && !cap.outputCapable) { c.severity = "warn"; c.reason = "input-only pin: a driven role can't output here"; return; }
-            if (isOutput && cap.usbSerial)      { c.severity = "warn"; c.reason = "USB serial pin: serial and Improv over USB end while a driver holds it"; return; }
-            if (isOutput && cap.strap)          { c.severity = "warn"; c.reason = "boot strap: driving it at reset can change boot mode"; return; }
+            if (!cap.validGpio)      { c.severity = severityName(Severity::Error); c.reason = "invalid GPIO: not a pin on this chip"; return; }
+            if (cap.reserved)        { c.severity = severityName(Severity::Error); c.reason = "reserved for flash / PSRAM"; return; }
+            if (isOutput && !cap.outputCapable) { c.severity = severityName(Severity::Warning); c.reason = "input-only pin: a driven role can't output here"; return; }
+            if (isOutput && cap.usbSerial)      { c.severity = severityName(Severity::Warning); c.reason = "USB serial pin: serial and Improv over USB end while a driver holds it"; return; }
+            if (isOutput && cap.strap)          { c.severity = severityName(Severity::Warning); c.reason = "boot strap: driving it at reset can change boot mode"; return; }
         }
 
         /// Whether this role drives the pin, defaulting to yes so an unknown one errs toward warning.

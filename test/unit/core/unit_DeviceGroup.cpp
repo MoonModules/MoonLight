@@ -35,6 +35,7 @@ struct Bench : group_bench::Bench {
     Bench() : group_bench::Bench("Kitchen") {}
     std::string member(ListRow row) const { JsonSink s; group->writeListRow(s, row); return s.data(); }
     std::string options() const { JsonSink s; group->writeListOptionSets(s); return s.data(); }
+    std::string picker(ListRow row) const { JsonSink s; group->writeListRowDetail(s, row); return s.data(); }
 };
 
 const uint8_t kMacA[6] = {0x08, 0xb6, 0x1f, 0x6f, 0xbd, 0x3c};
@@ -70,7 +71,7 @@ TEST_CASE("DeviceGroup: a new group takes no id a deletion marker names, its mom
     for (uint8_t i = 0; i < b.discovery->controls().count(); i++)   // Discovery's saved markers name the id a group made now would take
         if (std::strcmp(b.discovery->controls()[i].name, "deletedGroups") == 0) std::snprintf(static_cast<char*>(b.discovery->controls()[i].ptr), 400, "%s:1:1;", id);
     b.discovery->tick1s();   // the markers load
-    REQUIRE(b.discovery->groupDeleted(id));
+    REQUIRE(b.discovery->groupSync().deleted(id));
     auto* hall = new DeviceGroup;
     b.devices.addChild(hall);
     hall->setName("Hall");
@@ -96,6 +97,22 @@ TEST_CASE("DeviceGroup: a member is picked from Discovery's devices and kept by 
     CHECK(b.group->hasMember(kMacA));
     CHECK(b.member(0).find("\"device\":\"MM-A\"") != std::string::npos);
     CHECK(b.member(0).find("\"status\":\"present\"") != std::string::npos);
+}
+
+// A member's picker shows the device the member is, as every select shows its value: its place in the offered list, and an empty pick while the row is empty.
+TEST_CASE("DeviceGroup: a member's picker shows its own device among the offered ones, and an empty pick for an empty row") {
+    Bench b;
+    const uint8_t macB[6] = {0x24, 0xdc, 0xc3, 0xa0, 0xb4, 0xb4};
+    const uint8_t ipB[4] = {192, 168, 1, 21};
+    hearWithMac(*b.discovery, kIpA, "MM-A", kMacA);
+    hearWithMac(*b.discovery, ipB, "MM-B", macB);
+    uint32_t second = 0, empty = 0;
+    REQUIRE(b.group->addListRow(second));
+    REQUIRE(b.group->setListRowField(second, "device", "{\"value\":1}"));   // the second offered device
+    REQUIRE(b.group->hasMember(macB));
+    CHECK(b.picker(0).find("\"optionsRef\":\"devices\",\"value\":1}") != std::string::npos);
+    REQUIRE(b.group->addListRow(empty));
+    CHECK(b.picker(1).find("\"value\":-1}") != std::string::npos);
 }
 
 TEST_CASE("DeviceGroup: only one of ours, MoonLight or MoonBase, is offered or taken as a member, since only MoonLight runs the sync") {
@@ -485,9 +502,18 @@ size_t placeMessage(uint8_t* buf, size_t cap, const char* hex, const WallPlace& 
     return msg.size();
 }
 
+/// This device's place as a test sets it, standing where the light domain's Layouts card stands on a device.
+struct PlaceStub final : WallMember {
+    WallPlace at;
+    ActiveInstance<WallMember> seat{*this};
+    PlaceStub() { seat.claim(); }
+    WallPlace place() const MM_NONBLOCKING override { return at; }
+};
+
 /// Devices under a scheduler at 1 s, released last, so a test's sync, declared after it, ends first as the module's own member does.
 struct WallBench {
     ClockGuard clock;
+    PlaceStub place;
     Scheduler s;
     Devices* devices = nullptr;
     char saved[256] = "";
@@ -524,7 +550,7 @@ TEST_CASE("DeviceGroupSync: the wall is the box around this device and its membe
     DeviceGroupSync sync(*b.devices);
     b.join(sync);
     REQUIRE(b.devices->childCount() == 1);
-    b.devices->setPlace(WallPlace{0, 0, 0, 16, 16, 1});
+    b.place.at = WallPlace{0, 0, 0, 16, 16, 1};
     b.hear(sync, "102030405060", WallPlace{32, 16, 0, 16, 16, 1});
     b.hear(sync, "aabbccddeeff", WallPlace{200, 200, 0, 16, 16, 1});   // no member of this group
     b.tick(sync);
@@ -534,7 +560,7 @@ TEST_CASE("DeviceGroupSync: the wall is the box around this device and its membe
     b.tick(sync);
     CHECK(b.devices->wall() == WallPlace{0, 0, 0, 16, 16, 1});
 
-    b.devices->setPlace(WallPlace{});   // SuperSync off here: no wall, whatever the members hold
+    b.place.at = WallPlace{};   // SuperSync off here: no wall, whatever the members hold
     b.hear(sync, "102030405060", WallPlace{32, 16, 0, 16, 16, 1});
     b.tick(sync);
     CHECK_FALSE(b.devices->wall().placed());
@@ -544,7 +570,7 @@ TEST_CASE("DeviceGroupSync: the 20 ms read takes a place at once, so a shared ch
     WallBench b;
     DeviceGroupSync sync(*b.devices);
     b.join(sync);
-    b.devices->setPlace(WallPlace{0, 0, 0, 16, 16, 1});
+    b.place.at = WallPlace{0, 0, 0, 16, 16, 1};
     CHECK(sync.takeNow(*b.devices, b.buf, placeMessage(b.buf, sizeof(b.buf), "102030405060", WallPlace{16, 0, 0, 16, 16, 1})));
     b.tick(sync);
     CHECK(b.devices->wall() == WallPlace{0, 0, 0, 32, 16, 1});
@@ -557,7 +583,7 @@ TEST_CASE("DeviceGroupSync: this device's own place echoed back takes no slot") 
     WallBench b;
     DeviceGroupSync sync(*b.devices);
     b.join(sync);
-    b.devices->setPlace(WallPlace{0, 0, 0, 16, 16, 1});
+    b.place.at = WallPlace{0, 0, 0, 16, 16, 1};
     b.hear(sync, selfMac().c_str(), WallPlace{200, 200, 0, 16, 16, 1});   // a stale echo of itself, far away
     b.tick(sync);
     CHECK(b.devices->wall() == WallPlace{0, 0, 0, 16, 16, 1});
@@ -567,7 +593,7 @@ TEST_CASE("DeviceGroupSync: a member stacked behind this device deepens the wall
     WallBench b;
     DeviceGroupSync sync(*b.devices);
     b.join(sync);
-    b.devices->setPlace(WallPlace{0, 0, 0, 16, 16, 16});
+    b.place.at = WallPlace{0, 0, 0, 16, 16, 16};
     b.hear(sync, "102030405060", WallPlace{0, 0, 16, 16, 16, 16});
     b.tick(sync);
     CHECK(b.devices->wall() == WallPlace{0, 0, 0, 16, 16, 32});
@@ -577,7 +603,7 @@ TEST_CASE("DeviceGroupSync: a member's place is kept a minute unheard, so a boar
     WallBench b;
     DeviceGroupSync sync(*b.devices);
     b.join(sync);
-    b.devices->setPlace(WallPlace{16, 16, 0, 16, 16, 1});   // positions need not start at the corner: the wall's box starts where its devices do
+    b.place.at = WallPlace{16, 16, 0, 16, 16, 1};   // positions need not start at the corner: the wall's box starts where its devices do
     b.hear(sync, "102030405060", WallPlace{32, 16, 0, 16, 16, 1});
     b.tick(sync);
     CHECK(b.devices->wall() == WallPlace{16, 16, 0, 32, 16, 1});
@@ -604,7 +630,7 @@ TEST_CASE("DeviceGroupSync: a placed device sends its place at once on a change,
     } sync(*b.devices);
     b.tick(sync);
     CHECK(sync.places == 0);   // unplaced from the start: no place to send
-    b.devices->setPlace(WallPlace{-16, 32, 4, 16, 8, 2});
+    b.place.at = WallPlace{-16, 32, 4, 16, 8, 2};
     b.tick(sync);
     CHECK(sync.places == 1);   // the change, at once
     osc::Reader r(sync.last.data(), sync.last.size(), DeviceGroupSync::kPlaceAddress);   // as a member reads it
@@ -623,7 +649,7 @@ TEST_CASE("DeviceGroupSync: a placed device sends its place at once on a change,
     CHECK(r.ok());
     b.tick(sync);
     CHECK(sync.places == 1);   // unchanged: the repeat waits its interval
-    b.devices->setPlace(WallPlace{});
+    b.place.at = WallPlace{};
     b.tick(sync);
     CHECK(sync.places == 2);   // the leaving, once
     for (int i = 0; i < 2 * DeviceGroupSync::kPlaceEverySec; i++) b.tick(sync);

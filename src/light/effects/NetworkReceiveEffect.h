@@ -9,6 +9,7 @@
 #include "light/util/ArtNetPacket.h"   // shared ArtNet wire formats (build + parse)
 #include "light/util/DdpPacket.h"      // shared DDP wire format
 #include "light/util/E131Packet.h"     // shared E1.31/sACN wire format
+#include "light/util/StreamProtocols.h"   // the protocols it listens for, and their names
 #include "platform/platform_clock.h"   // millis
 #include "platform/platform_tasks.h"   // WorkerTask, sleepUs, spawnPinnedTask
 #include "platform/platform_system.h"   // getMacAddress
@@ -51,13 +52,15 @@ public:
     /// Whether the sender or the receiver maps the frame onto the wiring.
     /// @guide **receiver**: frames arrive row by row and this board applies its wiring. **sender**: a @ref NetworkSendDriver sends wiring order, keeping byte order, brightness 255 and the linear curve.
     uint8_t mappedBy = kMappedByReceiver;
-    /// The protocols `protocol` picks from, in its option order: all three, or one alone.
-    enum Protocol : uint8_t { kProtoAll, kProtoArtNet, kProtoE131, kProtoDdp, kProtocolCount };
-    /// The `protocol` option names, the protocols as @ref NetworkSendDriver names them.
-    static constexpr const char* kProtocolOptions[kProtocolCount] = {"all", "ArtNet", "E1.31", "DDP"};
+    /// The `protocol` choice that listens for every protocol.
+    static constexpr uint8_t kAll = 0;
+    /// The `protocol` choice that listens for `p` alone: its place in the list, behind `all`.
+    static constexpr uint8_t only(StreamProtocol p) { return static_cast<uint8_t>(1 + p); }
+    /// The `protocol` option names: all, then each protocol under its own name.
+    static constexpr const char* kProtocolOptions[1 + kProtocolCount] = {"all", kProtocolNames[kProtoArtNet], kProtocolNames[kProtoE131], kProtocolNames[kProtoDdp]};
     /// All protocols, or one, leaving the rest to another receiver.
     /// @guide **all** takes any sender; a second receiver in a device picks **DDP** on its own `ddp_port`.
-    uint8_t protocol = kProtoAll;
+    uint8_t protocol = kAll;
     /// The UDP port DDP listens on; each receiver in a mix takes its own.
     uint16_t ddpPort = DDP_PORT;
 
@@ -66,13 +69,13 @@ public:
         controls_.addControl("universe_start", universeStart);
         controls_.addControl("channels_per_universe", channelsPerUniverse, 1, 512);
         controls_.addSelect("mapped_by", mappedBy, kMappers, kMappedByCount);
-        controls_.addSelect("protocol", protocol, kProtocolOptions, kProtocolCount);
+        controls_.addSelect("protocol", protocol, kProtocolOptions, 1 + kProtocolCount);
         controls_.addControl("ddp_port", ddpPort, 1024, 65535);
         controls_.setHidden(controls_.count() - 1, !listensFor(kProtoDdp));
     }
 
     /// Whether it listens for `p`: the chosen protocol, or every one under `all`.
-    bool listensFor(uint8_t p) const { return protocol == kProtoAll || protocol == p; }
+    bool listensFor(StreamProtocol p) const { return protocol == kAll || protocol == only(p); }
 
     /// Turn what arrived since the last call into per-second rates for the status, so loss shows against what the sender sent.
     void tick1s() MM_NONBLOCKING override {
@@ -325,7 +328,7 @@ private:
             countPacket(universe == universeStart);   // before the write, so a frame seen in the layer is already counted
             if (seq) countGap(universe, kTagArtNet, seq, 1);   // Art-Net's 0 is a sender without a sequence
             applyDmx<kWait>(universe, data, dataLen);
-            recordSender("Art-Net", srcIp);
+            recordSender(kProtocolNames[kProtoArtNet], srcIp);
         } else if (isArtPoll(pkt, n)) {
             replyToPoll(srcIp);   // make the device show up in controller node lists
         }
@@ -344,7 +347,7 @@ private:
         countPacket(universe == universeStart);
         countGap(universe, kTagE131, seq, 0);
         applyDmx<kWait>(universe, data, dataLen);
-        recordSender("E1.31", srcIp);
+        recordSender(kProtocolNames[kProtoE131], srcIp);
     }
 
     /// One DDP datagram: bytes to place at their offset, a frame shown at its push once the sender pushes.
@@ -359,7 +362,7 @@ private:
         countDdpGap(byteOffset, dataLen, push);
         if (push) ddpPushes_ = true;
         applyBytes<kWait>(byteOffset, data, dataLen, push || !ddpPushes_);   // a sender without pushes shows every packet
-        recordSender("DDP", srcIp);
+        recordSender(kProtocolNames[kProtoDdp], srcIp);
     }
 
     /// Bind the socket of each protocol it listens for, reporting a port in use; true when E1.31 is bound, so its groups can be joined. A socket left closed reads nothing: the wait skips it and its drain finds no datagram.
@@ -376,7 +379,7 @@ private:
     }
 
     /// Open and bind `sock` on `port` when it listens for `p`; a protocol it ignores counts as bound.
-    bool bindIf(uint8_t p, platform::UdpSocket& sock, uint16_t port) { return !listensFor(p) || (sock.open() && sock.bind(port)); }
+    bool bindIf(StreamProtocol p, platform::UdpSocket& sock, uint16_t port) { return !listensFor(p) || (sock.open() && sock.bind(port)); }
 
     /// Join the E1.31 group of each universe the layer covers, 239.255.(N >> 8).(N & 0xFF) as E1.31 §9.3.1 addresses it, so a multicasting sender reaches it; the status names what only unicast reaches.
     void joinUniverseGroups() {
@@ -473,7 +476,7 @@ private:
         const int n = mm::formatTo(recvStatus_, sizeof(recvStatus_), "%u fps, %u packets/s, %u lost/s, %s from %s%s",
                                    static_cast<unsigned>(framesPerS_), static_cast<unsigned>(packetsPerS_), static_cast<unsigned>(lostPerS_),
                                    proto, peer, kPathNotes[path]);
-        if (std::strcmp(proto, "E1.31") == 0 && n > 0 && static_cast<size_t>(n) < sizeof(recvStatus_))   // what multicast cannot reach, for an E1.31 sender
+        if (std::strcmp(proto, kProtocolNames[kProtoE131]) == 0 && n > 0 && static_cast<size_t>(n) < sizeof(recvStatus_))   // what multicast cannot reach, for an E1.31 sender
             formatMulticastNote(recvStatus_ + n, sizeof(recvStatus_) - n, mcastFirst_, mcastWanted_, mcastJoined_, true);
         setStatus(recvStatus_, Severity::Status);
     }
@@ -481,9 +484,9 @@ private:
 public:
     /// The ports it listens on, and the frames a second from the sender it receives.
     void reportNetworkUse(NetworkUse& use) const override {
-        if (listensFor(kProtoArtNet)) use.service("Art-Net", ARTNET_PORT);
-        if (listensFor(kProtoE131)) use.service("E1.31", E131_PORT);
-        if (listensFor(kProtoDdp)) use.service("DDP", ddpPort);
+        if (listensFor(kProtoArtNet)) use.service(kProtocolNames[kProtoArtNet], ARTNET_PORT);
+        if (listensFor(kProtoE131)) use.service(kProtocolNames[kProtoE131], E131_PORT);
+        if (listensFor(kProtoDdp)) use.service(kProtocolNames[kProtoDdp], ddpPort);
         const char* proto = senderProto_.load(std::memory_order_acquire);
         if (!proto || !framesPerS_) return;
         const uint32_t v = senderIp_.load(std::memory_order_relaxed);

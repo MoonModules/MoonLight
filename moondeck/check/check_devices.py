@@ -35,7 +35,6 @@ MODULE_TYPES_CPP = ROOT / "src" / "module_types.cpp"
 MAIN_CPP = ROOT / "src" / "main.cpp"
 ETH_PRESETS = ROOT / "src" / "core" / "util" / "EthPresets.h"
 SD_CARD_MODULE = ROOT / "src" / "core" / "services" / "SdCardService.h"
-PLATFORM_CONFIG = ROOT / "src" / "platform" / "esp32" / "platform_config.h"
 DOCS = ROOT / "docs"
 
 
@@ -50,53 +49,6 @@ def preset_labels(header, table):
     if not block:
         return set()
     return set(re.findall(r'^\s*\{"([^"]+)"', block.group(1), re.M))
-
-
-def eth_preset_drift():
-    """Preset rows that no longer match the per-chip default they restate, as (label, field, was, now).
-
-    Three presets ARE a chip's `ethConfigDefault`, so the same pin map has two homes in two layers.
-    They cannot simply reference each other: the header's value is a compile-time `constexpr` chosen
-    per chip, while the table must carry every chip's row on every build. So the duplication stands
-    and this check binds it, because the drift is silent where it matters most: `seedEthPresetFromPins`
-    matches on exact equality, so one corrected pin would reseed every provisioned board to Custom.
-    """
-    table = ETH_PRESETS.read_text(encoding="utf-8")
-    header = PLATFORM_CONFIG.read_text(encoding="utf-8")
-    block = re.search(r"kPresets\[\]\s*=\s*\{(.*?)\n\s*\};", table, re.S)
-    if not block:
-        return [("kPresets", "table", "present", "unreadable")]
-
-    rows = {}
-    for m in re.finditer(r'\{"([^"]+)",\s*([^}]+)\}', block.group(1)):
-        rows[m.group(1)] = [f.strip() for f in m.group(2).split(",")]
-
-    # label -> the PHY constant naming that chip's arm of the ethConfigDefault ternary.
-    PAIRS = {"Classic RMII": "ethLan8720", "P4 RMII": "ethIp101", "S31 RGMII": "ethYt8531"}
-    # Every field `seedEthPresetFromPins` compares, or a drift it ignores reseeds a board to Custom.
-    FIELDS = ["phyAddr", "mdc", "mdio", "rst", "rmiiClk", "rmiiClockExtIn"]
-    # The preset table writes the PHY as its enum VALUE and the header names the constant.
-    PHY_VALUE = {"ethLan8720": "1", "ethIp101": "2", "ethW5500": "3", "ethYt8531": "4"}
-    drift = []
-    for label, phy in PAIRS.items():
-        row = rows.get(label)
-        if not row:
-            drift.append((label, "row", "present", "missing"))
-            continue
-        m = re.search(phy + r", /\*addr\*/ (-?\d+), /\*mdc\*/ (-?\d+), /\*mdio\*/ (-?\d+),"
-                      r"\s*/\*rst\*/ (-?\d+), /\*rmiiClk\*/ (-?\d+), /\*extIn\*/ (\w+)", header)
-        if not m:
-            drift.append((label, phy, "an ethConfigDefault arm", "not found"))
-            continue
-        # The PHY the preset selects must be the one whose default arm it restates.
-        if row[0] != PHY_VALUE.get(phy, row[0]):
-            drift.append((label, "phyType", PHY_VALUE[phy], row[0]))
-        # row is label-less here: [type, phyAddr, mdc, mdio, rst, rmiiClk, extIn, ...]
-        for i, field in enumerate(FIELDS):
-            want, got = m.group(i + 1), row[i + 1]
-            if want != got:
-                drift.append((label, field, want, got))
-    return drift
 
 
 def registered_types():
@@ -122,7 +74,6 @@ def top_level_names():
 
 # Each rule is one kind of mistake the catalog or the firmware tables it restates can hold; a finding is one error the run reports.
 RULES = {
-    "preset drift": {"reason": "An Ethernet preset row restates a chip default, and the two must agree or a provisioned board reseeds to Custom.", "fix": "Make EthPresets.h's kPresets and ethConfigDefault carry the same pins."},
     "unreadable source": {"reason": "A table or file the check reads could not be parsed, so the rules that depend on it cannot run.", "fix": "Restore the table's shape the check expects."},
     "schema violation": {"reason": "An entry breaks the shape in deviceModels.schema.json.", "fix": "Correct the field the message names."},
     "duplicate name": {"reason": "The name is the identity key, so two entries cannot share it.", "fix": "Rename one entry."},
@@ -157,10 +108,6 @@ def main():
 
     eth_presets = preset_labels(ETH_PRESETS, "kPresets")
     sd_presets = preset_labels(SD_CARD_MODULE, "kSdPresets")
-    for label, field, was, now in eth_preset_drift():
-        fail("preset drift", f"EthPresets.h kPresets {label!r}: {field} is {now}, but "
-                      f"platform_config.h's ethConfigDefault says {was}: the preset restates the "
-                      f"chip default, so the two must agree or a provisioned board reseeds to Custom")
     if not eth_presets:
         fail("unreadable source", "EthPresets.h: could not read the kPresets table, so the ethBoard check cannot run")
     if not sd_presets:

@@ -110,11 +110,8 @@ public:
         publishStatus();
         totalSnap_ = g_otaBytesTotal;
 
-        // Pure semver, so the channel stays derivable rather than mixed in.
-        std::snprintf(versionStr_, sizeof(versionStr_), "%s", kVersion);
         // The id first, since a timestamp freezes while the firmware moves on.
         std::snprintf(buildStr_, sizeof(buildStr_), "%s · %s", kBuildId, kBuildDate);
-        std::snprintf(firmwareStr_, sizeof(firmwareStr_), "%s", kFirmwareName);
         readMoonBaseVersion();
         if (moonbaseOutdated_) rebuildControls();   // publish the mismatch the first definition could not know
     }
@@ -140,7 +137,7 @@ public:
     /// Declare one set of controls, describing whichever image the selector names.
     void defineControls() override {
         // On either tab, for the update signals: the app's version, and MoonBase's only while it does not match, so this module is the one place that decides.
-        controls_.addReadOnly("appVersion", versionStr_, sizeof(versionStr_));
+        controls_.addReadOnly("appVersion", kVersion);   // pure semver, so the channel stays derivable
         controls_.setHidden(controls_.count() - 1, true);
         std::snprintf(updateStr_, sizeof(updateStr_), "%s", platform::updateModeName(platform::updateMode()));
         controls_.addReadOnly("update", updateStr_, sizeof(updateStr_));
@@ -155,9 +152,11 @@ public:
         if (shown == kImageCoprocessor) {
             defineCoprocessorControls();
         } else if (shown == kImageApp) {
-            controls_.addReadOnly("version", versionStr_, sizeof(versionStr_));
+            /// The installed version.
+            controls_.addReadOnly("version", kVersion);
             controls_.addReadOnly("build", buildStr_, sizeof(buildStr_));
-            controls_.addReadOnly("firmware", firmwareStr_, sizeof(firmwareStr_));
+            /// The build variant; on the MoonBase tab, its chip.
+            controls_.addReadOnly("firmware", kFirmwareName);
             firmwareSizeVal_ = static_cast<uint32_t>(platform::firmwareSize());
             totalFlashVal_ = static_cast<uint32_t>(platform::firmwarePartition());
             if (totalFlashVal_ > 0) {
@@ -205,7 +204,7 @@ public:
     void defineCoprocessorControls() {
         if constexpr (platform::hasWifiCoprocessor) {
             // The radio chip's link and the firmware it reports, its readings in the card's guide.
-            controls_.addReadOnly("version", const_cast<char*>(platform::coprocessorLine()));
+            controls_.addReadOnly("version", platform::coprocessorLine());
             std::snprintf(hostedStr_, sizeof(hostedStr_), "ESP-Hosted %s", platform::coprocessorHostVersion());
             /// The ESP-Hosted release this firmware is built with, whose major.minor the radio chip's firmware must match.
             controls_.addReadOnly("needs", hostedStr_, sizeof(hostedStr_));
@@ -283,14 +282,10 @@ public:
 private:
     char     statusStr_[64] = "idle";   ///< the phase, mirrored from the shared global
     uint32_t totalSnap_     = 0;        ///< the total the progress control was bound at
-    /// The installed version.
-    char     versionStr_[32] = {};
     /// How this device takes a new version: self, container or manual.
     char     updateStr_[10] = {};   // "container", the longest mode, with its terminator
     /// The git id, then the build date.
     char     buildStr_[48]   = {};
-    /// The build variant; on the MoonBase tab, its chip.
-    char     firmwareStr_[24] = {};
     /// The installed image against the size of its slot, which a new image must fit.
     /// @guide The bar doubles as the install bar: it fills with the incoming image mid-install.
     uint32_t firmwareSizeVal_ = 0;

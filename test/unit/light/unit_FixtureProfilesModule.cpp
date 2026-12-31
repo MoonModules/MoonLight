@@ -259,7 +259,7 @@ TEST_CASE("A driver's fixture Select is populated from the library, and picking 
     CHECK(std::strcmp(opts[1], "GRB") == 0);
 
     // Default reference "RGB" resolves to RGB order.
-    drv.rebuildCorrection(255);
+    drv.rebuildCorrection();
     CHECK(drv.correctionForTest().offRed == 0);   // RGB: R at 0
     CHECK(drv.correctionForTest().offGreen == 1);
 
@@ -269,6 +269,31 @@ TEST_CASE("A driver's fixture Select is populated from the library, and picking 
     drv.onControlChanged("fixture");                 // then the change reaction
     CHECK(drv.correctionForTest().offGreen == 0);  // GRB: G at 0: the pick took, not reverted
     CHECK(drv.correctionForTest().offRed == 1);    // R at 1
+}
+
+// The profile names have one home, the library: every driver's selector points at the library's own list, so a deleted row shows on each driver with no copy to refresh.
+TEST_CASE("Every driver's fixture Select reads the library's one name list, across a deleted row too") {
+    FixtureProfilesModule lib;
+    lib.defineControls();
+    uint32_t a = 0, b = 0;
+    lib.addListRow(a); lib.addListRow(b);
+    const uint8_t rowB = lib.indexOfId(b);
+
+    mm::NetworkSendDriver one, two;
+    one.defineControls();
+    two.defineControls();
+    const auto optionsOf = [](mm::DriverBase& d) {
+        for (uint8_t i = 0; i < d.controls().count(); i++)
+            if (std::strcmp(d.controls()[i].name, "fixture") == 0) return reinterpret_cast<const char* const*>(d.controls()[i].aux);
+        return static_cast<const char* const*>(nullptr);
+    };
+    CHECK(optionsOf(one) == lib.names());
+    CHECK(optionsOf(two) == lib.names());
+
+    const std::string nameB = lib.nameAt(rowB);
+    CHECK(lib.deleteListRow(a));                       // b moves up a row
+    CHECK(nameB == optionsOf(one)[lib.indexOfId(b)]);  // and each selector reads it there
+    for (uint8_t i = 0; i < lib.profileCount(); i++) CHECK(lib.names()[i] == lib.nameAt(i));
 }
 
 // Editing a profile reaches every driver referencing it at once: prepareTree re-resolves each Correction, so two drivers on one profile both follow the edit.
@@ -294,7 +319,7 @@ TEST_CASE("Editing a profile flows to every driver referencing it (consistency)"
                 *static_cast<uint8_t*>(d->controls()[i].ptr) = lib.indexOfId(id);
         d->rebuildControls();
         d->onControlChanged("fixture");
-        d->rebuildCorrection(255);
+        d->rebuildCorrection();
     }
     // Both see RGB order now.
     CHECK(a.correctionForTest().offRed == 0);
@@ -305,8 +330,8 @@ TEST_CASE("Editing a profile flows to every driver referencing it (consistency)"
     lib.setListRowField(id, "ch1", "{\"value\":1}");   // R
 
     // Re-resolve each driver, as prepareTree() does after the mutation. Both must now see GRB.
-    a.rebuildCorrection(255);
-    b.rebuildCorrection(255);
+    a.rebuildCorrection();
+    b.rebuildCorrection();
     CHECK(a.correctionForTest().offGreen == 0);   // driver A picked up the edit
     CHECK(a.correctionForTest().offRed == 1);
     CHECK(b.correctionForTest().offGreen == 0);   // driver B too: one definition, both consistent
@@ -343,6 +368,21 @@ TEST_CASE("A newly-added profile becomes selectable on a driver") {
     CHECK(lib.deriveCorrection(id, 255, c));        // the driver now references the new profile, resolves fine
 }
 
+// Find a built-in profile id by its name (the seeded rows have stable names).
+namespace {
+uint32_t builtinId(FixtureProfilesModule& m, const char* name) {
+    for (uint8_t i = 0; i < m.profileCount(); i++)
+        if (std::strcmp(m.nameAt(i), name) == 0) return m.idAt(i);
+    return 0;
+}
+// Point a driver's fixture select at a built-in by name, as a pick on the card does, and resolve it.
+void pickProfile(FixtureProfilesModule& lib, mm::DriverBase& drv, const char* name) {
+    pointAtProfile(lib, drv, builtinId(lib, name));
+    drv.onControlChanged("fixture");
+    drv.rebuildCorrection();
+}
+}  // namespace
+
 // whiteMode shows only when the referenced profile carries a white channel, since an RGB or GRB strip has nothing to synthesise.
 TEST_CASE("whiteMode is hidden for a no-white profile, shown for an RGBW one") {
     FixtureProfilesModule lib;
@@ -356,41 +396,45 @@ TEST_CASE("whiteMode is hidden for a no-white profile, shown for an RGBW one") {
                 return drv.controls()[i].hidden ? 1 : 0;
         return -1;
     };
-    auto pickProfile = [&](const char* name) {
-        uint8_t idx = 0;
-        while (idx < lib.profileCount() && std::strcmp(lib.nameAt(idx), name) != 0) idx++;
-        for (uint8_t i = 0; i < drv.controls().count(); i++)
-            if (std::strcmp(drv.controls()[i].name, "fixture") == 0)
-                *static_cast<uint8_t*>(drv.controls()[i].ptr) = idx;
-        drv.rebuildControls();          // buildFixtureOptions maps idx→id
-        drv.onControlChanged("fixture");
-    };
     drv.defineControls();
 
-    pickProfile("GRB");                   // no white
+    pickProfile(lib, drv, "GRB");         // no white
     CHECK(whiteModeHidden() == 1);       // hidden
 
-    pickProfile("RGBW");                  // has white
+    pickProfile(lib, drv, "RGBW");        // has white
     CHECK(whiteModeHidden() == 0);       // shown
 
-    pickProfile("RGB");                   // no white again
+    pickProfile(lib, drv, "RGB");         // no white again
     CHECK(whiteModeHidden() == 1);       // hidden
 }
 
-// Find a built-in profile id by its name (the seeded rows have stable names).
-namespace {
-uint32_t builtinId(FixtureProfilesModule& m, const char* name) {
-    for (uint8_t i = 0; i < m.profileCount(); i++)
-        if (std::strcmp(m.nameAt(i), name) == 0) return m.idAt(i);
-    return 0;
+// Each white LED's temperature shows where the profile carries that LED: none on RGB, the white's on RGBW, both on RGBCCT.
+TEST_CASE("A driver shows a temperature for each white LED its profile carries") {
+    FixtureProfilesModule lib;
+    lib.defineControls();                              // seeds the built-ins
+
+    mm::NetworkSendDriver drv;
+    auto shown = [&](const char* name) {
+        drv.rebuildControls();
+        for (uint8_t i = 0; i < drv.controls().count(); i++)
+            if (std::strcmp(drv.controls()[i].name, name) == 0) return !drv.controls()[i].hidden;
+        return false;
+    };
+    const auto pick = [&](const char* name) { pickProfile(lib, drv, name); };
+    drv.defineControls();
+
+    // The white mode starts on Accurate, which keeps a color as the effect drew it.
+    for (uint8_t i = 0; i < drv.controls().count(); i++)
+        if (std::strcmp(drv.controls()[i].name, "whiteMode") == 0)
+            CHECK(*static_cast<uint8_t*>(drv.controls()[i].ptr) == static_cast<uint8_t>(mm::WhiteMode::Accurate));
+
+    pick("GRB");
+    CHECK_FALSE(shown("whiteTemperature")); CHECK_FALSE(shown("warmWhiteTemperature"));
+    pick("GRBW");
+    CHECK(shown("whiteTemperature")); CHECK_FALSE(shown("warmWhiteTemperature"));
+    pick("RGBCCT");
+    CHECK(shown("whiteTemperature")); CHECK(shown("warmWhiteTemperature"));
 }
-// Point a driver's fixture select at a built-in by name, as a pick on the card does, and resolve it.
-void pickProfile(FixtureProfilesModule& lib, mm::DriverBase& drv, const char* name) {
-    pointAtProfile(lib, drv, builtinId(lib, name));
-    drv.onControlChanged("fixture");
-    drv.rebuildCorrection(255);
-}
-}  // namespace
 
 // The migrated color-order built-ins resolve to the right channel offsets. WRGB (ws2814) puts white at channel 0, so R/G/B shift up one, a distinctive layout that catches a bad migration.
 TEST_CASE("Built-in WRGB resolves to W,R,G,B offsets") {
@@ -458,12 +502,12 @@ TEST_CASE("A driver referencing a missing profile falls back to the default buil
     pointAtProfile(lib, drv, custom);
     drv.rebuildControls();
     drv.onControlChanged("fixture");
-    drv.rebuildCorrection(255);
+    drv.rebuildCorrection();
     REQUIRE(drv.correctionForTest().outChannels == 4);     // referencing the custom
 
     // Delete the referenced profile, the driver's stored id now dangles.
     REQUIRE(lib.deleteListRow(custom));
-    drv.rebuildCorrection(255);                            // re-resolve, as the device does after a mutation
+    drv.rebuildCorrection();                            // re-resolve, as the device does after a mutation
     // Fell back to the default (RGB): valid 3-channel output, R@0/G@1/B@2, not blanked, not stale W-first.
     CHECK(drv.correctionForTest().outChannels == 3);
     CHECK(drv.correctionForTest().offRed == 0);
@@ -565,7 +609,7 @@ TEST_CASE("A driver's fixture is set by the profile's name") {
         if (std::strcmp(drv.controls()[i].name, "fixture") == 0)
             CHECK(mm::applyControlValue(drv.controls()[i], R"({"fixture":"GRBW"})", "fixture", mm::ApplyPolicy::Strict) == mm::ApplyResult::Ok);
     drv.onControlChanged("fixture");
-    drv.rebuildCorrection(255);
+    drv.rebuildCorrection();
     CHECK((drv.correctionForTest().offGreen == 0 && drv.correctionForTest().offWhite == 3));
 }
 
@@ -654,17 +698,19 @@ static void selectHalfGreenProfile(FixtureProfilesModule& lib, mm::NetworkSendDr
     REQUIRE(lib.addListRow(id));   // R, G, B
     REQUIRE(lib.setListRowField(id, "gainGreen", "{\"value\":128}"));
     drv.defineControls();
-    drv.rebuildCorrection(255);
+    drv.rebuildCorrection();
     pointAtProfile(lib, drv, id);
     drv.rebuildControls();
 }
 
-// The gained tables are allocated after the rebuild that fills them, so a first gain on an 8-bit wiring must be filled then too, not wait for the next brightness change.
-TEST_CASE("A driver applies its profile's first gain at once on an 8-bit wiring") {
+// A gain is a multiply on the light a channel emits and takes no memory of its own, so a picked profile gains from its first rebuild, on a board with a full heap too.
+TEST_CASE("A driver applies its profile's first gain at once, on a full heap too, with no warning") {
     FixtureProfilesModule lib;
     lib.defineControls();
     mm::NetworkSendDriver drv;
     selectHalfGreenProfile(lib, drv);
+    struct Refuse { ~Refuse() { mm::platform::setTestAllocRefusedFrom(0); } } refuse;   // restored however the test ends
+    mm::platform::setTestAllocRefusedFrom(256);
     drv.onControlChanged("fixture");   // one rebuild, as a pick on the card makes
 
     const uint8_t white[3] = {255, 255, 255};
@@ -673,30 +719,5 @@ TEST_CASE("A driver applies its profile's first gain at once on an 8-bit wiring"
     CHECK(out[0] == 255);
     CHECK(out[1] == 128);   // half the green, from this rebuild on
     CHECK(out[2] == 255);
-}
-
-// A board without PSRAM can run out of heap; the gains then go off with a warning, and come back on the next rebuild that finds the memory.
-TEST_CASE("A driver warns when its profile's gains find no memory, and applies them once they do") {
-    FixtureProfilesModule lib;
-    lib.defineControls();
-    mm::NetworkSendDriver drv;
-    selectHalfGreenProfile(lib, drv);
-
-    struct Refuse { ~Refuse() { mm::platform::setTestAllocRefusedFrom(0); } } refuse;   // restored however the test ends
-    mm::platform::setTestAllocRefusedFrom(1024);   // the gained table, 4 rows of 256
-    drv.onControlChanged("fixture");
-
-    const uint8_t white[3] = {255, 255, 255};
-    uint8_t out[3] = {};
-    drv.correction().apply(white, out, 3);
-    CHECK(out[1] == 255);   // ungained, not garbage
-    REQUIRE(drv.status() != nullptr);
-    CHECK(std::strstr(drv.status(), "color balance") != nullptr);
-    CHECK(drv.severity() == mm::MoonModule::Severity::Warning);
-
-    mm::platform::setTestAllocRefusedFrom(0);
-    drv.onControlChanged("fixture");
-    drv.correction().apply(white, out, 3);
-    CHECK(out[1] == 128);
-    CHECK((drv.status() == nullptr || std::strstr(drv.status(), "color balance") == nullptr));
+    CHECK(drv.severity() != mm::MoonModule::Severity::Warning);
 }

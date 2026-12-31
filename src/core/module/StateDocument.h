@@ -53,12 +53,6 @@ StateDocumentResult applyStateAt(Scheduler& scheduler, MoonModule& m, const char
 /// Write `m` as one root member, its path from the top level around it, which applied gives back exactly this subtree; `ownFile` for the device's own config file, which alone holds secrets and device state.
 void writeStateMember(JsonSink& sink, MoonModule& m, bool ownFile = false);
 
-/// Temporary until the release after 2026-10-08 (see MIGRATING): write an older build's flat config file as the state document of `top`, false when the text is not one.
-bool flatToStateDocument(const char* text, MoonModule& top, JsonSink& out);
-
-/// Temporary with flatToStateDocument: whether `text` is a config file in the flat format, which records its module's `enabled` at the root.
-bool isFlatConfig(const char* text);
-
 /// Set the controls a document named before the script declaring them had compiled; the tree's prepare calls it.
 void applyDeferredControls(Scheduler& scheduler);
 

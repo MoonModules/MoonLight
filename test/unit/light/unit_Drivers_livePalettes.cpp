@@ -86,9 +86,8 @@ TEST_CASE("editing a factory palette leaves one entry, not two") {
 
 TEST_CASE("a quote in a live palette's name is escaped, so the options stay parseable") {
     // A palette is named by its file, so an unescaped quote would end the JSON string early and the UI would lose the picker.
-    static const char* const kNames[] = {"unit-a\"b"};
-    static const char* const kTags[] = {"\U0001F3A8"};
-    mm::LivePalettes::set(kNames, kTags, 1);
+    mm::LivePalettes::clear();
+    mm::LivePalettes::add("unit-a\"b", "\U0001F3A8");
 
     // The buffer is sized past tens of kilobytes of built-ins, so an overflow means a defect, not a cap.
     std::vector<char> buf(1 << 17, 0);

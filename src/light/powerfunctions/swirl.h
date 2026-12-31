@@ -3,7 +3,7 @@
 #include "core/module/MoonModule.h"           // the effect whose status a full memory sets
 #include "core/util/ScratchBuffer.h"          // the pool, the depth and the trail an effect owns
 #include "core/util/color.h"                  // RGB
-#include "core/util/math8.h"                  // Random8
+#include "core/util/math16.h"                 // Random
 #include "core/util/noise.h"                  // curl16, the flow and the turbulence
 #include "light/powerfunctions/boids.h"       // Plane: the trail canvas; kSize, the shared space
 #include "light/powerfunctions/draw.h"        // Canvas, fill
@@ -358,7 +358,7 @@ struct Motion {
     float spinRate = 0;           ///< the frame's turn a step, in radians
     float wander = 0;             ///< how far the origin travels from the center
     int32_t turbulence = 0;       ///< the curl strength added over any field
-    Random8 rng{kSeed};           ///< the random sequence, fixed-seed so a run from a prepare repeats
+    Random rng{kSeed};           ///< the random sequence, fixed-seed so a run from a prepare repeats
 
     /// Advance the frame, then emit the step's particles.
     void emit(Engine& e) MM_NONBLOCKING {

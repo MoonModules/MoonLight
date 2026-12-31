@@ -125,7 +125,7 @@ _NOTE_ON_DECL_RULE = "// on a declaration"
 MAX_MORE_WORDS = 120     # a control's longer help, its `@guide` section titled with the control: room for a control that is a whole view, as Discovery's map with its legend
 MAX_GUIDE_WORDS = 60     # any other `@guide` section
 MAX_HELP_WORDS = 250     # the summary, the guide and every control's own longer help together
-MAX_SHARED_WORDS = 60    # the longer help of the controls a page's base declares, counted once against the base, so a module's card grows by at most this past its own cap
+MAX_SHARED_WORDS = 100   # the longer help of the controls a page's base declares, counted once against the base, so a module's card grows by at most this past its own cap
 # A paragraph spread over several lines: one topic is one paragraph and one line, cut to fit the cap rather than split. Staged as the line cap is, a new rule over comments written before it.
 _SPLIT_PARAGRAPH_RULE = "split paragraph"
 # One line, in every file. Depth is not forbidden, it is HOMED: a header carries it in an

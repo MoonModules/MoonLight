@@ -57,6 +57,20 @@
    "line": "The container holding every rendering layer, which `Drivers` composites into one output.",
    "summary": "Each layer renders independently into its own buffer, over the physical topology the shared `Layouts` describes.",
    "image": "https://moonmodules.org/MoonLight/assets/light/Effects.png",
+   "controls": {
+    "tempo": {
+     "line": "in beats a minute; 0 holds the effects still"
+    },
+    "density": {
+     "line": "the share of its lights an effect lights, in percent"
+    },
+    "followAudio": {
+     "line": "The audio sets the tempo and scales the density, on this device from its own audio."
+    },
+    "following": {
+     "line": "\"128 BPM, 34%\", shown while it follows"
+    }
+   },
    "role": "generic",
    "dim": 0,
    "doc": "light/supporting.md#effects",
@@ -79,7 +93,7 @@
    "image": "https://moonmodules.org/MoonLight/assets/light/Layer.png",
    "controls": {
     "blendMode": {
-     "line": "How this layer combines with the layers below it.",
+     "line": "How this layer combines with the layers below it: a choice from `kBlendNames`.",
      "more": "Multiply darkens what is beneath it, additive adds light, and alpha blends by opacity.",
      "tests": [
       {
@@ -144,6 +158,9 @@
      "line": "Blink the lights for five seconds, so this device is found by looking.",
      "more": "Dark and lit twice a second, at their own brightness at most. A peer's map presses it from a device's details."
     },
+    "kPaletteCatalogTags": {
+     "line": "The emoji each declares, \"\" when it declares none."
+    },
     "palette": {
      "line": "What effects sample from: a built-in palette or a scripted `.mlp` one.",
      "tests": [
@@ -158,7 +175,7 @@
      ]
     },
     "paletteScript": {
-     "line": "The scripted palette's file, which `palette` picks.",
+     "line": "The scripted palette's engine, one per Drivers, with the script `palette` picked.",
      "tests": [
       {
        "title": "Palettes a script drives the effects",
@@ -195,7 +212,7 @@
     },
     {
      "title": "Color balance",
-     "text": "A batch whose white looks tinted gets a profile of its own with the strong die pulled down: green at 220 takes a green cast out. The gain applies after the curve, so 128 is half the light, and every driver on that profile follows."
+     "text": "A batch whose white looks tinted gets a profile of its own with the strong die pulled down: green at 220 takes a green cast out. The gain applies last, to the light each LED emits, so 128 is half the light, and every driver on that profile follows."
     },
     {
      "title": "Which profile a chip takes",
@@ -1613,32 +1630,6 @@
    "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/effects/BouncingBallsEffect.h",
    "tests": "https://moonmodules.org/MoonLight/reference/tests.html#bouncingballseffect"
   },
-  "DemoReelEffect": {
-   "line": "Plays every other registered effect in turn, auto-advancing on a timer, so one Layer cycles the whole library hands-free.",
-   "summary": "New effects are picked up automatically. It can pick a fresh palette each cycle and overlay the playing effect's name, and the status line says which is playing. It never hosts itself, and it plays in sequence rather than compositing.",
-   "attribution": "[FastLED](https://moonmodules.org/MoonLight/reference/attributions.html#fastled), [Mark Kriegsman](https://moonmodules.org/MoonLight/reference/attributions.html#mark-kriegsman)",
-   "image": "https://moonmodules.org/MoonLight/assets/light/effects/DemoReelEffect.gif",
-   "controls": {
-    "interval": {
-     "line": "Seconds each effect plays before advancing."
-    },
-    "shuffle": {
-     "line": "Jump to a random next effect instead of registry order."
-    },
-    "randomPalette": {
-     "line": "Pick a random palette on each cycle."
-    },
-    "showName": {
-     "line": "Overlay the playing effect's name in a small font."
-    }
-   },
-   "role": "effect",
-   "tags": "💫",
-   "dim": 3,
-   "doc": "light/effects.md#demoreel",
-   "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/effects/DemoReelEffect.h",
-   "tests": "https://moonmodules.org/MoonLight/reference/tests.html#demoreeleffect"
-  },
   "DistortionWavesEffect": {
    "line": "Two interfering sine waves beat against each other into a moire color field.",
    "summary": "The waves run at independent frequencies and slightly different time rates, and their summed value indexes the active palette.",
@@ -1981,29 +1972,6 @@
    "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/effects/GEQ3DEffect.h",
    "tests": "https://moonmodules.org/MoonLight/reference/tests.html#geq3deffect"
   },
-  "LavaLampEffect": {
-   "line": "Three slow metaball blobs that rise and merge, colored by the active palette.",
-   "summary": "The blobs' summed field indexes the palette, so the lamp takes its colors and a palette dark at its low end keeps the gaps dark. Its sibling [Metaballs](https://moonmodules.org/MoonLight/moonmodules/light/effects.html#metaballs) runs the same field fast and in HSV.",
-   "attribution": "[David Jupijn](https://moonmodules.org/MoonLight/reference/attributions.html#david-jupijn)",
-   "image": "https://moonmodules.org/MoonLight/assets/light/effects/LavaLampEffect.gif",
-   "controls": {
-    "bpm": {
-     "line": "How fast the blobs drift."
-    },
-    "radius": {
-     "line": "Blob influence radius."
-    },
-    "intensity": {
-     "line": "Field gain into the palette, which is what merges the blobs."
-    }
-   },
-   "role": "effect",
-   "tags": "💫🦅",
-   "dim": 2,
-   "doc": "light/effects.md#lavalamp",
-   "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/effects/LavaLampEffect.h",
-   "tests": "https://moonmodules.org/MoonLight/reference/tests.html#lavalampeffect"
-  },
   "LinesEffect": {
    "line": "Axis-aligned planes sweep in sync, where red, green and blue name the x, y and z axis.",
    "summary": "A test pattern for verifying a preview's axis orientation. The `lines` mode sweeps a plane along each axis, and the `panel dots` mode shows a static panel-mapping aid where each panel lights one more dot than the last.",
@@ -2032,9 +2000,52 @@
    "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/effects/LinesEffect.h",
    "tests": "https://moonmodules.org/MoonLight/reference/tests.html#lineseffect"
   },
+  "GradientEffect": {
+   "line": "The palette spread across the picture and moving through it: a rainbow along a strip, bands across a panel, a diagonal, layers through a cube.",
+   "summary": "`xRepeat`, `yRepeat` and `zRepeat` say how often the palette repeats across each axis: 1 shows it once, 2 twice, 0 gives every light along that axis the same color, and a negative count runs it the other way. On a wall of devices the palette spreads across the whole wall.",
+   "image": "https://moonmodules.org/MoonLight/assets/light/effects/GradientEffect.gif",
+   "controls": {
+    "xRepeat": {
+     "line": "How often the palette repeats across x; negative reverses it.",
+     "more": "All three start at 1: a strip shows the palette along its length, a panel on the diagonal, a cube through its depth too.",
+     "tests": [
+      {
+       "title": "Control a palette preset changes only the palette",
+       "url": "https://moonmodules.org/MoonLight/reference/tests.html#controlmodule:scenario:scenario_Control_a_palette_preset_changes_only_the_palette"
+      },
+      {
+       "title": "Effects teardown under a running pipeline",
+       "url": "https://moonmodules.org/MoonLight/reference/tests.html#uncategorized:scenario:scenario_Effects_teardown_under_a_running_pipeline"
+      },
+      {
+       "title": "State one document adds an effect with its controls",
+       "url": "https://moonmodules.org/MoonLight/reference/tests.html#httpservermodule:scenario:scenario_State_one_document_adds_an_effect_with_its_controls"
+      }
+     ]
+    },
+    "yRepeat": {
+     "line": "How often the palette repeats across y."
+    },
+    "zRepeat": {
+     "line": "How often the palette repeats through the depth."
+    },
+    "minRGB": {
+     "line": "Palette entries darker than this on every channel are left out."
+    },
+    "randomColors": {
+     "line": "Shuffle the palette's entries, reproducibly."
+    }
+   },
+   "role": "effect",
+   "tags": "💫🖌️🧩⭐",
+   "dim": 3,
+   "doc": "light/effects.md#gradient",
+   "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/effects/GradientEffect.h",
+   "tests": "https://moonmodules.org/MoonLight/reference/tests.html#gradienteffect"
+  },
   "LissajousEffect": {
    "line": "A comet runs along a Lissajous curve through the picture: a swinging dot on a single light, a sweeping bar on a strip, a snake on a panel, a knot through a cube.",
-   "summary": "Three oscillators, one per axis, trace the curve; the figure turns slowly as their phases drift. `length` is the share of the curve lit behind the head, from a dot up to the whole figure, its trail fading and its colors running along the palette.",
+   "summary": "Three oscillators, one per axis, trace the curve; the figure turns slowly as their phases drift. The Effects card's `density` is the share of the curve lit behind the head, from a dot up to the whole figure, its trail fading and its colors running along the palette, and the card's `tempo` runs the head: a lap of the curve in 4 beats.",
    "attribution": "[Andrew Tuline](https://moonmodules.org/MoonLight/reference/attributions.html#andrew-tuline)",
    "image": "https://moonmodules.org/MoonLight/assets/light/effects/LissajousEffect.gif",
    "controls": {
@@ -2046,12 +2057,6 @@
     },
     "zFrequency": {
      "line": "The z oscillator's frequency, the knot's depth on a cube."
-    },
-    "length": {
-     "line": "How much of the curve is lit behind the head, a dot up to the figure."
-    },
-    "speed": {
-     "line": "How fast the head runs and the figure turns."
     }
    },
    "role": "effect",
@@ -2063,10 +2068,13 @@
   },
   "MetaballsEffect": {
    "line": "Blobs orbit and merge smoothly, where the summed field of all balls picks each pixel's color and brightness.",
-   "summary": "Each ball contributes a field that falls off with distance, and the sum picks the color. Where two balls approach, their fields add and the blobs appear to merge. [LavaLamp](https://moonmodules.org/MoonLight/moonmodules/light/effects.html#lavalamp) runs the same field slowly through a palette instead.",
+   "summary": "Each ball contributes a field that falls off with distance, and the sum picks the color. Where two balls approach, their fields add and the blobs appear to merge.\n\n`mode` lava is the lava lamp: up to three blobs on slow rising orbits, the field indexing the palette at full brightness, so a palette dark at its low end keeps the gaps dark. Set `bpm` near 8, `radius` near 36 and `intensity` near 200 for the lamp's own pace.",
    "attribution": "[David Jupijn](https://moonmodules.org/MoonLight/reference/attributions.html#david-jupijn)",
    "image": "https://moonmodules.org/MoonLight/assets/light/effects/MetaballsEffect.gif",
    "controls": {
+    "mode": {
+     "line": "The look: balls that merge, or lava, the lamp's slow blobs."
+    },
     "bpm": {
      "line": "How fast the balls orbit."
     },
@@ -2078,6 +2086,9 @@
     },
     "hue_shift": {
      "line": "Rotates the palette index."
+    },
+    "intensity": {
+     "line": "The field's gain; a lower one keeps merged blobs from saturating."
     }
    },
    "role": "effect",
@@ -2142,24 +2153,20 @@
    "tests": "https://moonmodules.org/MoonLight/reference/tests.html#networkreceiveeffect"
   },
   "NoiseEffect": {
-   "line": "A gradient-noise field indexed straight into the palette, the plainest way to turn noise into light.",
-   "summary": "It is the effect every other noise effect is a variation on. The `motion` control decides what moves, which is the whole character of the effect.",
+   "line": "A noise field in palette colors, from a full wash down to islands of light: clouds, lava, a slow sea, on any layout.",
+   "summary": "`scale` is how many blobs of the field the picture holds across its longest side, the same on a strip, a panel and a wall, and `motion` what moves: `drift` slides the field across the lights like weather, `morph` holds it in place and changes it.\n\nThe Effects card's `density` is the share of the lights lit: at 100% every light is lit, and lower leaves the brightest part of the field as islands with soft edges, at 10% a tenth of the lights. The lights lit show the whole palette, its first color at an island's edge and its last at the core. The card's `tempo` paces it, a beat moving the field one blob.",
    "attribution": "[Mark Kriegsman](https://moonmodules.org/MoonLight/reference/attributions.html#mark-kriegsman)",
    "image": "https://moonmodules.org/MoonLight/assets/light/effects/NoiseEffect.gif",
    "controls": {
     "motion": {
-     "line": "Whether the field drifts across the fixture or morphs in place.",
-     "more": "`drift` slides the field across the fixture like weather, each axis at its own rate. `morph` holds the field still and changes it in place, which on a panel is the plasma wash."
+     "line": "Whether the field drifts across the lights or morphs in place."
     },
     "scale": {
-     "line": "The field's spatial frequency: low is broad blobs, high is fine detail."
-    },
-    "bpm": {
-     "line": "How fast the field moves."
+     "line": "How many blobs of the field span the picture's longest side."
     }
    },
    "role": "effect",
-   "tags": "⚡️🌫️",
+   "tags": "⚡️🌫️🖌️🧩⭐",
    "dim": 3,
    "doc": "light/effects.md#noise",
    "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/effects/NoiseEffect.h",
@@ -2435,37 +2442,6 @@
    "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/effects/RainEffect.h",
    "tests": "https://moonmodules.org/MoonLight/reference/tests.html#raineffect"
   },
-  "RainbowEffect": {
-   "line": "A diagonal animated rainbow: the always-visible default and test effect.",
-   "summary": "A pixel's hue comes from its own x plus y, walked by the clock, so the bands run diagonally.",
-   "attribution": "[Mark Kriegsman](https://moonmodules.org/MoonLight/reference/attributions.html#mark-kriegsman)",
-   "image": "https://moonmodules.org/MoonLight/assets/light/effects/RainbowEffect.gif",
-   "controls": {
-    "speed": {
-     "line": "Animation BPM: one full hue cycle per beat.",
-     "tests": [
-      {
-       "title": "Control a palette preset changes only the palette",
-       "url": "https://moonmodules.org/MoonLight/reference/tests.html#controlmodule:scenario:scenario_Control_a_palette_preset_changes_only_the_palette"
-      },
-      {
-       "title": "Effects teardown under a running pipeline",
-       "url": "https://moonmodules.org/MoonLight/reference/tests.html#uncategorized:scenario:scenario_Effects_teardown_under_a_running_pipeline"
-      },
-      {
-       "title": "State one document adds an effect with its controls",
-       "url": "https://moonmodules.org/MoonLight/reference/tests.html#httpservermodule:scenario:scenario_State_one_document_adds_an_effect_with_its_controls"
-      }
-     ]
-    }
-   },
-   "role": "effect",
-   "tags": "⚡️",
-   "dim": 2,
-   "doc": "light/effects.md#rainbow",
-   "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/effects/RainbowEffect.h",
-   "tests": "https://moonmodules.org/MoonLight/reference/tests.html#rainboweffect"
-  },
   "RingsEffect": {
    "line": "Expanding concentric rings from random centers, with additive overlap and calm defaults.",
    "summary": "Each ring grows continuously and respawns somewhere fresh once it leaves the grid. Several overlap, and where two rings cross their brightness sums. [Ripples](https://moonmodules.org/MoonLight/moonmodules/light/effects.html#ripples) holds the sine-wave water surface, where this one is the concentric form.",
@@ -2561,37 +2537,25 @@
    "tests": "https://moonmodules.org/MoonLight/reference/tests.html#sineeffect"
   },
   "SolidEffect": {
-   "line": "A flat fill with five color modes: a plain RGB(W) color, the palette spread across the lights, one RMS-averaged palette color, or the palette banded along rows or columns.",
-   "summary": "Brightness scales every mode except Palette avg.",
+   "line": "One color on every light, in three modes: a color picked on a color wheel, a white by its color temperature, or the palette's one average color.",
+   "summary": "How bright it shows is the layer's `opacity` and the global brightness, as for every effect. The palette spread across the lights is the Gradient effect.",
    "image": "https://moonmodules.org/MoonLight/assets/light/effects/SolidEffect.gif",
    "controls": {
-    "red": {
-     "line": "The flat color's red channel."
-    },
-    "green": {
-     "line": "Its green channel."
-    },
-    "blue": {
-     "line": "Its blue channel."
-    },
-    "white": {
-     "line": "Its white channel, written only where the light carries one."
-    },
-    "brightness": {
-     "line": "Scales the color in every mode except Palette avg."
-    },
     "colorMode": {
-     "line": "Which of the five color modes fills the layer."
+     "line": "Which of the three color modes fills the layer."
+    },
+    "color": {
+     "line": "The Color mode's color, as 0xRRGGBB."
+    },
+    "temperature": {
+     "line": "The White mode's color temperature, warm low and cold high."
     },
     "minRGB": {
-     "line": "The band modes drop palette entries darker than this on every channel."
-    },
-    "randomColors": {
-     "line": "The band modes shuffle the surviving entries, reproducibly."
+     "line": "The average skips palette entries darker than this on every channel."
     }
    },
    "role": "effect",
-   "tags": "💫",
+   "tags": "💫🧩⭐",
    "dim": 3,
    "doc": "light/effects.md#solid",
    "source": "https://github.com/MoonModules/MoonLight/blob/main/src/light/effects/SolidEffect.h",
@@ -3734,18 +3698,12 @@
   },
   "TwinkleEffect": {
    "line": "Lights twinkle on their own clocks in palette colors: sparkles, a twinkling field or a night sky, on any layout.",
-   "summary": "Each light twinkles on its own clock, and each cycle the twinkles land on other lights. A mode is the curve over a cycle: random flashes and fades fast, twinklefox swells and fades, twinklecat snaps on and fades slowly, colortwinkles rises and falls evenly.\n\n`density` is the share of lights that twinkle in a cycle, and `floor` the glow of as many fixed lights. A night sky: twinklefox, a low `bpm`, `density` near 10, `floor` near 40, the Starlight palette, and a Rotate modifier to turn it.",
+   "summary": "Each light twinkles on its own clock, and each cycle the twinkles land on other lights. A mode is the curve over a cycle: colortwinkles rises and falls evenly, twinklefox swells and fades, twinklecat snaps on and fades slowly, random flashes and fades fast.\n\nThe Effects card's `density` is the share of lights that twinkle in a cycle, and `floor` the glow of as many fixed lights; the card's `tempo` paces them, a light of the base rate twinkling once in 2 beats. A night sky: twinklefox, a low `tempo`, `density` near 4%, `floor` near 40, the Starlight palette, and a Rotate modifier to turn it.",
    "attribution": "[Mark Kriegsman](https://moonmodules.org/MoonLight/reference/attributions.html#mark-kriegsman), [Limpkin](https://moonmodules.org/MoonLight/reference/attributions.html#limpkin)",
    "image": "https://moonmodules.org/MoonLight/assets/light/effects/TwinkleEffect.gif",
    "controls": {
     "mode": {
      "line": "The curve over each light's cycle."
-    },
-    "bpm": {
-     "line": "Twinkles per minute, before each light's own rate."
-    },
-    "density": {
-     "line": "The share of lights that twinkle each cycle and glow at the floor."
     },
     "floor": {
      "line": "The glow of the fixed lights between their twinkles."
@@ -4189,10 +4147,14 @@
      "more": "42 mA for WS2812, 24 for a panel pixel, more for COB. Measure, limit off: (white − black) × scan ÷ lights, ÷ duty on HUB75 (0.33 for 33%)."
     },
     "whiteMode": {
-     "line": "How the white channel is derived, shown when the profile carries one."
+     "line": "The white LED: off, added on top (paler), or carrying the color's white part.",
+     "more": "Accurate moves the part of a color the white LED can show onto it, by its temperature below, so the color looks the same. A warm and a cold white LED share that part by the color's warmth."
     },
-    "maxWhite": {
-     "line": "The share of full white the limit allows, in percent, shown on the card."
+    "whiteTemperature": {
+     "line": "The white LED's color temperature: 6,500 K cold, 4,000 neutral, 2,700 warm."
+    },
+    "warmWhiteTemperature": {
+     "line": "The warm white LED's color temperature, where the profile carries two."
     },
     "start": {
      "line": "The first light shown."
@@ -4202,7 +4164,7 @@
      "more": "A status LED takes `start 0, count 1`, the strip `start 1`."
     },
     "protocol": {
-     "line": "The wire protocol: Art-Net, E1.31 or DDP; the port follows.",
+     "line": "The wire protocol, a StreamProtocol: Art-Net, E1.31 or DDP; the port follows.",
      "tests": [
       {
        "title": "NetworkReceive two boards",
@@ -4335,7 +4297,14 @@
      "more": "A reorder or a reboot keeps it. After renaming the profile, re-pick it: the next reboot falls back to the default."
     },
     "whiteMode": {
-     "line": "How the white channel is derived, shown when the profile carries one."
+     "line": "The white LED: off, added on top (paler), or carrying the color's white part.",
+     "more": "Accurate moves the part of a color the white LED can show onto it, by its temperature below, so the color looks the same. A warm and a cold white LED share that part by the color's warmth."
+    },
+    "whiteTemperature": {
+     "line": "The white LED's color temperature: 6,500 K cold, 4,000 neutral, 2,700 warm."
+    },
+    "warmWhiteTemperature": {
+     "line": "The warm white LED's color temperature, where the profile carries two."
     },
     "start": {
      "line": "The first light shown."
@@ -4385,7 +4354,14 @@
      "more": "A reorder or a reboot keeps it. After renaming the profile, re-pick it: the next reboot falls back to the default."
     },
     "whiteMode": {
-     "line": "How the white channel is derived, shown when the profile carries one."
+     "line": "The white LED: off, added on top (paler), or carrying the color's white part.",
+     "more": "Accurate moves the part of a color the white LED can show onto it, by its temperature below, so the color looks the same. A warm and a cold white LED share that part by the color's warmth."
+    },
+    "whiteTemperature": {
+     "line": "The white LED's color temperature: 6,500 K cold, 4,000 neutral, 2,700 warm."
+    },
+    "warmWhiteTemperature": {
+     "line": "The warm white LED's color temperature, where the profile carries two."
     },
     "start": {
      "line": "The first light shown."
@@ -4448,7 +4424,14 @@
      "more": "A reorder or a reboot keeps it. After renaming the profile, re-pick it: the next reboot falls back to the default."
     },
     "whiteMode": {
-     "line": "How the white channel is derived, shown when the profile carries one."
+     "line": "The white LED: off, added on top (paler), or carrying the color's white part.",
+     "more": "Accurate moves the part of a color the white LED can show onto it, by its temperature below, so the color looks the same. A warm and a cold white LED share that part by the color's warmth."
+    },
+    "whiteTemperature": {
+     "line": "The white LED's color temperature: 6,500 K cold, 4,000 neutral, 2,700 warm."
+    },
+    "warmWhiteTemperature": {
+     "line": "The warm white LED's color temperature, where the profile carries two."
     },
     "start": {
      "line": "The first light shown."
@@ -4506,7 +4489,14 @@
      "more": "A reorder or a reboot keeps it. After renaming the profile, re-pick it: the next reboot falls back to the default."
     },
     "whiteMode": {
-     "line": "How the white channel is derived, shown when the profile carries one."
+     "line": "The white LED: off, added on top (paler), or carrying the color's white part.",
+     "more": "Accurate moves the part of a color the white LED can show onto it, by its temperature below, so the color looks the same. A warm and a cold white LED share that part by the color's warmth."
+    },
+    "whiteTemperature": {
+     "line": "The white LED's color temperature: 6,500 K cold, 4,000 neutral, 2,700 warm."
+    },
+    "warmWhiteTemperature": {
+     "line": "The warm white LED's color temperature, where the profile carries two."
     },
     "start": {
      "line": "The first light shown."
@@ -4593,7 +4583,14 @@
      "more": "A reorder or a reboot keeps it. After renaming the profile, re-pick it: the next reboot falls back to the default."
     },
     "whiteMode": {
-     "line": "How the white channel is derived, shown when the profile carries one."
+     "line": "The white LED: off, added on top (paler), or carrying the color's white part.",
+     "more": "Accurate moves the part of a color the white LED can show onto it, by its temperature below, so the color looks the same. A warm and a cold white LED share that part by the color's warmth."
+    },
+    "whiteTemperature": {
+     "line": "The white LED's color temperature: 6,500 K cold, 4,000 neutral, 2,700 warm."
+    },
+    "warmWhiteTemperature": {
+     "line": "The warm white LED's color temperature, where the profile carries two."
     },
     "start": {
      "line": "The first light shown."
@@ -4661,10 +4658,14 @@
      "more": "42 mA for WS2812, 24 for a panel pixel, more for COB. Measure, limit off: (white − black) × scan ÷ lights, ÷ duty on HUB75 (0.33 for 33%)."
     },
     "whiteMode": {
-     "line": "How the white channel is derived, shown when the profile carries one."
+     "line": "The white LED: off, added on top (paler), or carrying the color's white part.",
+     "more": "Accurate moves the part of a color the white LED can show onto it, by its temperature below, so the color looks the same. A warm and a cold white LED share that part by the color's warmth."
     },
-    "maxWhite": {
-     "line": "The share of full white the limit allows, in percent, shown on the card."
+    "whiteTemperature": {
+     "line": "The white LED's color temperature: 6,500 K cold, 4,000 neutral, 2,700 warm."
+    },
+    "warmWhiteTemperature": {
+     "line": "The warm white LED's color temperature, where the profile carries two."
     },
     "start": {
      "line": "The first light shown."
@@ -4725,10 +4726,14 @@
      "more": "42 mA for WS2812, 24 for a panel pixel, more for COB. Measure, limit off: (white − black) × scan ÷ lights, ÷ duty on HUB75 (0.33 for 33%)."
     },
     "whiteMode": {
-     "line": "How the white channel is derived, shown when the profile carries one."
+     "line": "The white LED: off, added on top (paler), or carrying the color's white part.",
+     "more": "Accurate moves the part of a color the white LED can show onto it, by its temperature below, so the color looks the same. A warm and a cold white LED share that part by the color's warmth."
     },
-    "maxWhite": {
-     "line": "The share of full white the limit allows, in percent, shown on the card."
+    "whiteTemperature": {
+     "line": "The white LED's color temperature: 6,500 K cold, 4,000 neutral, 2,700 warm."
+    },
+    "warmWhiteTemperature": {
+     "line": "The warm white LED's color temperature, where the profile carries two."
     },
     "lanes": {
      "line": "Parallel HUB75 ribbons driven at once."
@@ -4821,10 +4826,14 @@
      "more": "42 mA for WS2812, 24 for a panel pixel, more for COB. Measure, limit off: (white − black) × scan ÷ lights, ÷ duty on HUB75 (0.33 for 33%)."
     },
     "whiteMode": {
-     "line": "How the white channel is derived, shown when the profile carries one."
+     "line": "The white LED: off, added on top (paler), or carrying the color's white part.",
+     "more": "Accurate moves the part of a color the white LED can show onto it, by its temperature below, so the color looks the same. A warm and a cold white LED share that part by the color's warmth."
     },
-    "maxWhite": {
-     "line": "The share of full white the limit allows, in percent, shown on the card."
+    "whiteTemperature": {
+     "line": "The white LED's color temperature: 6,500 K cold, 4,000 neutral, 2,700 warm."
+    },
+    "warmWhiteTemperature": {
+     "line": "The warm white LED's color temperature, where the profile carries two."
     },
     "start": {
      "line": "The first light shown."
@@ -4886,7 +4895,14 @@
      "more": "A reorder or a reboot keeps it. After renaming the profile, re-pick it: the next reboot falls back to the default."
     },
     "whiteMode": {
-     "line": "How the white channel is derived, shown when the profile carries one."
+     "line": "The white LED: off, added on top (paler), or carrying the color's white part.",
+     "more": "Accurate moves the part of a color the white LED can show onto it, by its temperature below, so the color looks the same. A warm and a cold white LED share that part by the color's warmth."
+    },
+    "whiteTemperature": {
+     "line": "The white LED's color temperature: 6,500 K cold, 4,000 neutral, 2,700 warm."
+    },
+    "warmWhiteTemperature": {
+     "line": "The warm white LED's color temperature, where the profile carries two."
     },
     "start": {
      "line": "The first light shown."
@@ -4942,10 +4958,14 @@
      "more": "42 mA for WS2812, 24 for a panel pixel, more for COB. Measure, limit off: (white − black) × scan ÷ lights, ÷ duty on HUB75 (0.33 for 33%)."
     },
     "whiteMode": {
-     "line": "How the white channel is derived, shown when the profile carries one."
+     "line": "The white LED: off, added on top (paler), or carrying the color's white part.",
+     "more": "Accurate moves the part of a color the white LED can show onto it, by its temperature below, so the color looks the same. A warm and a cold white LED share that part by the color's warmth."
     },
-    "maxWhite": {
-     "line": "The share of full white the limit allows, in percent, shown on the card."
+    "whiteTemperature": {
+     "line": "The white LED's color temperature: 6,500 K cold, 4,000 neutral, 2,700 warm."
+    },
+    "warmWhiteTemperature": {
+     "line": "The warm white LED's color temperature, where the profile carries two."
     },
     "start": {
      "line": "The first light shown."
@@ -5172,7 +5192,7 @@
    "guide": [
     {
      "title": "The surface",
-     "text": "Each switch, encoder and fader drives any control you assign: 🔗 in the card's header turns on assign mode, where a tap on one picks what it drives, since a double-click would also move the fader.\n\nFrom the second slot on, an unassigned slot follows the effect enabled last."
+     "text": "Each switch, encoder and fader drives the control you assign: 🔗 in the header turns on assign mode, where a tap picks what it drives.\n\nUnassigned, the first slots are on, brightness, palette, tempo and density; the rest follow the effect enabled last: its toggles, choices and numbers up to 255."
     },
     {
      "title": "Presets",
@@ -5247,11 +5267,14 @@
   },
   "PlaylistModule": {
    "line": "Presets on a timeline: a list of items, each an effects preset played for its duration or a playlist played whole, in order or shuffled, once or repeating.",
-   "summary": "The cue list of a lighting console (QLC+'s Chaser), with WLED's playlist as the device-side precedent: it knows preset names and time, and the light domain stays its own.",
    "guide": [
     {
      "title": "Playing",
      "text": "Add items: an effects preset and its seconds, or a playlist played whole. `playing` starts and pauses, `next` and `previous` step, `stop` goes back to the first item. A step taken while paused applies as play starts. Applying a playlist preset loads and starts it."
+    },
+    {
+     "title": "A tag item",
+     "text": "An item given a `tag` plays every effect carrying it, each at its defaults for the item's seconds: ⭐ for the reference effects, or all effects."
     },
     {
      "title": "Until the look ends",
@@ -5279,11 +5302,14 @@
     "items": {
      "line": "The presets in play order, each with how long it plays and how it comes in.",
      "fields": {
+      "tag": {
+       "line": "None for an item that plays its preset; a tag, or all effects, for one that plays each effect carrying it."
+      },
       "preset": {
        "line": "The effects preset or playlist this item plays."
       },
       "duration": {
-       "line": "How many seconds an effects preset plays, 0 until its look ends; a playlist plays its whole pass."
+       "line": "How many seconds an effects preset or an effect plays, 0 until its look ends; a playlist plays its whole pass."
       },
       "transition": {
        "line": "How the item's look comes in: one of the transitions below."
@@ -6010,7 +6036,7 @@
    "image": "https://moonmodules.org/MoonLight/assets/core/FirmwareUpdateModule.png",
    "controls": {
     "appVersion": {
-     "line": "The installed version."
+     "line": "The semver: `library.json`'s or a release's `MM_VERSION`, `<next>-dev.<N>` on latest."
     },
     "update": {
      "line": "How this device takes a new version: self, container or manual."
@@ -6100,7 +6126,7 @@
      "more": "It differs from the running version exactly when a report is due."
     },
     "version": {
-     "line": "The version running now."
+     "line": "The version running now, read where the build holds it."
     },
     "send update": {
      "line": "Report again now.",
@@ -6310,7 +6336,7 @@
     },
     {
      "title": "Shared controls",
-     "text": "Membership makes a device follow the group's controls. A switch, encoder or fader changed on one member sets what it drives on every member; an effects preset applied on one is applied, and saved, on all. A restarted member takes the group's values. A slot holds a byte, so a wider control is shared at that width."
+     "text": "A value of the show changed on one member changes on all: an effect's, a modifier's or a layer's control, the tempo, the brightness, the palette. An effects preset applied on one is applied, and saved, on all, with its transition.\n\nA playlist on one member steps every member. A restarted member takes the group's values."
     },
     {
      "title": "Updating the members",
@@ -6677,7 +6703,8 @@
     "maxCurrent",
     "lightCurrent",
     "whiteMode",
-    "maxWhite",
+    "whiteTemperature",
+    "warmWhiteTemperature",
     "start",
     "count"
    ]

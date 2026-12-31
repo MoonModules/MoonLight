@@ -11,6 +11,7 @@
 #include "light/drivers/RmtLedDriver.h"
 #include "light/drivers/PreviewDriver.h"     // the one driver safe mode keeps
 #include "light/effects/SolidEffect.h"        // a running effect, for the summary's effects
+#include "core/module/Scheduler.h"            // a control write, as the UI makes it
 #include "light/layers/Effects.h"
 #include "core/util/JsonSink.h"
 #include "correction_presets.h"                  // mm::rebuildFromPreset
@@ -115,22 +116,6 @@ TEST_CASE("a brightness change re-bakes the correction without re-laying the dri
     drivers.removeChild(&drv);
 }
 
-// Core reads the light pipeline through LightOutput, so the seat must hold only a live, prepared Drivers.
-TEST_CASE("Drivers is the light output core reads, from prepare until release") {
-    mm::Drivers drivers;
-    CHECK(mm::LightOutput::active() != &drivers);   // a probe that never prepares never publishes
-    drivers.prepare();
-    CHECK(mm::LightOutput::active() == &drivers);
-    CHECK(&mm::lightSummary() == &drivers.summary());
-    // A palette's own color finds a palette of the same color.
-    const mm::LightOutput& out = drivers;
-    const mm::RGB c = out.paletteRgb(out.nearestPalette(mm::RGB{255, 0, 0}));
-    CHECK(c.r == 255);
-    drivers.release();
-    CHECK(mm::LightOutput::active() == nullptr);
-    CHECK(mm::lightSummary().lightCount == 0);      // the all-zero summary, never a dangling one
-}
-
 // The `on` control is master power: on=false scales the correction LUT to zero while preserving the brightness value, so on=true restores the exact level, with no pipeline realloc.
 TEST_CASE("Drivers::on gates the correction LUT without clobbering brightness") {
     mm::Drivers drivers;
@@ -158,6 +143,31 @@ TEST_CASE("Drivers::on gates the correction LUT without clobbering brightness") 
     drivers.on = true;
     drivers.onControlChanged("on");
     CHECK(drv.correctionForTest().briLut[255] == 200);
+}
+
+// The hold and the level have one home, the record the Drivers card seats, which every driver reads: the card writes it once and pushes it to none of them.
+TEST_CASE("Drivers seats the level and the aim hold every driver reads, the hold starting once the power is off for motionHold seconds") {
+    mm::Drivers drivers;
+    drivers.setup();
+    drivers.brightness = 120;
+    drivers.onControlChanged("brightness");
+    CHECK(mm::OutputCommon::current().level == 120);
+    CHECK_FALSE(mm::OutputCommon::current().motionHeld);
+
+    drivers.motionHold = 2;
+    drivers.on = false;
+    drivers.onControlChanged("on");
+    CHECK(mm::OutputCommon::current().level == 0);
+    drivers.tick1s();
+    CHECK_FALSE(mm::OutputCommon::current().motionHeld);   // one second off: the heads still track
+    drivers.tick1s();
+    CHECK(mm::OutputCommon::current().motionHeld);         // two: they stay where they stand
+
+    drivers.on = true;
+    drivers.onControlChanged("on");
+    drivers.tick1s();
+    CHECK_FALSE(mm::OutputCommon::current().motionHeld);
+    CHECK(mm::OutputCommon::current().level == 120);
 }
 
 // A per-driver localBrightness change re-scales that driver's correction LUT (global × local), as a global brightness change does.
@@ -240,6 +250,23 @@ struct TwoLayerPipeline {
     ~TwoLayerPipeline() { drivers.release(); effects.release(); }
 };
 }  // namespace
+
+// Core reads the light pipeline through LightOutput, so the seat must hold only a live, prepared Drivers.
+TEST_CASE("Drivers is the light output core reads, from prepare until release") {
+    mm::Drivers probe;
+    CHECK(mm::LightOutput::active() != &probe);   // only a prepared Drivers publishes
+    {
+        TwoLayerPipeline p;   // 16x16 lights, prepared
+        CHECK(mm::LightOutput::active() == &p.drivers);
+        CHECK(mm::lightSummary().lightCount == 256);   // the shape the card prepared for, which an all-zero summary would fail
+        // A palette's own color finds a palette of the same color.
+        const mm::LightOutput& out = p.drivers;
+        const mm::RGB c = out.paletteRgb(out.nearestPalette(mm::RGB{255, 0, 0}));
+        CHECK(c.r == 255);
+    }
+    CHECK(mm::LightOutput::active() == nullptr);
+    CHECK(mm::lightSummary().lightCount == 0);      // the all-zero summary of an empty seat
+}
 
 // A switched-off pipeline gives its pixels and its shared output back; switched on again where memory is short, each module shows the shortfall on its card and the frames keep running on what it got.
 TEST_CASE("Effects and Drivers free their buffers when switched off, and a re-enable short of memory shows it and keeps rendering") {
@@ -345,6 +372,24 @@ TEST_CASE("clearing the palette script leaves the Drivers card without an error"
                                 mm::ApplyPolicy::Clamp) == mm::ApplyResult::Ok);
     drivers.onControlChanged("paletteScript");
     CHECK(drivers.status() == nullptr);
+}
+
+// The script a scripted palette runs is named once, by the engine that runs it: the picker's list gives the name, and the card's `paletteScript` shows the engine's own.
+TEST_CASE("picking a scripted palette names its script from the list, and a built-in clears it") {
+    mm::Drivers drivers;
+    drivers.defineControls();
+    REQUIRE(mm::LivePalettes::count() > 0);
+    drivers.palette = static_cast<uint8_t>(mm::palettes::kCount);   // the first scripted palette
+    drivers.onControlChanged("palette");
+    int i = mm::controlIndex(drivers, "paletteScript");
+    REQUIRE(i >= 0);
+    CHECK(std::strcmp(static_cast<const char*>(drivers.controls()[static_cast<uint8_t>(i)].ptr), mm::LivePalettes::nameAt(0)) == 0);
+
+    drivers.palette = 0;
+    drivers.onControlChanged("palette");
+    i = mm::controlIndex(drivers, "paletteScript");
+    REQUIRE(i >= 0);
+    CHECK(static_cast<const char*>(drivers.controls()[static_cast<uint8_t>(i)].ptr)[0] == '\0');
 }
 
 // A built-in palette drops the script palette's message and keeps any other, since the script, the relay and the encode worker share the card's one status.

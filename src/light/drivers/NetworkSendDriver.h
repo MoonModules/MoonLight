@@ -5,6 +5,7 @@
 #include "light/util/ArtNetPacket.h"   // shared ArtNet wire formats (build + parse)
 #include "light/util/DdpPacket.h"      // shared DDP wire format
 #include "light/util/E131Packet.h"     // shared E1.31/sACN wire format
+#include "light/util/StreamProtocols.h"   // the protocols `protocol` picks from, and their names
 #include "core/util/Addressing.h"      // sendAddressed: unicast, multicast or broadcast, one rule for every sender
 #include "core/util/ReceiverList.h"        // parseReceiverList: the receiver-list parser (core primitive)
 #include "core/util/NameResolver.h"    // a named receiver's address, looked up off the render thread
@@ -63,11 +64,6 @@ public:
         maxCurrent_ = 0;
     }
 
-    /// The protocol names, index-aligned with the constants the send switch uses.
-    static constexpr const char* kProtocolOptions[] = {"ArtNet", "E1.31", "DDP"};
-    /// The protocols `protocol` picks from, in its option order; E1.31 is the one with a multicast group per universe.
-    enum Protocol : uint8_t { kProtoArtNet, kProtoE131, kProtoDdp, kProtocolCount };
-
     /// The modes each protocol allows, by protocol index: Art-Net's legacy broadcast, E1.31's native multicast, DDP unicast only, its row padded to the table's width.
     static constexpr Addressing kModes[kProtocolCount][2] = {
         {Addressing::Unicast, Addressing::Broadcast},
@@ -76,9 +72,11 @@ public:
     };
     /// How many modes each protocol offers.
     static constexpr uint8_t kModeCount[kProtocolCount] = {2, 2, 1};
-    /// The mode names each protocol's `addressing` select shows.
+    /// The mode names each protocol's `addressing` select shows, read from `kModes`.
     static constexpr const char* kModeNames[kProtocolCount][2] = {
-        {"unicast", "broadcast"}, {"unicast", "multicast"}, {"unicast", "unicast"},
+        {addressingName(kModes[0][0]), addressingName(kModes[0][1])},
+        {addressingName(kModes[1][0]), addressingName(kModes[1][1])},
+        {addressingName(kModes[2][0]), addressingName(kModes[2][1])},
     };
 
     /// The sACN multicast group for a universe: the universe is in the address, which lets a snooping switch filter in hardware.
@@ -97,7 +95,7 @@ public:
     /// How packets travel: unicast, Art-Net broadcast or E1.31 multicast.
     /// @guide Art-Net 4 requires unicast; broadcast loads every receiver. E1.31 `multicast` needs [IGMP snooping](https://moonmodules.org/MoonLight/explanation/architecture/moonlight.html#multicast-and-igmp-snooping).
     uint8_t addressing = 0;
-    /// The wire protocol: Art-Net, E1.31 or DDP; the port follows.
+    /// The wire protocol, a StreamProtocol: Art-Net, E1.31 or DDP; the port follows.
     uint8_t protocol = 0;
     /// The UDP port DDP sends to: the `ddp_port` of the receiver it feeds.
     uint16_t ddpPort = DDP_PORT;
@@ -116,7 +114,7 @@ public:
 
     /// Bind the protocol, the DDP port, the destinations, the universe offset and the rate cap.
     void defineDriverControls() override {
-        controls_.addSelect("protocol", protocol, kProtocolOptions, kProtocolCount);
+        controls_.addSelect("protocol", protocol, kProtocolNames, kProtocolCount);
         const uint8_t p = protocol < kProtocolCount ? protocol : 0;
         controls_.addControl("ddp_port", ddpPort, 1024, 65535);
         controls_.setHidden(controls_.count() - 1, p != kProtoDdp);
@@ -159,7 +157,7 @@ public:
     /// What went out last second, frames a second to each receiver, to the group, or to the broadcast address, as the addressing sends it.
     void reportNetworkUse(NetworkUse& use) const override {
         if (!framesLastSecond_) return;
-        const char* name = kProtocolOptions[protocol < kProtocolCount ? protocol : 0];
+        const char* name = kProtocolNames[protocol < kProtocolCount ? protocol : 0];
         uint8_t grp[4];
         e131MulticastAddr(e131FirstUniverse(universeStart), grp);   // the first universe's group stands for the window's
         // The rule the send follows, so the map shows where the frames go.

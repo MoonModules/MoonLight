@@ -2,13 +2,14 @@
 
 #include "core/module/MoonModule.h"
 #include "core/system/DeviceGroup.h"   // kIdLen: the width of a group id
-#include "core/system/SharedControls.h"   // what the members share: the values their slots drive, and the look
+#include "core/system/SharedControls.h"   // what the members share: the values and the look
 #include "core/util/ControlSurface.h"     // the Control module tells this sync what changed here, as it tells a desk
 #include "core/util/Hlc.h"
 #include "core/util/ScratchBuffer.h"
 #include "core/util/WallPlace.h"   // the members' places in a wall
 #include "platform/platform_net.h"   // UdpSocket
 
+#include <algorithm>   // std::min
 #include <cstddef>
 #include <cstdint>
 
@@ -17,6 +18,7 @@
 namespace mm {
 
 class DeviceGroup;
+class Scheduler;
 namespace osc { class Reader; }
 
 /// Carries every device group's definition and its shared controls over OSC, creates a group on a member that hears of it, and keeps the groups deleted anywhere deleted everywhere.
@@ -25,15 +27,15 @@ namespace osc { class Reader; }
 ///
 /// **One address for everything a group carries.** 239.255.77.79, beside discovery's 239.255.77.77 and OSC feedback's .78, port 65510: a device listens before it knows a group, and its messages are small, so one address costs a swarm little. Each message names its group, and a device takes only those of a group it holds.
 ///
-/// **Membership is the one setting.** Membership alone makes a device follow the group's shared controls: this sync is a surface of the Control module, so a switch, encoder or fader changed here, from the UI, the API or a desk, goes out as what it drives (`Drivers.brightness`), its value and its stamp, to every group held.
+/// **Membership is the one setting.** Membership alone makes a device follow the group: every value an effects preset may set is read each 20 ms, and one changed here, from a card, the API, a desk or a script, goes out by name (`Drivers.brightness`) with its value and its stamp, to every group held.
 ///
-/// **Applied by name** ([SharedControls.h](SharedControls.h)). A member applies the parameter whatever its own slots drive. A value a group set is not sent on, so no loop forms, and only a parameter a slot drives leaves the board.
+/// **Applied by name** ([SharedControls.h](SharedControls.h)). A member applies the parameter on the module of that name. A value a group set is not sent on, and what a preset brings stays unsent too, a live step included, so no loop forms; the Control card's slots stay the interface for what drives a device from outside.
 ///
-/// **A look travels whole.** An effects preset applied here goes out as its document, in chunks every member takes from the multicast and repairs on request ([SharedControls.h](SharedControls.h)), applying it at the change's time and saving it, as the maker does. A driver or layout preset carries the board's pins and stays.
+/// **A look travels whole.** An effects preset applied here goes out whole, in chunks every member takes and repairs on request ([SharedControls.h](SharedControls.h)), applying it at the change's time, by the transition drawn here, and saving it as the maker does. A playlist's step goes the same way, unsaved. A driver or layout preset carries the board's pins and stays.
 ///
-/// **Catch-up is anti-entropy.** The shared values and the look's advertisement ride the definition's Trickle repeats with their stamps, and a member whose values differ resets its interval (RFC 6206), so a member back from a restart takes the newer values within seconds and its older saved ones cannot win.
+/// **Catch-up is anti-entropy.** The shared values and the look's advertisement repeat with their stamps on a Trickle timer of their own (RFC 6206). A member whose values differ starts it over, so one back from a restart takes the newer values within seconds. A change made here starts it over too, since WiFi may drop its one datagram: the value goes again within 60 ms, for the same moment.
 ///
-/// **Read every 20 ms.** Shared values and look chunks apply on the 20 ms read, so a change reaches the members within a frame or two; a definition or deletion, which may create or remove a module, waits for the once-a-second tick.
+/// **Read every 20 ms.** Shared values apply on the 20 ms read, so a change reaches the members within a frame or two. A look whose time has come applies at the next frame boundary, where a tree may be rebuilt; a definition or deletion, which may create or remove a module, waits for the once-a-second tick.
 ///
 /// **Who keeps a group.** Its members and the device that made it. A member that hears of a group it lacks creates it, as the API adds a module, so it saves and shows like any other; a device the group's members leave out drops it.
 ///
@@ -47,11 +49,11 @@ namespace osc { class Reader; }
 ///
 /// A change made here goes out as an OSC bundle whose timetag is the fleet time kApplyLeadUs ahead; a member on the fleet clock holds it until then, so members that hear it at different moments switch together.
 ///
-/// A member off the fleet clock applies it on arrival, and so does one whose change is stamped further ahead than kMaxHoldUs. The device where the change is made applies it at once, so it leads the members by the lead. The Trickle repeats go out plain, as state to converge on.
+/// A member off the fleet clock applies it on arrival, and so does one whose change is stamped further ahead than kMaxHoldUs. The device where the change is made applies it at once, so it leads the members by the lead. The first repeat of one changed value, inside the lead, carries the same timetag; every later Trickle repeat goes out plain, as state to converge on.
 class DeviceGroupSync : public ControlSurface {
 public:
     /// Its buffers belong to `owner`, Discovery, which frees them on release.
-    explicit DeviceGroupSync(MoonModule& owner) : owner_(owner), shared_(owner), buf_(owner), out_(owner), pending_(owner), held_(owner), seen_(owner), tombs_(owner), places_(owner) {}
+    explicit DeviceGroupSync(MoonModule& owner) : owner_(owner), shared_(owner), state_(owner), buf_(owner), out_(owner), pending_(owner), held_(owner), seen_(owner), tombs_(owner), places_(owner) {}
 
     /// Once a second: notice a group deleted here, read what arrived, definitions and deletions included, send what Trickle says is due, and save the markers when they changed.
     void tick(MoonModule& devices, char* saved, size_t savedCap);
@@ -61,11 +63,14 @@ public:
     /// Whether the 20 ms read applies datagram `pkt` now: a shared value, a look chunk or a place, none of which creates a module.
     bool takeNow(MoonModule& devices, const uint8_t* pkt, size_t len);
 
-    /// A switch, encoder or fader changed here: what it drives goes to every group held, unless a group set it.
-    void sendValue(SurfaceControl kind, uint8_t index, uint8_t value) override;
+    /// A slot's value is read where it lands, with every other value a group shares (shareChanges), so the surface's own byte is left unread.
+    void sendValue(SurfaceControl, uint8_t, uint8_t) override {}
 
-    /// A look was applied here: its document goes to every group held, in chunks.
-    void lookApplied(const char* name) override;
+    /// A preset was applied here: the next pass reads every value as it stands, and a look's document goes to every group held, in chunks.
+    void presetApplied(const char* name, const AppliedLook* look) override;
+
+    /// At the frame boundary: apply the groups' looks whose time has come, each by the way it came in; what they set is read as it stands, and what a group changed after its look goes on top again.
+    void applyLooks();
 
     /// What a group's status adds about the shared controls, or null.
     const char* sharedNote() const MM_NONBLOCKING { return shared_.note(); }
@@ -131,7 +136,11 @@ private:
     void sendDeletion(const Tomb& t);
     void send(const uint8_t* data, size_t len);
     /// Send a change made here as a bundle applying kApplyLeadUs ahead on the fleet clock, or plain while this device has no fleet time.
-    void sendTimed(const uint8_t* data, size_t len);
+    void sendTimed(const uint8_t* data, size_t len, int64_t atUs);
+    /// Send group `groupId` the one value last changed here, for the moment its first datagram named.
+    void sendOne(const char* groupId);
+    /// Make the next pass a first reading of what a preset brought, so none of it is a change to share: with `look` the tree under Effects, the cards' own readings standing so a change made there a moment before still goes out; else every control.
+    void readAfresh(bool look) { stateCount_ = look ? std::min(stateCount_, cardCount_) : 0; }
     /// Handle a received datagram that may be a timed change: hold it until its time, else hand it on.
     bool receiveShared(MoonModule& devices, const uint8_t* pkt, size_t len);
     /// Apply the held changes whose time has come.
@@ -144,16 +153,30 @@ private:
     void create(MoonModule& devices, const char* id, const char* name);
     void removeLocal(MoonModule& devices, DeviceGroup& g);
 
-    /// What a slot drove and its value when last seen here, so only a change of the same parameter is shared.
-    struct SlotSeen { uint32_t target = 0; int32_t value = 0; };
+    /// A shared control and its value when last read here, so only a change to it is shared.
+    struct Seen { uint32_t key = 0; int32_t value = 0; };
+    /// One pass over the tree: how many controls it read, how many changed, and the last one that did.
+    struct Scan { uint16_t at = 0, changed = 0; char param[SharedControls::kParamLen] = ""; };
     /// Read everything that arrived, the set-aside datagram first, between noticing a group deleted here and holding the groups.
     void readAll(MoonModule& devices);
-    /// Attach to the Control module once it is up, each slot's parameter read first.
+    /// Attach to the Control module once it is up, to hear of a look applied there.
     void attach();
-    /// Whether the parameter slot `slot` drives changed here, its value read into `value`.
-    bool changedHere(uint8_t slot, const char* target, int32_t& value);
-    /// Send one change of `param` to every group held.
-    void shareValue(const char* param, int32_t value);
+    /// Read every control a group shares and send what changed here since the last pass to every group held, unless a group set it.
+    void shareChanges();
+    /// Whether this device is in a group; in none, the readings are let go.
+    bool grouped();
+    /// Read every shared control into `scan`, the cards' own first.
+    void scanAll(Scheduler& sched, Scan& scan);
+    /// Read module `m`'s children's shared controls into `scan`, then its own unless it is a card, read first.
+    void scanModule(Scheduler& sched, MoonModule& m, Scan& scan);
+    /// Read module `m`'s own shared controls into `scan`.
+    void scanOwn(Scheduler& sched, MoonModule& m, Scan& scan);
+    /// Read control `c` of `module` into `scan`, noting a change; false when memory refuses the reading.
+    bool readControl(const char* module, const ControlDescriptor& c, uint32_t moduleKey, Scan& scan);
+    /// Send again what each group's Trickle says is due: the one timed value inside the lead, the group's values after it.
+    void repeatShared(MoonModule& devices);
+    /// Hold a change made here to `module`.`control` in every group, and count it in `scan`, unless a group set it; false when no group could hold it.
+    bool noteChange(const char* module, const char* control, int32_t value, Scan& scan);
     /// True when the datagram is a shared value or part of a look, handled or not.
     bool handleShared(MoonModule& devices, const uint8_t* pkt, size_t len);
     /// Send group `g`'s values and look advertisement, as its definition goes.
@@ -164,8 +187,11 @@ private:
     MoonModule& owner_;            ///< Discovery, which saves the markers
     MoonModule* devices_ = nullptr;   ///< the container the groups live in, met on the first tick
     SharedControls shared_;
-    static constexpr uint8_t kSlots = 24;   ///< the Control module's switches, encoders and faders
-    SlotSeen slotSeen_[kSlots] = {};
+    ScratchBuffer<Seen> state_;    ///< each shared control as last read, in the tree's order, grown as the tree does
+    uint16_t stateCount_ = 0;      ///< how many the last pass read; 0 makes the next pass a first reading
+    uint16_t cardCount_ = 0;       ///< how many of them are the cards' own, read first
+    int64_t timedAtUs_ = 0;        ///< the fleet time the one value last changed here applies at; 0 off the fleet clock or after several changed
+    char timedParam_[SharedControls::kParamLen] = {};   ///< that value's name
     bool attached_ = false;
     platform::UdpSocket sock_;
     bool open_ = false, loaded_ = false, tombsChanged_ = false;

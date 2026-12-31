@@ -53,35 +53,13 @@ public:
     /// Sweep the three planes, or draw the panel dots when that mode is chosen.
     void tick() MM_NONBLOCKING override {
         uint8_t* buf = buffer();
-        const lengthType w   = width();
-        const lengthType h   = height();
-        const lengthType d   = depth();
-        const uint8_t    cpl = channelsPerLight();
 
         // A zero in any dimension leaves a null buffer, so guard before the clear below.
         if (!buf) return;
 
-        memset(buf, 0, static_cast<size_t>(w) * h * d * cpl);
-
-        // The mapping aid: each block lights one more dot than the last, readable straight off a wall.
-        if (mode == kModePanelDots) {
-            const lengthType pw = panelW ? panelW : 1;
-            const lengthType ph = panelH ? panelH : 1;
-            const lengthType panelsPerRow = (w + pw - 1) / pw;
-            for (lengthType py = 0; py < h; py += ph) {
-                for (lengthType px = 0; px < w; px += pw) {
-                    const lengthType panelIdx = (py / ph) * panelsPerRow + (px / pw);
-                    const lengthType dots = panelIdx + 1;   // the first panel shows one dot
-                    for (lengthType i = 0; i < dots && (px + i) < w && i < pw; i++) {
-                        const size_t off = (static_cast<size_t>(py) * w + (px + i)) * cpl;
-                        if (cpl >= 1) buf[off + 0] = 255;   // white, for the clearest read
-                        if (cpl >= 2) buf[off + 1] = 255;
-                        if (cpl >= 3) buf[off + 2] = 255;
-                    }
-                }
-            }
-            return;
-        }
+        memset(buf, 0, static_cast<size_t>(nrOfLights()) * channelsPerLight());
+        const draw::Canvas cv = canvas();
+        if (mode == kModePanelDots) { panelDots(cv); return; }
 
         // A sawtooth over the full range, kept wide against an overflow.
         const uint32_t period = 60000u / static_cast<uint32_t>(speed ? speed : 1);
@@ -89,34 +67,38 @@ public:
             (static_cast<uint64_t>(elapsed() % period) * 65535u) / period
         );
 
-        auto setRGB = [&](lengthType x, lengthType y, lengthType z, uint8_t r, uint8_t g, uint8_t b) {
-            const size_t off = (static_cast<size_t>(z) * h * w + static_cast<size_t>(y) * w + x) * cpl;
-            if (cpl >= 1) buf[off + 0] = r;
-            if (cpl >= 2) buf[off + 1] = g;
-            if (cpl >= 3) buf[off + 2] = b;
-        };
-
-        // Each plane sweeps the whole picture along its axis, and a device of a wall draws where it crosses its own lights.
-        const draw::Canvas cv = canvas();
+        // Each plane sweeps the whole picture along its axis, a box one light thin that the canvas clips to this device's part.
         const Coord3D whole = cv.extent();
+        const Coord3D last{static_cast<lengthType>(whole.x - 1), static_cast<lengthType>(whole.y - 1), static_cast<lengthType>(whole.z - 1)};
         // Bucketed so the sweep reaches the last index, where the textbook form falls one short.
         const auto sweepIndex = [&](lengthType n) { return static_cast<lengthType>(static_cast<uint32_t>(beat) * static_cast<uint32_t>(n) / 65536u); };
-        const Coord3D at = cv.local({sweepIndex(whole.x), sweepIndex(whole.y), sweepIndex(whole.z)});
+        const Coord3D at{sweepIndex(whole.x), sweepIndex(whole.y), sweepIndex(whole.z)};
 
         // Red sweeps along x, left to right.
-        if (whole.x > 1 && (axis == kAxisAll || axis == kAxisX) && at.x >= 0 && at.x < w)
-            for (lengthType z = 0; z < d; z++)
-                for (lengthType y = 0; y < h; y++) setRGB(at.x, y, z, 255, 0, 0);
+        if (whole.x > 1 && (axis == kAxisAll || axis == kAxisX)) draw::fillBox(cv, {at.x, 0, 0}, {at.x, last.y, last.z}, RGB{255, 0, 0});
 
         // Green sweeps along y, top to bottom.
-        if (whole.y > 1 && (axis == kAxisAll || axis == kAxisY) && at.y >= 0 && at.y < h)
-            for (lengthType z = 0; z < d; z++)
-                for (lengthType x = 0; x < w; x++) setRGB(x, at.y, z, 0, 255, 0);
+        if (whole.y > 1 && (axis == kAxisAll || axis == kAxisY)) draw::fillBox(cv, {0, at.y, 0}, {last.x, at.y, last.z}, RGB{0, 255, 0});
 
         // Blue sweeps along z, front to back, on a volume.
-        if (whole.z > 1 && (axis == kAxisAll || axis == kAxisZ) && at.z >= 0 && at.z < d)
-            for (lengthType y = 0; y < h; y++)
-                for (lengthType x = 0; x < w; x++) setRGB(x, y, at.z, 0, 0, 255);
+        if (whole.z > 1 && (axis == kAxisAll || axis == kAxisZ)) draw::fillBox(cv, {0, 0, at.z}, {last.x, last.y, at.z}, RGB{0, 0, 255});
+    }
+
+private:
+    /// The mapping aid: each panel-sized block of this device lights one more dot than the last, readable straight off a wall.
+    void panelDots(const draw::Canvas& cv) const {
+        const lengthType w = cv.dims.x, h = cv.dims.y;
+        const lengthType pw = panelW ? panelW : 1;
+        const lengthType ph = panelH ? panelH : 1;
+        const lengthType panelsPerRow = (w + pw - 1) / pw;
+        for (lengthType py = 0; py < h; py += ph) {
+            for (lengthType px = 0; px < w; px += pw) {
+                const lengthType dots = (py / ph) * panelsPerRow + (px / pw) + 1;   // the first panel shows one dot
+                const lengthType run = std::min({dots, pw, static_cast<lengthType>(w - px)});
+                // White, for the clearest read, by index: the dots count this device's own panels.
+                for (lengthType i = 0; i < run; i++) draw::pixel(cv, static_cast<size_t>(py) * w + px + i, RGB{255, 255, 255});
+            }
+        }
     }
 };
 

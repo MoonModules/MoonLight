@@ -4,8 +4,7 @@
 #include "core/module/MoonModule.h"
 #include "core/system/IpSettings.h"
 #include "core/util/EthPresets.h"   // the board wirings, shared with MoonBase
-#include "core/util/JsonUtil.h"   // adoptLegacy reads the flat config
-#include "platform/platform_net.h"   // setEthConfig, ethStop, ethInit
+#include "platform/platform_net.h"   // ethStop, ethInit
 
 #include <cstdio>
 #include <cstring>
@@ -111,35 +110,15 @@ public:
 
     // What the network module's cascade asks of the wired interface.
 
-    /// The interface settings a config from 6.0 kept at Network's top level, under the same names, with Network's shared `addressing` as `ipSettings`; false when it has none.
-    bool adoptLegacy(const char* json) {
-        if (!json::hasKey(json, "ethType")) return false;
-        for (uint8_t i = 0; i < controls_.count(); i++) {
-            const ControlDescriptor& c = controls_[i];
-            const char* from = std::strcmp(c.name, "ipSettings") == 0 ? "addressing" : c.name;
-            if (json::hasKey(json, from)) applyControlValue(c, json, from, ApplyPolicy::Clamp);
-        }
-        markDirty();
-        return true;
+    /// The interface's pins and PHY as the card holds them, which bring-up takes.
+    platform::EthPinConfig pinConfig() const {
+        return {phyType(), ethPhyAddr_, ethMdcGpio_, ethMdioGpio_, ethRstGpio_, ethClockGpio_, ethClockExtIn_,
+                ethSpiMiso_, ethSpiMosi_, ethSpiSck_, ethSpiCs_, ethSpiIrq_};
     }
 
-    /// Push the interface config to the platform, before bring-up reads it, and baseline the IP settings.
+    /// Baseline the interface and IP settings as the ones in force, at bring-up.
     void syncConfig() {
         if constexpr (platform::hasEthernet) {
-            platform::EthPinConfig cfg{};
-            cfg.phyType        = phyType();
-            cfg.phyAddr        = ethPhyAddr_;
-            cfg.mdcGpio        = ethMdcGpio_;
-            cfg.mdioGpio       = ethMdioGpio_;
-            cfg.rstGpio        = ethRstGpio_;
-            cfg.rmiiClockGpio  = ethClockGpio_;
-            cfg.rmiiClockExtIn = ethClockExtIn_;
-            cfg.spiMiso        = ethSpiMiso_;
-            cfg.spiMosi        = ethSpiMosi_;
-            cfg.spiSck         = ethSpiSck_;
-            cfg.spiCs          = ethSpiCs_;
-            cfg.spiIrq         = ethSpiIrq_;
-            platform::setEthConfig(cfg);
             appliedEthSig_ = ethSig();
             appliedEthType_ = ethType_;   // what holds the pads now
             ethSigApplied_ = true;
@@ -189,7 +168,7 @@ public:
         const bool fresh = appliedEthType_ == static_cast<uint8_t>(platform::ethNone);
         platform::ethStop();
         syncConfig();
-        if (platform::ethInit()) {
+        if (platform::ethInit(pinConfig())) {
             std::printf("EthernetModule: %s (live config change)\n", fresh ? "started" : "W5500 re-init");
             setStatus("");
             return true;

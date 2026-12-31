@@ -226,3 +226,13 @@ def test_a_second_clone_in_a_pair_of_files_counts_as_created_whichever_order_nam
 def test_every_touched_clone_counts_when_head_could_not_be_scanned():
     copy = _clone("test/a.cpp", "src/b.h")
     assert hook.clones_created([copy], now=[copy], head=None) == [copy]
+
+
+def test_every_file_goes_to_both_checks_which_each_read_the_ones_they_cover(monkeypatch):
+    import subprocess
+    sent = []
+    monkeypatch.setattr(hook, "_run", lambda cmd, **k: sent.append(cmd) or subprocess.CompletedProcess(cmd, 0, stdout="", stderr=""))
+    files = [ROOT / "esp32" / "main" / "main.cpp", ROOT / "src" / "ui" / "app.js", ROOT / "moondeck" / "check" / "check_code.py"]
+    assert hook.file_checks(files) == []
+    assert [Path(cmd[2]).name for cmd in sent] == ["check_docgen.py", "check_code.py"]
+    assert all(cmd[4:] == [str(f) for f in files] for cmd in sent)   # the ESP32 main, a UI file and a tool: none held back by the hook

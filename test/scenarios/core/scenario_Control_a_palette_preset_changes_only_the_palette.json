@@ -4,7 +4,7 @@
   "mode": "mutate",
   "instances": {
     "Drivers": "Drivers",
-    "ScnLook": "RainbowEffect"
+    "ScnLook": "GradientEffect"
   },
   "also": [
     "Drivers",
@@ -92,7 +92,7 @@
       "description": "An effects preset, written the way the File Manager or the gallery writes one.",
       "op": "write_file",
       "path": "/.config/presets/scenario-look.json",
-      "value": "{\"Effects\":{\"Layer\":{\"ScnLook\":{\"type\":\"RainbowEffect\",\"speed\":90}}}}"
+      "value": "{\"Effects\":{\"Layer\":{\"ScnLook\":{\"type\":\"GradientEffect\",\"xRepeat\":4}}}}"
     },
     {
       "name": "write-the-palette",
@@ -116,8 +116,8 @@
       "name": "the-look-runs",
       "op": "expect_control",
       "id": "ScnLook",
-      "key": "speed",
-      "equals": 90
+      "key": "xRepeat",
+      "equals": 4
     },
     {
       "name": "apply-the-palette",
@@ -147,8 +147,8 @@
       "name": "the-look-still-runs",
       "op": "expect_control",
       "id": "ScnLook",
-      "key": "speed",
-      "equals": 90
+      "key": "xRepeat",
+      "equals": 4
     },
     {
       "name": "the-look-pad-stays-lit",

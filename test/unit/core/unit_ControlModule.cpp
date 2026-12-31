@@ -86,6 +86,9 @@ struct Device {
 
     void press(const char* button) { control->onControlChanged(button); }
 
+    /// Point a slot at a control by name, or at none with "", as the card's assignment field does.
+    void assign(const char* which, const char* target) { setText(which, target); press(which); }
+
     /// The row JSON for a preset by name, which is how the pad grid is inspected.
     std::string rowNamed(const char* name) const {
         for (mm::ListRow i = 0; i < control->listRowCount(); i++) {
@@ -162,9 +165,9 @@ TEST_CASE("ControlModule saves a look and puts it back") {
     REQUIRE(d.control->listRowCount() == 1);
 
     // The user moves on to something else.
-    auto* old = layer->replaceChildAt(0, mm::ModuleFactory::create("RainbowEffect"));
+    auto* old = layer->replaceChildAt(0, mm::ModuleFactory::create("GradientEffect"));
     if (old) { old->release(); mm::Scheduler::deleteTree(old); }
-    REQUIRE(std::strcmp(d.effectType(), "RainbowEffect") == 0);
+    REQUIRE(std::strcmp(d.effectType(), "GradientEffect") == 0);
 
     d.control->applyListRow(d.firstRowId());
     CHECK(std::strcmp(d.effectType(), "NoiseEffect") == 0);
@@ -179,13 +182,13 @@ TEST_CASE("ControlModule: a WLED preset slot applies that preset, and a slot pas
     d.setText("name", "sunset");
     d.press("save");
     REQUIRE(d.control->presetCount() == 1);
-    auto* old = layer->replaceChildAt(0, mm::ModuleFactory::create("RainbowEffect"));
+    auto* old = layer->replaceChildAt(0, mm::ModuleFactory::create("GradientEffect"));
     if (old) { old->release(); mm::Scheduler::deleteTree(old); }
 
     mm::HttpServerModule http;
     http.setScheduler(&d.scheduler);
     http.applyWledState("{\"ps\":5}");
-    CHECK(std::strcmp(d.effectType(), "RainbowEffect") == 0);   // slot 5 of 1: no preset
+    CHECK(std::strcmp(d.effectType(), "GradientEffect") == 0);   // slot 5 of 1: no preset
     http.applyWledState("{\"ps\":1}");
     CHECK(std::strcmp(d.effectType(), "NoiseEffect") == 0);
 }
@@ -343,7 +346,7 @@ TEST_CASE("ControlModule finds a preset's row by its name, and applying the row 
     d.setText("name", "look");
     d.press("save");
 
-    auto* old = layer->replaceChildAt(0, mm::ModuleFactory::create("RainbowEffect"));
+    auto* old = layer->replaceChildAt(0, mm::ModuleFactory::create("GradientEffect"));
     if (old) { old->release(); mm::Scheduler::deleteTree(old); }
 
     uint32_t id = 0;
@@ -696,8 +699,19 @@ namespace {
 /// A surface that records the looks it is told of, as a device group's sync is.
 struct LookListener : mm::ControlSurface {
     std::vector<std::string> looks;
+    int applies = 0;   ///< every preset applied, a look or not
     void sendValue(mm::SurfaceControl, uint8_t, uint8_t) override {}
-    void lookApplied(const char* name) override { looks.emplace_back(name); }
+    void presetApplied(const char* name, const mm::AppliedLook* look) override {
+        applies++;
+        if (!look) return;
+        looks.emplace_back(name);
+        live = look->live;
+        style = look->transition.style;
+        doc = look->doc;
+    }
+    bool live = false;                              ///< whether the last look was a live step
+    mm::Transition style = mm::Transition::Cut;     ///< how the last look came in
+    std::string doc;                                ///< the last look's document
 };
 }  // namespace
 
@@ -715,23 +729,49 @@ TEST_CASE("an applied effects preset is told to the surfaces as a look, and a dr
     d.control->addSurface(&listener, mm::ControlModule::Seed::None);
     d.apply("geometry");
     CHECK(listener.looks.empty());
+    CHECK(listener.applies == 1);   // told of all the same, so a surface reads the values it brought as the preset's
     d.apply("look");
     CHECK(listener.looks == std::vector<std::string>{"look"});
     d.control->removeSurface(&listener);
 }
 
-// A live apply, a playlist's step, is not saved here, so it is not handed to the group either: each peer would save it.
-TEST_CASE("a live look stays on this device and is not told to the surfaces") {
+// A playlist on one member plays for its group: a live step is handed to the surfaces as the look it is, marked live so no member saves it, with the transition drawn here so every member fades alike.
+TEST_CASE("a live look is told to the surfaces as live, with its document and its transition drawn") {
+    look_test::LookRecorder rec;   // before the Device, so it takes the look player's seat first
     Device d;
     d.add(d.layers, "Layer");
-    d.setSource("Effects");
-    d.setText("name", "look");
-    d.press("save");
+    d.writePreset("look", R"({"Effects":{"$patch":"replace","enabled":true}})");
+    d.rescan();
     LookListener listener;
     d.control->addSurface(&listener, mm::ControlModule::Seed::None);
-    CHECK(d.control->applyLookByName("look", mm::StateSource::Live));
+    CHECK(d.control->applyLookByName("look", mm::StateSource::Live, {mm::Transition::Random, 2000}));
     CHECK(std::string(d.control->currentLook()) == "look");
-    CHECK(listener.looks.empty());
+    CHECK(listener.looks == std::vector<std::string>{"look"});
+    CHECK(listener.live);
+    CHECK(listener.doc == R"({"Effects":{"$patch":"replace","enabled":true}})");
+    REQUIRE(rec.asked.size() == 1);
+    CHECK(listener.style == rec.asked[0].style);       // the style drawn once, here
+    CHECK(listener.style != mm::Transition::Random);
+    d.apply("look");
+    CHECK_FALSE(listener.live);                        // a saved apply is saved on the members too
+    d.control->removeSurface(&listener);
+}
+
+// A tag item of a playlist plays effects with no preset behind them: an effect at its defaults is a look like any other, alone on one layer, live, and handed to the group.
+TEST_CASE("an effect applied at its defaults replaces the look with that effect alone and is told to the surfaces as a live look") {
+    Device d;
+    d.add(d.layers, "Layer");
+    LookListener listener;
+    d.control->addSurface(&listener, mm::ControlModule::Seed::None);
+    REQUIRE(d.control->applyEffectLook("GradientEffect"));
+    CHECK(listener.looks.size() == 1);
+    CHECK(listener.live);
+    CHECK(listener.doc == R"({"Effects":{"$patch":"replace","enabled":true,"Layer":{"type":"Layer","$patch":"replace","enabled":true,"Gradient":{"type":"GradientEffect"}}}})");
+    REQUIRE(d.layers->childCount() == 1);
+    REQUIRE(d.layers->child(0)->childCount() == 1);
+    CHECK(std::string(d.layers->child(0)->child(0)->typeName()) == "GradientEffect");
+    CHECK_FALSE(d.control->applyEffectLook("NoSuchEffect"));
+    CHECK(listener.looks.size() == 1);
     d.control->removeSurface(&listener);
 }
 
@@ -813,9 +853,9 @@ TEST_CASE("ControlModule renames a preset by renaming its file") {
     CHECK(d.rowNamed("before").empty());
 
     // The renamed preset still applies, so the rename moved the contents rather than just the label.
-    auto* old = layer->replaceChildAt(0, mm::ModuleFactory::create("RainbowEffect"));
+    auto* old = layer->replaceChildAt(0, mm::ModuleFactory::create("GradientEffect"));
     if (old) { old->release(); mm::Scheduler::deleteTree(old); }
-    REQUIRE(std::strcmp(d.effectType(), "RainbowEffect") == 0);
+    REQUIRE(std::strcmp(d.effectType(), "GradientEffect") == 0);
     d.apply("after");
     CHECK(std::strcmp(d.effectType(), "NoiseEffect") == 0);
 }
@@ -854,7 +894,7 @@ TEST_CASE("ControlModule saves one card as a preset and puts back only that modu
     Device d;
     auto* layer = d.add(d.layers, "Layer");
     auto* noise = static_cast<mm::NoiseEffect*>(d.add(layer, "NoiseEffect"));
-    auto* rainbow = d.add(layer, "RainbowEffect");
+    auto* gradient = d.add(layer, "GradientEffect");
     noise->scale = 7;
 
     d.setSource(noise->name());
@@ -868,7 +908,7 @@ TEST_CASE("ControlModule saves one card as a preset and puts back only that modu
     d.apply("noise only");
     CHECK(noise->scale == 7);
     CHECK(layer->childCount() == 2);
-    CHECK(layer->child(1) == rainbow);
+    CHECK(layer->child(1) == gradient);
 }
 
 // A preset that fails shows its whole failure, the deepest path included, so the user can find what to fix.
@@ -1165,10 +1205,10 @@ TEST_CASE("ControlModule persists the look a preset applied") {
     d.press("save");
 
     // Change the look, and let that change reach the config file.
-    auto* old = layer->replaceChildAt(0, mm::ModuleFactory::create("RainbowEffect"));
+    auto* old = layer->replaceChildAt(0, mm::ModuleFactory::create("GradientEffect"));
     if (old) { old->release(); mm::Scheduler::deleteTree(old); }
     d.fs->flush();
-    REQUIRE(std::strcmp(d.effectType(), "RainbowEffect") == 0);
+    REQUIRE(std::strcmp(d.effectType(), "GradientEffect") == 0);
 
     d.apply("keeper");
     REQUIRE(std::strcmp(d.effectType(), "NoiseEffect") == 0);   // applied to the LIVE tree
@@ -1183,7 +1223,7 @@ TEST_CASE("ControlModule persists the look a preset applied") {
     REQUIRE(mm::platform::fsRead(path, body.data(), body.size()) > 0);
     body.resize(std::strlen(body.c_str()));
     CHECK(body.find("NoiseEffect") != std::string::npos);
-    CHECK(body.find("RainbowEffect") == std::string::npos);
+    CHECK(body.find("GradientEffect") == std::string::npos);
 }
 
 
@@ -1661,22 +1701,32 @@ TEST_CASE("a surface control drives whatever it is assigned to") {
     CHECK(palette() == before);
 
     // Assign it, and the same move lands on the palette.
-    auto assign = [&](const char* which, const char* target) {
-        auto& cs = d.control->controls();
-        for (uint8_t i = 0; i < cs.count(); i++)
-            if (std::strcmp(cs[i].name, which) == 0) {
-                std::snprintf(static_cast<char*>(cs[i].ptr), 40, "%s", target);
-                d.control->onControlChanged(which);
-            }
-    };
-    assign("fader2Target", "Drivers.palette");
+    d.assign("fader2Target", "Drivers.palette");
     setFader("fader2", 9);
     CHECK(palette() == 9);
 
     // Clearing it stops the binding: the control stays, and drives nothing.
-    assign("fader2Target", "");
+    d.assign("fader2Target", "");
     setFader("fader2", 21);
     CHECK(palette() == 9);            // unchanged by the cleared fader
+}
+
+TEST_CASE("an empty assignment on a slot with a default drives that default, so a cleared slot returns to it") {
+    // A card saved before a default existed holds an empty assignment there: it reads as the default, with no migration.
+    Device d;
+    CHECK(std::string(d.control->encoderTarget(1)) == "Effects.tempo");
+    d.assign("encoder2Target", "Drivers.brightness");
+    CHECK(std::string(d.control->encoderTarget(1)) == "Drivers.brightness");   // pointed elsewhere by hand
+    d.assign("encoder2Target", "");
+    CHECK(std::string(d.control->encoderTarget(1)) == "Effects.tempo");        // cleared: back at its default
+    CHECK(std::string(d.control->surfaceTarget(0)) == "Drivers.brightness");
+    CHECK(std::string(d.control->switchTarget(0)) == "Drivers.on");
+    CHECK(d.control->encoderTarget(3) == nullptr);                             // only a slot that has a default is filled: this one stays free
+
+    // A default names its module too: renaming that module moves the slot with it.
+    d.control->onModuleRenamed("Effects", "Fx");
+    CHECK(std::string(d.control->encoderTarget(1)) == "Fx.tempo");
+    CHECK(std::string(d.control->encoderTarget(0)) == "Drivers.palette");      // a default naming another module stays a default
 }
 
 TEST_CASE("a surface control follows the control it drives, so the two never disagree") {
@@ -1694,16 +1744,8 @@ TEST_CASE("a surface control follows the control it drives, so the two never dis
             if (std::strcmp(cs[i].name, name) == 0) return *static_cast<uint8_t*>(cs[i].ptr);
         return static_cast<uint8_t>(0);
     };
-    auto assign = [&](const char* which, const char* target) {
-        auto& cs = d.control->controls();
-        for (uint8_t i = 0; i < cs.count(); i++)
-            if (std::strcmp(cs[i].name, which) == 0) {
-                std::snprintf(static_cast<char*>(cs[i].ptr), 40, "%s", target);
-                d.control->onControlChanged(which);
-            }
-    };
 
-    assign("fader4Target", "Drivers.palette");
+    d.assign("fader4Target", "Drivers.palette");
     *palettePtr = 17;                 // moved from somewhere that is not the surface
     d.control->tick20ms();            // the sampling tick that mirrors and follows
     CHECK(faderValue("fader4") == 17);
@@ -1779,7 +1821,7 @@ struct AutomapFx : mm::MoonModule {
 }  // namespace
 
 // The desk follows the effect switched on last, from the second slot of each bank; a slot assigned by hand keeps its target.
-TEST_CASE("automap puts the effect enabled last on the desk from the second slot, and a hand-assigned slot wins") {
+TEST_CASE("automap puts the effect enabled last on the desk from the second slot, stepping over a hand-assigned slot, which wins") {
     Device d;
     auto* walk = new AutomapFx();
     walk->setName("Walk");
@@ -1794,7 +1836,9 @@ TEST_CASE("automap puts the effect enabled last on the desk from the second slot
     CHECK(std::string(d.control->switchTarget(1)) == "Walk.pulse");
     CHECK(std::string(d.control->surfaceTarget(1)) == "Walk.bpm");
     CHECK(std::string(d.control->surfaceTarget(2)) == "Walk.speed");
-    CHECK(std::string(d.control->encoderTarget(1)) == "Walk.mode");
+    CHECK(std::string(d.control->encoderTarget(1)) == "Effects.tempo");     // the effects' tempo and density keep encoders 2 and 3,
+    CHECK(std::string(d.control->encoderTarget(2)) == "Effects.density");   // assigned as by hand,
+    CHECK(std::string(d.control->encoderTarget(3)) == "Walk.mode");         // so automap starts at the first slot nobody assigned
     CHECK(std::string(d.control->surfaceTarget(0)) == "Drivers.brightness");   // the first slot stays the device's
 
     orb->setEnabled(true);
@@ -1808,6 +1852,33 @@ TEST_CASE("automap puts the effect enabled last on the desk from the second slot
             d.control->onControlChanged("fader2Target");
         }
     CHECK(std::string(d.control->surfaceTarget(1)) == "Walk.speed");
+}
+
+// A slot holds a byte and writes it as the value, so automap leaves a control a byte cannot express off the desk: a fader on a color would write a blue level, one on a temperature its lowest value.
+TEST_CASE("automap gives a slot to a number a byte holds, and none to a color, a wider range or a signed one") {
+    struct WideFx : mm::MoonModule {
+        int32_t color = 0xFF0000;
+        uint16_t temperature = 6500;
+        int16_t repeat = 1;
+        uint8_t floor = 10;
+        mm::ModuleRole role() const MM_NONBLOCKING override { return mm::ModuleRole::Effect; }
+        void defineControls() override {
+            controls_.addControl("color", color, 0, 0xFFFFFF);
+            controls_.setColorField(controls_.count() - 1);
+            controls_.addControl("temperature", temperature, 1000, 10000);
+            controls_.addControl("repeat", repeat, -8, 8);
+            controls_.addControl("floor", floor, 0, 255);
+        }
+    };
+    Device d;
+    auto* fx = new WideFx();
+    fx->setName("Wide");
+    d.scheduler.addModule(fx);
+    fx->rebuildControls();
+    d.scheduler.prepareTree();   // automap follows every rebuild walk
+    CHECK(std::string(d.control->surfaceTarget(1)) == "Wide.floor");   // the one number a byte holds takes the first free fader
+    CHECK(d.control->surfaceTarget(2) == nullptr);
+    CHECK(d.control->encoderTarget(3) == nullptr);                     // and the others reach no encoder either
 }
 
 // A written surface control reaches the attached surfaces at once, not at the next once-a-second pass, so a forwarded move is not a second late.
@@ -2064,7 +2135,7 @@ TEST_CASE("an APC40's top-left pad applies the first preset, and its pads show w
     d.setText("name", "sunset");
     d.press("save");
     REQUIRE(d.control->listRowCount() == 1);
-    auto* old = layer->replaceChildAt(0, mm::ModuleFactory::create("RainbowEffect"));
+    auto* old = layer->replaceChildAt(0, mm::ModuleFactory::create("GradientEffect"));
     if (old) { old->release(); mm::Scheduler::deleteTree(old); }
 
     mm::MidiService midi;
@@ -2129,7 +2200,7 @@ TEST_CASE("an OSC pad press applies the preset on that pad, and its state goes o
     d.setText("name", "sunset");
     d.press("save");
     REQUIRE(d.control->listRowCount() == 1);
-    auto* old = layer->replaceChildAt(0, mm::ModuleFactory::create("RainbowEffect"));
+    auto* old = layer->replaceChildAt(0, mm::ModuleFactory::create("GradientEffect"));
     if (old) { old->release(); mm::Scheduler::deleteTree(old); }
 
     WiredOsc osc;
@@ -2147,7 +2218,7 @@ TEST_CASE("an OSC pad press applies the preset on that pad, and its state goes o
     send("/mm/pad/2", 1);                                // an empty pad
     send("/mm/pad/0", 1);                                // before the grid
     send("/mm/pad/65", 1);                               // past it
-    CHECK(std::strcmp(d.effectType(), "RainbowEffect") == 0);
+    CHECK(std::strcmp(d.effectType(), "GradientEffect") == 0);
     send("/mm/pad/1", 1);
     CHECK(std::strcmp(d.effectType(), "NoiseEffect") == 0);
 
@@ -2164,10 +2235,10 @@ TEST_CASE("an OSC pad press applies the preset on that pad, and its state goes o
     d.control->removeSurface(&osc);
 
     // The applied pad's state, arriving at a device as another device's feedback, applies nothing.
-    auto* again = layer->replaceChildAt(0, mm::ModuleFactory::create("RainbowEffect"));
+    auto* again = layer->replaceChildAt(0, mm::ModuleFactory::create("GradientEffect"));
     if (again) { again->release(); mm::Scheduler::deleteTree(again); }
     send("/mm/padstate/1", mm::ControlModule::kPadActive);
-    CHECK(std::strcmp(d.effectType(), "RainbowEffect") == 0);
+    CHECK(std::strcmp(d.effectType(), "GradientEffect") == 0);
 }
 
 // Two boards feeding each other would otherwise echo a value between them for ever.

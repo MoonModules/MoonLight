@@ -152,7 +152,7 @@ TEST_CASE("PinsModule: rows are GPIO-ordered and a double-claim stays visible in
     CHECK(std::string(r0.data()).find("\"severity\"") == std::string::npos);   // GPIO 9, single owner
 }
 
-TEST_CASE("PinsModule: a conflict promotes a strap warn to error (severity is the max)") {
+TEST_CASE("PinsModule: a conflict promotes a strap warning to error (severity is the max)") {
     platform::clearTestGpioCapability();
     platform::GpioCapability strap;
     strap.strap = true;
@@ -174,7 +174,7 @@ TEST_CASE("PinsModule: a conflict promotes a strap warn to error (severity is th
     // Both GPIO-45 rows: the conflict (error) wins over the strap (warn), severity is the max.
     const std::string rows = allRows(*pinsSource(pins));
     CHECK(rows.find("\"severity\":\"error\"") != std::string::npos);
-    CHECK(rows.find("\"severity\":\"warn\"") == std::string::npos);   // promoted, not left at warn
+    CHECK(rows.find("\"severity\":\"warning\"") == std::string::npos);   // promoted, not left at warning
     platform::clearTestGpioCapability();
 }
 
@@ -320,7 +320,7 @@ TEST_CASE("PinsModule: a claim on a reserved pin is flagged severity error") {
     platform::clearTestGpioCapability();
 }
 
-TEST_CASE("PinsModule: a driven role on a strap pin is flagged severity warn") {
+TEST_CASE("PinsModule: a driven role on a strap pin is flagged severity warning") {
     platform::clearTestGpioCapability();
     platform::GpioCapability strap;       // a valid, output-capable, but strapping pin
     strap.strap = true;
@@ -338,11 +338,11 @@ TEST_CASE("PinsModule: a driven role on a strap pin is flagged severity warn") {
 
     const std::string rows = allRows(*pinsSource(pins));
     CHECK(rows.find("\"gpio\":45") != std::string::npos);
-    CHECK(rows.find("\"severity\":\"warn\"") != std::string::npos);
+    CHECK(rows.find("\"severity\":\"warning\"") != std::string::npos);
     platform::clearTestGpioCapability();
 }
 
-TEST_CASE("PinsModule: an LED lane on a USB serial pin is flagged severity warn, naming what ends") {
+TEST_CASE("PinsModule: an LED lane on a USB serial pin is flagged severity warning, naming what ends") {
     platform::clearTestGpioCapability();
     platform::GpioCapability usb;         // the P4's GPIO 25, the USB serial/JTAG D+ pad
     usb.usbSerial = true;
@@ -359,7 +359,7 @@ TEST_CASE("PinsModule: an LED lane on a USB serial pin is flagged severity warn,
     pins.tick1s();
 
     const ListSource& src = *pinsSource(pins);
-    CHECK(allRows(src).find("\"severity\":\"warn\"") != std::string::npos);
+    CHECK(allRows(src).find("\"severity\":\"warning\"") != std::string::npos);
     std::string details;   // the reason rides in the detail an expanded row shows
     for (ListRow i = 0; i < src.listRowCount(); i++) {
         JsonSink d; src.writeListRowDetail(d, i);
@@ -407,7 +407,7 @@ TEST_CASE("PinsModule: a driven role on an input-only pin IS flagged warn") {
     pins.tick1s();
 
     const std::string rows = allRows(*pinsSource(pins));
-    CHECK(rows.find("\"severity\":\"warn\"") != std::string::npos);
+    CHECK(rows.find("\"severity\":\"warning\"") != std::string::npos);
     platform::clearTestGpioCapability();
 }
 

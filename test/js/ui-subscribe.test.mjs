@@ -107,7 +107,7 @@ const READ_WHERE_WHOLE = {
     MoonLiveLayout: "a type to create, not a module read",
     MoonLiveModifier: "a type to create, not a module read",
     MoonLiveService: "a type to create, not a module read",
-    RainbowEffect: "a comment's example",
+    GradientEffect: "a comment's example",
     MoonStatsModule: "a child of the cloud relay, which is subscribed with its children",
 };
 

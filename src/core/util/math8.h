@@ -114,32 +114,4 @@ constexpr uint16_t beatsin16(uint8_t bpm, uint32_t ms, uint16_t low = 0, uint16_
     return static_cast<uint16_t>(low + ((static_cast<uint32_t>(s) * range) >> 8));
 }
 
-/// A small seedable generator, cheap on the hot path and reproducible per effect.
-class Random8 {
-public:
-    constexpr explicit Random8(uint32_t seed = 0x1234ABCDu) : state_(seed ? seed : 1u) {}
-    /// Seed the sequence, so a run is reproducible.
-    constexpr void seed(uint32_t s) { state_ = s ? s : 1u; }
-    /// The next byte in the sequence.
-    constexpr uint8_t next8() { return static_cast<uint8_t>(advance() >> 24); }
-    /// The next two bytes.
-    constexpr uint16_t next16() { return static_cast<uint16_t>(advance() >> 16); }
-    /// The next value in 0..bound-1, scaling the 16-bit draw to avoid modulo bias on small bounds.
-    constexpr uint8_t below(uint8_t bound) {
-        return bound ? static_cast<uint8_t>((static_cast<uint32_t>(next16()) * bound) >> 16) : 0;
-    }
-    /// The next value in min..max-1, an offset draw over the half-open range.
-    constexpr uint8_t below(uint8_t min, uint8_t max) {
-        return max > min ? static_cast<uint8_t>(min + below(static_cast<uint8_t>(max - min))) : min;
-    }
-private:
-    constexpr uint32_t advance() {
-        state_ ^= state_ << 13;
-        state_ ^= state_ >> 17;
-        state_ ^= state_ << 5;
-        return state_;
-    }
-    uint32_t state_;
-};
-
 }  // namespace mm

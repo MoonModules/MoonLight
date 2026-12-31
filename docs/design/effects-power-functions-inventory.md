@@ -14,7 +14,6 @@ One row per effect in the tree on 2026-09-03 (58), recording what each uses and 
 | Blurz | N | fade blur rnd pal audio **float** | `disc` via `coverage`, `blur` | `decay` by half-life, `disc`, `Oscillators`; float to fixed | |
 | BouncingBalls | N | fade scratch rnd pal **float** | `particles` (mandated: gains inter-ball collisions), `splat` | `decay` | the power-functions top-down's "worth converging" is now "converge"; writes raw bytes |
 | Breakout | **A** | beat rnd pal audio | `fillRect` | | game |
-| DemoReel | U | rnd | | | orchestration, not rendering |
 | Dissolve | N | beat rnd pal | `hashInt`, `easeInOutQuad` already | `Oscillators` for the timing | |
 | DistortionWaves | N | beat sin pal **float** | `sin16`, `warp8` | `PolarLut`, `Oscillators`, `warp16`; float to fixed | a Family A shader in all but name |
 | Echo | N | polar beat sin particles scratch pal | | `advect` with the spiral rule (zoom + rotation IS a velocity rule), `decay` | the prototype of Family B; becomes a few kernel calls |
@@ -28,7 +27,6 @@ One row per effect in the tree on 2026-09-03 (58), recording what each uses and 
 | GEQ3D | M | beat fade geom pal audio | `bar`, `peakHold` | 16-bit bars | |
 | GEQ | M | fade geom scratch pal audio | `bar`, `peakHold` | 16-bit bars | |
 | GameOfLife | **A** | scratch rnd pal | `draw::pixel` only | | **kept as is**: the cautionary case; its logic is the effect |
-| LavaLamp | N | beat pal | `blobField`, `smin` | 16-bit falloff, `decay`, `Oscillators` for blob paths | |
 | Lines | U | | | | test effect; writes raw bytes |
 | Lissajous | N | beat pal | `sin16`, `atan16` | | a reference effect: each row solves the curve once a frame and each light tests its row's chords, its trail the length behind the head |
 | Metaballs | N | beat pal | `blobField`, `smin` | 16-bit field, `Oscillators` | |
@@ -41,7 +39,6 @@ One row per effect in the tree on 2026-09-03 (58), recording what each uses and 
 | Plasma | N | beat sin pal | `sin16` | `PolarLut`, `fbm`/`warp` as a shader, `Oscillators`, 16-bit | |
 | Pong | **A** | beat rnd pal audio | | | game |
 | Praxis | **A** | beat sin pal | | `Oscillators` | algorithmic palette pattern |
-| Rainbow | N | pal | | 16-bit gradient (no banding), `Oscillators` | writes raw bytes; the default effect |
 | Raymarch | N | beat sin shader pal **float** | on `raymarch.h` (FPU-gated by design) | 16-bit output | float is the design here |
 | Rings | N | polar rnd pal | | `PolarLut`, `decay`, `Oscillators` | |
 | Ripples | N | pal **float** | `dist16`, `sin16` | `PolarLut`, 16-bit; float to fixed | a radial shader |

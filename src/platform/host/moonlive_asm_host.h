@@ -91,7 +91,7 @@ public:
     void prologue(uint8_t slots);
     /// Tear the frame down, then ret.
     void epilogue();
-    /// Park `a` where the ABI returns a value, before the epilogue tears the frame down.
+    /// Park `a` as the function's result before the epilogue tears the frame down: in the ABI's return register, or where the backend's epilogue takes it from (x86-64 parks it in vreg 0 and moves it to rax last).
     void retValue(Reg a);
     /// Write a register into a spill slot.
     void spillStore(Reg r, uint8_t slot);

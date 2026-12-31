@@ -55,7 +55,6 @@
 #include "light/layouts/TorontoBarGourdsLayout.h"
 #include "light/layouts/CarLightsLayout.h"
 #include "light/effects/LinesEffect.h"
-#include "light/effects/RainbowEffect.h"
 #include "light/effects/WaveEffect.h"
 #include "light/effects/FluidEffect.h"
 #include "light/effects/NebulaEffect.h"
@@ -77,7 +76,6 @@
 #include "light/effects/SpiralEffect.h"
 #include "light/effects/RingsEffect.h"
 #include "light/effects/RipplesEffect.h"
-#include "light/effects/LavaLampEffect.h"
 #include "light/effects/NetworkReceiveEffect.h"
 #include "light/effects/RadialSpectrumEffect.h"
 #include "light/effects/VuMetersEffect.h"
@@ -90,6 +88,7 @@
 #include "light/effects/DistortionWavesEffect.h"
 #include "light/effects/GameOfLifeEffect.h"
 #include "light/effects/GEQ3DEffect.h"
+#include "light/effects/GradientEffect.h"
 #include "light/effects/PaintBrushEffect.h"
 #include "light/effects/SolidEffect.h"
 #include "light/effects/TwinkleEffect.h"
@@ -136,7 +135,6 @@
 #include "light/effects/FreqMatrixEffect.h"
 #include "light/effects/GEQEffect.h"
 #include "light/effects/NoiseMeterEffect.h"
-#include "light/effects/DemoReelEffect.h"
 #include "light/modifiers/MultiplyModifier.h"
 #include "light/modifiers/CheckerboardModifier.h"
 #include "light/modifiers/RandomMapModifier.h"
@@ -291,7 +289,6 @@ void mm::registerModuleTypes() {
 #endif
     mm::ModuleFactory::registerType<mm::BlurzEffect>("BlurzEffect", "light/effects.md#blurz");
     mm::ModuleFactory::registerType<mm::BouncingBallsEffect>("BouncingBallsEffect", "light/effects.md#bouncingballs");
-    mm::ModuleFactory::registerType<mm::DemoReelEffect>("DemoReelEffect", "light/effects.md#demoreel");
     mm::ModuleFactory::registerType<mm::DistortionWavesEffect>("DistortionWavesEffect", "light/effects.md#distortionwaves");
     mm::ModuleFactory::registerType<mm::FireEffect>("FireEffect", "light/effects.md#fire");
     mm::ModuleFactory::registerType<mm::FixedRectangleEffect>("FixedRectangleEffect", "light/effects.md#fixedrectangle");
@@ -301,8 +298,8 @@ void mm::registerModuleTypes() {
     mm::ModuleFactory::registerType<mm::GameOfLifeEffect>("GameOfLifeEffect", "light/effects.md#gameoflife");
     mm::ModuleFactory::registerType<mm::GEQEffect>("GEQEffect", "light/effects.md#geq");
     mm::ModuleFactory::registerType<mm::GEQ3DEffect>("GEQ3DEffect", "light/effects.md#geq3d");
-    mm::ModuleFactory::registerType<mm::LavaLampEffect>("LavaLampEffect", "light/effects.md#lavalamp");
     mm::ModuleFactory::registerType<mm::LinesEffect>("LinesEffect", "light/effects.md#lines");
+    mm::ModuleFactory::registerType<mm::GradientEffect>("GradientEffect", "light/effects.md#gradient");
     mm::ModuleFactory::registerType<mm::LissajousEffect>("LissajousEffect", "light/effects.md#lissajous");
     mm::ModuleFactory::registerType<mm::MetaballsEffect>("MetaballsEffect", "light/effects.md#metaballs");
     mm::ModuleFactory::registerType<mm::MoonLiveEffect>("MoonLiveEffect", "light/effects.md#moonlive");
@@ -317,7 +314,6 @@ void mm::registerModuleTypes() {
     mm::ModuleFactory::registerType<mm::PulseEffect>("PulseEffect", "light/effects.md#pulse");
     mm::ModuleFactory::registerType<mm::PlanesEffect>("PlanesEffect", "light/effects.md#planes");
     mm::ModuleFactory::registerType<mm::RainEffect>("RainEffect", "light/effects.md#rain");
-    mm::ModuleFactory::registerType<mm::RainbowEffect>("RainbowEffect", "light/effects.md#rainbow");
     mm::ModuleFactory::registerType<mm::RingsEffect>("RingsEffect", "light/effects.md#rings");
     mm::ModuleFactory::registerType<mm::RipplesEffect>("RipplesEffect", "light/effects.md#ripples");
     mm::ModuleFactory::registerType<mm::RubiksCubeEffect>("RubiksCubeEffect", "light/effects.md#rubikscube");

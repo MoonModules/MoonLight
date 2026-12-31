@@ -68,10 +68,10 @@ def test_a_test_about_two_subjects_is_in_the_shard_of_each(monkeypatch):
 
 
 def test_a_module_is_grouped_by_the_help_page_it_is_on_and_anything_else_by_the_domain_of_its_tests():
-    help_json = {"modules": {"RainbowEffect": {"doc": "light/effects.md#rainboweffect"}, "SystemModule": {"doc": "core/system.md"}},
+    help_json = {"modules": {"GradientEffect": {"doc": "light/effects.md#gradienteffect"}, "SystemModule": {"doc": "core/system.md"}},
                  "catalogs": {"light/effects.md": {"title": "Effects"}, "core/system.md": {"title": "System"}}}
     tests = {"u": {"file": "test/unit/core/unit_Buffer.cpp"}}
-    assert gen_tests.group_of("RainbowEffect", tests, help_json) == "Light \u00b7 Effects"
+    assert gen_tests.group_of("GradientEffect", tests, help_json) == "Light \u00b7 Effects"
     assert gen_tests.group_of("SystemModule", tests, help_json) == "Core \u00b7 System"
     assert gen_tests.group_of("Buffer", tests, help_json) == "Core \u00b7 Internals"
     assert gen_tests.group_of("Uncategorized", {}, help_json) == "Other"
@@ -169,7 +169,7 @@ def test_a_test_that_names_a_step_comes_before_the_ones_that_only_share_its_cont
 def test_the_gaps_are_the_device_changing_steps_no_test_covers_the_modules_no_test_is_about_and_the_controls_the_help_lacks():
     tests = {"scenario:scenario_A": {"title": "scenario_A", "subjects": ["Drivers"], "controls": ["Drivers.brightness", "Drivers.shade"], "steps": ["p/covered"]}}
     processes = {"p": {"steps": [
-        {"id": "covered", "say": "Covered.", "when": {"add": {"module": "Effects", "type": "RainbowEffect"}}},
+        {"id": "covered", "say": "Covered.", "when": {"add": {"module": "Effects", "type": "GradientEffect"}}},
         {"id": "bare", "say": "Bare.", "when": {"set": {"module": "Fire", "control": "x", "value": 1}}},
         {"id": "read", "say": "Reads.", "when": {"call": {"operation": "getState", "method": "GET"}}},
         {"id": "write", "say": "Writes.", "when": {"call": {"operation": "applyState", "method": "PATCH", "body": "{}"}}}]}}

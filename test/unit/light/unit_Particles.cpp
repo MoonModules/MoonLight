@@ -28,6 +28,13 @@ struct TestPool {
         pool.clear();
     }
 };
+
+/// A deep pool: the same lanes and the third axis.
+template <uint16_t N>
+struct DeepPool : TestPool<N> {
+    draw::pos_t z[N]{}, vz[N]{};
+    DeepPool() { this->pool.z = z; this->pool.vz = vz; this->pool.clear(); }
+};
 }  // namespace
 
 TEST_CASE("a fresh pool is valid and entirely dead") {
@@ -740,4 +747,87 @@ TEST_CASE("audio-reactive stepping moves sprites by their own band, and not at a
     CHECK(x[0] > 0);
     const draw::pos_t moved = x[0];
     for (int i = 1; i < 4; i++) CHECK(x[i] == moved);   // one scale for the whole pool
+}
+
+// --- The third axis ------------------------------------------------------------------------------
+
+TEST_CASE("a deep pool's particle moves through depth by its velocity, and a flat pool's stays in the front plane") {
+    DeepPool<4> deep;
+    REQUIRE(deep.pool.deep());
+    REQUIRE(deep.pool.spawn3({toSub(1), toSub(2), toSub(3)}, {10, 20, 30}, 100, 0));
+    deep.pool.step();
+    CHECK(deep.x[0] == toSub(1) + 10);
+    CHECK(deep.y[0] == toSub(2) + 20);
+    CHECK(deep.z[0] == toSub(3) + 30);
+
+    TestPool<4> flat;
+    CHECK_FALSE(flat.pool.deep());
+    REQUIRE(flat.pool.spawn3({toSub(1), toSub(2), toSub(3)}, {10, 20, 30}, 100, 0));
+    flat.pool.step();
+    CHECK(flat.x[0] == toSub(1) + 10);   // the same particle in x and y, its depth dropped
+    CHECK(flat.y[0] == toSub(2) + 20);
+}
+
+TEST_CASE("a particle spawned flat into a deep pool starts in the front plane, whatever the slot held before") {
+    DeepPool<1> p;
+    REQUIRE(p.pool.spawn3({0, 0, toSub(5)}, {0, 0, 40}, 1, 0));
+    p.pool.age();
+    REQUIRE(p.pool.liveCount() == 0);
+    REQUIRE(p.pool.spawn(toSub(1), toSub(1), 0, 0, 100, 0));
+    CHECK(p.z[0] == 0);
+    CHECK(p.vz[0] == 0);
+}
+
+TEST_CASE("a push and drag act along depth as along the other axes") {
+    DeepPool<2> p;
+    REQUIRE(p.pool.spawn3({0, 0, 0}, {0, 0, 0}, 100, 0));
+    p.pool.force3(0, 0, 64);
+    CHECK(p.vz[0] == 64);
+    CHECK(p.vx[0] == 0);
+    p.pool.drag(128);
+    CHECK(p.vz[0] == 32);
+}
+
+TEST_CASE("a deep pool's particle bounces off the back wall and the front wall, keeping its fraction of the speed") {
+    DeepPool<2> p;
+    const draw::pos_t d = toSub(7);
+    REQUIRE(p.pool.spawn3({toSub(3), toSub(3), d + 50}, {0, 0, 100}, 100, 0));
+    REQUIRE(p.pool.spawn3({toSub(3), toSub(3), -50}, {0, 0, -100}, 100, 0));
+    p.pool.bounce3(toSub(7), toSub(7), d, 128);
+    CHECK(p.z[0] == d);
+    CHECK(p.vz[0] == -50);
+    CHECK(p.z[1] == 0);
+    CHECK(p.vz[1] == 50);
+}
+
+TEST_CASE("a deep pool's particle past the back or the front dies, and one inside the cube lives") {
+    DeepPool<3> p;
+    const draw::pos_t d = toSub(7);
+    REQUIRE(p.pool.spawn3({toSub(3), toSub(3), d + toSub(2)}, {}, 100, 0));
+    REQUIRE(p.pool.spawn3({toSub(3), toSub(3), -toSub(2)}, {}, 100, 0));
+    REQUIRE(p.pool.spawn3({toSub(3), toSub(3), toSub(4)}, {}, 100, 0));
+    p.pool.killOutside3(toSub(7), toSub(7), d, toSub(1));
+    CHECK(p.ttl[0] == 0);
+    CHECK(p.ttl[1] == 0);
+    CHECK(p.ttl[2] == 100);
+}
+
+TEST_CASE("a deep pool draws each particle in the slice of its depth, a splat between two slices lighting both") {
+    DeepPool<2> p;
+    Buffer buf;
+    buf.allocate(4 * 4 * 4, 3);
+    buf.clear();
+    const draw::Canvas cv = draw::Canvas::of(buf, 4, 4, 4);
+    const auto lit = [&](int x, int y, int z) { const uint8_t* q = buf.data() + ((z * 4 + y) * 4 + x) * 3; return q[0] || q[1] || q[2]; };
+    REQUIRE(p.pool.spawn3({toSub(1), toSub(1), toSub(2)}, {}, 255, 0));
+    p.pool.render(cv, 255, RenderStyle::Hard);
+    CHECK(lit(1, 1, 2));
+    CHECK_FALSE(lit(1, 1, 0));
+
+    buf.clear();
+    p.z[0] = toSub(2) + draw::kSubOne / 2;
+    p.pool.render(cv);
+    CHECK(lit(1, 1, 2));
+    CHECK(lit(1, 1, 3));
+    CHECK_FALSE(lit(1, 1, 1));
 }

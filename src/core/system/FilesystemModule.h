@@ -23,7 +23,7 @@ class Scheduler;
 ///
 /// A file is the same document a preset or `PATCH /api/state` carries, secrets included. Boot applies it as a stored file: unknown keys are skipped and logged, values clamp, and a wired module stays when the file predates it.
 ///
-/// A script's own controls take their values once it has compiled. A flat-format file from older builds is read as the document it describes and saved as one until the release after next (see MIGRATING).
+/// A script's own controls take their values once it has compiled.
 ///
 /// ## Saving is debounced, and bounded
 ///

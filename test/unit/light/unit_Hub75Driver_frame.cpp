@@ -4,6 +4,7 @@
 /// Hub75Driver's tick, pinned down to the bit planes. The host's HUB75 port, opened by the test (`setTestHub75` in platform.h) in place of a panel, hands the driver one frame as the ESP32 port does, and each case compares it with what the encoder makes of the colors the panel should show.
 
 #include "doctest.h"
+#include "scoped_output.h"   // the Drivers card's record, for a test with no Drivers container
 #include "light/drivers/Hub75Driver.h"
 #include "hub75_port.h"
 #include "platform/Hub75Encode.h"
@@ -265,7 +266,8 @@ TEST_CASE("Hub75Driver packs the frame the encoder makes at 1/4, 1/8, 1/16 and 1
                 r->driver.scanSel = pass.scanSel;
                 r->driver.bitDepth = depth;
                 r->open(pass.status);
-                r->driver.rampBrightness(brightness);
+                mm::ScopedOutput output(brightness);
+                r->driver.rampBrightness();
                 const mm::nrOfLightsType last = static_cast<mm::nrOfLightsType>(kWidth) * pass.height - 1;
                 r->paint(0, 200, 100, 50);
                 r->paint(37, 10, 250, 90);
@@ -354,7 +356,7 @@ TEST_CASE("Hub75Driver counts one row in its scan for its duty, draws no idle cu
     r->open((std::to_string(lit) + " of 512 lights lit").c_str());
     CHECK(r->driver.idleCurrent() == 0);
     CHECK(r->driver.litLights() == lit);
-    r->driver.rampBrightness(255);
+    r->driver.rampBrightness();
     CHECK(r->driver.effectiveBrightness() == 25);
     CHECK(r->driver.currentLimit() == doctest::Approx(4.0 / 60));
     CHECK(r->driver.correction().briLut[255] == 255);   // the table keeps every level

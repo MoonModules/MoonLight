@@ -1,5 +1,4 @@
-/// The MoonLive compiler: source text to IR, in a lexer, a parser and a code generator.
-/// Each stage is a section below, and the emitters it feeds are per-architecture.
+/// The MoonLive compiler: source text to IR, in a lexer, a parser and a code generator. Each stage is a section below, and the emitters it feeds are per-architecture.
 
 #include "core/moonlive/MoonLiveCompiler.h"
 #include "core/moonlive/moonlive_emit.h"
@@ -206,6 +205,8 @@ struct Parser {
     RetType            curRet = RetType::Void;
     /// The struct it returns, when it returns one.
     const StructDef*   curRetStruct = nullptr;
+    /// Whether every path through the block being parsed has returned by here, so a value function that can reach its end is refused.
+    bool               pathEnds = false;
     /// Each argument word's type, so the entry copy narrows a byte field as it narrows a byte parameter.
     CtrlType           paramWordType[kMaxScriptArgs] = {};
     VReg               nextTemp = kFirstTemp;       ///< the high-water mark, also vregsUsed
@@ -1384,10 +1385,12 @@ struct Parser {
         }
         emit({IrOp::Label,    0, 0,0,0,0,             lTop,  nullptr, {}});
 
+        const bool endedBefore = pathEnds;   // a loop may run no pass, so a return inside it ends no path
         while (!failed && lex.kind != Tok::RBrace && lex.kind != Tok::End) {
             if (!parseStatement()) return false;
         }
         if (!expect(Tok::RBrace, "expected '}' to close the for's body")) return false;
+        pathEnds = endedBefore;
 
         // The step, re-lexed from the source it was skipped over.
         {
@@ -1731,6 +1734,9 @@ struct Parser {
         if (!expect(Tok::RParen, "expected ')' to close the if condition")) return false;
         if (!expect(Tok::LBrace, "expected '{': an if body is braced")) return false;
 
+        // An if ends a path where both its bodies do; with no else, the path past it stays open.
+        const bool endedBefore = pathEnds;
+        pathEnds = false;
         // A braced body is a scope, so a local dies at the '}' and its slot is handed back.
         const uint8_t thenLocal = localCount, thenSlot = slotHighWater;
         while (!failed && lex.kind != Tok::RBrace && lex.kind != Tok::End)
@@ -1738,6 +1744,8 @@ struct Parser {
         if (failed) return false;
         localCount = thenLocal; slotHighWater = thenSlot;
         if (!expect(Tok::RBrace, "expected '}' to close the if body")) return false;
+        const bool thenEnds = pathEnds;
+        pathEnds = false;
 
         if (atKeyword("else", 4)) {
             lex.advance();
@@ -1764,8 +1772,10 @@ struct Parser {
                 if (!expect(Tok::RBrace, "expected '}' to close the else body")) return false;
             }
             emit({IrOp::Label, 0, 0,0,0,0, lEnd, nullptr, {}});
+            pathEnds = endedBefore || (thenEnds && pathEnds);
         } else {
             emit({IrOp::Label, 0, 0,0,0,0, lElse, nullptr, {}});
+            pathEnds = endedBefore;
         }
         return true;
     }
@@ -1885,7 +1895,7 @@ struct Parser {
         if (atTypeKeyword()) return parseLocalDecl();
         if (atKeyword("for", 3)) return parseFor();
         if (atKeyword("if", 2))  return parseIf();
-        if (atKeyword("return", 6)) return parseReturn();
+        if (atKeyword("return", 6)) { pathEnds = true; return parseReturn(); }   // the path ends here, whatever follows in the block
         if (lex.kind != Tok::Ident) { fail("expected a function call or an assignment"); return false; }
         // One token of lookahead separates an assignment from a call, so the lexer rewinds.
         const char* name = lex.identBeg;
@@ -2000,10 +2010,13 @@ struct Parser {
     /// Parse a function body, whose parameters parseParams already declared as its first locals.
     bool parseFunctionBody() {
         if (!expect(Tok::LBrace,  "expected '{' to open the function body")) return false;
+        pathEnds = false;
         // Cleared above rather than here, so the parameters stay in scope for the body.
         while (!failed && lex.kind != Tok::RBrace && lex.kind != Tok::End)
             if (!parseStatement()) return false;
         if (failed) return false;
+        // A value function that reaches its '}' answers with whatever the last call left, so each path returns: the rule C compilers warn of and Java enforces.
+        if (curRet != RetType::Void && !pathEnds) { fail("this function must return a value on every path"); return false; }
         localCount = 0; slotHighWater = 0;
         return expect(Tok::RBrace, "expected '}' to close the function body");
     }

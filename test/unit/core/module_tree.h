@@ -6,8 +6,8 @@
 
 #include "core/module/MoonModule.h"
 #include "core/util/ModuleFactory.h"
+#include "light/effects/GradientEffect.h"
 #include "light/effects/NoiseEffect.h"
-#include "light/effects/RainbowEffect.h"
 #include "light/layers/Effects.h"
 #include "light/layers/Layer.h"
 
@@ -17,7 +17,7 @@ inline void registerLookTypes() {
     ModuleFactory::registerType<Effects>("Effects");
     ModuleFactory::registerType<Layer>("Layer");
     ModuleFactory::registerType<NoiseEffect>("NoiseEffect");
-    ModuleFactory::registerType<RainbowEffect>("RainbowEffect");
+    ModuleFactory::registerType<GradientEffect>("GradientEffect");
 }
 
 /// A new `type` under `parent`, its controls defined and set up.

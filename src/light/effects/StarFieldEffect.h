@@ -162,7 +162,7 @@ private:
     lengthType seedW_ = 0;               ///< the width the stars were spawned for
     lengthType seedH_ = 0;               ///< and the height, so a rebuild re-seeds only on a change
     uint32_t step_ = 0;                  ///< when the field last advanced
-    Random8 rng_;                        ///< the spawn's placement and color
+    Random rng_;                        ///< the spawn's placement and color
 };
 
 } // namespace mm

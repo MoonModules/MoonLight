@@ -66,7 +66,8 @@ public:
 
         // Divides the elapsed time, so a higher `grav` gives a shorter and faster fall.
         const uint32_t timeScale = static_cast<uint32_t>((255 - grav) / 64 + 1);
-        const Key key{nBalls, timeScale, cv.origin.x};
+        const Coord3D from = cv.from(), to = cv.to();
+        const Key key{nBalls, timeScale, from.x};
         if (!(key == key_)) { cycles(cv, key); key_ = key; }
 
         const uint32_t ms = elapsed();
@@ -74,14 +75,14 @@ public:
         const float stepK = 1.0f / static_cast<float>(nBalls * nBalls);
         const Palette& pal = *Palettes::active();
         const int paletteDiv = nBalls > 8 ? nBalls : 8;   // a slice of the palette per ball, floored so a small count still spreads
-        for (lengthType x = 0; x < cv.dims.x; x++) {
-            const lengthType wx = static_cast<lengthType>(x + cv.origin.x);
-            Ball* column = balls_.data() + static_cast<size_t>(x) * maxNumBalls;
+        Ball* column = balls_.data();
+        for (lengthType x = from.x; x < to.x; x++, column += maxNumBalls) {   // this device's columns of the picture
             for (int i = 0; i < nBalls; i++) {
                 const float height = heightAt(column[i], 0.9f - static_cast<float>(i) * stepK, ms, perMs);
                 if (height > 1.0f) continue;   // off the top of the column this frame
                 const lengthType row = static_cast<lengthType>((whole.y - 1) - static_cast<int>(lroundf(height * static_cast<float>(whole.y - 1))));
-                draw::pixel(cv, cv.local(wx, row), colorFromPalette(pal, static_cast<uint8_t>(i * (256 / paletteDiv))));
+                // On this device's first plane, which the layer copies through the depth.
+                draw::pixel(cv, {x, row, from.z}, colorFromPalette(pal, static_cast<uint8_t>(i * (256 / paletteDiv))));
             }
         }
     }
@@ -110,8 +111,9 @@ private:
 
     /// Work out every ball's cycle for this device's columns: its kick, half to full strength in tenths as a relaunch drew it, and its dampening, which grows with the index.
     void cycles(const draw::Canvas& cv, const Key& key) {
-        for (lengthType x = 0; x < cv.dims.x; x++) {
-            const uint16_t wx = static_cast<uint16_t>(x + cv.origin.x);
+        Ball* column = balls_.data();
+        for (lengthType x = cv.from().x; x < cv.to().x; x++, column += maxNumBalls) {
+            const uint16_t wx = static_cast<uint16_t>(x);   // the column's place in the picture seeds its balls, so a wall's devices agree
             for (int i = 0; i < key.nBalls; i++) {
                 const float v0 = std::sqrt(2.0f * kGravity) * static_cast<float>(5 + hashInt(wx, static_cast<uint16_t>(i), 0) % 6) / 10.0f;
                 const float k = 0.9f - static_cast<float>(i) / static_cast<float>(key.nBalls * key.nBalls);
@@ -119,7 +121,7 @@ private:
                 const int bounces = static_cast<int>(std::ceil(std::log(kRest / v0) / std::log(k)));
                 const float cycle = span * (1.0f - std::pow(k, static_cast<float>(bounces)));
                 const uint32_t cycleMs = static_cast<uint32_t>(cycle * 1000.0f * static_cast<float>(key.timeScale)) + 1;
-                balls_[static_cast<size_t>(x) * maxNumBalls + i] =
+                column[i] =
                     Ball{cycleMs, hashInt(wx, static_cast<uint16_t>(i), 1) % cycleMs, v0, span, 1.0f, 0, static_cast<uint8_t>(bounces < 255 ? bounces : 255)};
             }
         }

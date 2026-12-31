@@ -53,7 +53,7 @@
         "Effects": {
           "Layer": {
             "FX": {
-              "type": "RainbowEffect"
+              "type": "GradientEffect"
             }
           }
         }

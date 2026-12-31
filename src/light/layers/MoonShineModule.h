@@ -610,7 +610,6 @@ private:
 
     static void writeNode(JsonSink& sink, const View& v, const Node& n) {
         if (n.task) { writeTask(sink, v, n); return; }
-        static constexpr const char* kSeverities[] = {"status", "warning", "error"};
         const HeapBytes held = heapOf(n.m, n.m->classSize()) + n.m->heapBytes();
         sink.append("{\"name\":");
         sink.writeJsonString(n.m->name());
@@ -625,7 +624,7 @@ private:
         if (n.m->role() == ModuleRole::Driver) writePace(sink, *static_cast<const DriverBase*>(n.m));
         if (n.m == v.bottleneck) sink.append(",\"bottleneck\":true");
         if (n.m->status() && n.m->severity() != Severity::Status)
-            sink.appendf(",\"severity\":\"%s\"", kSeverities[static_cast<int>(n.m->severity())]);
+            sink.appendf(",\"severity\":\"%s\"", MoonModule::severityName(n.m->severity()));
         writeGroup(sink, n);
         writeEdges(sink, v, n);
         sink.append("}");

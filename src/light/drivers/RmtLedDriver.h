@@ -45,11 +45,11 @@ public:
     uint8_t timing = kTiming800k;
 
     /// Custom timing: how long a 0 bit stays high, in nanoseconds.
-    uint16_t t0hNs = 350;
+    uint16_t t0hNs = LedDriverConfig{}.t0h_ns;
     /// Custom timing: how long a 1 bit stays high, in nanoseconds.
-    uint16_t t1hNs = 700;
+    uint16_t t1hNs = LedDriverConfig{}.t1h_ns;
     /// Custom timing: the whole bit cell, in nanoseconds.
-    uint16_t periodNs = 1250;
+    uint16_t periodNs = LedDriverConfig{}.period_ns;
 
     /// The presets `timing` picks from, in the table's order; `kTimingCustom` is the one option that reads the three fields.
     enum Timing : uint8_t { kTiming800k, kTiming400k, kTiming800kFast, kTimingCustom, kTimingCount };
@@ -351,8 +351,8 @@ private:
                 cfg_.period_ns = periodNs > cfg_.t1h_ns ? periodNs
                                                         : static_cast<uint16_t>(cfg_.t1h_ns + 50);
                 break;
-            // The default: satisfies WS2812, WS2812B and SK6812 at once.
-            default: cfg_.t0h_ns = 350; cfg_.t1h_ns = 700; cfg_.period_ns = 1250; break;
+            // The default, LedDriverConfig's own: satisfies WS2812, WS2812B and SK6812 at once.
+            default: { const LedDriverConfig d; cfg_.t0h_ns = d.t0h_ns; cfg_.t1h_ns = d.t1h_ns; cfg_.period_ns = d.period_ns; break; }
         }
     }
 

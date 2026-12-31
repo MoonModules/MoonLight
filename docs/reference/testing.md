@@ -486,7 +486,7 @@ MoonDeck's Live tab wraps the same workflow: its map shows the devices, **Use in
 
 Settle time is 3 seconds to let the pipeline stabilize after rebuilds.
 
-Scenarios that add modules (e.g. `scenario_Effects_pipeline_builds_and_renders`, `scenario_Modifiers_reshape_the_mapping`) create temporary modules on the running device and clean them up at the end (`- Rainbow (cleanup)`). Modules that already exist show `=` instead of `+`.
+Scenarios that add modules (e.g. `scenario_Effects_pipeline_builds_and_renders`, `scenario_Modifiers_reshape_the_mapping`) create temporary modules on the running device and clean them up at the end (`- Gradient (cleanup)`). Modules that already exist show `=` instead of `+`.
 
 Memory tracking works on ESP32: `freeHeap` and `freeInternalHeap` report real values. The host returns 0 (unlimited). The control-change scenario verifies no memory leaks by checking that heap returns to baseline after a mirror toggle.
 
