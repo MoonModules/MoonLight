@@ -93,7 +93,7 @@ Noise is a reference effect: a wall of devices shows one field, and it runs alik
 
 **Action: *re-set a control*: set `tempo` and `density` on the Effects card.**
 
-The effects have one `tempo`, in beats a minute, and one `density`, the share of its lights an effect lights, in percent. They are on the Effects card alone, as the palette is on the Drivers card, and are the device's own state, so a preset leaves them as they are and they stay when the effect changes. Twinkle, Lissajous and Gradient follow them, each saying what a beat moves: Twinkle a twinkle in 2 beats, Lissajous a lap in 4, Gradient a turn of the palette in 8. A saved Twinkle `bpm` or `density` and a saved Lissajous `length` or `speed` retire: set the two on the Effects card, where Twinkle's `density` of 128 is 50%.
+The effects have one `tempo`, in beats a minute, and one `density`, the share of its lights an effect lights, in percent. They are on the Effects card alone, as the palette is on the Drivers card, and are the device's own state, so a preset leaves them as they are and they stay when the effect changes. Twinkle, Lissajous, Gradient and Noise follow them, each saying what a beat moves: Twinkle a twinkle in 2 beats, Lissajous a lap in 4, Gradient a turn of the palette in 8, Noise a blob in 1. A saved Twinkle `bpm` or `density` and a saved Lissajous `length` or `speed` retire: set the two on the Effects card, where Twinkle's `density` of 128 is 50%.
 
 Encoders 2 and 3 drive the two wherever those slots are unassigned, on a device that saved its Control card before as well. A slot with a default returns to it when cleared: fader 1, switch 1 and encoders 1 to 3 can be pointed elsewhere, and an empty one drives its default.
 

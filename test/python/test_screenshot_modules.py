@@ -187,3 +187,10 @@ def test_a_capture_names_its_module_by_the_display_name_the_device_publishes(mon
     assert sm.capture_name("StringsEffect", names) == "Strings"
     assert sm.capture_name("Bare", names) == "Bare"   # a type the device gives no display name keeps its own
     assert len(sm.capture_name("LongerThanTheDeviceTakes", names)) == sm.MAX_NAME
+
+
+def test_a_run_of_the_extras_alone_reads_no_device(monkeypatch):
+    def no_device(host):
+        raise ConnectionError("no MoonLight is running")
+    monkeypatch.setattr(sm, "get_types", no_device)
+    assert sm.types_for_run("localhost:8080", extras_only=True) == {}

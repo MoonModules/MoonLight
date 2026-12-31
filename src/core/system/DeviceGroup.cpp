@@ -502,6 +502,7 @@ void DeviceGroup::tick20ms() MM_NONBLOCKING {
 }
 
 void DeviceGroup::sharedChanged() {
+    static_assert(kSharedFirst * 20000 < DeviceGroupSync::kApplyLeadUs, "a change's first repeat goes out before its members apply it");
     sharedTrickle_.start(kSharedFirst, salt());   // an event, as an edit is to the definition (RFC 6206 4.2)
 }
 

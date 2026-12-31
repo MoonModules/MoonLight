@@ -1674,13 +1674,15 @@ private:
         return index > 0 && autoTargets[index - 1][0] ? autoTargets[index - 1] : nullptr;
     }
 
-    /// The bank automap gives a control: switches (0) for a toggle, faders (1) for a number while one is free, encoders (2) for the rest, -1 for none.
+    /// The bank automap gives a control: switches (0) for a toggle, faders (1) for a number a byte holds while one is free, encoders (2) for the rest, -1 for none, a color and a wider range among them.
     static int autoBank(const ControlDescriptor& c, bool faderFree) {
-        if (c.hidden || c.readonly) return -1;
+        if (c.hidden || c.readonly || c.color) return -1;
         if (c.type == ControlType::Bool) return 0;
         const bool number = c.type == ControlType::Uint8 || c.type == ControlType::Uint16
                          || c.type == ControlType::Int16 || c.type == ControlType::Int32;
-        if (number) return faderFree ? 1 : 2;
+        int lo = 0, hi = 0;
+        rangeOf(c, lo, hi);
+        if (number) return lo < 0 || hi > 255 ? -1 : faderFree ? 1 : 2;
         return c.type == ControlType::Select ? 2 : -1;
     }
 

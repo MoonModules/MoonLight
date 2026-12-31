@@ -635,6 +635,11 @@ def get_types(host: str) -> dict[str, str]:
     return {t["name"]: t.get("displayName", t["name"]) for t in r.json().get("types", [])}
 
 
+def types_for_run(host: str, extras_only: bool) -> dict[str, str]:
+    """The device's types for a run that captures modules, which names each by them; the extras alone read no device, so they run with none up."""
+    return {} if extras_only else get_types(host)
+
+
 def source_registered_types() -> set[str]:
     """The module type names the firmware registers, parsed from registerType<...>("Name", ...).
 
@@ -987,7 +992,7 @@ def main() -> int:
     nav_roots: dict[str, str] = {}
     container_names: dict[str, str] = {}
     core_names: dict[str, str] = {}
-    server_types = get_types(args.host)   # read for every run: a capture names its module by it
+    server_types = types_for_run(args.host, args.extras_only)
     if not args.extras_only:
         if server_types:
             print(f"Server reports {len(server_types)} module types.")

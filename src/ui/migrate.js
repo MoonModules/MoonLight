@@ -171,8 +171,8 @@ export const CONTROL_RETIREMENTS = {
     "star_fill_ratio": { date: "2026-12-23", onTypes: ["TwinkleEffect"], detail: "now density, the share of lights that twinkle" },
     "usePalette": { date: "2026-12-23", onTypes: ["TwinkleEffect"], detail: "Twinkle always reads the palette: pick Starlight for white stars" },
     "speed": { date: "2026-12-23", onTypes: ["TwinkleEffect", "LissajousEffect", "GradientEffect"], detail: "now tempo, on the Effects card" },
-    // The tempo and the density are the Effects card's, one value for every effect, so Twinkle's own go.
-    "bpm": { date: "2026-12-30", onTypes: ["TwinkleEffect"], detail: "now tempo, on the Effects card" },
+    // The tempo and the density are the Effects card's, one value for every effect, so Twinkle's own go, and Noise's `bpm`.
+    "bpm": { date: "2026-12-30", onTypes: ["TwinkleEffect", "NoiseEffect"], detail: "now tempo, on the Effects card" },
     "density": { date: "2026-12-30", onTypes: ["TwinkleEffect"], detail: "now density on the Effects card, in percent: 128 was 50%" },
     // Solid's color is one control on a color picker, a layer holds no white channel, its opacity dims it, and Gradient spreads the palette.
     "red": { date: "2026-12-29", onTypes: ["SolidEffect"], detail: "now color, one control: pick it again" },

@@ -80,6 +80,16 @@
   "number": null
  },
  {
+  "title": "A Control slot scales its byte across its target's range",
+  "area": "Core",
+  "module": "ControlModule",
+  "kind": "Feature",
+  "status": "Backlog",
+  "process": "",
+  "card": "https://github.com/users/MoonModules/projects/5?pane=issue&itemId=364016520",
+  "number": null
+ },
+ {
   "title": "A device without a deviceModel is not told its catalog half is missing (bench, 2026-08-26)",
   "area": "Core",
   "module": "",

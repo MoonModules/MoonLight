@@ -1,6 +1,6 @@
 # Ethernet over SPI (W5500) — for chips with no internal EMAC (ESP32-S3). This
 # fragment only ENABLES the W5500 driver in the build; which board uses it and on
-# which SPI pins is runtime config (boards.json → NetworkModule → setEthConfig),
+# which SPI pins is runtime config (boards.json → EthernetModule → ethInit),
 # not baked here. Boards: SE16, LightCrafter (WIZ850IO).
 #
 # Layered onto sdkconfig.defaults by moondeck/build/build_esp32.py. The filename's

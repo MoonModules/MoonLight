@@ -573,6 +573,13 @@ test("a saved Twinkle restores with its bpm and density retired, the Effects car
     assert.equal(report.filter(r => r.kind === "retired" && r.detail.includes("Effects card")).length, 2);
 });
 
+test("a saved Noise restores with its bpm retired, the Effects card's tempo setting it now", () => {
+    const doc = { Effects: { "$patch": "replace", L: { type: "Layer", N: { type: "NoiseEffect", bpm: 30, scale: 4 } } } };
+    const { files, report } = applyMigrations({ "/.config/Effects.json": JSON.stringify(doc) }, []);
+    assert.deepEqual(JSON.parse(files["/.config/Effects.json"]).Effects.L.N, { type: "NoiseEffect", scale: 4 });
+    assert.equal(report.filter(r => r.kind === "retired" && r.detail.includes("Effects card")).length, 1);
+});
+
 test("a saved MIDI service's host restores as its participant", () => {
     const doc = { Services: { "$patch": "replace", M: { type: "MidiService", source: 2, host: "MM-MIDI-rtp.local" } } };
     const { files } = applyMigrations({ "/.config/Services.json": JSON.stringify(doc) }, []);

@@ -21,9 +21,9 @@ struct Field {
     explicit Field(mm::lengthType w, mm::lengthType h = 1, mm::lengthType d = 1) : fx(w, h, d) { fx.add(effect); }
     ~Field() { mm::Palettes::setActiveDirect(saved); }
 
-    /// The frame at `ms` with the card's density at `density` percent.
+    /// The frame at `ms` with the card's density at `density` percent, set on the seated values: of two fields alive, the first holds the seat both read.
     std::vector<uint8_t> frameAt(uint32_t ms, uint8_t density = 100) {
-        common.values.density = density;
+        mm::ActiveInstance<mm::EffectsCommon>::active()->density = density;
         fx.tickAt(ms);
         return fx.frame();
     }

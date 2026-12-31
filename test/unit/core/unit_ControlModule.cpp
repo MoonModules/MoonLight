@@ -1854,6 +1854,33 @@ TEST_CASE("automap puts the effect enabled last on the desk from the second slot
     CHECK(std::string(d.control->surfaceTarget(1)) == "Walk.speed");
 }
 
+// A slot holds a byte and writes it as the value, so automap leaves a control a byte cannot express off the desk: a fader on a color would write a blue level, one on a temperature its lowest value.
+TEST_CASE("automap gives a slot to a number a byte holds, and none to a color, a wider range or a signed one") {
+    struct WideFx : mm::MoonModule {
+        int32_t color = 0xFF0000;
+        uint16_t temperature = 6500;
+        int16_t repeat = 1;
+        uint8_t floor = 10;
+        mm::ModuleRole role() const MM_NONBLOCKING override { return mm::ModuleRole::Effect; }
+        void defineControls() override {
+            controls_.addControl("color", color, 0, 0xFFFFFF);
+            controls_.setColorField(controls_.count() - 1);
+            controls_.addControl("temperature", temperature, 1000, 10000);
+            controls_.addControl("repeat", repeat, -8, 8);
+            controls_.addControl("floor", floor, 0, 255);
+        }
+    };
+    Device d;
+    auto* fx = new WideFx();
+    fx->setName("Wide");
+    d.scheduler.addModule(fx);
+    fx->rebuildControls();
+    d.scheduler.prepareTree();   // automap follows every rebuild walk
+    CHECK(std::string(d.control->surfaceTarget(1)) == "Wide.floor");   // the one number a byte holds takes the first free fader
+    CHECK(d.control->surfaceTarget(2) == nullptr);
+    CHECK(d.control->encoderTarget(3) == nullptr);                     // and the others reach no encoder either
+}
+
 // A written surface control reaches the attached surfaces at once, not at the next once-a-second pass, so a forwarded move is not a second late.
 TEST_CASE("a written fader reaches the surfaces without waiting for the mirror pass") {
     Device d;
