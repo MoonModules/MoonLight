@@ -268,6 +268,42 @@ TEST_CASE("a state document that breaks a tree rule anywhere changes nothing") {
     CHECK(t.children(t.find("Old")) == "Knob");
 }
 
+// A look saved with an effect named Picture-2 was refused once a Picture service took that name: a preset replaces its containers, so its modules come back under the next free name.
+TEST_CASE("under a parent the document replaces, a new module whose name is held elsewhere takes the next free name, in the document's order, and a second apply gives the same tree") {
+    Tree t;
+    auto* services = new SdBox();
+    services->setName("Services");
+    t.s.addModule(services);
+    REQUIRE(t.apply(R"({"Services": {"Knob": {"type": "SdKnob"}}, "Effects": {"Last": {"type": "SdOther"}, "First": {"type": "SdOther"}}})").ok);
+
+    const char* look = R"({"Effects": {"$patch": "replace", "First": {"type": "SdOther"}, "Knob": {"type": "SdKnob", "value": 7}, "Last": {"type": "SdOther"}}})";
+    for (int pass = 0; pass < 2; pass++) {
+        const auto r = t.apply(look);
+        CAPTURE(pass);
+        REQUIRE(r.ok);
+        CHECK(t.children(t.effects) == "First,Knob-2,Last");   // where the document lists it, between the two it moved
+        CHECK(valueOf(t.find("Knob-2")) == 7);                 // and its values land on it
+        CHECK(t.children(services) == "Knob");                 // the holder keeps its name
+        CHECK(valueOf(t.find("Knob")) == 10);
+    }
+
+    // A free name steers clear of the names the document gives its own modules, so each member lands on its own module.
+    const char* pair = R"({"Effects": {"$patch": "replace", "Knob": {"type": "SdKnob", "value": 7}, "Knob-2": {"type": "SdKnob", "value": 9}}})";
+    for (int pass = 0; pass < 2; pass++) {
+        CAPTURE(pass);
+        REQUIRE(t.apply(pair).ok);
+        CHECK(t.children(t.effects) == "Knob-3,Knob-2");
+        CHECK(valueOf(t.find("Knob-3")) == 7);
+        CHECK(valueOf(t.find("Knob-2")) == 9);
+    }
+    REQUIRE(t.apply(look).ok);
+
+    // A merge keeps its refusal: applied twice it would add a second module, since the name it gives is the holder's.
+    const auto r = t.apply(R"({"Effects": {"Knob": {"type": "SdKnob"}}})");
+    CHECK(std::string(r.error) == "that name is used elsewhere in the tree");
+    CHECK(t.children(t.effects) == "First,Knob-2,Last");
+}
+
 // A module the user may not remove is one the firmware wires once: an add from the picker or a document is refused, and a stored second one is skipped at boot.
 TEST_CASE("a document adds no module of a type the firmware wires once") {
     Tree t;

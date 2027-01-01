@@ -1,10 +1,10 @@
 {
-  "commit": "30abd92e6",
+  "commit": "d9b8f057d",
   "flash": {
     "esp32": 2597136,
     "esp32s31": 2887824,
     "qemu": 1383648,
-    "host-macos": 3240288,
+    "host-macos": 3240464,
     "host-windows": 1925120,
     "esp32c3": 2506304,
     "host-linux": 2548000,
@@ -13,7 +13,7 @@
     "esp32-lite": 2486448,
     "esp32-rev1-lite": 2441664,
     "esp32p4rev1": 3066928,
-    "esp32s3-opi": 2701424,
+    "esp32s3-opi": 2703136,
     "esp32s3-opi-oflash": 2701616,
     "esp32s3-qspi": 2650496,
     "esp32s3-qspi-lite": 2476048,
@@ -31,7 +31,7 @@
     "esp32p4rev1-eth-wifi": "2026-11-18",
     "esp32-eth": "2026-11-18",
     "esp32p4rev3-eth": "2026-11-11",
-    "host-macos": "2026-12-31",
+    "host-macos": "2027-01-01",
     "host-windows": "2026-09-30",
     "esp32c3": "2026-12-31",
     "host-linux": "2026-10-12",
@@ -45,7 +45,7 @@
     "esp32-rev1": "2026-11-22",
     "esp32-rev1-lite": "2026-11-22",
     "esp32p4rev1": "2026-12-24",
-    "esp32s3-opi": "2026-12-31",
+    "esp32s3-opi": "2027-01-01",
     "esp32s3-opi-oflash": "2026-12-31",
     "esp32s3-qspi": "2026-12-22",
     "esp32s3-qspi-lite": "2026-12-31",
@@ -752,8 +752,8 @@
       }
     },
     "host-macos": {
-      "tick_us": 6,
-      "fps": 166666,
+      "tick_us": 15,
+      "fps": 66666,
       "scenario_p50": {
         "Effects_pipeline_builds_and_renders": {
           "p50": 4,
@@ -793,20 +793,20 @@
     }
   },
   "loc": {
-    "core": 47996,
-    "light": 44054,
+    "core": 48029,
+    "light": 44089,
     "platform": 38204,
     "ui": 16613,
-    "test": 122896,
+    "test": 123059,
     "moondeck": 38107
   },
   "comments": {
     "core": {
-      "lines": 8709,
-      "ratio": 0.203
+      "lines": 8713,
+      "ratio": 0.202
     },
     "light": {
-      "lines": 9199,
+      "lines": 9206,
       "ratio": 0.234
     },
     "platform": {
@@ -818,7 +818,7 @@
       "ratio": 0.248
     },
     "test": {
-      "lines": 9481,
+      "lines": 9495,
       "ratio": 0.088
     },
     "moondeck": {
@@ -827,12 +827,12 @@
     }
   },
   "tests": {
-    "cases": 4738,
+    "cases": 4742,
     "scenarios": 37
   },
   "docs": {
     "md_files": 145,
-    "md_lines": 23005,
+    "md_lines": 23019,
     "plans_files": 26,
     "backlog_lines": 3367,
     "lessons_lines": 452,
@@ -840,7 +840,7 @@
     "moonwalk_kb": 51
   },
   "complexity": {
-    "functions": 8848,
+    "functions": 8858,
     "over_threshold": 294,
     "worst_ccn": 130
   }

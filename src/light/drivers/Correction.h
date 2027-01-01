@@ -91,7 +91,7 @@ struct Correction {
     uint8_t* gainLut = nullptr;
     /// Which curve the brightness rebuild fills through; a driver's setting, not a global one.
     Curve curve = Curve::Cie;
-    /// The current limit: the share of full white this output may emit, which sets the brightness ceiling, so brightness below it stays as it is and brightness above it stops there.
+    /// The current limit: the share of its full light each LED may emit, which sets the brightness ceiling, so brightness below it stays as it is and brightness above it stops there.
     float limit = 1.0f;
     /// Output byte position of the red role; each color role's position is recomputed from the role array.
     uint8_t offRed = 1;
@@ -325,11 +325,14 @@ struct Correction {
     template <typename T>
     [[gnu::always_inline]] inline void writeAccents(const T* table, const uint8_t* src, T* out) const {
         const bool on = whiteMode != WhiteMode::None;
-        // Yellow ≈ min(R,G), the shared red and green.
-        if (offYellow != kAbsent) out[offYellow] = on ? table[std::min(src[0], src[1])] : T{0};
-        // UV is driven from the blue with no red or green to pair with, so it stays dark on warm colors.
-        if (offUV != kAbsent) out[offUV] = on ? table[src[2] - std::min(src[2], std::max(src[0], src[1]))] : T{0};
+        if (offYellow != kAbsent) out[offYellow] = on ? table[yellowOf(src)] : T{0};
+        if (offUV != kAbsent) out[offUV] = on ? table[uvOf(src)] : T{0};
     }
+
+    /// Yellow ≈ min(R,G), the shared red and green.
+    [[gnu::always_inline]] static inline uint8_t yellowOf(const uint8_t* src) { return std::min(src[0], src[1]); }
+    /// UV is driven from the blue with no red or green to pair with, so it stays dark on warm colors.
+    [[gnu::always_inline]] static inline uint8_t uvOf(const uint8_t* src) { return static_cast<uint8_t>(src[2] - std::min(src[2], std::max(src[0], src[1]))); }
 
     /// Hot path step: one light as EMITTED light, after brightness and the curve: red, green, blue, the cold die and the warm die. The white math runs here, where values add as light does, so Accurate keeps the color under any curve.
     template <typename T>
@@ -338,9 +341,35 @@ struct Correction {
         lit[1] = table[src[1]];
         lit[2] = table[src[2]];
         lit[3] = lit[4] = 0;   // None keeps both dies dark, and writes that 0 into the reused buffer
+        whites(lit);
+    }
+
+    /// Hot path step: the white dies' light out of an emitted red, green and blue, by the white mode.
+    template <typename T>
+    [[gnu::always_inline]] inline void whites(T* lit) const {
         if (whiteMode == WhiteMode::None || !(hasCold || hasWarm)) return;
         splitWhites(lit[0], lit[1], lit[2], lit[3], lit[4]);
         if (whiteMode == WhiteMode::Accurate) takeWhitesOut(lit);
+    }
+
+    /// The most one light emits against every die it has at full, which the current budget prices a light by (cold path): 1 on an RGB strip, 1/2 where Accurate moves white onto the white die. A light lacking red, green or blue prices as full.
+    float worstShare() const {
+        const bool die[7] = {anyPresent({offRed, offRedFine}), anyPresent({offGreen, offGreenFine}), anyPresent({offBlue, offBlueFine}), hasCold, hasWarm, offYellow != kAbsent, offUV != kAbsent};
+        if (!(die[0] && die[1] && die[2])) return 1.0f;
+        int worst = 0;   // the seven full colors answer: with red, green and blue the emitted sum peaks at one of them
+        for (uint8_t color = 1; color < 8; color++) worst = std::max(worst, emittedAt(color, die));
+        return static_cast<float>(worst) / (255.0f * static_cast<float>(std::count(die, die + 7, true)));
+    }
+
+    /// What full color `color` emits (bit 0 red, bit 1 green, bit 2 blue), summed over the dies the light has.
+    int emittedAt(uint8_t color, const bool* die) const {
+        const uint8_t src[3] = {static_cast<uint8_t>(color & 1 ? 255 : 0), static_cast<uint8_t>(color & 2 ? 255 : 0), static_cast<uint8_t>(color & 4 ? 255 : 0)};
+        uint8_t lit[7] = {src[0], src[1], src[2], 0, 0, 0, 0};
+        whites(lit);
+        if (whiteMode != WhiteMode::None) { lit[5] = yellowOf(src); lit[6] = uvOf(src); }
+        int sum = 0;
+        for (int k = 0; k < 7; k++) sum += die[k] ? lit[k] : 0;
+        return sum;
     }
 
     /// Hot path step: the first `count` emitted values under their channels' gains, at the fixture's own offsets: through the lookup for an 8-bit output that has one, else the multiply.

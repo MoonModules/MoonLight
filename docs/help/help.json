@@ -4143,8 +4143,8 @@
      "line": "The supply's rating less the board's own draw, in mA, per output; 0 for no limit."
     },
     "lightCurrent": {
-     "line": "One light at full white in mA; higher acts sooner.",
-     "more": "42 mA for WS2812, 24 for a panel pixel, more for COB. Measure, limit off: (white − black) × scan ÷ lights, ÷ duty on HUB75 (0.33 for 33%)."
+     "line": "One light with every LED at full, in mA: 20 per LED on RGBW; higher acts sooner.",
+     "more": "42 mA for WS2812, 24 for a panel pixel, more for COB. Measure RGB, limit off: (white − black) × scan ÷ lights, ÷ duty on HUB75 (0.33 for 33%)."
     },
     "whiteMode": {
      "line": "The white LED: off, added on top (paler), or carrying the color's white part.",
@@ -4654,8 +4654,8 @@
      "line": "The supply's rating less the board's own draw, in mA, per output; 0 for no limit."
     },
     "lightCurrent": {
-     "line": "One light at full white in mA; higher acts sooner.",
-     "more": "42 mA for WS2812, 24 for a panel pixel, more for COB. Measure, limit off: (white − black) × scan ÷ lights, ÷ duty on HUB75 (0.33 for 33%)."
+     "line": "One light with every LED at full, in mA: 20 per LED on RGBW; higher acts sooner.",
+     "more": "42 mA for WS2812, 24 for a panel pixel, more for COB. Measure RGB, limit off: (white − black) × scan ÷ lights, ÷ duty on HUB75 (0.33 for 33%)."
     },
     "whiteMode": {
      "line": "The white LED: off, added on top (paler), or carrying the color's white part.",
@@ -4722,8 +4722,8 @@
      "line": "The supply's rating less the board's own draw, in mA, per output; 0 for no limit."
     },
     "lightCurrent": {
-     "line": "One light at full white in mA; higher acts sooner.",
-     "more": "42 mA for WS2812, 24 for a panel pixel, more for COB. Measure, limit off: (white − black) × scan ÷ lights, ÷ duty on HUB75 (0.33 for 33%)."
+     "line": "One light with every LED at full, in mA: 20 per LED on RGBW; higher acts sooner.",
+     "more": "42 mA for WS2812, 24 for a panel pixel, more for COB. Measure RGB, limit off: (white − black) × scan ÷ lights, ÷ duty on HUB75 (0.33 for 33%)."
     },
     "whiteMode": {
      "line": "The white LED: off, added on top (paler), or carrying the color's white part.",
@@ -4822,8 +4822,8 @@
      "line": "The supply's rating less the board's own draw, in mA, per output; 0 for no limit."
     },
     "lightCurrent": {
-     "line": "One light at full white in mA; higher acts sooner.",
-     "more": "42 mA for WS2812, 24 for a panel pixel, more for COB. Measure, limit off: (white − black) × scan ÷ lights, ÷ duty on HUB75 (0.33 for 33%)."
+     "line": "One light with every LED at full, in mA: 20 per LED on RGBW; higher acts sooner.",
+     "more": "42 mA for WS2812, 24 for a panel pixel, more for COB. Measure RGB, limit off: (white − black) × scan ÷ lights, ÷ duty on HUB75 (0.33 for 33%)."
     },
     "whiteMode": {
      "line": "The white LED: off, added on top (paler), or carrying the color's white part.",
@@ -4954,8 +4954,8 @@
      "line": "The supply's rating less the board's own draw, in mA, per output; 0 for no limit."
     },
     "lightCurrent": {
-     "line": "One light at full white in mA; higher acts sooner.",
-     "more": "42 mA for WS2812, 24 for a panel pixel, more for COB. Measure, limit off: (white − black) × scan ÷ lights, ÷ duty on HUB75 (0.33 for 33%)."
+     "line": "One light with every LED at full, in mA: 20 per LED on RGBW; higher acts sooner.",
+     "more": "42 mA for WS2812, 24 for a panel pixel, more for COB. Measure RGB, limit off: (white − black) × scan ÷ lights, ÷ duty on HUB75 (0.33 for 33%)."
     },
     "whiteMode": {
      "line": "The white LED: off, added on top (paler), or carrying the color's white part.",

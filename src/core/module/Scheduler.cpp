@@ -376,12 +376,12 @@ int fitBytes(const char* base, int room) {
 }
 }  // namespace
 
-bool Scheduler::freeName(const char* base, char* out, size_t cap) {
+bool Scheduler::freeName(const char* base, char* out, size_t cap, bool (*alsoTaken)(const char* name, void* context), void* context) {
     if (!base || !base[0] || cap < MoonModule::kNameLen) return false;
     constexpr int kMaxChars = MoonModule::kNameLen - 1;
     char candidate[MoonModule::kNameLen];
     std::snprintf(candidate, sizeof(candidate), "%.*s", fitBytes(base, kMaxChars), base);
-    for (int suffix = 2; firstByName(candidate); suffix++) {
+    for (int suffix = 2; firstByName(candidate) || (alsoTaken && alsoTaken(candidate, context)); suffix++) {
         if (suffix >= 100) return false;
         char tail[4];
         const int t = std::snprintf(tail, sizeof(tail), "-%d", suffix);

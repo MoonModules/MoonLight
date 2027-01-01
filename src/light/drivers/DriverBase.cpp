@@ -50,9 +50,15 @@ void DriverBase::rebuildCorrection() {
     correction_.lut16 = lut16_.data();
     if (firstTable) correction_.rebuildBrightness(tableBrightness);   // a table that existed was filled by the rebuild above
     resolveGainLookup();
-    if (budgetsCurrent() != budgeted_) applyCurrentLimit(limitLights_);   // a DMX head picked or left: the driver's prepare may not rerun
-    recomposeDrivingLine();   // a curve change moves the ceiling the status names
+    repriceLimit();
     onCorrectionChanged();      // let a driver resize its correction-applied buffer
+}
+
+void DriverBase::repriceLimit() {
+    // The driver's own line is on the card: as it is, composed with the ceiling, or replaced by the limit's warning. An error shown from the same buffer stays.
+    const bool ours = lines_ && shownLine_ == failBuf() && ((status() == failBuf() && severity() == Severity::Status) || status() == limitLine());
+    if (pricedShare() != priced_) applyCurrentLimit(limitLights_);   // a DMX head picked or left, or a white mode that moves what a light draws
+    if (ours) showStatusLine(failBuf());   // a curve change moves the ceiling the line names, and a priced limit changes what it shows
 }
 
 void DriverBase::onControlChanged(const char* name) {
@@ -76,7 +82,7 @@ DriverBase::CurrentLimit DriverBase::currentLimitFor(nrOfLightsType lights) cons
 
 DriverBase::CurrentLimit DriverBase::priceLights(nrOfLightsType lights) const {
     CurrentLimit c;
-    const float perLight = lightCurrent_ * load();   // one light at full white, above its idle draw
+    const float perLight = lightCurrent_ * load() * correction_.worstShare();   // one light at the color that draws most, above its idle draw
     const float available = static_cast<float>(maxCurrent_) - static_cast<float>(lights) * idleCurrent();
     // A budget below the idle draw is not the supply's rating, since the lights idle whatever they show: the floor count comes from the budget alone.
     const float spend = available > 0 ? available : static_cast<float>(maxCurrent_);
@@ -97,7 +103,7 @@ bool DriverBase::budgetsCurrent() const {
 
 void DriverBase::applyCurrentLimit(nrOfLightsType lights) {
     limitLights_ = lights;
-    budgeted_ = budgetsCurrent();
+    priced_ = pricedShare();
     const CurrentLimit c = currentLimitFor(lights);
     limitVerdict_ = c.verdict;
     litLights_ = c.lit;
@@ -138,6 +144,7 @@ void DriverBase::writeLimitLine(nrOfLightsType lights) {
 
 void DriverBase::showStatusLine(const char* line) MM_NONBLOCKING {
     char* limit = limitLine();
+    if (line != limit) shownLine_ = line;
     if (limitVerdict_ != LimitVerdict::None && limit && limit[0]) {
         setStatus(limit, limitVerdict_ == LimitVerdict::Idle ? Severity::Error : Severity::Warning);
         return;
@@ -146,14 +153,9 @@ void DriverBase::showStatusLine(const char* line) MM_NONBLOCKING {
     limit = limitLine();
     // The limit slot is free while every light is lit, so the line and its cap are composed there.
     const uint32_t tenths = (static_cast<uint32_t>(maxCurrent_) + 50) / 100;
-    composedFrom_ = line;
     formatTo(limit, kFailBufLen, "%s, brightness stops at %u for %u.%u A", line, static_cast<unsigned>(brightnessCeiling()),
              static_cast<unsigned>(tenths / 10), static_cast<unsigned>(tenths % 10));
     setStatus(limit, Severity::Status);
-}
-
-void DriverBase::recomposeDrivingLine() {
-    if (composedFrom_ && composedFrom_ == failBuf() && status() == limitLine()) showStatusLine(failBuf());
 }
 
 void DriverBase::retractLimitLine() {

@@ -34,6 +34,20 @@ v8.1.0 drops the network settings move and the config file conversion; v9.0.0 dr
 
 ## v8.1.0
 
+### A light's current counts every LED of the light
+
+**Action: *re-set a control* on a strip with a white LED and a budget: set `lightCurrent` to one light with all its LEDs at full, 80 mA for an SK6812 RGBW. An RGB strip stays as it is.**
+
+`lightCurrent` is every LED of one light at full, and the driver counts the most of them one color lights: all three on an RGB strip, three of four on RGBW with `whiteMode` None, all four with Min, and two of four with Accurate, rising toward three for a white warmer than 2,700 K.
+The budget priced a light at `lightCurrent` whatever it showed. With a white LED that held for one white mode at one temperature: in Accurate a full white lights the white LED alone at 6,500 K and nearly two LEDs at 3,000 K, and a yellow lights two.
+A strip with a white LED left at the default 42 mA gets a higher brightness ceiling in None and Accurate than it had, so set its `lightCurrent` before trusting the budget.
+
+### A preset whose module name is taken still applies
+
+**Action: *none*.**
+
+A look that adds a module under a name another module holds, such as an effect saved as `Picture-2` on a device whose Picture service has that name now, applies, and the module takes the next free name. It was refused with `that name is used elsewhere in the tree`. The same holds for a gallery look and for any document whose container carries `"$patch": "replace"`; a merge keeps the refusal.
+
 ### Rainbow is Gradient on the diagonal
 
 **Action: *re-add a module*: add a Gradient where a Rainbow ran, or restore a backup through the File Manager, which brings it back that way. Set the Effects card's `tempo` to 8 times Rainbow's `speed`, 255 at most.**

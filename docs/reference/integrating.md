@@ -34,25 +34,25 @@ Each recipe is a process in MoonWalk, whose API steps link their route in the re
 
 ## Setting everything at once
 
-`PATCH /api/state` takes a **state document**: the part of the tree you want, keyed by module name, applied as JSON Merge Patch ([RFC 7386](https://www.rfc-editor.org/rfc/rfc7386)) applies one.
+`PATCH /api/state` takes a **state document**: the part of the tree you want, keyed by module name, applied as a JSON Merge Patch ([RFC 7386](https://www.rfc-editor.org/rfc/rfc7386)).
 Its shape is the module tree, not the schema `GET /api/state` returns.
 
 - A value sets a control of its module, with the checks `POST /api/control` runs.
-- An object is a child module: found by name, created when it is missing and names a `type`, replaced in place when its `type` differs.
-- `null` removes a module. `"$patch": "replace"` in a module's object keeps only the children it lists, in its order, besides those the firmware wires itself; its controls stay.
-- What would fail at creation is found before anything changes: an unknown container or type, a role the parent refuses, a name the tree cannot hold.
+- An object is a child module: found by name, created when missing and naming a `type`, replaced in place when its `type` differs.
+- `null` removes a module. `"$patch": "replace"` in a module's object keeps only the children it lists, in its order, besides those the firmware wires; its controls stay.
+- What would fail at creation is found before anything changes: an unknown container or type, a role the parent refuses, a name the tree cannot hold. A name held elsewhere is refused, or under `"$patch": "replace"` becomes the next free one.
 - Removals apply first, a re-typed module's children included, so a module can move branches under its name; the rest applies in order, and the tree rebuilds once.
-- A script declares its controls when it compiles, so they are set after the rebuild, counted as `deferred`; from 16 new or re-pointed modules on, an unknown script control is deferred too, and the log names it.
+- A script declares its controls when it compiles, so they are set after the rebuild, counted as `deferred`; from 16 new or re-pointed modules on, an unknown script control waits too, named in the log.
 - A root key names a top-level module; a `$` key is the document's own, ignored.
-- `"$name": "<new>"` renames a module in place, keeping its controls, its children, its place and a control surface's binding. It takes a module you can remove, below the top level, and a free name of 1 to 15 characters. An older preset still naming the old one brings it back.
+- `"$name": "<new>"` renames a module in place, keeping its controls, its children, its place and a control surface's binding. It takes a module you can remove, below the top level, and a free name of 1 to 15 characters. An older preset naming the old one brings it back.
 
 The answer is `{"ok":true,"changes":N}`, or a 400 naming the first failure and where, such as `{"error":"no such control","at":"Effects.Layer.Swirl.nope","changes":2}`.
-A failure found only while writing, such as a value out of range, keeps what came before it.
+A failure found while writing, such as a value out of range, keeps what came before it.
 A document is at most 32 KB, a 413 past it. `POST /api/state` takes the same document, for a client lacking `PATCH`.
-`PATCH /api/state?live=1` applies a document that drives, such as a show on another device: it schedules no save, a waiting configured change is saved first, except within the debounce window of an earlier live save ([the save trigger](../explanation/architecture/moonmodule.md#persistence)), and a rename is refused.
-`/api/modules` applies a one-member document, so the same rules hold there. `PATCH /api/modules/<name>` with `{"name":"<new>"}` renames, answering `{"ok":true,"name":"<new>"}`, or a 409 when the name is taken.
+`PATCH /api/state?live=1` applies a document that drives, such as a show on another device: it schedules no save, saves a waiting configured change first, except within the debounce window of an earlier live save ([the save trigger](../explanation/architecture/moonmodule.md#persistence)), and refuses a rename.
+`/api/modules` applies a one-member document under the same rules. `PATCH /api/modules/<name>` with `{"name":"<new>"}` renames, answering `{"ok":true,"name":"<new>"}`, or a 409 when the name is taken.
 
-`GET /api/modules/<name>/document` reads a module back as a document, as a card's `{ }` button shows.
+`GET /api/modules/<name>/document` reads a module as a document, as a card's `{ }` button shows.
 A secret stays out of every document the API answers and every preset MoonLight writes, and a document omitting it leaves it unchanged: a password control, and a list holding one, whole, such as WiFi's known networks.
 
 A [preset](presets.md) is such a document saved on the device, and the [gallery](https://github.com/MoonModules/MoonLight-Gallery) shares them.

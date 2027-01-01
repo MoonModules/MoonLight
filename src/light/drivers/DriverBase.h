@@ -33,7 +33,8 @@ namespace mm {
 /// A supply sized below a strip's full white browns the board out, a USB-powered HUB75 panel at a low `minRefresh` draws more than its port gives, and an Art-Net receiver often has no limiter of its own, so the output caps itself.
 ///
 /// - **Per driver**, since a budget belongs to the supply that feeds one output. Network outputs and panel cards start at 0, no budget, as their receivers and panels take their own supply; a board sold with a bigger supply sets `maxCurrent` in its device model's `state`.
-/// - **From the settings alone**: the budget, the light count, a light's current and a panel's drive. It is computed when one of them changes and holds steady through a show, and assuming full white keeps it on the safe side, at the price of dimming dim content more than it needs.
+/// - **From the settings alone**: the budget, the light count, a light's current and a panel's drive. It is computed when one of them changes and holds steady through a show, and assuming the color that draws most keeps it on the safe side, at the price of dimming dim content more than it needs.
+/// - **A light by its dies**: `lightCurrent` is every LED of one light at full, and the budget counts the most of them a color lights. That is all of them on an RGB strip, three of four on RGBW with `whiteMode` None, and two of four with Accurate, rising toward three for a white warmer than 2,700 K.
 /// - **A brightness ceiling**: up to what the budget carries, the slider acts as with no budget, then brightness holds, so an effect keeps its contrast.
 /// - **Idle current first**: an addressable LED draws about 1 mA while black, which the budget pays before any light.
 /// - **A floor, then fewer lights**: the cap stops at 10% of full white, or at the first lit step when a whole pulse costs more, and a smaller budget lights the first lights in wire order and names the count.
@@ -142,7 +143,7 @@ public:
     void applyCurrentLimit(nrOfLightsType lights);
     /// How many lights of the window are lit: every one unless the budget carries fewer at the floor; a driver sends black past it.
     nrOfLightsType litLights() const MM_NONBLOCKING { return litLights_; }
-    /// The share of full white the limit allows, 1 when the budget carries every light at full white.
+    /// The share of its full light the limit allows each LED, 1 when the budget carries every light at the color that draws most.
     float currentLimit() const { return limit_; }
     /// The highest brightness whose full white the current limit allows, where brightness stops rising: a time driver prices its pulses and a table driver uses its curve.
     uint8_t brightnessCeiling() const MM_NONBLOCKING {
@@ -178,10 +179,10 @@ protected:
         Floor,   ///< the budget carries fewer lights at the floor
         Idle,    ///< the budget is below the lights' idle draw, so it cannot be the supply's rating
     };
-    /// What the budget allows `lights`: the share of full white, how many are lit, and why fewer.
+    /// What the budget allows `lights`: the share of its full light each LED emits, how many are lit, and why fewer.
     struct CurrentLimit {
         uint8_t ceiling = 255;   ///< highest time-dimmed brightness the supply carries
-        float limit = 1.0f;   ///< the share of full white
+        float limit = 1.0f;   ///< the share of its full light each LED emits
         nrOfLightsType lit = static_cast<nrOfLightsType>(~nrOfLightsType{0});   ///< every light unless the floor says fewer
         LimitVerdict verdict = LimitVerdict::None;   ///< why fewer
     };
@@ -315,16 +316,14 @@ protected:
 
     /// The supply's rating less the board's own draw, in mA, per output; 0 for no limit.
     int32_t maxCurrent_ = 2000;
-    /// One light at full white in mA; higher acts sooner.
-    /// @guide 42 mA for WS2812, 24 for a panel pixel, more for COB. Measure, limit off: (white − black) × scan ÷ lights, ÷ duty on HUB75 (0.33 for 33%).
+    /// One light with every LED at full, in mA: 20 per LED on RGBW; higher acts sooner.
+    /// @guide 42 mA for WS2812, 24 for a panel pixel, more for COB. Measure RGB, limit off: (white − black) × scan ÷ lights, ÷ duty on HUB75 (0.33 for 33%).
     uint16_t lightCurrent_ = 42;
     /// A HUB75 pixel's draw while its row is lit, measured on a 64x64 1/32-scan indoor panel: 1.04 A at full white, 33% duty.
     static constexpr uint16_t kPanelLightCurrent = 24;
 
     /// Show the driver's healthy `line`: the current limit's warning or error takes its place when the budget lights fewer lights, and while only the ceiling holds brightness, the line ends with it.
     void showStatusLine(const char* line) MM_NONBLOCKING;
-    /// Compose the driving line again with the ceiling a curve change moved, for the drivers that show it only at a build; the others re-show theirs every second.
-    void recomposeDrivingLine();
 
 private:
     bool claimRefused_ = false;                    ///< the last claim was refused while siblings held what it asked for
@@ -353,11 +352,15 @@ private:
     char* limitLine() { return lines_ ? lines_.data() + kFailBufLen : nullptr; }
     LimitVerdict limitVerdict_ = LimitVerdict::None;
     nrOfLightsType litLights_ = static_cast<nrOfLightsType>(~nrOfLightsType{0});   ///< every light until a budget says otherwise
-    const char* composedFrom_ = nullptr;   ///< the driver's line the status last composed with the ceiling
+    const char* shownLine_ = nullptr;   ///< the driver's own line, as last handed to showStatusLine
+    /// After a correction rebuild, which a driver's prepare may not follow: price the limit again when a light's price moved, and show again the line a driver shows only at its build, with the ceiling or the warning it has now.
+    void repriceLimit();
     uint8_t timeCeiling_ = 255;   ///< resolved at prepare, read on each brightness change
-    float limit_ = 1.0f;   ///< the share of full white the limit allows
+    float limit_ = 1.0f;   ///< the share of its full light the limit allows each LED
     nrOfLightsType limitLights_ = 0;   ///< the lights the limit was last applied for, which a fixture change re-applies it to
-    bool budgeted_ = true;   ///< whether the fixture was budgeted when the limit was last applied
+    float priced_ = 1.0f;   ///< what a light was priced at when the limit was last applied: the share of its LEDs a color lights, 0 with no budget
+    /// What the budget prices a light at now: the most of its LEDs a color lights, 0 for a fixture with no budget.
+    float pricedShare() const { return budgetsCurrent() ? correction_.worstShare() : 0.0f; }
 
     /// Settle which profile the driver references: the row picked, else the type's default.
     void reconcileProfile(const FixtureProfilesModule& lib, uint8_t n);

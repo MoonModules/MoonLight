@@ -141,8 +141,8 @@ public:
     /// Release and delete a whole subtree, children first.
     static void deleteTree(MoonModule* mod);
 
-    /// `base`, or the first of `base-2`, `base-3`... no module holds, into `out`, the base shortened where the name would not fit; false for an empty base or past `base-99`.
-    bool freeName(const char* base, char* out, size_t cap);
+    /// `base`, or the first of `base-2`, `base-3`... no module holds, into `out`, the base shortened where the name would not fit; false for an empty base or past `base-99`. `alsoTaken` counts more names as held, such as a document's own.
+    bool freeName(const char* base, char* out, size_t cap, bool (*alsoTaken)(const char* name, void* context) = nullptr, void* context = nullptr);
 
     /// The first module in tree-walk order with this name, or null.
     MoonModule* firstByName(const char* name);

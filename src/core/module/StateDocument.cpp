@@ -136,6 +136,12 @@ struct Applier {
     uint8_t rebuiltCount = 0;
     char path[64] = {};
     size_t pathLen = 0;
+    // The modules created under the next free name, each with the key its member gives, so the order pass finds them where the document lists them. On the heap from the first one, since the applier lives on the caller's stack.
+    static constexpr uint8_t kMaxRenamed = 16;
+    struct Renamed { const char* key; MoonModule* made; };
+    Renamed* renamed = nullptr;
+    uint8_t renamedCount = 0, renamedAllowed = 0;
+    ~Applier() { platform::free(renamed); }
     const char* failed = "";   // the latest failure, which a skip logs
 
     size_t push(const char* key) {
@@ -206,7 +212,7 @@ struct Applier {
         if (!validateRename(m, obj)) return false;
         for (const JsonNode* member = first(obj); member; member = next(member)) {
             if (isReservedKey(member->key)) continue;
-            if (member->type == JsonType::Object && !validateMember(m, member)) return false;
+            if (member->type == JsonType::Object && !validateMember(m, member, replacesChildren(obj))) return false;
             if (member->type == JsonType::Null && !validateRemoval(m, member)) return false;
         }
         return true;
@@ -227,13 +233,13 @@ struct Applier {
     // Whether it does so as a type this firmware leaves out on purpose (ModuleFactory::isCompiledOut).
     static bool leftOut(const MoonModule* child, const char* type) { return creates(child, type) && ModuleFactory::isCompiledOut(type); }
 
-    bool validateMember(MoonModule* m, const JsonNode* member) {
+    bool validateMember(MoonModule* m, const JsonNode* member, bool replaced) {
         const size_t at = push(member->key);
         MoonModule* child = m ? childNamed(m, member->key) : nullptr;
         const char* type = typeOf(doc, member);
         const bool fresh = creates(child, type);
         if (leftOut(child, type)) { pop(at); return true; }   // the apply pass skips it
-        if (fresh && !validateCreation(m, child, member, type)) return false;
+        if (fresh && !validateCreation(m, child, member, type, replaced)) return false;
         if (!fresh && !child) return fail("no such module, and no type to create it");
         // A child the document creates or re-types is new, so what goes under it is checked when it exists.
         if (!validate(fresh ? nullptr : child, member)) return false;
@@ -241,12 +247,12 @@ struct Applier {
         return true;
     }
 
-    bool validateCreation(MoonModule* parent, MoonModule* existing, const JsonNode* member, const char* type) {
+    bool validateCreation(MoonModule* parent, MoonModule* existing, const JsonNode* member, const char* type, bool replaced) {
         if (const char* why = buildRefusal(type)) return fail(why);
         const auto t = static_cast<uint8_t>(ModuleFactory::indexOf(type));
         if (parent && !parent->acceptsRole(ModuleFactory::typeRole(t))) return fail("a module of this role cannot go here");
         if (existing) return existing->userEditable() || fail("this module cannot be replaced");
-        return validateNewName(member);
+        return validateNewName(member, replaced);
     }
 
     // Why a name a request gives cannot name a module, or null: the length, the separators of a control binding (`Module.control`) and of a live patch's path (`Module/control`), and the keys a document reserves.
@@ -256,14 +262,15 @@ struct Applier {
         return isReservedKey(name) ? "a module name is no reserved key: no leading $, and not type" : nullptr;
     }
 
-    // Names are unique across the tree, so a new one is free only if the document names it once and the prune pass frees any module holding it.
-    bool validateNewName(const JsonNode* member) {
+    // Names are unique across the tree. One still held after the prune takes the next free name under a parent the document replaces, so a preset comes back and applies twice to the same tree; a merge is refused, since twice would add two.
+    bool validateNewName(const JsonNode* member, bool replaced) {
         const char* name = member->key;
         if (const char* why = nameRefusal(name)) return fail(why);
         if (typedElsewhere(member, name)) return fail("that name is used twice in the document");
         MoonModule* holder = s.firstByName(name);
-        if (holder && survivesPrune(holder)) return fail("that name is used elsewhere in the tree");
-        return true;
+        if (!holder || !survivesPrune(holder)) return true;
+        if (!replaced) return fail("that name is used elsewhere in the tree");
+        return renamedAllowed++ < kMaxRenamed || fail("too many of its names are used elsewhere in the tree");
     }
 
     // `"$name"` renames a module in place: the user's own modules only, to a name that fits and that no other module holds or takes elsewhere in the document being applied.
@@ -350,11 +357,11 @@ struct Applier {
 
     MoonModule* create(MoonModule* parent, const char* name, const char* type) {
         if (!nameFits(name)) { fail(kNameRule); return nullptr; }
-        // Names are unique across the tree, so a clash is refused, except for a stored file, which must come back: it takes a free name.
+        // Names are unique across the tree, so a clash that reaches here takes the next free name: a stored file's, which must come back, or one the validate pass allowed under a replaced parent. A name the document gives a module stays that module's.
+        const char* key = name;
         char freeName[MoonModule::kNameLen];
         if (s.firstByName(name)) {
-            if (!stored()) { fail("that name is used elsewhere in the tree"); return nullptr; }
-            if (!s.freeName(name, freeName, sizeof(freeName))) { fail("no free name"); return nullptr; }
+            if (!s.freeName(name, freeName, sizeof(freeName), &namedByDocument, this)) { fail("no free name"); return nullptr; }
             name = freeName;
         }
         MoonModule* m = build(type);
@@ -362,10 +369,34 @@ struct Applier {
         m->setName(name);
         if (!parent->acceptsRole(m->role())) { delete m; fail("a module of this role cannot go here"); return nullptr; }
         if (!parent->addChild(m)) { delete m; fail("the parent takes no more children"); return nullptr; }
+        if (name != key) noteRenamed(key, m);
         start(m);
         finishStructure(parent);
         markRebuilt(m);
         return m;
+    }
+
+    // Whether the document keys a module object `name`, so a free name steers clear of it; Scheduler::freeName's callback.
+    static bool namedByDocument(const char* name, void* applier) {
+        const JsonDoc& doc = static_cast<const Applier*>(applier)->doc;
+        for (int i = 0; i < doc.count; i++) {
+            const JsonNode* n = doc.node(i);
+            if (n->type == JsonType::Object && n->key && std::strcmp(n->key, name) == 0) return true;
+        }
+        return false;
+    }
+
+    // Keep which member a module under another name was created for; with no memory for the record it keeps the place creation gave it.
+    void noteRenamed(const char* key, MoonModule* made) {
+        if (!renamed) renamed = static_cast<Renamed*>(platform::alloc(kMaxRenamed * sizeof(Renamed)));
+        if (renamed && renamedCount < kMaxRenamed) renamed[renamedCount++] = {key, made};
+    }
+
+    // The child of `m` a member names: the one of that name, or the one created for it under the next free name.
+    MoonModule* childFor(MoonModule* m, const JsonNode* member) const {
+        for (uint8_t i = 0; i < renamedCount; i++)
+            if (renamed[i].key == member->key) return renamed[i].made;
+        return childNamed(m, member->key);
     }
 
     MoonModule* replace(MoonModule* parent, MoonModule* old, const char* type) {
@@ -636,6 +667,8 @@ struct Applier {
     }
 
     bool listsModule(const JsonNode* obj, const MoonModule* c) const {
+        for (uint8_t i = 0; i < renamedCount; i++)
+            if (renamed[i].made == c) return true;   // listed under the key it was created for
         const JsonNode* listed = json::member(doc, obj, c->name());
         return listed && listed->type == JsonType::Object;
     }
@@ -644,7 +677,7 @@ struct Applier {
     MoonModule* nextListed(MoonModule* m, const JsonNode*& member) const {
         MoonModule* found = nullptr;
         for (; member && !found; member = next(member))
-            if (!isReservedKey(member->key) && member->type == JsonType::Object) found = childNamed(m, member->key);
+            if (!isReservedKey(member->key) && member->type == JsonType::Object) found = childFor(m, member);
         return found;
     }
 

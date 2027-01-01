@@ -23,6 +23,11 @@ struct BudgetDriver : mm::DriverBase {
     using DriverBase::showStatusLine;
     using DriverBase::setDrivingInfo;
     using DriverBase::setDefaultCurve;
+    // An error a driver writes into its own buffer and shows, as an RMT driver does for a frame it cannot take.
+    void failWith(const char* text) {
+        std::snprintf(failBufEnsure(), kFailBufLen, "%s", text);
+        setStatus(failBuf(), Severity::Error);
+    }
     // Pick library row `row` as the card's fixture selector does.
     void pick(uint8_t row) {
         fixtureSel_ = row;
@@ -41,6 +46,20 @@ struct BudgetDriver : mm::DriverBase {
         maxCurrent_ = maxMilliamps;
         lightCurrent_ = lightMilliamps;
     }
+    // The white mode and the white LED's temperature, as the card sets them.
+    void setWhite(mm::WhiteMode mode, uint16_t kelvin) {
+        whiteMode_ = static_cast<uint8_t>(mode);
+        whiteTemperature_ = kelvin;
+        onControlChanged("whiteTemperature");
+    }
+    // The current `lights` draw showing full color `rgb` at full brightness, each of a light's `dies` LEDs an equal part of its current.
+    float drawAt(const uint8_t rgb[3], mm::nrOfLightsType lights, uint8_t dies) const {
+        uint8_t out[8] = {};
+        correction().apply(rgb, out, 3);
+        float emitted = 0;
+        for (uint8_t k = 0; k < dies; k++) emitted += out[k] / 255.0f;
+        return static_cast<float>(lights) * idleCurrent() + static_cast<float>(lights) * lightCurrent_ * emitted / dies;
+    }
     // The current all lights draw at full white and full brightness: the idle draw of every light, and the lit ones at the level the table emits.
     float drawAtFullWhite(mm::nrOfLightsType lights) const {
         const mm::nrOfLightsType lit = std::min(lights, litLights());
@@ -55,6 +74,13 @@ void budget(BudgetDriver& d, int32_t maxMilliamps, mm::nrOfLightsType lights) {
     d.rebuildCorrection();
     d.applyCurrentLimit(lights);
     d.showStatusLine("driving");   // the driver's healthy line, as its tick shows it
+}
+
+// Pick the library's profile `name` on `d`, as the card's fixture selector does; false when the library holds none of that name.
+bool pickNamed(BudgetDriver& d, const mm::FixtureProfilesModule& lib, const char* name) {
+    for (uint8_t i = 0; i < lib.profileCount(); i++)
+        if (std::strcmp(lib.nameAt(i), name) == 0) { d.pick(i); return true; }
+    return false;
 }
 
 }  // namespace
@@ -191,6 +217,111 @@ TEST_CASE("a smaller window lifts the limit") {
     CHECK(d.currentLimit() < 1.0f);
     d.applyCurrentLimit(20);   // 20 lights take 0.02 A idle and 1.2 A at full white
     CHECK(d.currentLimit() == 1.0f);
+}
+
+TEST_CASE("a light prices as the most of its LEDs a color lights: all of an RGB strip's, three of four with white off, two of four with Accurate") {
+    mm::Correction rgb;
+    CHECK(rgb.worstShare() == 1.0f);
+
+    mm::Correction rgbw;
+    rgbw.offWhite = 3;
+    for (const uint16_t kelvin : {uint16_t(2700), uint16_t(4000), uint16_t(6500), uint16_t(9000)}) {
+        rgbw.whiteKelvin = kelvin;
+        rgbw.resolveWhites();
+        rgbw.whiteMode = mm::WhiteMode::None;
+        CHECK(rgbw.worstShare() == 0.75f);   // white dark: red, green and blue
+        rgbw.whiteMode = mm::WhiteMode::Min;
+        CHECK(rgbw.worstShare() == 1.0f);    // white on top of all three
+        rgbw.whiteMode = mm::WhiteMode::Accurate;
+        CHECK(rgbw.worstShare() == 0.5f);    // yellow, cyan or magenta: two LEDs at most, white included
+    }
+    // A white warmer than 2,700 K is mostly red, so full white keeps green and blue lit beside it.
+    rgbw.whiteKelvin = 1000;
+    rgbw.resolveWhites();
+    CHECK(rgbw.worstShare() > 0.65f);
+    CHECK(rgbw.worstShare() < 0.75f);
+
+    // The seven colors bound only a light with red, green and blue, so any other prices as every LED at full.
+    mm::Correction whiteAndUv;
+    whiteAndUv.offRed = whiteAndUv.offGreen = whiteAndUv.offBlue = mm::Correction::kAbsent;
+    whiteAndUv.offWhite = 0;
+    whiteAndUv.offUV = 1;
+    whiteAndUv.resolveWhites();
+    CHECK(whiteAndUv.worstShare() == 1.0f);
+}
+
+// A supply sized by a clamp meter at one white temperature browned out at the next: the budget priced a light at a fixed current while the color it lit moved.
+TEST_CASE("an RGBW strip keeps every full color within its budget in each white mode and at each white temperature, repriced as either changes") {
+    mm::FixtureProfilesModule lib;   // construction claims the library seat
+    lib.defineControls();            // the built-in rows
+    BudgetDriver d;
+    d.defineControls();
+    REQUIRE(pickNamed(d, lib, "RGBW"));
+    d.setBudget(2500, 80);           // four LEDs of 20 mA each
+    d.applyCurrentLimit(100);        // 100 lights idle at 0.1 A, and 8 A with every LED at full
+
+    float limitOf[3] = {};
+    for (const mm::WhiteMode mode : {mm::WhiteMode::None, mm::WhiteMode::Min, mm::WhiteMode::Accurate})
+        for (const uint16_t kelvin : {uint16_t(1000), uint16_t(1500), uint16_t(2700), uint16_t(6500), uint16_t(10000)}) {
+            d.setWhite(mode, kelvin);   // no prepare in between: the change itself reprices
+            if (kelvin == 6500) limitOf[static_cast<uint8_t>(mode)] = d.currentLimit();
+            // Every color of a 6 x 6 x 6 grid, the seven full ones among them.
+            float worst = 0;
+            for (int c = 0; c < 216; c++) {
+                const uint8_t color[3] = {uint8_t(c % 6 * 51), uint8_t(c / 6 % 6 * 51), uint8_t(c / 36 * 51)};
+                worst = std::max(worst, d.drawAt(color, 100, 4));
+            }
+            CAPTURE(static_cast<int>(mode));
+            CAPTURE(kelvin);
+            CHECK(worst <= 2500.0f);
+        }
+    CHECK(limitOf[static_cast<uint8_t>(mm::WhiteMode::Min)] == doctest::Approx(0.3f));        // 2.4 A over 8 A
+    CHECK(limitOf[static_cast<uint8_t>(mm::WhiteMode::None)] == doctest::Approx(0.4f));       // over the 6 A three LEDs draw
+    CHECK(limitOf[static_cast<uint8_t>(mm::WhiteMode::Accurate)] == doctest::Approx(0.6f));   // over the 4 A two LEDs draw
+}
+
+TEST_CASE("a white mode change reprices the limit with no prepare, and the driving line names the ceiling it moves to") {
+    mm::FixtureProfilesModule lib;   // construction claims the library seat
+    lib.defineControls();            // the built-in rows
+    BudgetDriver d;
+    d.defineControls();
+    REQUIRE(pickNamed(d, lib, "RGBW"));
+    d.setBudget(2500, 80);
+    d.setWhite(mm::WhiteMode::Min, 6500);
+    d.applyCurrentLimit(100);
+    d.setDrivingInfo(100, 100);   // the line an RMT or parallel driver shows once, at its build
+    const uint8_t underMin = d.brightnessCeiling();
+    CHECK(std::string(d.status()).find("brightness stops at " + std::to_string(underMin) + " for 2.5 A") != std::string::npos);
+
+    d.setWhite(mm::WhiteMode::Accurate, 6500);   // two LEDs at most where Min lights four
+    CHECK(d.brightnessCeiling() > underMin);
+    CHECK(std::string(d.status()).find("driving 100 of 100 lights") == 0);
+    CHECK(std::string(d.status()).find("brightness stops at " + std::to_string(d.brightnessCeiling()) + " for 2.5 A") != std::string::npos);
+
+    // A budget that carries Accurate whole and Min in part: the plain line gains the ceiling, and loses it again.
+    d.setBudget(4200, 80);   // 0.1 A idle leaves 4.1 A: over the 4 A two LEDs draw, under the 8 A four do
+    d.applyCurrentLimit(100);
+    d.setDrivingInfo(100, 100);
+    CHECK(std::string(d.status()) == "driving 100 of 100 lights");
+    d.setWhite(mm::WhiteMode::Min, 6500);
+    CHECK(std::string(d.status()).find("brightness stops at") != std::string::npos);
+    d.setWhite(mm::WhiteMode::Accurate, 6500);
+    CHECK(std::string(d.status()) == "driving 100 of 100 lights");
+
+    // A budget that lights only some of the lights in Min shows its warning, and the driver's line comes back when Accurate carries them all.
+    d.setBudget(520, 80);    // 0.42 A left: 52 lights at a tenth of 80 mA, and all 100 at the 40 mA two LEDs draw
+    d.setWhite(mm::WhiteMode::Min, 6500);
+    d.applyCurrentLimit(100);
+    d.setDrivingInfo(100, 100);
+    CHECK(std::string(d.status()).find("52 of 100 lights lit") == 0);
+    d.setWhite(mm::WhiteMode::Accurate, 6500);
+    CHECK(std::string(d.status()).find("driving 100 of 100 lights") == 0);
+
+    // An error the driver shows from the same buffer stays through a reprice.
+    d.failWith("out of memory for 100 lights");
+    d.setWhite(mm::WhiteMode::Min, 6500);
+    CHECK(std::string(d.status()) == "out of memory for 100 lights");
+    CHECK(d.severity() == mm::MoonModule::Severity::Error);
 }
 
 TEST_CASE("a budget too small for every light at the floor lights the first ones at a tenth of full white, within the budget") {
@@ -345,11 +476,7 @@ TEST_CASE("a DMX head, with motion or a dimmer channel, carries no budget and hi
     lib.defineControls();            // the built-in rows
     BudgetDriver d;
     d.defineControls();
-    uint8_t par = lib.profileCount();
-    for (uint8_t i = 0; i < lib.profileCount(); i++)
-        if (std::strcmp(lib.nameAt(i), "IRGB") == 0) par = i;   // a par with a master dimmer
-    REQUIRE(par < lib.profileCount());
-    d.pick(par);
+    REQUIRE(pickNamed(d, lib, "IRGB"));   // a par with a master dimmer
     REQUIRE(d.correction().offDimmer == 0);
     budget(d, 92, 64);               // a budget that would light six lights of a strip
     CHECK(d.currentLimit() == 1.0f);
