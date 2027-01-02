@@ -576,9 +576,8 @@ public:
 
     /// Apply a look's document, the look playing going out by `t`: stepped aside first, a change by hand saved before a live step replaces it, and put back when the apply fails. The one apply a preset here and a group's look share.
     static StateDocumentResult applyLook(Scheduler& sched, const char* text, StateSource source, const LookTransition& t) {
-        const bool fades = t.style != Transition::Cut && t.fadeMs > 0;
-        if (fades && source == StateSource::Live) MoonModule::saveWaiting();
-        LookPlayer* player = fades ? LookPlayer::active() : nullptr;
+        if (t.fades() && source == StateSource::Live) MoonModule::saveWaiting();
+        LookPlayer* player = LookPlayer::active();   // asked for a cut too: it leaves the look in place and ends a fade under way
         const bool held = player && player->holdOutgoing(t);   // the look playing steps aside, to fade out while this one comes in
         const StateDocumentResult r = applyStateDocument(sched, text, source);
         if (!r.ok && held) player->restoreOutgoing();
@@ -1419,10 +1418,10 @@ private:
         auto* sched = Scheduler::instance();
         if (!sched) return false;
         transitionRng_.seed(transitionRng_.next16() ^ static_cast<uint32_t>(platform::micros()));   // a fresh draw each apply
-        // Drawn here, once, so the group's members come in by the same style; a look that leaves the one playing in place is a cut.
+        // Drawn here, once, so the group's members come in by the same style. A document that leaves the look playing in place leaves a fade under way running too.
         const LookTransition way = a.replacesLook ? drawn(transition, transitionRng_) : LookTransition{};
         const uint32_t applyAt = platform::micros();
-        const StateDocumentResult r = applyLook(*sched, body, a.source, way);
+        const StateDocumentResult r = a.replacesLook ? applyLook(*sched, body, a.source, way) : applyStateDocument(*sched, body, a.source);
         if (!r.ok) {
             setStatusf(Severity::Error, "%s: %s%s%s", a.name, r.error, r.where[0] ? " at " : "", r.where);
             return false;

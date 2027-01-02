@@ -78,9 +78,9 @@ if(CONFIG_IDF_TARGET_ARCH_XTENSA)
     target_compile_options(${COMPONENT_LIB} PRIVATE -mauto-litpools)
 endif()
 
-# Classic ESP32 only: the level-5 RMT refill vector (rmt_hi_vector.S) overrides a WEAK default, so
+# Xtensa chips whose RMT lacks DMA (the classic ESP32 and the S2): the level-5 RMT refill vector (rmt_hi_vector.S) overrides a WEAK default, so
 # nothing references its object and the linker would drop it. -u forces the symbol in.
-if(CONFIG_IDF_TARGET_ESP32)
+if(CONFIG_IDF_TARGET_ARCH_XTENSA AND CONFIG_SOC_RMT_SUPPORTED AND NOT CONFIG_SOC_RMT_SUPPORT_DMA)
     target_link_libraries(${COMPONENT_LIB} INTERFACE "-u ld_include_rmt_hi_vector")
 endif()
 
@@ -108,7 +108,7 @@ set(BUILD_INFO_DIR ${COMPONENT_DIR}/../../src/core/util)
 #                and the platform::hasWiFi compile-time flag.
 #
 # MM_NO_ETH: set on firmwares with no Ethernet driver (no EMAC and no SPI PHY fragment)
-#                (today: `esp32s3-qspi-lite`, `esp32c3`).
+#                (today: `esp32s3-qspi-lite`, `esp32c3`, `esp32s2`).
 #                Without the EMAC headers, the on-chip Ethernet code in
 #                platform_esp32.cpp won't compile; this define stubs the
 #                eth* platform functions to return false/empty, mirroring

@@ -144,9 +144,16 @@ def test_a_board_on_no_port_of_this_computer_is_refused_before_anything_runs(mon
 
 def test_the_flash_stops_on_another_board_or_none_and_goes_on_for_the_one_meant():
     meant = "30:ed:a0:ff:fe:f3"   # the S31's reported MAC: its efuse MAC is 30:ed:a0:f3:d4:68
-    assert flash_esp32._stranger("/dev/p", meant, lambda port: {"mac": "30:ed:a0:f3:d4:68"}) == ""
-    assert "11:22:33:44:55:66" in flash_esp32._stranger("/dev/p", meant, lambda port: {"mac": "11:22:33:44:55:66"})
-    assert "no board answers" in flash_esp32._stranger("/dev/p", meant, lambda port: {"chip": "", "mac": ""})
+    assert flash_esp32._stranger("/dev/p", meant, "30:ed:a0:f3:d4:68") == ""
+    assert "11:22:33:44:55:66" in flash_esp32._stranger("/dev/p", meant, "11:22:33:44:55:66")
+    assert "no board answers" in flash_esp32._stranger("/dev/p", meant, "")
+
+
+def test_only_a_chip_on_its_own_usb_port_is_joined_without_a_second_reset():
+    assert flash_esp32._way_in("USB mode:           USB-OTG\nMAC:                80:65:99:e2:8d:20\n") == "no-reset"
+    assert flash_esp32._way_in("USB mode:           USB-Serial/JTAG\nMAC:                aa:bb:cc:dd:ee:ff\n") == "default-reset"
+    assert flash_esp32._way_in("MAC:                48:e7:29:8c:06:64\n") == "default-reset"   # a bridge board names no USB mode
+    assert flash_esp32._way_in("A fatal error occurred: Failed to connect") == "default-reset"
 
 
 def test_a_local_build_is_served_as_a_file_for_the_popups_install_and_an_unknown_firmware_is_refused(tmp_path, monkeypatch):

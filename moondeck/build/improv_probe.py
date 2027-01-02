@@ -38,7 +38,6 @@ from pathlib import Path
 # Reuse the framing helpers from improv_provision.py living next to this script.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from improv_provision import (  # noqa: E402
-    HEADER, VERSION,
     TYPE_RPC, TYPE_CURRENT_STATE, TYPE_ERROR_STATE, TYPE_RPC_RESPONSE,
     build_frame, parse_frame, describe_error,
 )

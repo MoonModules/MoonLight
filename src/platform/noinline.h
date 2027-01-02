@@ -6,3 +6,10 @@
 #else
   #define MM_NOINLINE __attribute__((noinline))
 #endif
+
+/// Put a function's body in every caller, so code that runs from internal memory (an interrupt handler through a cache-off window) keeps a shared helper there with it.
+#if defined(_MSC_VER)
+  #define MM_ALWAYS_INLINE __forceinline
+#else
+  #define MM_ALWAYS_INLINE __attribute__((always_inline)) inline
+#endif

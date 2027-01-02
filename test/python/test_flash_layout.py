@@ -31,3 +31,9 @@ def test_a_board_smaller_than_every_layout_is_refused_and_told_to_take_a_lite_fi
 # @covers rule:mooninstaller#one-manifest-a-writer-per-chip-family
 def test_unread_flash_takes_the_smallest_layout_which_boots_on_any_board_the_firmware_serves():
     assert layout_for([8, 16], None)[0] == 8
+
+
+def test_the_flash_size_is_read_from_esptools_report_and_a_silent_flash_chip_gives_none():
+    from flash_esp32 import _flash_mb
+    assert _flash_mb("Manufacturer: 20\nDevice: 4016\nDetected flash size: 4MB\n") == 4
+    assert _flash_mb("A fatal error occurred: Failed to connect") is None

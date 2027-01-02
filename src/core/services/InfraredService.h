@@ -29,7 +29,7 @@ namespace mm {
 ///
 /// The status line says "set pin to receive" until a receiver pin is entered, and shows the code of a key no row holds. On some boards the receiver shares its pin with another peripheral through a board switch.
 ///
-/// Beside RMT LEDs on a classic ESP32 or a C3 the receiver is unavailable, and says so: the LEDs come first.
+/// Beside RMT LEDs on a classic ESP32, S2 or C3 the receiver says it is unavailable: the LEDs come first.
 ///
 /// @technical
 ///

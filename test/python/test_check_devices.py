@@ -38,6 +38,13 @@ def test_the_schema_is_valid_json_schema_and_the_repo_catalog_meets_it():
     assert jsonschema.Draft202012Validator(SCHEMA).is_valid(json.loads(check_devices.CATALOG.read_text(encoding="utf-8")))
 
 
+# Bench (2027-01-01): a LOLIN S2 Mini at the chip's full 20 dBm hung and restarted every 10 to 80 seconds, and held at 8 dBm.
+def test_the_lolin_s2_mini_caps_its_wifi_transmit_power():
+    catalog = json.loads(check_devices.CATALOG.read_text(encoding="utf-8"))
+    mini = next(e for e in catalog if e["name"] == "LOLIN S2 Mini")
+    assert mini["state"]["Network"]["WiFi"]["txPowerSetting"] == 8
+
+
 def test_a_well_formed_entry_meets_the_schema():
     assert problems(ENTRY) == []
 

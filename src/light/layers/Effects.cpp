@@ -23,7 +23,7 @@ bool Effects::holdOutgoing(const LookTransition& t) {
     endFade();   // a fade under way ends: its look goes
     if (status() == kFadeShort) clearStatus();
     const Layer* top = firstEnabledLayer();
-    if (!top || t.style == Transition::Cut || t.fadeMs == 0) return false;
+    if (!top || !t.fades()) return false;
     // The incoming look needs about what this one holds, and the mix one output-sized frame more, in one block, and a positional style a key per light.
     const size_t lights = top->physicalLightCount();
     const size_t frame = lights * top->channelsPerLight();

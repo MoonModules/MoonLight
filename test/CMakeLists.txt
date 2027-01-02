@@ -100,6 +100,7 @@ add_executable(mm_tests
     unit/core/unit_HttpServerModule_routes.cpp
     unit/core/unit_HttpServerModule_wled.cpp
     unit/core/unit_StateDocument.cpp
+    unit/core/unit_BootloaderRequest.cpp
     unit/core/unit_ImprovFrame.cpp
     unit/core/unit_ImprovOpReassembler.cpp
     unit/core/unit_JsonUtil_members.cpp

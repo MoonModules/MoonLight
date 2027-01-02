@@ -795,6 +795,21 @@ TEST_CASE("a look applied from a pad comes in by the pad transition, a cut by de
     CHECK(rec.asked[0].fadeMs == 3000);
 }
 
+// A cut ends a fade under way, so only a look may ask for one: a driver or layout pad pressed during a fade leaves the fade running.
+TEST_CASE("a preset that carries no look leaves the look player alone, so a fade under way runs on") {
+    look_test::LookRecorder rec;   // before the Device, so it takes the look player's seat first
+    Device d;
+    d.add(d.layers, "Layer");
+    d.writePreset("dim", R"({"Drivers":{"brightness":40}})");
+    d.writePreset("look", R"({"Effects":{"$patch":"replace","enabled":true}})");
+    d.rescan();
+    d.apply("dim");
+    CHECK(rec.cuts == 0);
+    CHECK(rec.asked.empty());
+    d.apply("look");
+    CHECK(rec.cuts == 1);   // a look by a cut is asked, which ends a fade
+}
+
 // A preset may hold the pads list itself, which re-sorts the presets while it applies, so the name the apply reports is the one it was asked for.
 TEST_CASE("a preset that moves the pads while it applies still reports its own name") {
     Device d;

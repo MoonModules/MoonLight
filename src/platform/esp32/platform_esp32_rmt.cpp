@@ -6,13 +6,13 @@
 ///
 /// ## The wire-byte path
 ///
-/// Each byte becomes eight symbols on the way to the peripheral, most significant first, using the two bit shapes the timing call programs. Where the peripheral has its own memory access the SDK's encoder expands them; on the classic chip and the C3 the high-priority refill does it inline, so the caller keeps three or four bytes per light and a long strand fits the internal memory the refill uses.
+/// Each byte becomes eight symbols on the way to the peripheral, most significant first, using the two bit shapes the timing call programs. Where the peripheral has its own memory access the SDK's encoder expands them; on the classic chip, the S2 and the C3 the high-priority refill does it inline, so the caller keeps three or four bytes per light and a long strand fits internal memory.
 ///
 /// ## The high-priority refill
 ///
 /// The SDK driver keeps the channel and is bypassed for the transmit itself, because its interrupt runs at a level every critical section masks, which let a refill arrive late. The interrupt source on the second core is rerouted by hand to a high-priority vector, and this code plays each frame out of the channel's memory one half-block at a time from the driver's frame buffer.
 ///
-/// The classic chip and the C3 take it, the two chips whose RMT lacks DMA: on the classic the source goes to a level-5 vector on the second core; on the C3, one core shared with the radio, the line the SDK routed it to takes our handler at the lowest priority a critical section leaves unmasked.
+/// The classic chip, the S2 and the C3 take it, the three chips whose RMT lacks DMA: on the two Xtensa chips the source goes to a level-5 vector, on the classic's second core and on the S2's one core, above the radio's and the USB port's interrupts; on the C3, one core shared with the radio, the line the SDK routed it to takes our handler at the lowest priority a critical section leaves unmasked.
 ///
 /// It lives at file scope outside every namespace, since the assembly bridge calls the handler by its plain name and the peripheral memory is a linker symbol; an anonymous namespace would remove the external linkage both need. Everything the handler touches is in internal memory, so it also runs through a cache-off window, which a flash write opens on both cores.
 ///
@@ -32,7 +32,7 @@
 ///
 /// A strand holds its share of the transmit memory blocks, all of them for a lone strand, since a half twice as long gives each refill twice the time. On the classic chip, whose receive draws on the same channels, the share leaves one block for a receiver.
 ///
-/// Each refill's gap from the last is timed in CPU cycles, at the level-5 handler on the classic chip and the C3 and around the SDK's encoder, which its refill interrupt calls, on the rest. The driver reads the longest gap of each second against the half's wire time as its headroom.
+/// Each refill's gap from the last is timed in CPU cycles, at the high-priority handler on those three chips and around the SDK's encoder, which its refill interrupt calls, on the rest. The driver reads the longest gap of each second against the half's wire time as its headroom.
 ///
 /// ## A timed-out transfer is left alone
 ///
@@ -44,6 +44,7 @@
 
 #include "platform/platform.h"
 #include "platform/loopback_verify.h"   // the bit-verify every loopback shares
+#include "platform/RmtRefill.h"         // rmtFillHalf: the expansion the high-priority refill runs
 
 #include "driver/rmt_tx.h"
 #include "driver/rmt_rx.h"
@@ -60,9 +61,9 @@
 #include "esp_timer.h"       // timed first transmit
 #include "esp_log.h"
 #include "esp_cpu.h"           // esp_cpu_get_cycle_count: the refill timing
-#include "esp_rom_sys.h"       // esp_rom_get_cpu_ticks_per_us, and esp_rom_route_intr_matrix on the classic chip
-// The chips whose refill runs in our own high-priority handler: their RMT lacks DMA, so the refill interrupt is the whole timing story. @xref{the-high-priority-refill|Why}.
-#if defined(CONFIG_IDF_TARGET_ESP32) || defined(CONFIG_IDF_TARGET_ESP32C3)
+#include "esp_rom_sys.h"       // esp_rom_get_cpu_ticks_per_us, and esp_rom_route_intr_matrix on the Xtensa chips
+// Every chip whose RMT lacks DMA runs the refill in our own high-priority handler, since the refill interrupt is then the whole timing story: a rule on the capability, so a new chip takes it or fails to compile. @xref{the-high-priority-refill|Why}.
+#if SOC_RMT_SUPPORTED && !SOC_RMT_SUPPORT_DMA
 #define MM_RMT_HI 1
 #else
 #define MM_RMT_HI 0
@@ -78,6 +79,9 @@
 #include "soc/interrupts.h"       // ETS_RMT_INTR_SOURCE
 #if CONFIG_IDF_TARGET_ESP32
 #include "soc/dport_reg.h"        // the interrupt matrix map registers, read back after routing
+#elif __XTENSA__
+#include "soc/interrupt_reg.h"    // the S2's one map register, read back after routing
+#include "soc/dport_access.h"
 #else
 #include "soc/interrupt_core0_reg.h"   // the line the RMT source is routed to
 #include "riscv/rv_utils.h"            // RVHAL_EXCM_LEVEL: the threshold a critical section raises
@@ -108,7 +112,7 @@ static RmtHiChannel s_hi[RMT_LL_CHANS_PER_INST];
 // RMTMEM is a linker-provided address; the IDF types it in a private header, so the same layout is declared here: the channels' blocks contiguous, which is what lets a channel that owns several blocks be addressed as one run past its own.
 struct RmtHiMem { struct { volatile uint32_t data32[SOC_RMT_MEM_WORDS_PER_CHANNEL]; } chan[RMT_LL_CHANS_PER_INST]; };
 extern "C" RmtHiMem RMTMEM;
-#if CONFIG_IDF_TARGET_ESP32
+#if __XTENSA__
 extern "C" void ld_include_rmt_hi_vector();   // forces the .S object to link (the vector symbol is weak elsewhere)
 #else
 static constexpr int kHiLevel = RVHAL_EXCM_LEVEL + 1;   // the lowest priority a critical section leaves unmasked
@@ -117,16 +121,8 @@ static constexpr int kHiLevel = RVHAL_EXCM_LEVEL + 1;   // the lowest priority a
 // Copy the next half-block for `ch`. Runs at level 5: no RTOS, no logging, no cache-dependent memory. A frame shorter than the remaining half ends with a zero symbol, which the peripheral treats as end-of-transmission and raises TX_DONE on.
 static void IRAM_ATTR rmtHiFill(uint8_t ch) {
     RmtHiChannel& c = s_hi[ch];
-    volatile uint32_t* dst = &RMTMEM.chan[ch].data32[c.offset];
-    uint32_t n = c.half;
-    // Expand the wire bytes here rather than copying pre-expanded symbols: the resident buffer stays at a few bytes per light instead of thirty-two per byte, and it must be internal memory, which a classic chip has too little of for the expanded form.
-    const uint32_t s0 = c.sym0, s1 = c.sym1;
-    while (n >= 8 && c.cur != c.end) {
-        uint8_t data = *c.cur++;
-        for (uint8_t bit = 0; bit < 8; bit++) { *dst++ = (data & 0x80u) ? s1 : s0; data = static_cast<uint8_t>(data << 1); }
-        n -= 8;
-    }
-    if (n) *dst = 0;                                   // end marker inside this half
+    // The wire bytes are expanded here rather than copied as symbols: the resident buffer stays at a few bytes per light instead of thirty-two per byte, and it must be internal memory, which a classic chip has too little of for the expanded form.
+    c.cur = mm::platform::detail::rmtFillHalf(c.cur, c.end, &RMTMEM.chan[ch].data32[c.offset], c.half, c.sym0, c.sym1);
     c.offset = static_cast<uint16_t>(c.offset ? 0 : c.half);
 }
 
@@ -139,7 +135,7 @@ static inline void IRAM_ATTR rmtHiTime(RmtHiChannel& c) {
     c.lastCycles = now;
 }
 
-// The level-5 handler: called from rmt_hi_vector.S on the classic chip, from the generic vector on RISC-V; must return promptly and must clear what it handles, the interrupt is level-triggered.
+// The level-5 handler: called from rmt_hi_vector.S on the Xtensa chips, from the generic vector on RISC-V; must return promptly and must clear what it handles, the interrupt is level-triggered.
 extern "C" void IRAM_ATTR rmtHiIsr(void*) {
     const uint32_t st = RMT.int_st.val;
     uint32_t served = 0;
@@ -166,7 +162,7 @@ extern "C" void IRAM_ATTR rmtHiIsr(void*) {
 
 // Which peripheral channel the IDF handed this GPIO: the matrix records the output signal, and the RMT signals are consecutive from RMT_SIG_OUT0_IDX. The driver keeps the id private.
 static uint8_t rmtHiChannelOf(uint8_t gpio) {
-#if CONFIG_IDF_TARGET_ESP32
+#if __XTENSA__
     const uint32_t sig = GPIO.func_out_sel_cfg[gpio].func_sel;
 #else
     const uint32_t sig = GPIO.func_out_sel_cfg[gpio].out_sel;
@@ -180,7 +176,7 @@ static bool s_hiRouted = false;
 
 // Route the RMT source to the high-priority vector on this core, false leaving the SDK's refill; after EVERY channel creation: @xref{re-routing-after-every-channel-creation|why}.
 static bool rmtHiRouteOnThisCore() {
-#if !CONFIG_IDF_TARGET_ESP32
+#if !__XTENSA__
     // RISC-V needs no vector of its own: the generic one nests, so the line the SDK routed the source to takes our handler at a priority a critical section leaves unmasked.
     const uint32_t line = REG_READ(INTERRUPT_CORE0_RMT_INTR_MAP_REG) & INTERRUPT_CORE0_RMT_INTR_MAP;
     if (line == 0) { ESP_LOGW("rmt", "RMT source routed to no line; SDK refill"); return false; }
@@ -199,8 +195,12 @@ static bool rmtHiRouteOnThisCore() {
     esp_rom_route_intr_matrix(esp_cpu_get_core_id(), ETS_RMT_INTR_SOURCE, kVector);
     esp_cpu_intr_enable(1u << kVector);
     // Read the routing back: the matrix map for this core's RMT source, and this core's INTENABLE. The IDF's esp_intr_enable re-programs the map (intr_alloc.c), so a later call on the driver's own handle undoes this; the readback proves it held.
+#if CONFIG_IDF_TARGET_ESP32
     const uint32_t mapReg = esp_cpu_get_core_id() == 0
         ? DPORT_PRO_RMT_INTR_MAP_REG : DPORT_APP_RMT_INTR_MAP_REG;
+#else
+    const uint32_t mapReg = DPORT_PRO_RMT_INTR_MAP_REG;   // one core
+#endif
     ESP_LOGI("rmt", "level-5 refill: RMT source routed to vector %lu on core %d; map reads %lu, INTENABLE 0x%08lx",
              static_cast<unsigned long>(kVector), static_cast<int>(esp_cpu_get_core_id()),
              static_cast<unsigned long>(DPORT_REG_READ(mapReg)),
@@ -331,7 +331,7 @@ void rmtInitOnThisCore(void* arg) {
 #if MM_RMT_HI
     st->channelId = rmtHiChannelOf(job->gpio);
     if (st->channelId != 0xFF) {
-        rmt_ll_tx_enable_wrap(&RMT, st->channelId, true);      // one global bit on the classic chip, per channel on the C3
+        rmt_ll_tx_enable_wrap(&RMT, st->channelId, true);      // one global bit on the Xtensa chips, per channel on the C3
         rmt_ll_tx_set_limit(&RMT, st->channelId, st->halfSymbols);
         if (!rmtHiRouteOnThisCore()) st->channelId = 0xFF;    // no line to take: the SDK's transmit path
         ESP_LOGI("rmt", "level-5 refill on channel %u, %u-symbol halves",

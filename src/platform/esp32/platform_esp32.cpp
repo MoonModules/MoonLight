@@ -106,8 +106,8 @@
 #ifdef CONFIG_IDF_TARGET_ESP32P4
 #include "esp_eth_phy_ip101.h"   // P4-NANO PHY, managed component espressif/ip101
 #endif
-// The external serial-bus controller: a chip with no internal one, the driver enabled, and not under emulation, whose variant lacks the managed component that carries these headers. The marker below spares repeating the condition.
-#if defined(CONFIG_ETH_USE_SPI_ETHERNET) && !defined(CONFIG_ETH_USE_ESP32_EMAC) && \
+// The external serial-bus controller: a firmware with Ethernet on a chip with no internal one, the driver enabled, and not under emulation, whose variant lacks the managed component with these headers. The marker spares repeating the condition.
+#if !defined(MM_NO_ETH) && defined(CONFIG_ETH_USE_SPI_ETHERNET) && !defined(CONFIG_ETH_USE_ESP32_EMAC) && \
     !defined(CONFIG_ETH_USE_OPENETH)
 #define MM_ETH_W5500 1
 #include "driver/spi_master.h"   // W5500 SPI Ethernet (S3 boards): bus + device config

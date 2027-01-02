@@ -32,6 +32,12 @@ dependencies:
     version: "^1.0.0"
     rules:
       - if: "target in [esp32s3, esp32c3]"
+  # TinyUSB's device stack, for the chip whose one USB port is USB-OTG (the S2): its CDC serial port carries the log and Improv
+  # (platform_esp32_improv.cpp). The target rule keeps it out of every chip with a USB-serial/JTAG port of its own.
+  espressif/esp_tinyusb:
+    version: "^3.0.1"
+    rules:
+      - if: "target == esp32s2"
   # H.264 hardware encoder wrapper for the P4's encoder silicon (HLS streaming). Gated on
   # MM_HLS, not the target: a bare target rule would land it in every P4 image; the Kconfig
   # gate keeps it out wherever HLS is off. $CONFIG{NAME} syntax per the esp_wifi_remote note.

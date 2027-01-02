@@ -89,7 +89,7 @@ processes:
         given: [{ input: route, equals: By hand }]
         when: { open: { url: "https://github.com/MoonModules/MoonLight/releases" } }
         detail: |
-          From the latest release, `shared-migrate-<family>.bin`: `esp32` for a classic ESP32, `esp32c3`, `esp32s3`, `esp32s3oflash` for an S3 with octal flash, `esp32s31`, `esp32p4` for a P4 below revision 3 and `esp32p4rev3` from it.
+          From the latest release, `shared-migrate-<family>.bin`: `esp32` for a classic ESP32, `esp32c3`, `esp32s2`, `esp32s3`, `esp32s3oflash` for an S3 with octal flash, `esp32s31`, `esp32p4` for a P4 below revision 3 and `esp32p4rev3` from it.
       - id: upload
         say: Upload it through WLED's update page.
         given: [{ input: route, equals: By hand }]

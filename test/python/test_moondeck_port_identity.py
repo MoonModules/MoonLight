@@ -218,3 +218,50 @@ def test_concurrent_port_refreshes_run_one_at_a_time(monkeypatch):
     [t.start() for t in threads]
     [t.join() for t in threads]
     assert not any(overlap)
+
+
+# --- a board that serves its own USB port: its descriptor under a driver node, and its move to a bootloader port ---------------------
+
+# `ioreg -l`, cut to the lines the parse reads: a hub, the board under it, and the driver nodes between the board and its /dev path.
+IOREG_OWN_PORT = '''
++-o USB2.0 HUB@01100000  <class IOUSBHostDevice>
+  |   "idProduct" = 1544
+  |   "USB Serial Number" = "HUB1"
+  |   "idVendor" = 1507
+  +-o MoonLight@01114000  <class IOUSBHostDevice>
+    |   "idProduct" = 16385
+    |   "USB Product Name" = "MoonLight"
+    |   "USB Serial Number" = "84FCE6C59A0A"
+    |   "idVendor" = 12346
+    +-o IOUSBHostInterface@1  <class IOUSBHostInterface>
+      |   "idProduct" = 16385
+      |   "idVendor" = 12346
+      +-o AppleUSBACMData  <class AppleUSBACMData>
+        |   "idProduct" = 16385
+        |   "idVendor" = 12346
+        +-o IOSerialBSDClient  <class IOSerialBSDClient>
+              "IOCalloutDevice" = "/dev/cu.usbmodem84FCE6C59A0A1"
+'''
+
+
+def test_a_driver_node_that_repeats_the_ids_alone_leaves_the_serial_to_the_device_node_above_it():
+    port = _usb.parse_ioreg_usb_ports(IOREG_OWN_PORT)["/dev/cu.usbmodem84FCE6C59A0A1"]
+    assert port == {"vid": 0x303A, "pid": 0x4001, "product": "MoonLight", "serial": "84FCE6C59A0A"}
+    assert _usb.usb_mac(port["serial"]) == "84:fc:e6:c5:9a:0a"
+
+
+def test_a_hubs_serial_is_never_taken_for_the_board_below_it():
+    bare = IOREG_OWN_PORT.replace('    |   "USB Serial Number" = "84FCE6C59A0A"\n', "")
+    assert _usb.parse_ioreg_usb_ports(bare)["/dev/cu.usbmodem84FCE6C59A0A1"]["serial"] == ""
+
+
+def test_a_board_that_left_its_port_is_followed_to_the_one_port_that_appeared():
+    before = {"/dev/cu.usbmodem84FCE6C59A0A1", "/dev/cu.usbserial-0001"}
+    assert _usb.moved_port("/dev/cu.usbmodem84FCE6C59A0A1", before, {"/dev/cu.usbmodem01", "/dev/cu.usbserial-0001"}) == "/dev/cu.usbmodem01"
+
+
+def test_a_port_still_present_or_a_choice_of_new_ports_names_no_move():
+    before = {"/dev/cu.usbmodem84FCE6C59A0A1"}
+    assert _usb.moved_port("/dev/cu.usbmodem84FCE6C59A0A1", before, before | {"/dev/cu.usbmodem01"}) == ""        # the port is still there
+    assert _usb.moved_port("/dev/cu.usbmodem84FCE6C59A0A1", before, set()) == ""                                   # gone, and no port came
+    assert _usb.moved_port("/dev/cu.usbmodem84FCE6C59A0A1", before, {"/dev/cu.usbmodem01", "/dev/cu.usbmodem02"}) == ""   # two came: which is it

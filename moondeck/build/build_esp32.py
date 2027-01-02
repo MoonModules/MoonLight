@@ -177,6 +177,16 @@ FIRMWARES: dict[str, dict] = {
         "ships": True,
         "panel_cards": True,
     },
+    "esp32s2": {
+        "chip": "esp32s2",
+        "fragments": ["sdkconfig.defaults", "sdkconfig.defaults.esp32s2", "sdkconfig.defaults.lite",
+                      "sdkconfig.defaults.moonbase-4mb"],
+        "layouts": [4],
+        "eth_only": False,
+        "description": "ESP32-S2 (4 MB flash, such as the LOLIN S2 Mini): WiFi only, one core at 240 MHz, the 4 MB tier.",
+        "ships": True,
+        "panel_cards": False,
+    },
     "esp32c3": {
         "chip": "esp32c3",
         "fragments": ["sdkconfig.defaults", "sdkconfig.defaults.esp32c3",
@@ -235,6 +245,7 @@ LAYOUTS: dict[str, dict[int, str]] = {
     "esp32":    {4: "partitions/4mb_moonbase.csv", 8: "partitions/8mb_moonbase.csv", 16: "partitions/16mb_moonbase.csv"},
     "esp32s3":  {4: "partitions/4mb_moonbase.csv", 8: "partitions/8mb_moonbase.csv", 16: "partitions/16mb_moonbase.csv",
                  32: "partitions/32mb_moonbase.csv"},
+    "esp32s2":  {4: "partitions/4mb_moonbase.csv"},
     "esp32c3":  {4: "partitions/4mb_moonbase.csv"},
     "esp32p4":  {16: "partitions/16mb_moonbase.csv"},
     "esp32s31": {16: "partitions/16mb_moonbase.csv"},
@@ -253,6 +264,7 @@ TARGET_TO_FAMILY = {
     "esp32s3":  "ESP32-S3",
     "esp32s31": "ESP32-S31",
     "esp32p4":  "ESP32-P4",
+    "esp32s2":  "ESP32-S2",
     "esp32c3":  "ESP32-C3",
 }
 

@@ -123,6 +123,13 @@ constexpr uint8_t kReservedIfPsram[] = {};
 // Boot straps, 3 choosing the JTAG source: leave them undriven at reset.
 constexpr uint8_t kStrap[]           = {0, 3, 45, 46};
 // --8<-- [end:pins-esp32s3]
+#elif defined(CONFIG_IDF_TARGET_ESP32S2)
+// --8<-- [start:pins-esp32s2]
+// The SPI flash holds 27-32 always, and 26 selects the PSRAM on a module that has one (an FN4R2). Boot straps: 0, the boot button, and 45 and 46.
+constexpr uint8_t kReserved[]        = {27, 28, 29, 30, 31, 32};
+constexpr uint8_t kReservedIfPsram[] = {26};
+constexpr uint8_t kStrap[]           = {0, 45, 46};
+// --8<-- [end:pins-esp32s2]
 #elif defined(CONFIG_IDF_TARGET_ESP32C3)
 // --8<-- [start:pins-esp32c3]
 // The SPI flash holds 12-17, in the package on a C3FH4. Boot straps: 2, 8 and 9, the last being the boot button on most boards.
@@ -167,10 +174,12 @@ bool psramPresent() {
 #endif
     return present;
 }
-// The two pads the USB serial/JTAG port owns, where the chip has one.
+// The two pads the chip's USB serial port owns: the USB serial/JTAG port's where the chip has one, the USB-OTG port's where it carries a CDC serial port.
 bool usbSerialPad(uint8_t gpio) {
 #if SOC_USB_SERIAL_JTAG_SUPPORTED && defined(USB_INT_PHY0_DP_GPIO_NUM)
     return gpio == USB_INT_PHY0_DM_GPIO_NUM || gpio == USB_INT_PHY0_DP_GPIO_NUM;
+#elif defined(CONFIG_IDF_TARGET_ESP32S2) && CONFIG_TINYUSB_CDC_ENABLED
+    return gpio == 19 || gpio == 20;   // D- and D+ of the S2 (datasheet, pin description)
 #else
     (void)gpio;
     return false;

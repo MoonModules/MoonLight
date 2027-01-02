@@ -83,10 +83,34 @@ def _fmt_age(seconds: float) -> str:
     return f"{s // 86400}d"
 
 
-def _measured_flash_mb(port: str, py: str, env: dict) -> int | None:
-    """The board's flash size in MB as esptool reads it from the flash chip's ID, or None when the chip reports none."""
-    out = subprocess.run([py, "-m", "esptool", "--port", port, "flash-id"], capture_output=True, text=True, env=env)
-    m = re.search(r"Detected flash size:\s*(\d+)MB", out.stdout + out.stderr)
+def _bootloader(port: str, py: str, env: dict) -> tuple[str, str]:
+    """The port the board answers on in its bootloader, and esptool's report of it there (chip, MAC, flash chip); the ROM is left waiting
+    for the write, which a chip serving its own USB port needs, since a second reset there starts its app. A board that left `port` as
+    esptool reset it (_usb.moved_port) is asked once more on the port it moved to."""
+    def ask(on: str) -> subprocess.CompletedProcess:
+        return subprocess.run([py, "-m", "esptool", "--port", on, "--no-stub", "--after", "no-reset", "flash-id"],
+                              capture_output=True, text=True, env=env)
+    before = set(_usb.list_serial_ports())
+    out = ask(port)
+    deadline = time.monotonic() + 5   # a bootloader port appears a second or two after the app port goes
+    while out.returncode and port not in (now := set(_usb.list_serial_ports())) and time.monotonic() < deadline:
+        if moved := _usb.moved_port(port, before, now):
+            print(f"==> the board left {port} for {moved} as it entered its bootloader: flashing there")
+            port, out = moved, ask(moved)
+            break
+        time.sleep(0.25)
+    return port, out.stdout + out.stderr
+
+
+def _way_in(report: str) -> str:
+    """esptool's `--before` for the commands after `report`: a chip on its own USB-OTG port is joined as it waits, since a second reset
+    there starts its app; any other board is reset into its bootloader again, its bridge wiring making that safe. Pure."""
+    return "no-reset" if re.search(r"USB mode:\s*USB-OTG", report) else "default-reset"
+
+
+def _flash_mb(report: str) -> int | None:
+    """The board's flash size in MB as esptool read it from the flash chip's ID, or None when the chip reports none. Pure."""
+    m = re.search(r"Detected flash size:\s*(\d+)MB", report)
     return int(m.group(1)) if m else None
 
 
@@ -103,11 +127,12 @@ def layout_for(layouts: list[int], measured: int | None) -> tuple[int | None, st
     return max(fitting), f"{measured} MB flash: the largest layout this firmware has, {max(fitting)} MB"
 
 
-def _moonbase_flash_cmd(build_dir, firmware: str, port: str, baud: int, env: dict, size: int) -> list[str]:
+def _moonbase_flash_cmd(build_dir, firmware: str, port: str, baud: int, env: dict, size: int, before: str = "default-reset") -> list[str]:
     """The explicit write list for a MoonBase-layout flash, moonbase_flash_files() is the one
     place that knows the corrected layout (app remapped to ota_0, slot-0 otadata so the fresh
     flash boots the app, MoonBase at factory), here with the `size` MB layout's bootloader and
-    table. idf.py flash cannot be used here: IDF's own flash_args stages the app at the factory offset."""
+    table. `before` is esptool's way in: "no-reset" for a bootloader already waiting. idf.py flash cannot be used here: IDF's own
+    flash_args stages the app at the factory offset."""
     from build_esp32 import layout_images, moonbase_flash_files
     py = shutil.which("python", path=env.get("PATH", "")) or sys.executable
     try:
@@ -119,8 +144,8 @@ def _moonbase_flash_cmd(build_dir, firmware: str, port: str, baud: int, env: dic
     if not chip_m:
         print(f"MoonBase flash: no CONFIG_IDF_TARGET in {build_dir / 'sdkconfig'}; rebuild first.")
         sys.exit(1)
-    cmd = [py, "-m", "esptool", "--chip", chip_m.group(1), "--port", port, "--baud", str(baud),
-           "write_flash"]
+    cmd = [py, "-m", "esptool", "--chip", chip_m.group(1), "--port", port, "--baud", str(baud), "--before", before,
+           "write-flash"]
     for off, path in writes:
         cmd += [off, str(path)]
     return cmd
@@ -177,10 +202,6 @@ def main():
               f"Flash again.")
         sys.exit(2)
 
-    if args.mac and (stranger := _stranger(args.port, args.mac, _usb.probe_port_chip)):
-        print(stranger)
-        sys.exit(3)
-
     size_kb = image.stat().st_size // 1024
     age = _fmt_age(time.time() - image.stat().st_mtime)
     print(f"==> flashing {args.firmware} build ({size_kb} KB, built {age} ago) "
@@ -201,19 +222,27 @@ def main():
     # uses, with each offset read from the built partition table rather than hardcoded.
     # The layout follows the board's flash, measured here, the build carrying its smallest: one app serves every layout it lists.
     py = shutil.which("python", path=env.get("PATH", "")) or sys.executable
-    measured = args.flash_size or _measured_flash_mb(args.port, py, env)
-    size, note = layout_for(FIRMWARES[args.firmware]["layouts"], measured)
+    port, report = _bootloader(args.port, py, env)
+    before = _way_in(report)
+
+    def release():   # any esptool command ends by restarting the chip, which is how a board the flash stops on leaves its bootloader
+        subprocess.run([py, "-m", "esptool", "--port", port, "--before", before, "read-mac"], capture_output=True, env=env)
+
+    if args.mac and (stranger := _stranger(port, args.mac, _usb.parse_esptool_probe(report).get("mac", ""))):
+        print(stranger)
+        release()
+        sys.exit(3)
+    size, note = layout_for(FIRMWARES[args.firmware]["layouts"], args.flash_size or _flash_mb(report))
     print(f"==> layout: {note}")
     if size is None:
+        release()
         sys.exit(2)
-    flash_cmd = _moonbase_flash_cmd(build_dir, args.firmware, args.port, baud, env, size)
+    flash_cmd = _moonbase_flash_cmd(build_dir, args.firmware, port, baud, env, size, before)
     sys.exit(subprocess.run(flash_cmd, cwd=ESP32_DIR, env=env).returncode)
 
 
-def _stranger(port: str, mac: str, probe) -> str:
-    """Why the flash stops: the board `probe` reads on `port` is not the one with `mac`, or none answers; "" when it is that board. `probe`
-    is _usb.probe_port_chip, which resets the board, as the flash that follows does anyway."""
-    found = probe(port).get("mac", "")
+def _stranger(port: str, mac: str, found: str) -> str:
+    """Why the flash stops: the board on `port`, whose MAC reads `found`, is not the one with `mac`, or none answers; "" when it is that board."""
     if not found:
         return f"STOP: no board answers on {port}, so its MAC could not be checked against {mac}; nothing was written."
     if not _usb.mac_matches(found, mac):

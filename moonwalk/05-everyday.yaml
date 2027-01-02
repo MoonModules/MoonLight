@@ -74,7 +74,7 @@ processes:
         say: Add an item per look.
         when: { manual: "Press + on items, pick the preset and set how many seconds it plays." }
         detail: |
-          An item may name another playlist instead, which plays its whole pass once. Each item comes in by its transition over its `fade` seconds, which the Effects card names while it fades. A look applied from a pad comes in by the Control card's pad transition, a cut by default.
+          An item may name another playlist instead, which plays its whole pass once. Each item comes in by its transition over its `fade` seconds, which the Effects card names while it fades. A look applied from a pad comes in by the Control card's pad transition, a cut by default. A cut ends a fade under way and shows its look at once, so it is the way out of a long one.
       - id: order
         say: Pick the order.
         when: { set: { module: PlaylistModule, control: shuffle, value: true } }

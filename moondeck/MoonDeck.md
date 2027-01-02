@@ -1118,6 +1118,8 @@ Flash firmware to an ESP32 device. Reads the app image in `build/esp32-<firmware
 
 The script measures the board's flash and writes that size's partition layout; `--flash-size <MB>` states the size for a flash chip that reports none.
 
+A chip that serves its own USB port (the ESP32-S2) names its bootloader port differently from its app port. The script follows the board to the port that appears as esptool resets it and flashes there, so one run with the app's port does it, with no button.
+
 The MoonDeck button forwards the Firmware dropdown as `--firmware`. Flash exits cleanly with a "no build for <firmware> — run Build first" message when that dir doesn't exist. The log line up front confirms which build is being flashed and how old it is, e.g.:
 
 **Flash baud** defaults to **921600** here (the CLI/MoonDeck path assumes a modern bench bridge, ~2x faster than the installer's safe 460800). A board with a flaky bridge pins a lower `flashBaud` in `deviceModels.json` to slow down (the LOLIN's CH340 → 460800); `--baud` overrides either. To resolve that per the *exact* board rather than the shared firmware, MoonDeck forwards a device model as `--device-model`: the board a map node reports, or the ESP32 tab's **Device model** pick, so one board's opt-down never leaks to a firmware-sibling with a fine bridge. Flashed from a node's popup, the script also takes `--mac`, reads the board's MAC with esptool before writing and stops on another board.

@@ -484,7 +484,7 @@ DEVICE_MODELS = ROOT / "mooninstaller" / "deviceModels.json"
 # The chip families in the order the device models page lists them.
 sys.path.insert(0, str(ROOT / "moondeck" / "build"))
 from firmwares import HOST_FAMILIES  # noqa: E402  the computers, named once in the firmware registry
-DEVICE_CHIPS = ["ESP32", "ESP32-S3", "ESP32-P4", "ESP32-C3", "ESP32-S31", "Teensy 4.1", *HOST_FAMILIES]
+DEVICE_CHIPS = ["ESP32", "ESP32-S3", "ESP32-P4", "ESP32-C3", "ESP32-S2", "ESP32-S31", "Teensy 4.1", *HOST_FAMILIES]
 
 
 def device_slug(name: str) -> str:

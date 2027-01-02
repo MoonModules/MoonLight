@@ -3,28 +3,22 @@
 
 #include "doctest.h"
 #include "light/drivers/RmtSymbol.h"
+#include "platform/RmtRefill.h"
 #include "light/drivers/Correction.h"
 #include "correction_presets.h"
 
 #include <cstdint>
 
-// The wire bytes and their bit shapes are the CI-tier proof of correctness for the LED driver.
-// The bit EXPANSION itself no longer runs on the host: the driver hands the peripheral wire bytes and the expansion happens in the IDF bytes encoder or, on the classic ESP32, in the level-5 refill. Neither exists off-target, so these tests pin the two halves that ARE host-visible:
-//   - makeRmtSymbol's word layout, which is what pushBitTiming programs the hardware with;
-//   - Correction's channel ordering, which decides which byte goes out first.
-// `expand` below mirrors what the hardware does (MSB-first, one symbol per data bit) so the contract stays legible and a change in bit order still fails a test rather than only a wall.
+// The host pins the LED wire format: makeRmtSymbol's word layout, Correction's channel order, and the byte expansion the high-priority refill runs on the chip, called here as it is there.
 
 namespace {
 
-// Reference expander: what the bytes encoder and rmtHiFill both do to each wire byte. MSB-first, one symbol per bit, `sym1` for a set bit. Mirrors the hardware so the ordering contract is checkable on the host; it is not the shipping path.
+// One light's wire bytes through the refill's own expansion, into a half-block that holds exactly them.
 void expand(const uint8_t* wire, uint8_t channels, uint16_t t0h, uint16_t t1h,
             uint16_t period, uint32_t* out) {
     const uint32_t sym0 = mm::makeRmtSymbol(t0h, 1, static_cast<uint16_t>(period - t0h), 0);
     const uint32_t sym1 = mm::makeRmtSymbol(t1h, 1, static_cast<uint16_t>(period - t1h), 0);
-    size_t s = 0;
-    for (uint8_t ch = 0; ch < channels; ch++)
-        for (int bit = 7; bit >= 0; bit--)
-            out[s++] = (wire[ch] & (1u << bit)) ? sym1 : sym0;
+    mm::platform::detail::rmtFillHalf(wire, wire + channels, out, channels * 8u, sym0, sym1);
 }
 
 // Default WS2812B timing at a 40 MHz / 25 ns-per-tick RMT resolution: t0h 350 ns -> 14 ticks,  t1h 700 ns -> 28 ticks,  period 1250 ns -> 50 ticks.
@@ -76,7 +70,7 @@ TEST_CASE("a light's channels go out in wire-byte order, 8 bits each") {
 }
 
 TEST_CASE("GRB ordering comes from Correction: the driver ships whatever bytes it produced") {
-    // Correction with GRB preset turns logical RGB into wire GRB; the encoder then just emits the bytes it's handed. Logical red (255,0,0) → wire GRB (0,255,0): green byte first. So the FIRST 8 symbols (wire byte 0 = G = 0x00) are all 0s, and the SECOND 8 (wire byte 1 = R = 0xFF) are all 1s.
+    // Correction's GRB preset turns logical red (255,0,0) into wire bytes (0,255,0), green first, so the first 8 symbols are all 0s and the second 8 all 1s.
     mm::Correction c;
     mm::rebuildFromPreset(c, 255, mm::PresetOrder::GRB);   // full brightness, GRB
     const uint8_t logicalRed[3] = {255, 0, 0};
@@ -105,4 +99,46 @@ TEST_CASE("an RGBW preset puts four bytes per light on the wire") {
     Half h0 = low16(out[31]);
     CHECK(h0.level == 1);
     CHECK((h0.duration == T0H || h0.duration == T1H));
+}
+
+TEST_CASE("a frame that ends inside a half-block is closed by the end marker") {
+    const uint8_t wire[2] = {0xFF, 0x00};
+    uint32_t half[32];
+    for (uint32_t& w : half) w = 0xDEADBEEF;
+    const uint8_t* next = mm::platform::detail::rmtFillHalf(wire, wire + 2, half, 32, 0x11111111, 0x22222222);
+
+    CHECK(next == wire + 2);                 // the whole frame is taken
+    CHECK(half[15] == 0x11111111);           // the last data symbol
+    CHECK(half[16] == 0);                    // the end of the transmission
+    CHECK(half[17] == 0xDEADBEEF);           // and the rest of the half stays as it was
+}
+
+TEST_CASE("a frame longer than a half-block continues in the next half where it stopped") {
+    const uint8_t wire[6] = {0x80, 0x00, 0x00, 0x00, 0x01, 0xFF};
+    uint32_t half[32] = {};
+    const uint8_t* next = mm::platform::detail::rmtFillHalf(wire, wire + 6, half, 32, 1, 2);
+    CHECK(next == wire + 4);                 // four bytes fill 32 symbols
+    CHECK(half[0] == 2);                     // 0x80's first bit
+    CHECK(half[31] == 1);                    // a full half carries data to its last symbol
+
+    next = mm::platform::detail::rmtFillHalf(next, wire + 6, half, 32, 1, 2);
+    CHECK(next == wire + 6);
+    CHECK(half[7] == 2);                     // 0x01's last bit
+    CHECK(half[15] == 2);                    // 0xFF's last bit
+    CHECK(half[16] == 0);                    // then the end marker
+}
+
+TEST_CASE("a frame that ends on a half-block boundary gets its end marker at the start of the next half") {
+    const uint8_t wire[4] = {0xFF, 0xFF, 0xFF, 0xFF};
+    uint32_t half[32] = {};
+    const uint8_t* next = mm::platform::detail::rmtFillHalf(wire, wire + 4, half, 32, 1, 2);
+    CHECK(next == wire + 4);
+    CHECK(half[31] == 2);                    // the half is all data
+
+    uint32_t second[32];
+    for (uint32_t& w : second) w = 0xDEADBEEF;
+    next = mm::platform::detail::rmtFillHalf(next, wire + 4, second, 32, 1, 2);
+    CHECK(next == wire + 4);
+    CHECK(second[0] == 0);                   // the refill after the last byte writes the end alone
+    CHECK(second[1] == 0xDEADBEEF);
 }

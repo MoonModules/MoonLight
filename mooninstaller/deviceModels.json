@@ -2583,6 +2583,40 @@
     }
   },
   {
+    "name": "LOLIN S2 Mini",
+    "chip": "ESP32-S2",
+    "firmwares": [
+      "esp32s2"
+    ],
+    "image": "assets/deviceModels/esp32-s2-lolin-s2-mini.jpg",
+    "url": "https://www.wemos.cc/en/latest/s2/s2_mini.html",
+    "description": "An ESP32-S2FN4R2: 4 MB flash, 2 MB PSRAM, and USB on the chip's own port. The LED is on GPIO 15 and the button on GPIO 0. Other makers sell the same board as ESP32 S2 Mini.",
+    "supported": [
+      "LEDs",
+      "WiFi"
+    ],
+    "planned": [],
+    "state": {
+      "System": {
+        "deviceModel": "LOLIN S2 Mini"
+      },
+      "Drivers": {
+        "$patch": "replace",
+        "RmtLed": {
+          "type": "RmtLedDriver",
+          "pins": "16"
+        }
+      },
+      "Network": {
+        "$patch": "replace",
+        "WiFi": {
+          "type": "WiFiModule",
+          "txPowerSetting": 8
+        }
+      }
+    }
+  },
+  {
     "name": "ESP32-C3 SuperMini",
     "chip": "ESP32-C3",
     "firmwares": [
