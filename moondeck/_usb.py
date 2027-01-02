@@ -58,6 +58,13 @@ def list_serial_ports() -> list[str]:
     return sorted(ports)
 
 
+def moved_port(port: str, before: set, now: set) -> str:
+    """The port a board moved to while esptool reset it: the one port present `now` and absent `before`, once `port` itself is gone; "" otherwise.
+    A chip whose own USB port is USB-OTG (the S2) names its bootloader port differently from its app port. Pure."""
+    appeared = now - before
+    return next(iter(appeared)) if port not in now and len(appeared) == 1 else ""
+
+
 def read_sysfs_usb_ports(root: str = "/sys/class/tty") -> dict:
     """Linux: sysfs parsed into {port_path: {vid, pid, product, serial}} for every USB tty, read from files, so no port opens. The tty's `device` link is
     its USB interface and that link's parent the USB device holding idVendor, idProduct, product and serial; a tty with no such parent
@@ -85,11 +92,15 @@ def read_usb_ports() -> dict:
         return {}
     try:
         # Bytes, then a lenient decode: `ioreg -l` dumps raw device data that is no text, and the parse reads ASCII keys only.
-        out = subprocess.run(["ioreg", "-l", "-w0"], capture_output=True, timeout=5).stdout.decode("utf-8", "replace")
+        return parse_ioreg_usb_ports(subprocess.run(["ioreg", "-l", "-w0"], capture_output=True, timeout=5).stdout.decode("utf-8", "replace"))
     except (OSError, subprocess.SubprocessError):
         return {}
-    # The registry is a tree: a USB device node holds the descriptor, and a child IOSerialBSDClient node the /dev path. They sit in different
-    # `+-o` blocks, so a stack of nodes by the indent of their marker pairs each call-out device with its nearest ancestors' fields.
+
+
+def parse_ioreg_usb_ports(out: str) -> dict:
+    """`ioreg -l` as {port_path: {vid, pid, product, serial}}. Pure.
+    The registry is a tree: a USB device node holds the descriptor, and a child IOSerialBSDClient node the /dev path. They sit in different
+    `+-o` blocks, so a stack of nodes by the indent of their marker pairs each call-out device with its ancestors' fields."""
     stack: list = []
     cur: dict | None = None
     result: dict = {}
@@ -109,9 +120,12 @@ def read_usb_ports() -> dict:
                     cur[key] = cast(m.group(1) if m.group(1) is not None else m.group(2))
         mc = re.search(r'"IOCalloutDevice" = "([^"]+)"', ln)
         if mc:
-            # The USB device node, the nearest ancestor holding a vendor id, supplies every field: a hub above it has a serial of its own,
-            # which is no key for this device.
-            result[mc.group(1)] = dict(next((node for _, node in reversed(stack) if node["vid"]), {"vid": 0, "pid": 0, "product": "", "serial": ""}))
+            # The nodes of one device repeat its vendor and product id, and a driver node between may carry the ids alone: the nearest of
+            # them names the device, and each field comes from the nearest that has it. A hub above has other ids, so its serial stays its own.
+            same = [node for _, node in reversed(stack) if node["vid"]]
+            same = [node for node in same if (node["vid"], node["pid"]) == (same[0]["vid"], same[0]["pid"])]
+            result[mc.group(1)] = {key: next((node[key] for node in same if node[key]), empty)
+                                   for key, empty in (("vid", 0), ("pid", 0), ("product", ""), ("serial", ""))}
     return result
 
 

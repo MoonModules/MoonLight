@@ -147,7 +147,7 @@ On a Region layer the turned coordinate goes to `light()` and the draw API befor
 **The shape:**
 
 - **A hollow layer holds one color and one position per light**, from the layout as it is built: its faces, its strips.
-- **Effects run over the positions.** An effect that reads no neighbor light, a reference effect of the effect-set plan, runs unchanged: `light()`, the SDF draws and primitives painted in coordinates. An effect with state between lights (blur, Fire2012, Life, ripples, trails) draws into a coarse box the lights sample, or is marked unsuited to a hollow layer.
+- **Effects run over the positions.** An effect that reads no neighbor light, a per-light reference effect of the effect-set plan, runs unchanged: `light()`, the SDF draws and primitives painted in coordinates. An effect with state between lights (blur, Fire2012, Life, ripples, trails) draws into a coarse box the lights sample, or is marked unsuited to a hollow layer.
 - **Modifiers** map a light's position as they map a cell's.
 
 #### 18. The workaround on the layouts page ⏳

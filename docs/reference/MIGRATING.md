@@ -115,7 +115,7 @@ Encoders 2 and 3 drive the two wherever those slots are unassigned, on a device 
 
 **Action: *re-set a control*: pick Solid's `color` and its `colorMode` again, and add a Gradient where Solid spread the palette.**
 
-One `color` control replaces `red`, `green` and `blue`, so a saved Solid starts on the default color. `white` and `brightness` retire: a driver's `whiteMode` sets the white LED from the color, and the layer's `opacity` dims it. The mode list reads Color, White, Palette avg: White fills with a color temperature, and `minRGB` filters the average.
+One `color` control replaces `red`, `green` and `blue`, so a saved Solid starts on the default color. `white` and `brightness` retire: a driver's `whiteMode` sets the white LED from the color, and the layer's `opacity` dims it. The mode list reads Color and Palette avg, where `minRGB` filters the average. `whiteness` blends either toward a white of `temperature`: 0 shows the color and 255 the white alone, which replaces the White mode of the development builds. A look saved in that mode loads as Palette avg: pick Color and set `whiteness` to 255.
 
 The former Palette, Palette rows and Palette cols modes are the Gradient effect, with `randomColors` and `minRGB` on its card. `xRepeat`, `yRepeat` and `zRepeat` say how often the palette repeats across each axis: all three start at 1, the palette on the diagonal, `yRepeat` 1 with the other two at 0 is the former Palette rows, `xRepeat` 1 with `yRepeat` at 0 Palette cols, and `zRepeat` runs through the depth. The Effects card's `tempo` turns the palette through the lights, 0 holding it still, and on a wall of devices the palette spreads across the whole wall.
 

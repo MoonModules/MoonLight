@@ -35,5 +35,5 @@ def test_the_slug_collapses_each_run_of_other_characters_to_one_hyphen_and_trims
 
 
 def test_the_chip_families_follow_the_page_order():
-    assert list(gen_help.device_models())[:12] == ["ESP32", "ESP32-S3", "ESP32-P4", "ESP32-C3", "ESP32-S31", "Teensy 4.1",
+    assert list(gen_help.device_models())[:13] == ["ESP32", "ESP32-S3", "ESP32-P4", "ESP32-C3", "ESP32-S2", "ESP32-S31", "Teensy 4.1",
                                                   "Raspberry Pi", "Linux", "macOS", "Windows", "Android", "Docker"]

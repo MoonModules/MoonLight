@@ -20,7 +20,7 @@ struct GpioCapability {
     bool rtc = false;           ///< an RTC pin, usable for deep-sleep wake and RTC I/O
     bool strap = false;         ///< a boot-strapping pin: driving it at reset can change boot mode
     bool reserved = false;      ///< wired to flash or PSRAM: routing I/O here corrupts the device
-    bool usbSerial = false;     ///< a pad of the USB serial/JTAG port: a driver taking it ends serial over that port
+    bool usbSerial = false;     ///< a pad of the chip's own USB serial port: a driver taking it ends serial over that port
 };
 /// Look up one pin's static capability; pure lookup, no state.
 GpioCapability gpioCapability(uint8_t gpio);
@@ -118,7 +118,7 @@ void irStop();
 /// Open or confirm the IR channel and report whether it is live, which irRead cannot distinguish.
 bool irChannelReady(uint16_t pin);
 
-/// Whether RMT LEDs' high-priority refill owns the RMT interrupt, which an IR receiver on RMT shares: the classic ESP32 and the C3.
+/// Whether RMT LEDs' high-priority refill owns the RMT interrupt, which an IR receiver on RMT shares: the classic ESP32, the S2 and the C3.
 bool irBlockedByLedRefill() MM_NONBLOCKING;
 /// Make irBlockedByLedRefill answer `blocked` on the host, so the IR service's status is testable.
 void setTestIrBlockedByLedRefill(bool blocked);

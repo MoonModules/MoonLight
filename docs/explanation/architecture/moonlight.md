@@ -119,6 +119,19 @@ Effects know nothing about hardware, protocols, physical LED layout, or mapping.
 
 **Speed convention.** Effects with a speed control use BPM (beats per minute). `uint8_t`, default 60 (= 1 beat per second). Human-readable, musically meaningful, DMX-compatible. The effect converts BPM to animation rate internally using elapsed millis.
 
+## Reference effects
+
+A reference effect is an effect that meets every point below. It is the standard each other effect is brought to, as far as that effect allows, and the catalog marks a reference effect with ⭐.
+
+- **Unaware of the device.** It draws in whole-picture coordinates on fleet time, so a wall of devices shows it as one picture ([Multi-device sync](#multi-device-sync)). Its random values come from a generator keyed on position and fleet time, so every device draws the same value for the same light.
+- **Unaware of the layout.** One algorithm, a function of a light's position and the time, covers a single light, a strip, a panel and a cube, and gives a defined result on each.
+- **Each device computes its own lights.** An effect meets this one of two ways. *Per light*: each light gets its color from its own position and the time alone, as Solid, Gradient, Twinkle, Lissajous and Noise do. *Whole in lockstep*: an effect that reads its neighbors, as Game of Life does, has every device compute the same whole simulation, from the same start and stepped on fleet time, and show its own part.
+- **Sized by the picture.** Feature sizes are relative to the picture, and a feature under two lights is dropped, the Nyquist limit.
+- **Checked, measured, pinned and documented.** It passes the review checks on every layout size, is measured on a board against its previous form, is pinned by golden, behavior and split-equals-whole tests, and is documented on its card.
+- **SuperSync-enabled and writable as a script.** It carries 🧩, and the same effect can be written as a [MoonLive](../../moonmodules/light/moonlive.md) script that reads close to the compiled one. This point is a direction to work toward.
+
+A reference effect that moves, or that lights a share of its lights, follows the Effects card's tempo or density and names which on its status line, so one value moves them all alike. Solid holds still and lights every light, so its card's own controls are all it has.
+
 ## Buffer persistence: the layer keeps what it drew
 
 The Layer's buffer **persists** frame to frame: `Layer::tick()` does not clear it before running effects. It is zeroed once on allocation/resize, and once more in `Layer::prepare()` after `rebuildLUT()`, so a rebuild starts from black and persistence then holds between frames. Each effect owns its background:

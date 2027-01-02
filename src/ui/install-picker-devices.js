@@ -137,6 +137,7 @@ const FIRMWARE_BY_FAMILY = {
         return flashMB > 4 ? "esp32s3-qspi" : "esp32s3-qspi-lite";
     },
     "ESP32-C3": () => "esp32c3",
+    "ESP32-S2": () => "esp32s2",
     "ESP32-S31": () => "esp32s31",
     "ESP32-P4": ({ revision }) => (revision !== null && revision >= 300 ? "esp32p4rev3" : "esp32p4rev1"),
 };

@@ -263,7 +263,7 @@ TEST_CASE("an explicit false disarms a row, so a learn can be canceled") {
     CHECK(std::strstr(rig.ir->status(), "unassigned") != nullptr);
 }
 
-// On the classic ESP32 and the C3, RMT LEDs' refill owns the interrupt an RMT receiver shares, so the card says the receiver is unavailable rather than "ready".
+// On the classic ESP32, the S2 and the C3, RMT LEDs' refill owns the interrupt an RMT receiver shares, so the card says the receiver is unavailable rather than "ready".
 TEST_CASE("beside RMT LEDs whose refill owns the interrupt, the receiver says it is unavailable") {
     struct Unblock { ~Unblock() { mm::platform::setTestIrBlockedByLedRefill(false); } } unblock;
     Rig rig;

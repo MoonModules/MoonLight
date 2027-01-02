@@ -21,7 +21,7 @@ def families() -> set[str]:
 
 
 def test_every_shipping_firmware_belongs_to_a_family_that_builds_its_image():
-    assert families() == {"esp32", "esp32c3", "esp32s3", "esp32s3oflash", "esp32s31", "esp32p4", "esp32p4rev3"}
+    assert families() == {"esp32", "esp32c3", "esp32s2", "esp32s3", "esp32s3oflash", "esp32s31", "esp32p4", "esp32p4rev3"}
     for fw, spec in FIRMWARES.items():
         if spec.get("ships"):
             assert fw in family_members(migration_family(fw))

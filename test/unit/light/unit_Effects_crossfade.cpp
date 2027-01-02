@@ -9,6 +9,7 @@
 #include "core/util/ModuleFactory.h"
 #include "core/module/Scheduler.h"   // deleteTree: the heap-built layers a test leaves in Effects
 #include "core/module/StateDocument.h"
+#include "core/system/ControlModule.h"   // applyLook: the one apply a pad, a playlist and a group share
 #include "light/drivers/Drivers.h"
 #include "light/effects/BouncingBallsEffect.h"
 #include "light/effects/SolidEffect.h"
@@ -378,46 +379,84 @@ struct CountedDriver : CaptureDriver {
     int prepares = 0;
     void prepare() override { prepares++; }
 };
+
+/// A device's tree in a scheduler, as a look's document finds it: Layouts on a 4x1 grid, Effects, and Drivers handing the output to `driver`; `other`, when given, stands for the rest of the tree.
+struct Tree {
+    mm::Scheduler scheduler;
+    mm::Layouts* layouts = new mm::Layouts();
+    mm::Effects* effects = new mm::Effects();
+    mm::Drivers* drivers = new mm::Drivers();
+
+    explicit Tree(mm::DriverBase* driver, mm::MoonModule* other = nullptr) {
+        mm::ModuleFactory::registerType<mm::Layer>("Layer");
+        mm::ModuleFactory::registerType<mm::SolidEffect>("SolidEffect");
+        layouts->setName("Layouts");
+        auto* grid = new mm::GridLayout();
+        grid->width = 4; grid->height = 1; grid->depth = 1;
+        layouts->addChild(grid);
+        effects->setName("Effects");
+        effects->setLayouts(layouts);
+        drivers->setName("Drivers");
+        drivers->multicore = false;
+        drivers->addChild(driver);
+        drivers->setEffects(effects);
+        if (other) scheduler.addModule(other);
+        for (mm::MoonModule* m : {static_cast<mm::MoonModule*>(layouts), static_cast<mm::MoonModule*>(effects), static_cast<mm::MoonModule*>(drivers)}) scheduler.addModule(m);
+        scheduler.setup();
+    }
+    ~Tree() { scheduler.release(); }
+
+    /// One frame: the prepare a look asked for, then Effects and Drivers.
+    void frame() { scheduler.prepareRequested(); effects->tick(); drivers->tick(); }
+};
+
+/// A look's document: one layer of Solid in `color`, 0xRRGGBB.
+std::string solidLook(uint32_t color) {
+    return R"({"Effects":{"$patch":"replace","enabled":true,"Layer":{"type":"Layer","$patch":"replace","enabled":true,"Solid":{"type":"SolidEffect","color":)" + std::to_string(color) + R"(,"enabled":true}}}})";
+}
 }  // namespace
 
 // Bench (2026-12-22): each step of a playlist rebuilt the whole tree, the HUB75 driver and the palette scan among it, which froze a 64x64 panel for about 200 ms.
 TEST_CASE("A new look rebuilds Effects and re-binds Drivers alone: the rest of the tree and the drivers' own setup stay as they are") {
-    mm::ModuleFactory::registerType<mm::Layer>("Layer");
-    mm::ModuleFactory::registerType<mm::SolidEffect>("SolidEffect");
-    mm::Scheduler scheduler;
     auto* other = new Counted("Other");
-    auto* layouts = new mm::Layouts();
-    layouts->setName("Layouts");
-    auto* grid = new mm::GridLayout();
-    grid->width = 4; grid->height = 1; grid->depth = 1;
-    layouts->addChild(grid);
-    auto* effects = new mm::Effects();
-    effects->setName("Effects");
-    effects->setLayouts(layouts);
-    auto* drivers = new mm::Drivers();
-    drivers->setName("Drivers");
-    drivers->multicore = false;
     auto* driver = new CountedDriver();
-    drivers->addChild(driver);
-    drivers->setEffects(effects);
-    for (mm::MoonModule* m : {static_cast<mm::MoonModule*>(other), static_cast<mm::MoonModule*>(layouts), static_cast<mm::MoonModule*>(effects), static_cast<mm::MoonModule*>(drivers)}) scheduler.addModule(m);
-    scheduler.setup();
-    const char* look = R"({"Effects":{"$patch":"replace","enabled":true,"Layer":{"type":"Layer","$patch":"replace","enabled":true,"Solid":{"type":"SolidEffect","color":13107200,"enabled":true}}}})";
-    REQUIRE(mm::applyStateDocument(scheduler, look).ok);
-    scheduler.prepareTree();
+    Tree t(driver, other);
+    REQUIRE(mm::applyStateDocument(t.scheduler, solidLook(0xC80000).c_str()).ok);
+    t.scheduler.prepareTree();
     other->prepares = 0;
     driver->prepares = 0;
 
-    const char* next = R"({"Effects":{"$patch":"replace","enabled":true,"Layer":{"type":"Layer","$patch":"replace","enabled":true,"Solid":{"type":"SolidEffect","color":51200,"enabled":true}}}})";
-    REQUIRE(mm::applyStateDocument(scheduler, next).ok);
-    scheduler.prepareRequested();
+    REQUIRE(mm::applyStateDocument(t.scheduler, solidLook(0x00C800).c_str()).ok);
+    t.scheduler.prepareRequested();
     CHECK(other->prepares == 0);    // the rest of the tree stays as it is
     CHECK(driver->prepares == 0);   // the driver keeps its setup
     REQUIRE(driver->src_ != nullptr);
-    effects->tick();
-    drivers->tick();
+    t.effects->tick();
+    t.drivers->tick();
     CHECK(driver->src_->data()[1] > 150);   // and reads the new look
-    scheduler.release();
+}
+
+// Discord (2027-01-01): a long transition needs a way out. A cut is that way: it ends the fade under way, so the look it brings shows alone at once.
+TEST_CASE("A look applied as a cut ends a fade under way: the look fading out goes and the new look shows alone") {
+    mm::platform::setTestNowMs(1000);
+    auto* cap = new CaptureDriver();
+    Tree t(cap);
+    REQUIRE(mm::applyStateDocument(t.scheduler, solidLook(0xC80000).c_str()).ok);
+    t.scheduler.prepareTree();
+    t.frame();
+
+    REQUIRE(mm::ControlModule::applyLook(t.scheduler, solidLook(0x00C800).c_str(), mm::StateSource::Request, {mm::Transition::Crossfade, 60000}).ok);
+    t.frame();
+    REQUIRE(t.effects->fading());   // red fades out under green for a minute
+
+    REQUIRE(mm::ControlModule::applyLook(t.scheduler, solidLook(0x0000C8).c_str(), mm::StateSource::Request, {}).ok);   // a cut
+    t.frame();
+    CHECK_FALSE(t.effects->fading());   // the fade ended with the cut
+    REQUIRE(cap->src_ != nullptr);
+    CHECK(cap->src_->data()[0] == 0);     // no red left fading out
+    CHECK(cap->src_->data()[1] == 0);
+    CHECK(cap->src_->data()[2] == 200);   // blue alone
+    mm::platform::setTestNowMs(0);
 }
 
 /// A red look on `f`'s lights going to green by `style` over a second, at its first frame.

@@ -65,6 +65,14 @@
       "description": "ESP32-S3 with octal PSRAM and octal flash (WROOM-2 N32R16V): WiFi + W5500 SPI Ethernet, every feature."
     },
     {
+      "name": "esp32s2",
+      "platform": "esp32",
+      "chip": "esp32s2",
+      "eth_only": false,
+      "ships": true,
+      "description": "ESP32-S2 (4 MB flash, such as the LOLIN S2 Mini): WiFi only, one core at 240 MHz, the 4 MB tier."
+    },
+    {
       "name": "esp32c3",
       "platform": "esp32",
       "chip": "esp32c3",

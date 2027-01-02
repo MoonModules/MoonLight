@@ -12,6 +12,8 @@
 ///
 /// Bytes arrive on the built-in USB serial or the hardware port, so both are listened on and one firmware fits either board; the console moves to the USB driver once installed, and a failed install leaves the hardware port alone.
 ///
+/// On a chip whose one USB port is USB-OTG (the S2), the USB side is a TinyUSB CDC serial port, which the log moves onto as well.
+///
 /// One parser per transport keeps framing state separate, so a partial frame on one side stays intact when the other receives bytes; both are polled symmetrically, yielding only when both are empty.
 ///
 /// ## Replies go back the way the request came
@@ -45,6 +47,21 @@
 #if SOC_USB_SERIAL_JTAG_SUPPORTED
 #include "driver/usb_serial_jtag.h"
 #include "driver/usb_serial_jtag_vfs.h"   // the console's writes through the driver, once it owns the port
+#endif
+// A chip whose one USB port is USB-OTG (the S2) gets its serial port from TinyUSB's CDC class, which carries the log and Improv.
+#if CONFIG_TINYUSB_CDC_ENABLED
+#include "core/util/BootloaderRequest.h"
+#include "device/dcd.h"         // dcd_int_disable, before the USB peripheral is reset
+#include "esp_attr.h"
+#include "esp_private/periph_ctrl.h"   // PERIPH_RCC_ATOMIC, around the USB peripheral's reset
+#include "esp_rom_sys.h"        // esp_rom_install_channel_putc
+#include "esp_system.h"         // esp_restart, into the ROM's download mode
+#include "hal/usb_wrap_ll.h"    // the USB peripheral's reset and bus clock
+#include "soc/rtc_cntl_reg.h"   // RTC_CNTL_FORCE_DOWNLOAD_BOOT
+#include "tinyusb.h"
+#include "tinyusb_cdc_acm.h"
+#include "tinyusb_console.h"
+#include "tinyusb_default_config.h"
 #endif
 
 #include <atomic>
@@ -120,7 +137,40 @@ static void serveUsbRelease() {
 }
 
 // Which transport a reply goes back on: @xref{replies-go-back-the-way-the-request-came|why one stored value suffices}.
-enum class ImprovSource : uint8_t { Both, Uart, Jtag };
+enum class ImprovSource : uint8_t { Both, Uart, Usb };
+
+#if CONFIG_TINYUSB_CDC_ENABLED
+// Whether the CDC port is up; written and read on the Improv task.
+static bool g_cdcReady = false;
+// A flashing tool asked for the bootloader (BootloaderRequest). Set in the USB task, served on the Improv task.
+static std::atomic<bool> g_cdcBootloaderAsked{false};
+
+static void cdcLineState(int /*itf*/, cdcacm_event_t* event) {
+    static BootloaderRequest request;
+    if (request.step(event->line_state_changed_data.dtr, event->line_state_changed_data.rts)) g_cdcBootloaderAsked = true;
+}
+
+// Reset the USB peripheral with its clock on, the state both TinyUSB and the ROM's own USB device start from.
+static inline void IRAM_ATTR usbPeripheralReset() {
+    PERIPH_RCC_ATOMIC() {
+        usb_wrap_ll_enable_bus_clock(true);
+        usb_wrap_ll_reset_register();
+    }
+}
+
+// A restart's way into the ROM's download mode, as Espressif's Arduino core does it: the ROM brings USB up itself, from a peripheral reset with its interrupt quiet. Earlier handlers run after it, so the log leaves the port first (cdcServe).
+static void IRAM_ATTR cdcToBootloader() {
+    dcd_int_disable(TINYUSB_PORT_FULL_SPEED_0);
+    usbPeripheralReset();
+    REG_WRITE(RTC_CNTL_OPTION1_REG, RTC_CNTL_FORCE_DOWNLOAD_BOOT);
+}
+
+// Send on the CDC port. The flush returns at once, so a host that does not drain cannot stall the task, and the installer retries a drop.
+static void cdcWrite(const uint8_t* frame, size_t n) {
+    tinyusb_cdcacm_write_queue(TINYUSB_CDC_ACM_0, frame, n);
+    tinyusb_cdcacm_write_flush(TINYUSB_CDC_ACM_0, 0);
+}
+#endif
 static ImprovSource g_replySource = ImprovSource::Both;
 
 // Send a framed message to the transport that received the request, or broadcast when no source is set. The frame-type values match the upstream protocol numerically; the host test path keeps its own enumeration.
@@ -129,15 +179,12 @@ static void improvSend(ImprovFrameType type, const std::vector<uint8_t>& payload
     size_t n = buildImprovFrame(type, payload.data(), payload.size(),
                                 frame, sizeof(frame));
     if (n == 0) return;  // oversize payload: a caller bug, dropped
-    const bool toUart =
-#if SOC_USB_SERIAL_JTAG_SUPPORTED
-        (g_replySource != ImprovSource::Jtag);
-#else
-        true;
-#endif
-    if (toUart) {
+    if (g_replySource != ImprovSource::Usb) {
         uart_write_bytes(UART_NUM_0, reinterpret_cast<const char*>(frame), n);
     }
+#if CONFIG_TINYUSB_CDC_ENABLED
+    if (g_cdcReady && g_replySource != ImprovSource::Uart) cdcWrite(frame, n);
+#endif
 #if SOC_USB_SERIAL_JTAG_SUPPORTED
     if (g_jtagReady && g_replySource != ImprovSource::Uart) {
         // Non-blocking, so a host that opened the endpoint without draining cannot stall the task: what fits is queued and the rest dropped, and the installer retries. Replies are small and fit one transaction on any healthy host.
@@ -399,6 +446,44 @@ static void installUsbSerial() {
 #endif
 }
 
+#if CONFIG_TINYUSB_CDC_ENABLED
+// Bring the CDC port up and move the log onto it; best-effort, a failure leaving the hardware port alone.
+static void installUsbCdc() {
+    // A restart out of the ROM's download mode keeps the ROM's USB device alive, through two bits that outlast every restart short of a power cycle. Cleared, with the peripheral reset, the port enumerates afresh, as Espressif's Arduino core starts it.
+    REG_CLR_BIT(RTC_CNTL_USB_CONF_REG, RTC_CNTL_IO_MUX_RESET_DISABLE | RTC_CNTL_USB_RESET_DISABLE);
+    usbPeripheralReset();
+    const tinyusb_config_t usb = TINYUSB_DEFAULT_CONFIG();
+    tinyusb_config_cdcacm_t acm = {};
+    acm.cdc_port = TINYUSB_CDC_ACM_0;
+    acm.callback_line_state_changed = &cdcLineState;
+    if (tinyusb_driver_install(&usb) != ESP_OK || tinyusb_cdcacm_init(&acm) != ESP_OK) {
+        ESP_LOGW(IMPROV_TAG, "USB CDC install failed");
+        return;
+    }
+    tinyusb_console_init(TINYUSB_CDC_ACM_0);
+    g_cdcReady = true;
+}
+
+// One pass over the CDC port: restart into the ROM's download mode for a tool that asked, else feed the parser what the port holds, at most 64 bytes as the other transports do; whether a byte came.
+static bool cdcServe(ImprovFrameParser& parser) {
+    if (g_cdcBootloaderAsked.exchange(false)) {
+        if (const esp_err_t e = esp_register_shutdown_handler(&cdcToBootloader); e != ESP_OK) {
+            ESP_LOGW(IMPROV_TAG, "no restart into the bootloader: %s", esp_err_to_name(e));
+            return false;
+        }
+        tinyusb_console_deinit(TINYUSB_CDC_ACM_0);   // the log goes back to the UART, so WiFi's stop writes nothing to a USB peripheral already reset
+        esp_rom_install_channel_putc(1, nullptr);   // the ROM's output channels go quiet first: one left on can keep the chip out of download mode
+        esp_rom_install_channel_putc(2, nullptr);
+        esp_restart();
+    }
+    uint8_t held[64];
+    size_t n = 0;
+    if (!g_cdcReady || tinyusb_cdcacm_read(TINYUSB_CDC_ACM_0, held, sizeof(held), &n) != ESP_OK) return false;
+    for (size_t i = 0; i < n; i++) improvFeedByte(parser, held[i], ImprovSource::Usb);
+    return n > 0;
+}
+#endif
+
 static void improvTask(void* /*arg*/) {
     // UART0 driver install. UART0 is already configured at 115200-8N1 by the bootloader; we just claim the interrupt + RX FIFO. RX buf 256 is plenty (Improv RPC payloads max out around 96 bytes).
     bool uartReady = false;
@@ -412,32 +497,32 @@ static void improvTask(void* /*arg*/) {
     }
 
     installUsbSerial();
+#if CONFIG_TINYUSB_CDC_ENABLED
+    installUsbCdc();
+#endif
 
     // If both installs failed, the task has nothing to do. Park it.
 #if SOC_USB_SERIAL_JTAG_SUPPORTED
-    const bool anyReady = uartReady || g_jtagReady;
+    const bool usbReady = g_jtagReady;
+#elif CONFIG_TINYUSB_CDC_ENABLED
+    const bool usbReady = g_cdcReady;
 #else
-    const bool anyReady = uartReady;
+    const bool usbReady = uartReady;   // a chip with no USB port of its own has the UART alone
 #endif
-    if (!anyReady) {
-        improvSetStatus("error: no transport (uart + jtag install both failed)");
+    if (!uartReady && !usbReady) {
+        improvSetStatus("error: no transport (the serial install failed)");
         vTaskDelete(nullptr);
         return;
     }
 
     // Compound status so a user inspecting `provision_status` can see partial failures (one transport up, the other failed). Without this the listening-state status overwrites any prior warn line and the failure is invisible in the UI.
-#if SOC_USB_SERIAL_JTAG_SUPPORTED
-    if (uartReady && g_jtagReady)         improvSetStatus("listening");
-    else if (uartReady)                   improvSetStatus("listening (jtag unavailable)");
-    else                                   improvSetStatus("listening (uart unavailable)");
-#else
-    improvSetStatus("listening");
-#endif
+    if (uartReady && usbReady) improvSetStatus("listening");
+    else                       improvSetStatus(uartReady ? "listening (USB unavailable)" : "listening (UART unavailable)");
 
     // One parser per transport, each with its own framing state and buffer: @xref{two-transports-because-the-port-may-be-either|why sharing one corrupts a partial frame}.
     ImprovFrameParser parser_uart;
-#if SOC_USB_SERIAL_JTAG_SUPPORTED
-    ImprovFrameParser parser_jtag;
+#if SOC_USB_SERIAL_JTAG_SUPPORTED || CONFIG_TINYUSB_CDC_ENABLED
+    ImprovFrameParser parser_usb;
 #endif
     uint8_t b;
     for (;;) {
@@ -457,10 +542,13 @@ static void improvTask(void* /*arg*/) {
             for (int drained = 0; drained < 64; ++drained) {
                 int n = usb_serial_jtag_read_bytes(&b, 1, 0);
                 if (n <= 0) break;
-                improvFeedByte(parser_jtag, b, ImprovSource::Jtag);
+                improvFeedByte(parser_usb, b, ImprovSource::Usb);
                 anyRead = true;
             }
         }
+#endif
+#if CONFIG_TINYUSB_CDC_ENABLED
+        anyRead |= cdcServe(parser_usb);
 #endif
         if (!anyRead) {
             // Nothing on either side, so yield and let lower-priority work run; the wait matches what the blocking poll achieved and is identical from this task's perspective.

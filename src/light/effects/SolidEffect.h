@@ -7,8 +7,10 @@
 
 namespace mm {
 
-/// One color on every light, in three modes: a color picked on a color wheel, a white by its color temperature, or the palette's one average color.
+/// One color on every light: a color picked on a color wheel or the palette's one average color, with white blended into it.
 /// @card SolidEffect.gif
+///
+/// `whiteness` blends the color toward a white of `temperature`, warm at 2,700 K and cold at 6,500 K: 0 shows the color, 255 the white alone, and in between a pastel.
 ///
 /// How bright it shows is the layer's `opacity` and the global brightness, as for every effect. The palette spread across the lights is the Gradient effect.
 ///
@@ -18,7 +20,9 @@ namespace mm {
 ///
 /// ## White is a color, and the driver picks the LEDs
 ///
-/// The White mode fills with the color of a blackbody at `temperature`, warm at 2,700 K and cold at 6,500 K, through `kelvinToRgb`. A layer holds red, green and blue, so on a light with a white LED the driver's `whiteMode` moves the neutral share of any color onto it.
+/// The white is the color of a blackbody at `temperature`, through `kelvinToRgb`, and `whiteness` is a linear fade from the color to it, worked out once a frame before the fill. The fade has the same two ends for every color and on every light.
+///
+/// A layer holds red, green and blue, so on a light with a white LED the driver's `whiteMode` decides what that LED does with the blend: carry its neutral share, or light on top of it for more output.
 ///
 /// ## The palette's average
 ///
@@ -30,39 +34,41 @@ public:
 
     /// The Color mode's color, as 0xRRGGBB.
     int32_t color = 0xB60F62;
-    /// The White mode's color temperature, warm low and cold high.
+    /// White blended into the color: 0 is the color, 255 white alone.
+    uint8_t whiteness = 0;
+    /// The white's color temperature, warm low and cold high.
     uint16_t temperature = 2700;
-    /// Which of the three color modes fills the layer.
+    /// Which of the two color modes fills the layer.
     uint8_t colorMode = kColorFlat;
     /// The average skips palette entries darker than this on every channel.
     uint8_t minRGB = 10;
 
-    static constexpr const char* kColorModeOptions[] = {"Color", "White", "Palette avg"};
+    static constexpr const char* kColorModeOptions[] = {"Color", "Palette avg"};
     /// The color modes, in option order, ending with how many the select offers.
-    enum ColorMode : uint8_t { kColorFlat, kColorWhite, kColorPaletteAvg, kColorModeCount };
+    enum ColorMode : uint8_t { kColorFlat, kColorPaletteAvg, kColorModeCount };
 
-    /// Publish the mode first, then the one control that mode reads: the color, the temperature or the floor.
+    /// Publish the mode first, then the one control that mode reads, the color or the floor, then the white blended into either.
     void defineControls() override {
         controls_.addSelect("colorMode", colorMode, kColorModeOptions, kColorModeCount);
         // defineControls reruns on every control change, so picking a mode shows its own control.
         controls_.addControl("color", color, 0, 0xFFFFFF);
         controls_.setColorField(controls_.count() - 1);
         controls_.setHidden(controls_.count() - 1, colorMode != kColorFlat);
-        controls_.addControl("temperature", temperature, kKelvinMin, kKelvinMax);
-        controls_.setUnit(controls_.count() - 1, "K");
-        controls_.setHidden(controls_.count() - 1, colorMode != kColorWhite);
         controls_.addControl("minRGB", minRGB, 0, 255);
         controls_.setHidden(controls_.count() - 1, colorMode != kColorPaletteAvg);
+        // `whiteness` and not `white`: Solid had a `white` control for the white LED, and a retired name stays reserved (src/ui/migrate.js).
+        controls_.addControl("whiteness", whiteness, 0, 255);
+        controls_.addControl("temperature", temperature, kKelvinMin, kKelvinMax);
+        controls_.setUnit(controls_.count() - 1, "K");
     }
 
     /// What every light of a frame reads: the one color.
     struct Frame { RGB color; };
 
-    /// Pick the frame's color by the mode: @xref{white-is-a-color-and-the-driver-picks-the-leds}.
+    /// Pick the frame's color by the mode and blend the white into it: @xref{white-is-a-color-and-the-driver-picks-the-leds}.
     Frame frame() MM_NONBLOCKING {
-        if (colorMode == kColorFlat) return {RGB{static_cast<uint8_t>(color >> 16), static_cast<uint8_t>(color >> 8), static_cast<uint8_t>(color)}};
-        if (colorMode == kColorWhite) return {kelvinToRgb(temperature)};
-        return {average()};
+        const RGB base = colorMode == kColorFlat ? RGB{static_cast<uint8_t>(color >> 16), static_cast<uint8_t>(color >> 8), static_cast<uint8_t>(color)} : average();
+        return {blend(base, kelvinToRgb(temperature), whiteness)};
     }
 
     /// Write the frame's color as a fill.

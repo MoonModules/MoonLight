@@ -2537,21 +2537,24 @@
    "tests": "https://moonmodules.org/MoonLight/reference/tests.html#sineeffect"
   },
   "SolidEffect": {
-   "line": "One color on every light, in three modes: a color picked on a color wheel, a white by its color temperature, or the palette's one average color.",
-   "summary": "How bright it shows is the layer's `opacity` and the global brightness, as for every effect. The palette spread across the lights is the Gradient effect.",
+   "line": "One color on every light: a color picked on a color wheel or the palette's one average color, with white blended into it.",
+   "summary": "`whiteness` blends the color toward a white of `temperature`, warm at 2,700 K and cold at 6,500 K: 0 shows the color, 255 the white alone, and in between a pastel.\n\nHow bright it shows is the layer's `opacity` and the global brightness, as for every effect. The palette spread across the lights is the Gradient effect.",
    "image": "https://moonmodules.org/MoonLight/assets/light/effects/SolidEffect.gif",
    "controls": {
     "colorMode": {
-     "line": "Which of the three color modes fills the layer."
+     "line": "Which of the two color modes fills the layer."
     },
     "color": {
      "line": "The Color mode's color, as 0xRRGGBB."
     },
-    "temperature": {
-     "line": "The White mode's color temperature, warm low and cold high."
-    },
     "minRGB": {
      "line": "The average skips palette entries darker than this on every channel."
+    },
+    "whiteness": {
+     "line": "White blended into the color: 0 is the color, 255 white alone."
+    },
+    "temperature": {
+     "line": "The white's color temperature, warm low and cold high."
     }
    },
    "role": "effect",
@@ -5859,7 +5862,7 @@
     },
     {
      "title": "Checking a key",
-     "text": "The status line says \"set pin to receive\" until a receiver pin is entered, and shows the code of a key no row holds. On some boards the receiver shares its pin with another peripheral through a board switch.\n\nBeside RMT LEDs on a classic ESP32 or a C3 the receiver is unavailable, and says so: the LEDs come first."
+     "text": "The status line says \"set pin to receive\" until a receiver pin is entered, and shows the code of a key no row holds. On some boards the receiver shares its pin with another peripheral through a board switch.\n\nBeside RMT LEDs on a classic ESP32, S2 or C3 the receiver says it is unavailable: the LEDs come first."
     }
    ],
    "image": "https://moonmodules.org/MoonLight/assets/core/InfraredService.png",

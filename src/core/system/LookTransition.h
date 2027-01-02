@@ -25,6 +25,8 @@ struct LookTransition {
     uint32_t fadeMs = 0;                  ///< how long it takes, 0 a cut
     uint16_t angle = 0;   ///< degrees a wipe moves toward, 0 along +x and 90 along +y; a barn door's doors open along it
     bool in = false;      ///< an iris or a barn door closes from the edges, and a wipe runs back
+    /// Whether the outgoing look fades out beside the incoming one: any style but a cut, over some time.
+    constexpr bool fades() const { return style != Transition::Cut && fadeMs > 0; }
 };
 
 /// Whether `style` moves along an angle: a wipe, and a barn door's doors.
@@ -44,7 +46,7 @@ inline LookTransition drawn(LookTransition t, Random& rng) {
 /// The domain that plays a look, as core reaches it: core knows presets and time, the light domain knows layers, so the light domain's `Effects` implements this and claims its seat, as `Drivers` does `LightOutput`. With the seat empty, every look comes in by a cut and reaches no end.
 class LookPlayer {
 public:
-    /// Move the look playing aside to go out by `t`; false, the look left in place, for a cut.
+    /// Move the look playing aside to go out by `t`; false, the look left in place, for a cut. A fade under way ends either way, so a cut is the way out of one.
     virtual bool holdOutgoing(const LookTransition& t) = 0;
     /// Put the look held aside back, as when the look that was to replace it did not apply.
     virtual void restoreOutgoing() = 0;

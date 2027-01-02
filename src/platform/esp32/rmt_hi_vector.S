@@ -1,6 +1,6 @@
-/* rmt_hi_vector.S: the level-5 interrupt bridge for the classic-ESP32 RMT refill.
+/* rmt_hi_vector.S: the level-5 interrupt bridge for the RMT refill on the classic ESP32 and the S2.
  *
- * Why this file exists, in one paragraph. On a classic ESP32 the RMT has no DMA: the peripheral
+ * Why this file exists, in one paragraph. On these two chips the RMT has no DMA: the peripheral
  * plays from a small on-chip block that an interrupt must refill every few dozen microseconds
  * for the whole frame, and a late refill re-clocks stale symbols into the strip (bits shift,
  * a red light shows blue). The IDF driver services that interrupt at level 1-3, and on Xtensa
@@ -15,14 +15,16 @@
  *
  * The level-5 vector (interrupt 26) is flagged special in the IDF descriptor table, so
  * esp_intr_alloc refuses it for a peripheral source; the C side routes the RMT source to it
- * by hand (esp_rom_route_intr_matrix) and enables it on core 1. Nothing else uses level 5 on
+ * by hand (esp_rom_route_intr_matrix) and enables it on the core the channel is created on
+ * (core 1 on the classic chip, the S2's one core). Nothing else uses level 5 on
  * this build: the interrupt watchdog and cache-error check sit on level 4
  * (CONFIG_ESP_SYSTEM_CHECK_INT_LEVEL_4), and Bluetooth is off. Both facts are asserted in C.
  */
 
 #include "sdkconfig.h"
 
-#if defined(__XTENSA__) && defined(CONFIG_IDF_TARGET_ESP32) && !defined(CONFIG_BTDM_CTRL_HLI)
+/* Every Xtensa chip whose RMT lacks DMA: the rule platform_esp32_rmt.cpp selects the refill by. */
+#if defined(__XTENSA__) && defined(CONFIG_SOC_RMT_SUPPORTED) && !defined(CONFIG_SOC_RMT_SUPPORT_DMA) && !defined(CONFIG_BTDM_CTRL_HLI)
 
 #include <xtensa/coreasm.h>
 #include <xtensa/corebits.h>
@@ -196,4 +198,4 @@ _rmt_hi_stack_switch:
     .global ld_include_rmt_hi_vector
 ld_include_rmt_hi_vector:
 
-#endif /* __XTENSA__ && CONFIG_IDF_TARGET_ESP32 && !CONFIG_BTDM_CTRL_HLI */
+#endif /* __XTENSA__ && CONFIG_SOC_RMT_SUPPORTED && !CONFIG_SOC_RMT_SUPPORT_DMA && !CONFIG_BTDM_CTRL_HLI */

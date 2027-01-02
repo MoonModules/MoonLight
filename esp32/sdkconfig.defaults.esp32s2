@@ -1,0 +1,16 @@
+# ESP32-S2: one Xtensa LX7 core at 240 MHz, 320 KB SRAM, WiFi only, 4 MB flash, USB on the chip's own USB-OTG port.
+# Append to sdkconfig.defaults (later fragment wins); the flash size and partition table come from the moonbase-4mb fragment.
+
+# The S2 has a USB-OTG port and no USB-serial bridge, so the log and Improv run over a TinyUSB CDC serial port (espressif/esp_tinyusb).
+CONFIG_TINYUSB_CDC_ENABLED=y
+# The names the computer shows for the port, in its device list and in macOS's "Allow accessory to connect?" prompt.
+CONFIG_TINYUSB_DESC_MANUFACTURER_STRING="MoonModules"
+CONFIG_TINYUSB_DESC_PRODUCT_STRING="MoonLight"
+CONFIG_TINYUSB_DESC_CDC_STRING="MoonLight serial"
+
+# PSRAM: 2 MB quad on the modules that carry it (the FN4R2 of a LOLIN S2 Mini); a module with none boots the same image.
+CONFIG_SPIRAM=y
+
+# MoonLive native codegen needs an executable heap, which ESP-IDF offers only with memory protection off: the same configuration as the S3 images.
+CONFIG_ESP_SYSTEM_MEMPROT_FEATURE=n
+CONFIG_HEAP_HAS_EXEC_HEAP=y

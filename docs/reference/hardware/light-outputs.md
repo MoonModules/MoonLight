@@ -28,7 +28,7 @@ DMX fixtures go through an Art-Net or sACN node, and a Pi reaches WS2812 strands
 
 | Output | How MoonLight uses it | Where it stops |
 |---|---|---|
-| **RMT** ([RMT LED](../../moonmodules/light/drivers.md#rmtled)) | The simple default for a few strands and the only strand output on a C3: one self-timed strand per channel, the refill in MoonLight's own high-priority interrupt on the classic and the C3 | Internal RAM only; no expander (no clock line); on the classic the IR receiver shares the 8 channels, so one memory block stays back |
+| **RMT** ([RMT LED](../../moonmodules/light/drivers.md#rmtled)) | The simple default for a few strands and the only strand output on a C3: one self-timed strand per channel, the refill in MoonLight's own high-priority interrupt on the classic, the S2 and the C3 | Internal RAM only; no expander (no clock line); on the classic the IR receiver shares the 8 channels, so one memory block stays back |
 | **`I2S-IDF`** | Parallel strands on the classic ESP32, esp_lcd on I2S instance 1, leaving instance 0 for a PDM microphone | The frame fits the largest internal block less 16 KB; no expander |
 | **`LCD-IDF`** | The reference and scale path on LCD_CAM: esp_lcd owns the DMA, a whole frame per transfer, double buffered | One contiguous block per frame; through an expander about 96 lights a strand |
 | **`LCD-MM`** | MoonLight's own GDMA chain on the shared LCD_CAM core; with a '595 expander it streams through a ring of small internal buffers, so a frame is bounded by the strand count rather than one block | Single buffered; the ring runs only with the expander |
